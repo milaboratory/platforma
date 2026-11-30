@@ -42,7 +42,8 @@ import type { TreeSnapshotStore } from "./tree_snapshot_store";
 import { setTimeout } from "node:timers/promises";
 import { frontendData } from "./frontend_path";
 import type { NavigationState } from "@milaboratories/pl-model-common";
-import { getBlockParameters, blockOutputs } from "./block";
+import { getBlockParameters, blockOutputs, blockReadiness } from "./block";
+import type { BlockReadiness } from "../model/args_derivation";
 import type { BlockActionContextMode, BlockActionContextNode } from "./block_action_context";
 import { readBlockActionContextTree } from "./block_action_context";
 import { getBlockPackInfo } from "./util";
@@ -93,6 +94,8 @@ import { cacheBlockPackTemplate } from "../mutator/template/template_cache";
 
 type BlockStateComputables = {
   readonly fullState: Computable<BlockStateInternalV3>;
+  /** Lazy: the block's model runs only when the readiness is asked for. Not in the full state. */
+  readonly readiness: Computable<BlockReadiness | undefined>;
   /** Column links of the block, nested into its full state. */
   readonly dependencies: Computable<ColumnLink[] | undefined>;
   readonly dependents: Computable<ColumnLink[] | undefined>;
@@ -125,6 +128,7 @@ function stringifyForDump(object: unknown): string {
 /** Releases what the computables of a block hold. */
 function resetBlockState(computables: BlockStateComputables): void {
   computables.fullState.resetState();
+  computables.readiness.resetState();
   computables.dependencies.resetState();
   computables.dependents.resetState();
 }
@@ -941,6 +945,7 @@ export class Project {
 
       const computables: BlockStateComputables = {
         fullState: fullState.withPreCalculatedValueTree(),
+        readiness: blockReadiness(this.projectTree.entry(), blockId, this.env),
         dependencies,
         dependents,
       };
@@ -1086,6 +1091,16 @@ export class Project {
 
   public getBlockState(blockId: string): Computable<BlockStateInternalV3> {
     return this.getBlockComputables(blockId).fullState;
+  }
+
+  /**
+   * Returns a computable of what keeps the block from running or from being staged: the issues
+   * its model finds in its current data and the references to blocks it cannot read from (see
+   * {@link BlockReadiness}). The block's model runs when the value is asked for, not before, and
+   * again only after the project changed. `undefined` for a block not on model API version 2.
+   */
+  public getBlockReadiness(blockId: string): Computable<BlockReadiness | undefined> {
+    return this.getBlockComputables(blockId).readiness;
   }
 
   /**
