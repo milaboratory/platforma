@@ -7,6 +7,7 @@
 import type {
   ExperimentDesignData,
   ExperimentDesignSpec,
+  Option,
   PObjectSpec,
   PlRef,
 } from "@milaboratories/pl-model-common";
@@ -68,9 +69,6 @@ export function listExperimentDesigns(): ExperimentDesign[] {
     .filter((design): design is ExperimentDesign => design !== undefined);
 }
 
-/** A design and the label a dropdown shows for it. */
-export type ExperimentDesignOption = { ref: PlRef; label: string };
-
 /**
  * Designs as a dropdown takes them. Labels come from each object's own annotations, the same
  * way a dataset's do, so two designs with the same name are still told apart.
@@ -78,7 +76,7 @@ export type ExperimentDesignOption = { ref: PlRef; label: string };
 export function deriveExperimentDesignOptions(
   designs: ExperimentDesign[],
   labelOptions: DeriveLabelsOptions = {},
-): ExperimentDesignOption[] {
+): Option[] {
   const labels = deriveDistinctLabels(
     designs.map((design) => design.spec),
     labelOptions,
