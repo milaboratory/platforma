@@ -106,7 +106,11 @@ test(
           projectId,
           label: "Enter Numbers",
           spec: enterNumbersSpec,
+          params: { numbers: [3, 1, 2] },
         })) as { blockId: string };
+        expect(
+          await call(legacy, "get_block_state", { projectId, blockId, transform: "data" }),
+        ).toMatchObject({ numbers: [3, 1, 2] });
 
         await call(legacy, "set_block_data", {
           projectId,
