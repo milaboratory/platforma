@@ -3,6 +3,13 @@ import type { AnyLogHandle } from "@milaboratories/pl-model-common";
 import { z } from "zod";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, textResult } from "./types";
+import { findBlock } from "./readiness";
+import { page, pagingArgs } from "./paging";
+
+/** How many logs get_block_logs reads when the caller does not say. */
+export const LOGS_DEFAULT_LIMIT = 10;
+/** The most logs one get_block_logs call reads. */
+export const LOGS_MAX_LIMIT = 100;
 
 export function registerLogTools(server: ToolRegistrar, ctx: ToolContext): void {
   server.registerTool(
@@ -11,7 +18,9 @@ export function registerLogTools(server: ToolRegistrar, ctx: ToolContext): void 
       title: "Get Block Logs",
       annotations: hints.read,
       description:
-        "Read execution logs for a block. Extracts log handles from block outputs and reads log content. Returns logs keyed by sample/run ID.",
+        "Read execution logs for a block. Extracts log handles from block outputs and reads log " +
+        `content, ${LOGS_DEFAULT_LIMIT} logs at a time. Result: \`{ logs, total, offset, ` +
+        "hasMore }`, `logs` keyed by sample/run ID; page with `offset` and `limit`.",
       inputSchema: z.object({
         projectId: z.string().describe("Project ID"),
         blockId: z.string().describe("Block ID"),
@@ -20,10 +29,13 @@ export function registerLogTools(server: ToolRegistrar, ctx: ToolContext): void 
           .string()
           .optional()
           .describe("Specific sample/key to read logs for (reads all if omitted)"),
+        ...pagingArgs("logs", LOGS_DEFAULT_LIMIT, LOGS_MAX_LIMIT),
       }),
     },
-    async ({ projectId, blockId, lines, sampleId }) => {
+    async ({ projectId, blockId, lines, sampleId, limit, offset }) => {
       return await ctx.withProject(projectId, async (project) => {
+        const { error } = await findBlock(project, projectId, blockId);
+        if (error) return error;
         const state = await project.getBlockState(blockId).getValue();
         if (!state.outputs)
           return errorResult(
@@ -55,10 +67,14 @@ export function registerLogTools(server: ToolRegistrar, ctx: ToolContext): void 
 
         const logDriver = ctx.requireMl().driverKit.logDriver;
         const results: Record<string, string> = {};
+        const { items, ...paging } = page(
+          sampleId ? logEntries.filter((e) => e.key.includes(sampleId)) : logEntries,
+          offset,
+          limit ?? LOGS_DEFAULT_LIMIT,
+        );
 
-        for (const entry of logEntries) {
+        for (const entry of items) {
           const key = entry.key.join("/");
-          if (sampleId && !entry.key.includes(sampleId)) continue;
           try {
             const response = await logDriver.lastLines(entry.handle, lines);
             if (response.shouldUpdateHandle) {
@@ -71,7 +87,14 @@ export function registerLogTools(server: ToolRegistrar, ctx: ToolContext): void 
           }
         }
 
-        return textResult(results);
+        return textResult(
+          { logs: results, ...paging },
+          {
+            hint:
+              "Ask for less: fewer `lines`, a smaller `limit` with `offset` to page, or " +
+              "`sampleId` for one sample's log.",
+          },
+        );
       });
     },
   );

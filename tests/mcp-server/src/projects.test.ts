@@ -7,8 +7,8 @@ test("create and list projects", { timeout: 30_000 }, async () => {
     // Initially empty
     const emptyList = parseResult(
       await client.callTool({ name: "list_projects", arguments: {} }),
-    ) as unknown[];
-    expect(emptyList).toEqual([]);
+    ) as { projects: unknown[]; total: number; hasMore: boolean };
+    expect(emptyList).toEqual({ projects: [], total: 0, offset: 0, hasMore: false });
 
     // Create a project
     const created = parseResult(
@@ -17,10 +17,11 @@ test("create and list projects", { timeout: 30_000 }, async () => {
     expect(created.projectId).toBeDefined();
 
     // List should contain the project
-    const list = parseResult(await client.callTool({ name: "list_projects", arguments: {} })) as {
-      projectId: string;
-      label: string;
-    }[];
+    const list = (
+      parseResult(await client.callTool({ name: "list_projects", arguments: {} })) as {
+        projects: { projectId: string; label: string }[];
+      }
+    ).projects;
     expect(list).toHaveLength(1);
     expect(list[0].projectId).toBe(created.projectId);
     expect(list[0].label).toBe("Test Project");
@@ -42,9 +43,11 @@ test("delete project", { timeout: 30_000 }, async () => {
     expect(deleteResult.ok).toBe(true);
 
     // Verify it's gone
-    const list = parseResult(
-      await client.callTool({ name: "list_projects", arguments: {} }),
-    ) as unknown[];
+    const list = (
+      parseResult(await client.callTool({ name: "list_projects", arguments: {} })) as {
+        projects: unknown[];
+      }
+    ).projects;
     expect(list).toHaveLength(0);
   });
 });
@@ -59,9 +62,11 @@ test("full lifecycle: create, work, delete", { timeout: 30_000 }, async () => {
       await client.callTool({ name: "create_project", arguments: { label: "Project B" } }),
     ) as { projectId: string };
 
-    const list = parseResult(
-      await client.callTool({ name: "list_projects", arguments: {} }),
-    ) as unknown[];
+    const list = (
+      parseResult(await client.callTool({ name: "list_projects", arguments: {} })) as {
+        projects: unknown[];
+      }
+    ).projects;
     expect(list).toHaveLength(2);
 
     // Work on both
@@ -74,18 +79,22 @@ test("full lifecycle: create, work, delete", { timeout: 30_000 }, async () => {
     parseResult(await client.callTool({ name: "delete_project", arguments: { projectId: id1 } }));
 
     // Only second remains
-    const remaining = parseResult(
-      await client.callTool({ name: "list_projects", arguments: {} }),
-    ) as { projectId: string }[];
+    const remaining = (
+      parseResult(await client.callTool({ name: "list_projects", arguments: {} })) as {
+        projects: { projectId: string }[];
+      }
+    ).projects;
     expect(remaining).toHaveLength(1);
     expect(remaining[0].projectId).toBe(id2);
 
     // Delete the second
     parseResult(await client.callTool({ name: "delete_project", arguments: { projectId: id2 } }));
 
-    const empty = parseResult(
-      await client.callTool({ name: "list_projects", arguments: {} }),
-    ) as unknown[];
+    const empty = (
+      parseResult(await client.callTool({ name: "list_projects", arguments: {} })) as {
+        projects: unknown[];
+      }
+    ).projects;
     expect(empty).toHaveLength(0);
   });
 });
@@ -99,5 +108,41 @@ test("tools are listed", { timeout: 30_000 }, async () => {
     expect(names).toContain("delete_project");
     expect(names).not.toContain("open_project");
     expect(names).not.toContain("close_project");
+  });
+});
+
+test("list_projects pages and narrows by label", { timeout: 30_000 }, async () => {
+  await withMcpServer(async ({ client }) => {
+    const labels = ["Alpha one", "Beta", "Alpha two"];
+    for (const label of labels)
+      parseResult(await client.callTool({ name: "create_project", arguments: { label } }));
+
+    type Listing = {
+      projects: { projectId: string; label: string }[];
+      total: number;
+      offset: number;
+      hasMore: boolean;
+    };
+    const list = async (args: Record<string, unknown>) =>
+      parseResult(await client.callTool({ name: "list_projects", arguments: args })) as Listing;
+
+    const first = await list({ limit: 2 });
+    expect(first).toMatchObject({ total: 3, offset: 0, hasMore: true });
+    expect(first.projects).toHaveLength(2);
+    const second = await list({ limit: 2, offset: 2 });
+    expect(second).toMatchObject({ total: 3, offset: 2, hasMore: false });
+    expect(second.projects).toHaveLength(1);
+    // The pages together hold every project once.
+    expect(new Set([...first.projects, ...second.projects].map((p) => p.label))).toEqual(
+      new Set(labels),
+    );
+
+    const alpha = await list({ nameContains: "alpha" });
+    expect(alpha.total).toBe(2);
+    expect(alpha.projects.map((p) => p.label).sort()).toEqual(["Alpha one", "Alpha two"]);
+
+    expect(
+      (await client.callTool({ name: "list_projects", arguments: { limit: 501 } })).isError,
+    ).toBe(true);
   });
 });

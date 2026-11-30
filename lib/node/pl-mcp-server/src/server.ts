@@ -23,6 +23,8 @@ import { registerBlockActionContextTools } from "./tools/block-action-context";
 import { registerAwaitTools } from "./tools/await";
 import { registerLogTools } from "./tools/logs";
 import { registerDataQueryTools } from "./tools/data-query";
+import { registerFileTools } from "./tools/files";
+import { unfinishedImportsOfProject } from "./tools/imports";
 import { registerScreenshotTool } from "./tools/screenshot";
 import { registerUIInteractionTools } from "./tools/ui-interaction";
 
@@ -107,7 +109,9 @@ export interface PlMcpServerOptions {
   /**
    * How long, in milliseconds, the server keeps holding a project after the last tool call on it
    * ended. Holding keeps the project loaded, so the next call does not load it again; the price is
-   * the project's maintenance loop running meanwhile. Default {@link DEFAULT_PROJECT_IDLE_RELEASE_MS}.
+   * the project's maintenance loop running meanwhile. A project whose running blocks still have
+   * files to upload is held on for as long as that lasts. Default
+   * {@link DEFAULT_PROJECT_IDLE_RELEASE_MS}.
    */
   projectIdleReleaseMs?: number;
 }
@@ -161,6 +165,10 @@ export class PlMcpServer {
       holder: projectHolder,
       idleMs: options.projectIdleReleaseMs ?? DEFAULT_PROJECT_IDLE_RELEASE_MS,
       onRelease: (projectId, reason) => this.log?.projectReleased(projectId, reason),
+      // Q-002: an upload runs only while its project is loaded, so a project with files still
+      // uploading stays held after the agent's last call.
+      pendingWork: (_projectId, project) => unfinishedImportsOfProject(project),
+      onKeep: (projectId, reason, pending) => this.log?.projectKept(projectId, reason, pending),
     });
     this.toolContext = {
       getMl: () => this.ml,
@@ -396,6 +404,7 @@ function registerAllTools(tools: ToolRegistrar, ctx: ToolContext): void {
   registerAwaitTools(tools, ctx);
   registerLogTools(tools, ctx);
   registerDataQueryTools(tools, ctx);
+  registerFileTools(tools, ctx);
   registerScreenshotTool(tools, ctx);
   registerUIInteractionTools(tools, ctx);
 }

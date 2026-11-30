@@ -1,0 +1,410 @@
+import { describe, expect, test, vi } from "vitest";
+import { ModelAPIVersionMismatchError } from "@milaboratories/pl-errors";
+import type { MutateBlockStorageOps } from "@milaboratories/pl-middle-layer";
+import { BlockStorageChangedError } from "@milaboratories/pl-middle-layer";
+import type { BlockDataProject, SetBlockDataInput } from "./block-state";
+import { blockStatus, setBlockData, WRITE_RETRIES } from "./block-state";
+import { RESULT_CHAR_LIMIT, textResult } from "./types";
+
+type Payload = { operation: string; value: unknown; pluginId?: string };
+
+/** Raw block storage of a BlockModelV3 block, in the format the SDK writes. */
+function storage(data: unknown, plugins: Record<string, unknown> = {}) {
+  return {
+    __pl_a7f3e2b9__: "v1",
+    __dataVersion: "v1",
+    __data: data,
+    __pluginRegistry: Object.fromEntries(Object.keys(plugins).map((h) => [h, `${h}Plugin`])),
+    __plugins: Object.fromEntries(
+      Object.entries(plugins).map(([h, d]) => [h, { __dataVersion: "v1", __data: d }]),
+    ),
+  };
+}
+
+/**
+ * A project with one block `b1` whose storage is `blockStorage`. It records the storage writes;
+ * `setBlockArgs`, the legacy write, is a spy that must never be called.
+ */
+function stubProject(
+  blockStorage: unknown,
+  options: {
+    modelApiVersion?: number;
+    mutate?: (payload: Payload, ops: MutateBlockStorageOps | undefined) => void;
+  } = {},
+) {
+  const writes: Payload[] = [];
+  const setBlockArgs = vi.fn();
+  const project: BlockDataProject & { setBlockArgs: typeof setBlockArgs } = {
+    overview: {
+      getValue: async () => ({
+        blocks: [
+          {
+            id: "b1",
+            featureFlags:
+              options.modelApiVersion === 1
+                ? {}
+                : { requiresModelAPIVersion: options.modelApiVersion ?? 2 },
+          },
+        ],
+      }),
+    },
+    getBlockState: () => ({ getValue: async () => ({ blockStorage }) }),
+    mutateBlockStorage: async (_blockId, payload, _author, ops) => {
+      options.mutate?.(payload, ops);
+      writes.push(payload);
+    },
+    setBlockArgs,
+  };
+  return { project, writes, setBlockArgs };
+}
+
+const author = { authorId: "test", localVersion: 1 };
+
+function input(
+  overrides: Partial<SetBlockDataInput>,
+): Omit<SetBlockDataInput, "projectId" | "wait" | "timeout"> {
+  return { blockId: "b1", ...overrides };
+}
+
+type Result = { content: { text: string }[]; isError?: boolean };
+
+function json(result: Result): unknown {
+  expect(result.isError).toBeUndefined();
+  return JSON.parse(result.content[0].text);
+}
+
+function errorText(result: Result): string {
+  expect(result.isError).toBe(true);
+  return result.content[0].text;
+}
+
+describe("set_block_data", () => {
+  test("a legacy block gets an error and nothing is written", async () => {
+    const { project, writes, setBlockArgs } = stubProject(
+      { args: { a: 1 }, uiState: {} },
+      { modelApiVersion: 1 },
+    );
+    const result = await setBlockData(project, author, input({ data: { args: { a: 2 } } }));
+    expect(errorText(result)).toContain("legacy block API");
+    expect(writes).toEqual([]);
+    expect(setBlockArgs).not.toHaveBeenCalled();
+  });
+
+  test("a mismatch found by the middle layer is the legacy error, no fallback", async () => {
+    const { project, setBlockArgs } = stubProject(storage({ a: 1 }), {
+      mutate: () => {
+        throw new ModelAPIVersionMismatchError("b1", 2, 1);
+      },
+    });
+    const result = await setBlockData(project, author, input({ data: { a: 2 } }));
+    expect(errorText(result)).toContain("legacy block API");
+    expect(setBlockArgs).not.toHaveBeenCalled();
+  });
+
+  test("writes the data whole: an `args` key is not unwrapped", async () => {
+    const { project, writes, setBlockArgs } = stubProject(storage({ args: { a: 0 }, other: 1 }));
+    const result = await setBlockData(
+      project,
+      author,
+      input({ data: { args: { a: 1 }, other: 2 } }),
+    );
+    expect(json(result)).toEqual({
+      ok: true,
+      changes: [
+        { path: "args.a", op: "replace", from: 0, to: 1 },
+        { path: "other", op: "replace", from: 1, to: 2 },
+      ],
+    });
+    expect(writes).toEqual([
+      { operation: "update-block-data", value: { args: { a: 1 }, other: 2 } },
+    ]);
+    expect(setBlockArgs).not.toHaveBeenCalled();
+  });
+
+  test("refuses a write that drops top-level keys", async () => {
+    const { project, writes } = stubProject(storage({ numbers: [1], labels: [], description: "" }));
+    const result = await setBlockData(project, author, input({ data: { numbers: [10, 20] } }));
+    const text = errorText(result);
+    expect(text).toContain("labels, description");
+    expect(text).toContain("removeKeys");
+    expect(writes).toEqual([]);
+  });
+
+  test("removeKeys lets the named keys go", async () => {
+    const { project, writes } = stubProject(storage({ a: 1, b: 2, c: 3 }));
+    const refused = await setBlockData(
+      project,
+      author,
+      input({ data: { a: 1 }, removeKeys: ["b"] }),
+    );
+    expect(errorText(refused)).toContain(": c.");
+    const result = await setBlockData(
+      project,
+      author,
+      input({ data: { a: 1 }, removeKeys: ["b", "c"] }),
+    );
+    expect(json(result)).toMatchObject({ ok: true });
+    expect(writes).toEqual([{ operation: "update-block-data", value: { a: 1 } }]);
+  });
+
+  test("an equal value is not written", async () => {
+    const { project, writes } = stubProject(storage({ a: 1, b: [1, 2] }));
+    const result = await setBlockData(project, author, input({ data: { b: [1, 2], a: 1 } }));
+    expect(json(result)).toEqual({ ok: true, unchanged: true, changes: [] });
+    expect(writes).toEqual([]);
+  });
+
+  test("an update expression computes the new data from the current one", async () => {
+    const { project, writes } = stubProject(storage({ numbers: [1], labels: ["x"] }));
+    const result = await setBlockData(
+      project,
+      author,
+      input({ update: "({ ...data, numbers: [...data.numbers, 2] })" }),
+    );
+    expect(json(result)).toMatchObject({
+      ok: true,
+      changes: [{ path: "numbers[1]", op: "add", to: 2 }],
+    });
+    expect(writes).toEqual([
+      { operation: "update-block-data", value: { numbers: [1, 2], labels: ["x"] } },
+    ]);
+  });
+
+  test("data and update together, or neither, are refused", async () => {
+    const { project, writes } = stubProject(storage({ a: 1 }));
+    errorText(await setBlockData(project, author, input({})));
+    errorText(await setBlockData(project, author, input({ data: { a: 1 }, update: "data" })));
+    expect(writes).toEqual([]);
+  });
+
+  test("an object is not replaced by a value of another type", async () => {
+    const { project, writes } = stubProject(storage({ a: 1 }));
+    expect(errorText(await setBlockData(project, author, input({ data: [1] })))).toContain(
+      "must be an object",
+    );
+    expect(writes).toEqual([]);
+  });
+
+  test("writes a plugin's data with its handle", async () => {
+    const { project, writes } = stubProject(
+      storage({ a: 1 }, { counter: { count: 10, lastIncrement: "x" } }),
+    );
+    const result = await setBlockData(
+      project,
+      author,
+      input({ pluginId: "counter", data: { count: 11, lastIncrement: "x" } }),
+    );
+    expect(json(result)).toMatchObject({
+      ok: true,
+      changes: [{ path: "count", op: "replace", from: 10, to: 11 }],
+    });
+    expect(writes).toEqual([
+      {
+        operation: "update-plugin-data",
+        pluginId: "counter",
+        value: { count: 11, lastIncrement: "x" },
+      },
+    ]);
+  });
+
+  test("the plugin data is guarded too", async () => {
+    const { project, writes } = stubProject(storage({}, { counter: { count: 10, last: "x" } }));
+    const result = await setBlockData(
+      project,
+      author,
+      input({ pluginId: "counter", data: { count: 11 } }),
+    );
+    expect(errorText(result)).toContain("last");
+    expect(writes).toEqual([]);
+  });
+
+  test("an unknown plugin handle is refused and nothing is written", async () => {
+    const { project, writes } = stubProject(storage({ a: 1 }, { counter: { count: 1 } }));
+    const result = await setBlockData(
+      project,
+      author,
+      input({ pluginId: "nope", data: { count: 2 } }),
+    );
+    const text = errorText(result);
+    expect(text).toContain('no plugin "nope"');
+    expect(text).toContain("counter");
+    expect(writes).toEqual([]);
+  });
+
+  test("a write that finds the data changed is computed again on the new data", async () => {
+    // The read says {count: 0}; another write has stored {count: 5, extra: 1} meanwhile.
+    let stored = storage({ count: 5, extra: 1 });
+    const { project, writes } = stubProject(storage({ count: 0 }), {
+      mutate: (payload, ops) => {
+        if (ops?.precondition !== undefined && !ops.precondition(stored))
+          throw new BlockStorageChangedError("b1", stored);
+        stored = storage(payload.value);
+      },
+    });
+    const result = await setBlockData(
+      project,
+      author,
+      input({ update: "({ ...data, count: data.count + 1 })" }),
+    );
+    expect(json(result)).toEqual({
+      ok: true,
+      changes: [{ path: "count", op: "replace", from: 5, to: 6 }],
+    });
+    // The first try was refused by the precondition; only the second one is recorded as stored.
+    expect(stored.__data).toEqual({ count: 6, extra: 1 });
+    expect(writes.at(-1)).toEqual({
+      operation: "update-block-data",
+      value: { count: 6, extra: 1 },
+    });
+  });
+
+  test("the guards run again on the new data", async () => {
+    // A key added in between must not be dropped by a write computed from the earlier read.
+    const stored = storage({ a: 1, added: true });
+    const { project } = stubProject(storage({ a: 1 }), {
+      mutate: (_payload, ops) => {
+        if (ops?.precondition !== undefined && !ops.precondition(stored))
+          throw new BlockStorageChangedError("b1", stored);
+      },
+    });
+    const result = await setBlockData(project, author, input({ data: { a: 2 } }));
+    expect(errorText(result)).toContain("added");
+  });
+
+  test("a write whose data keeps changing is refused after the retries", async () => {
+    let tries = 0;
+    const { project } = stubProject(storage({ n: 0 }), {
+      mutate: () => {
+        tries++;
+        throw new BlockStorageChangedError("b1", storage({ n: tries }));
+      },
+    });
+    const result = await setBlockData(project, author, input({ update: "({ n: data.n + 1 })" }));
+    expect(errorText(result)).toContain("changed while writing");
+    expect(tries).toBe(WRITE_RETRIES + 1);
+  });
+
+  test("ten writes at once to one block all land", async () => {
+    // The read always shows the first value (a state that lags behind the writes); the stored
+    // storage is what the precondition sees.
+    let stored = storage({ count: 0 });
+    const { project } = stubProject(storage({ count: 0 }), {
+      mutate: (payload, ops) => {
+        if (ops?.precondition !== undefined && !ops.precondition(stored))
+          throw new BlockStorageChangedError("b1", stored);
+        stored = storage(payload.value);
+      },
+    });
+    const results = await Promise.all(
+      Array.from({ length: 10 }, () =>
+        setBlockData(project, author, input({ update: "({ count: data.count + 1 })" })),
+      ),
+    );
+    for (const result of results) expect(json(result)).toMatchObject({ ok: true });
+    expect(stored.__data).toEqual({ count: 10 });
+  });
+
+  test("the precondition compares the plugin's data for a plugin write", async () => {
+    let seen: MutateBlockStorageOps | undefined;
+    const { project } = stubProject(storage({ a: 1 }, { counter: { n: 1 } }), {
+      mutate: (_payload, ops) => {
+        seen = ops;
+      },
+    });
+    await setBlockData(project, author, input({ pluginId: "counter", data: { n: 2 } }));
+    const precondition = seen?.precondition;
+    expect(precondition?.(storage({ a: 99 }, { counter: { n: 1 } }))).toBe(true);
+    expect(precondition?.(storage({ a: 1 }, { counter: { n: 3 } }))).toBe(false);
+    expect(precondition?.(storage({ a: 1 }))).toBe(false);
+  });
+
+  test("an unknown block is refused", async () => {
+    const { project, writes } = stubProject(storage({ a: 1 }));
+    const result = await setBlockData(project, author, { ...input({ data: {} }), blockId: "zz" });
+    expect(errorText(result)).toContain("not found");
+    expect(writes).toEqual([]);
+  });
+});
+
+describe("blockStatus", () => {
+  test("derives the status from stored fields", () => {
+    const base = { calculationStatus: "NotCalculated", stale: true, canRun: true } as const;
+    expect(blockStatus(base)).toBe("ready");
+    expect(blockStatus({ ...base, canRun: false })).toBe("blocked");
+    expect(blockStatus({ ...base, calculationStatus: "Running" })).toBe("running");
+    expect(blockStatus({ ...base, calculationStatus: "Limbo" })).toBe("limbo");
+    expect(blockStatus({ ...base, calculationStatus: "Done", stale: false })).toBe("up-to-date");
+    expect(blockStatus({ ...base, calculationStatus: "Done", stale: true })).toBe("ready");
+  });
+});
+
+describe("tool results", () => {
+  test("binary data is replaced by its size", () => {
+    const result = textResult({
+      organization: { logo: { content: new Uint8Array(24439), mimeType: "image/png" } },
+    });
+    expect(JSON.parse(result.content[0].text)).toEqual({
+      organization: { logo: { content: { bytes: 24439 }, mimeType: "image/png" } },
+    });
+  });
+
+  test("a result over the limit is an outline with a hint, not an error", () => {
+    const big = { small: 1, rows: Array.from({ length: 20000 }, (_, i) => `row-${i}`) };
+    const result = textResult(big, { hint: "Use transform." });
+    const text = result.content[0].text;
+    expect(text.length).toBeLessThanOrEqual(RESULT_CHAR_LIMIT);
+    expect("isError" in result).toBe(false);
+    const parsed: unknown = JSON.parse(text);
+    expect(parsed).toMatchObject({
+      resultTooLarge: true,
+      limit: RESULT_CHAR_LIMIT,
+      hint: "Use transform.",
+      outline: {
+        type: "object",
+        fields: { small: { type: "number" }, rows: { type: "array", length: 20000 } },
+      },
+    });
+  });
+
+  test("a result under the limit is the JSON itself", () => {
+    expect(textResult({ a: 1 }).content[0].text).toBe('{"a":1}');
+  });
+});
+
+describe("set_block_data and import handles", () => {
+  const handle = (p: string) =>
+    `upload://upload/${encodeURIComponent(JSON.stringify({ localPath: p }))}`;
+  const good = handle("/data/good.fastq");
+  const changed = handle("/data/changed.fastq");
+  /** An ls driver for which only `good` names an unchanged file. */
+  const ls = {
+    getLocalFileSize: async (h: string) => {
+      if (h !== good) throw new Error("File has changed since the handle was created.");
+      return 1;
+    },
+  };
+
+  test("a new handle whose file changed is refused by its path; nothing is written", async () => {
+    const { project, writes } = stubProject(storage({ files: [] }));
+    const result = await setBlockData(
+      project,
+      author,
+      input({ update: `({ ...data, files: [${JSON.stringify(changed)}] })` }),
+      ls,
+    );
+    expect(errorText(result)).toMatch(/files\[0\]: File has changed.*Nothing was changed/s);
+    expect(writes).toEqual([]);
+  });
+
+  test("a stored handle whose file changed does not block a write next to it", async () => {
+    const { project, writes } = stubProject(storage({ files: [changed], label: "a" }));
+    const result = await setBlockData(
+      project,
+      author,
+      input({ data: { files: [changed, good], label: "b" } }),
+      ls,
+    );
+    expect(json(result)).toMatchObject({ ok: true });
+    expect(writes).toHaveLength(1);
+  });
+});

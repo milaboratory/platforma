@@ -1,4 +1,9 @@
 export * from "./block_pack_spec";
+export type {
+  BlockReadiness,
+  DerivedPrerunArgsSummary,
+  MissingBlockReference,
+} from "./args_derivation";
 export { type ProjectId, type ProjectListEntry, type ProjectField } from "./project_model";
 
 export {
