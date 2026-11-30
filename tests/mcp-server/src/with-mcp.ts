@@ -1,7 +1,7 @@
 import type { PlClient } from "@milaboratories/pl-client";
 import { MiddleLayer, TestHelpers } from "@milaboratories/pl-middle-layer";
 import { PlMcpServer } from "@milaboratories/pl-mcp-server";
-import type { McpSecret, PlMcpServerCallbacks } from "@milaboratories/pl-mcp-server";
+import type { McpSecret } from "@milaboratories/pl-mcp-server";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -16,16 +16,7 @@ export interface McpTestContext {
   serverUrl: string;
 }
 
-/** Options of {@link withMcpServer}. */
-export interface McpTestOptions {
-  /** Stand-ins for what the desktop application provides to the server. */
-  callbacks?: PlMcpServerCallbacks;
-}
-
-export async function withMcpServer(
-  cb: (ctx: McpTestContext) => Promise<void>,
-  options: McpTestOptions = {},
-): Promise<void> {
+export async function withMcpServer(cb: (ctx: McpTestContext) => Promise<void>): Promise<void> {
   const workFolder = path.resolve(import.meta.dirname, "..", "work", randomUUID());
   const secret = randomUUID().replace(/-/g, "") as McpSecret;
 
@@ -43,12 +34,7 @@ export async function withMcpServer(
     ml.addRuntimeCapability("requiresUIAPIVersion", 3);
     ml.addRuntimeCapability("requiresCreatePTable", 2);
 
-    const mcpServer = new PlMcpServer({
-      middleLayer: ml,
-      port: 0,
-      secret,
-      callbacks: options.callbacks,
-    });
+    const mcpServer = new PlMcpServer({ middleLayer: ml, port: 0, secret });
     await mcpServer.start();
 
     // Pinned: by default the client would start with the 2025 handshake, and the suite would not

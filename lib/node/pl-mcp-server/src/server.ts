@@ -23,11 +23,7 @@ import { registerUIInteractionTools } from "./tools/ui-interaction";
 
 export interface PlMcpServerCallbacks {
   onProjectCreated?: (projectId: string) => void | Promise<void>;
-  /**
-   * A project was opened through MCP. `activate: false` asks the application to keep showing
-   * what it shows now instead of switching to the project.
-   */
-  onProjectOpened?: (projectId: string, ops: { activate: boolean }) => void | Promise<void>;
+  onProjectOpened?: (projectId: string) => void | Promise<void>;
   onProjectClosed?: (projectId: string) => void | Promise<void>;
   onProjectDeleted?: (projectId: string) => void | Promise<void>;
   /** Capture the current application window as a PNG screenshot. Returns base64-encoded PNG. */

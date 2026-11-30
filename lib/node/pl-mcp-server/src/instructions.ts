@@ -10,7 +10,7 @@ export const SERVER_INSTRUCTIONS = `Platforma Desktop: build and run data analys
 
 Order of work:
 1. Connection: get_connection_status. If not connected: list_connections, then connect_to_server.
-2. Project: list_projects or create_project, then open_project. Every block tool needs an opened project. open_project with activate: false leaves the user's screen as it is.
+2. Project: list_projects or create_project, then open_project. Every block tool needs an opened project.
 3. Add blocks: list_available_blocks finds a block; add_block adds it, with params to configure it at creation. Add blocks in the order the data flows.
 4. Configure a block: get_block_state returns the block's data and outputs. Change the data and write the whole object back with set_block_data. The choices a block offers for its inputs (datasets, columns of blocks above) are in its outputs: get_block_outputs.
 5. Check and run: get_project_overview shows for each block whether its inputs are valid and whether it can run. run_block starts a block together with the stale blocks above it; await_block_done waits for it.

@@ -191,34 +191,3 @@ test("before places the new block ahead of an existing one", { timeout: 60_000 }
     expect(await blockIdsOf(client, projectId)).toEqual([secondId, firstId]);
   });
 });
-
-test(
-  "open_project tells the application whether to switch to it",
-  { timeout: 60_000 },
-  async () => {
-    const opened: { projectId: string; activate: boolean }[] = [];
-    await withMcpServer(
-      async ({ client }) => {
-        const { projectId } = (await call(client, "create_project", { label: "Activate" })) as {
-          projectId: string;
-        };
-
-        await call(client, "open_project", { projectId, activate: false });
-        await call(client, "close_project", { projectId });
-        await call(client, "open_project", { projectId });
-
-        expect(opened).toEqual([
-          { projectId, activate: false },
-          { projectId, activate: true },
-        ]);
-      },
-      {
-        callbacks: {
-          onProjectOpened: (projectId, ops) => {
-            opened.push({ projectId, activate: ops.activate });
-          },
-        },
-      },
-    );
-  },
-);

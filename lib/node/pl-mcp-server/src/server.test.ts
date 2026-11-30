@@ -239,9 +239,9 @@ describe.each(eras)("to a $era client", (era) => {
     });
 
     test("a default is advertised", () => {
-      expect(inputSchemaOf("open_project").properties?.activate).toMatchObject({
-        type: "boolean",
-        default: true,
+      expect(inputSchemaOf("await_block_done").properties?.timeout).toMatchObject({
+        type: "number",
+        default: 120000,
       });
     });
 

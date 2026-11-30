@@ -51,20 +51,12 @@ export function registerProjectTools(server: McpServer, ctx: ToolContext): void 
       description: "Open a project for editing. Required before working with blocks.",
       inputSchema: z.object({
         projectId: z.string().describe("Project ID from list_projects or create_project"),
-        activate: z
-          .boolean()
-          .optional()
-          .default(true)
-          .describe(
-            "Switch the application window to this project (default true). " +
-              "Pass false to work on the project without changing what the user sees.",
-          ),
       }),
     },
-    async ({ projectId, activate }) => {
+    async ({ projectId }) => {
       const entry = await ctx.resolveProject(projectId);
       await ctx.requireMl().openProject(entry.id);
-      await ctx.callbacks.onProjectOpened?.(projectId, { activate });
+      await ctx.callbacks.onProjectOpened?.(projectId);
       return textResult({ ok: true });
     },
   );
