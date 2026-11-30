@@ -15,6 +15,7 @@ import { z } from "zod";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { safeEval } from "./sandbox";
 import { errorResult, hints, textResult, transformFailedResult } from "./types";
+import { findBlock } from "./readiness";
 
 const HEX_HASH_RE = /^[a-f0-9]{64}$/;
 
@@ -127,6 +128,30 @@ async function resolveHandlesInValue(
   return out;
 }
 
+/**
+ * Replaces every PFrame or PTable summary of `outputs` (output key → resolved value) whose handle
+ * an earlier one already summed up with `{ sameAs: "<output key>" }`, the key of the output that
+ * carries the summary. Outputs are walked in their order, values depth-first. A block often gives
+ * the same table in two outputs (D-025): each summary is then given once.
+ */
+export function dedupeHandleSummaries(outputs: Record<string, unknown>): Record<string, unknown> {
+  const firstSeen = new Map<string, string>();
+  const walk = (value: unknown, outputKey: string): unknown => {
+    if (typeof value !== "object" || value === null) return value;
+    if (Array.isArray(value)) return value.map((v) => walk(v, outputKey));
+    const record: Record<string, unknown> = Object.fromEntries(Object.entries(value));
+    const handle = record.handle;
+    if ((record._type === "PTable" || record._type === "PFrame") && typeof handle === "string") {
+      const first = firstSeen.get(handle);
+      if (first !== undefined) return { sameAs: first };
+      firstSeen.set(handle, outputKey);
+      return record;
+    }
+    return Object.fromEntries(Object.entries(record).map(([k, v]) => [k, walk(v, outputKey)]));
+  };
+  return Object.fromEntries(Object.entries(outputs).map(([key, v]) => [key, walk(v, key)]));
+}
+
 /** Converts a PTableVector column to a JSON-serializable array using the SDK helper. */
 function vectorToJson(vector: PTableVector, rows: number): (string | number | null)[] {
   const result: (string | number | null)[] = [];
@@ -144,7 +169,8 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
       annotations: hints.read,
       description:
         "Get block output values as a JSON map. " +
-        "PFrame/PTable handles are resolved inline to summaries with column specs and row counts. " +
+        "PFrame/PTable handles are resolved inline to summaries with column specs and row counts; " +
+        'a handle already summed up in an earlier output appears as `{ sameAs: "<output key>" }`. ' +
         "Use this to discover block results and available data before querying tables.",
       inputSchema: z.object({
         projectId: z.string().describe("Project ID"),
@@ -158,6 +184,8 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
     },
     async ({ projectId, blockId, maxColumns }) => {
       return await ctx.withProject(projectId, async (project) => {
+        const { error } = await findBlock(project, projectId, blockId);
+        if (error) return error;
         const state = await project.getBlockState(blockId).getValue();
         if (!state.outputs)
           return errorResult(
@@ -179,7 +207,7 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
           result[key] = await resolveHandlesInValue(output.value, driver, maxColumns, cache);
         }
 
-        return textResult(result, {
+        return textResult(dedupeHandleSummaries(result), {
           hint:
             "Read one output at a time: get_block_state with `transform`, e.g. " +
             "`outputs.<key>?.value`; or a smaller `maxColumns`.",

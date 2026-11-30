@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { hints, textResult } from "./types";
+import { findBlock } from "./readiness";
 
 export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext): void {
   server.registerTool(
@@ -22,6 +23,8 @@ export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext
     },
     async ({ projectId, blockId }) => {
       return await ctx.withProject(projectId, async (project) => {
+        const { error } = await findBlock(project, projectId, blockId);
+        if (error) return error;
         return textResult(await project.getBlockInitializationParams(blockId));
       });
     },

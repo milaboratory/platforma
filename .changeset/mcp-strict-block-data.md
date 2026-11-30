@@ -9,3 +9,12 @@ Strict BlockModelV3 writes and one block view.
 - Output summaries carry `status` (`ok`, `pending`, `error`) and the error text of failed outputs (400 characters, at most 10 per call); `ok` is kept.
 - `get_project_overview` adds per block `subtitle`, `modelApiVersion`, `status` (`running`, `limbo`, `up-to-date`, `ready`, `blocked`, from stored fields), `missingReference`, `outputsError` and `exportsError` (300 characters each).
 - Every tool result replaces binary data (typed arrays, Buffers and their JSON forms) with `{bytes: N}`, and a result over 60000 characters with an outline of its keys, types and sizes plus a hint. `get_block_info` no longer returns the organisation logo's bytes.
+
+Readiness and bounded waits for outputs to settle.
+
+- `get_block_state`, `set_block_data`, `add_block` and `await_block_done` return a `readiness`: `{status, blockers: [{kind: args | missing-reference | upstream, message, blockId?}], warnings, prerun: staged | skipped | blocked | failed, prerunReason?}`, at most 20 issues of 500 characters. The messages come from the block's own model (`args()`, `argsIssues()`, `prerunArgs()`, `prerunArgsIssues()`) and from stored project facts; `get_block_state` also gives `outputsSettled`.
+- `set_block_data` waits for the block's outputs to settle on the new data (`wait`, default true; `timeout`, default 30000, 1000–120000, ended early by the request's cancellation) and returns `settled`, `waitedMs`, `readiness`, an output summary, `superseded` when a later write replaced this one, and a `note` when the pre-run outputs still show the previous configuration. A wait whose outputs wait for a running block above returns at once with `waitingOn`.
+- `add_block` returns `blockId` with `readiness` and an output summary; `wait: true` waits for the outputs as `set_block_data` does.
+- Breaking: `await_block_done` waits 50 s by default (at most 600000 ms), stops when the request is cancelled and sends progress notifications when the request carries a `progressToken`. A block that was never run, or is in limbo, is a result with a `note`, not an error; a wait that runs out is a `timedOut` result with `pendingOutputs`, `waitingOn` and `runningUpstreams`. Only the outputs of the block itself are waited for.
+- `get_block_outputs` gives each PFrame or PTable summary once; a later output holding the same handle shows `{sameAs: "<output key>"}`.
+- Every tool that takes a block id answers an unknown one with an error naming the block and pointing to `get_project_overview` (before, `run_block` threw a `TypeError`).

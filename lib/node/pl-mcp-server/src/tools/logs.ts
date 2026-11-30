@@ -3,6 +3,7 @@ import type { AnyLogHandle } from "@milaboratories/pl-model-common";
 import { z } from "zod";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, textResult } from "./types";
+import { findBlock } from "./readiness";
 
 export function registerLogTools(server: ToolRegistrar, ctx: ToolContext): void {
   server.registerTool(
@@ -24,6 +25,8 @@ export function registerLogTools(server: ToolRegistrar, ctx: ToolContext): void 
     },
     async ({ projectId, blockId, lines, sampleId }) => {
       return await ctx.withProject(projectId, async (project) => {
+        const { error } = await findBlock(project, projectId, blockId);
+        if (error) return error;
         const state = await project.getBlockState(blockId).getValue();
         if (!state.outputs)
           return errorResult(

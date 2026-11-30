@@ -55,7 +55,9 @@ function stubProject(
 
 const author = { authorId: "test", localVersion: 1 };
 
-function input(overrides: Partial<SetBlockDataInput>): Omit<SetBlockDataInput, "projectId"> {
+function input(
+  overrides: Partial<SetBlockDataInput>,
+): Omit<SetBlockDataInput, "projectId" | "wait" | "timeout"> {
   return { blockId: "b1", ...overrides };
 }
 

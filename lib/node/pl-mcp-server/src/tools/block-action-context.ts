@@ -2,6 +2,7 @@ import type { BlockActionContextNode } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, textResult } from "./types";
+import { findBlock } from "./readiness";
 
 /** An action context tree node as the tool returns it: cut to the requested depth and history. */
 export type LimitedBlockActionContextNode = Omit<BlockActionContextNode, "children"> & {
@@ -98,6 +99,8 @@ export function registerBlockActionContextTools(server: ToolRegistrar, ctx: Tool
     },
     async ({ projectId, blockId, mode, contextId, maxDepth, maxTransitions }) => {
       return await ctx.withProject(projectId, async (project) => {
+        const { error } = await findBlock(project, projectId, blockId);
+        if (error) return error;
         const tree = await project.getBlockActionContext(blockId, mode ?? "prod");
         if (tree === undefined)
           return errorResult(

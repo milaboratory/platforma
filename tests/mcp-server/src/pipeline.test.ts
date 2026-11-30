@@ -57,32 +57,78 @@ test("await_block_done waits for completion", { timeout: 60_000 }, async () => {
   });
 });
 
-test("await_block_done timeout", { timeout: 30_000 }, async () => {
-  await withMcpServer(async ({ client }) => {
-    const { projectId } = parseResult(
-      await client.callTool({ name: "create_project", arguments: { label: "Timeout Test" } }),
-    ) as { projectId: string };
+test(
+  "await_block_done answers at once for a block that never ran, and a short wait is not an error",
+  { timeout: 60_000 },
+  async () => {
+    await withMcpServer(async ({ client }) => {
+      const { projectId } = parseResult(
+        await client.callTool({ name: "create_project", arguments: { label: "Timeout Test" } }),
+      ) as { projectId: string };
 
-    const { blockId } = parseResult(
-      await client.callTool({
-        name: "add_block",
-        arguments: {
-          projectId,
-          label: "Enter Numbers",
-          spec: { type: "dev-v2", folder: enterNumbersBlockFolder },
-        },
-      }),
-    ) as { blockId: string };
+      const { blockId } = parseResult(
+        await client.callTool({
+          name: "add_block",
+          arguments: {
+            projectId,
+            label: "Enter Numbers",
+            spec: { type: "dev-v2", folder: enterNumbersBlockFolder },
+          },
+        }),
+      ) as { blockId: string };
 
-    // Don't run the block — await should return error immediately for NotCalculated
-    const rawResult = await client.callTool({
-      name: "await_block_done",
-      arguments: { projectId, blockId, timeout: 3000 },
+      // Not run: nothing to wait for, a result with a note rather than an error.
+      const started = Date.now();
+      const notRun = parseResult(
+        await client.callTool({
+          name: "await_block_done",
+          arguments: { projectId, blockId, timeout: 30000 },
+        }),
+      ) as { status: string; note: string };
+      expect(Date.now() - started).toBeLessThan(10_000);
+      expect(notRun.status).toBe("NotCalculated");
+      expect(notRun.note).toContain("run_block");
+
+      // A wait shorter than the run: either the run finished, or a "call again" result.
+      parseResult(
+        await client.callTool({
+          name: "set_block_data",
+          arguments: { projectId, blockId, update: "({ ...data, numbers: [1, 2] })" },
+        }),
+      );
+      await client.callTool({ name: "run_block", arguments: { projectId, blockId } });
+      const short = await client.callTool({
+        name: "await_block_done",
+        arguments: { projectId, blockId, timeout: 1000 },
+      });
+      const r = parseResult(short) as {
+        status: string;
+        timedOut?: boolean;
+        pendingOutputs?: string[];
+        runningUpstreams?: string[];
+        hint?: string;
+      };
+      // Ran out of time: a "call again" result naming what is pending. Else the run is done.
+      expect(
+        r.timedOut === true
+          ? {
+              pendingOutputs: Array.isArray(r.pendingOutputs),
+              runningUpstreams: r.runningUpstreams,
+              callAgain: r.hint?.includes("Call await_block_done again"),
+            }
+          : { status: r.status },
+      ).toEqual(
+        r.timedOut === true
+          ? { pendingOutputs: true, runningUpstreams: [], callAgain: true }
+          : { status: "Done" },
+      );
+
+      const done = parseResult(
+        await client.callTool({ name: "await_block_done", arguments: { projectId, blockId } }),
+      ) as { status: string };
+      expect(done.status).toBe("Done");
+
+      await client.callTool({ name: "delete_project", arguments: { projectId } });
     });
-    const r = rawResult as { content?: { type: string; text: string }[]; isError?: boolean };
-    expect(r.isError).toBe(true);
-    expect(r.content?.[0]?.text).toContain("not been started");
-
-    await client.callTool({ name: "delete_project", arguments: { projectId } });
-  });
-});
+  },
+);

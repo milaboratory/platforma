@@ -47,12 +47,16 @@ test("the server logs every call of a session", { timeout: 60_000 }, async () =>
         arguments: { projectId, blockId, update: "({ ...data, numbers: [4711, 4712, 4713] })" },
       }),
     );
+    // A call that throws: the block pack of a folder that does not exist cannot be loaded.
+    const missingFolder = path.resolve(enterNumbersBlockFolder, "no-such-folder");
     const failure = expectToolError(
       await client.callTool({
-        name: "run_block",
-        arguments: { projectId, blockId: "no-such-block" },
+        name: "update_block",
+        arguments: { projectId, blockId, spec: { type: "dev-v2", folder: missingFolder } },
       }),
     );
+    // The log writes the error with the values of the arguments taken out.
+    const loggedFailure = failure.replaceAll(missingFolder, "<arg>");
     // Two transforms that fail: one quotes a name from the expression, one throws the block data.
     // The agent reads both errors whole.
     const failTransform = async (transform: string) =>
@@ -87,9 +91,9 @@ test("the server logs every call of a session", { timeout: 60_000 }, async () =>
       },
       {
         call: `${instance?.[0]}#4`,
-        tool: "run_block",
+        tool: "update_block",
         project: projectId,
-        block: "no-such-block",
+        block: blockId,
         outcome: "thrown",
         resultBytes: "0",
       },
@@ -126,16 +130,16 @@ test("the server logs every call of a session", { timeout: 60_000 }, async () =>
     expect(head?.startsWith("mcp-call-failed ")).toBe(true);
     expect(fields(head ?? "")).toEqual({
       call: `${instance?.[0]}#4`,
-      tool: "run_block",
+      tool: "update_block",
       project: projectId,
-      block: "no-such-block",
+      block: blockId,
       outcome: "thrown",
-      argKeys: "projectId,blockId",
-      error: failure,
+      argKeys: "projectId,blockId,spec",
+      error: loggedFailure,
     });
     // The class of the thrown error, then the error the client saw.
     expect(details[0]).toMatch(/^\w*Error: /);
-    expect(details[0]?.endsWith(`Error: ${failure}`)).toBe(true);
+    expect(details[0]?.endsWith(`Error: ${loggedFailure}`)).toBe(true);
     expect(details.slice(1).join("\n")).toMatch(/^\s+at .*\n\s+at /);
 
     // Nothing else was worth a line, and neither block data nor the secret got into one. A call can

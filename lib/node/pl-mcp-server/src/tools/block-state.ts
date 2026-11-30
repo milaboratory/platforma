@@ -1,4 +1,4 @@
-import type { BlockStateOverview } from "@milaboratories/pl-middle-layer";
+import type { Project } from "@milaboratories/pl-middle-layer";
 import { ModelAPIVersionMismatchError } from "@milaboratories/pl-errors";
 import { z } from "zod";
 import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
@@ -12,9 +12,19 @@ import {
   modelApiVersionOf,
   readStorageView,
 } from "./block-storage";
-import { clip } from "./tokens";
+import { clip, summarizeOutputs } from "./tokens";
+import { blockStatus, buildReadiness, findBlock, type Readiness } from "./readiness";
+import {
+  awaitBlockSettled,
+  clampWait,
+  pendingOutputKeys,
+  progressReporter,
+  type WaitContext,
+} from "./settle";
 import { safeEval } from "./sandbox";
 import { errorResult, hints, textResult, transformFailedResult } from "./types";
+
+export { blockStatus, type BlockStatus } from "./readiness";
 import { isRecord } from "./value-outline";
 
 /** The most characters of an output or exports error the project overview carries per block. */
@@ -23,22 +33,12 @@ const OVERVIEW_ERROR_CHARS = 300;
 /** Default timeout of a `transform` or `update` expression, in milliseconds. */
 const DEFAULT_EXPRESSION_TIMEOUT = 5000;
 
-/**
- * Where a block stands, from the stored fields of its overview entry only (nothing is run):
- * `running`, `limbo` (waits for an upstream that failed, stopped or runs again), `up-to-date`
- * (results match the configuration), `ready` (can run now), `blocked` (cannot run: its inputs or an
- * upstream are not valid, or a reference is missing).
- */
-export type BlockStatus = "running" | "limbo" | "up-to-date" | "ready" | "blocked";
-
-export function blockStatus(
-  b: Pick<BlockStateOverview, "calculationStatus" | "stale" | "canRun">,
-): BlockStatus {
-  if (b.calculationStatus === "Running") return "running";
-  if (b.calculationStatus === "Limbo") return "limbo";
-  if (b.calculationStatus === "Done" && !b.stale) return "up-to-date";
-  return b.canRun ? "ready" : "blocked";
-}
+/** The default wait of a write for the block's outputs to settle, in milliseconds. */
+export const WRITE_WAIT_DEFAULT_MS = 30_000;
+/** The shortest wait a write may ask for. */
+export const WRITE_WAIT_MIN_MS = 1_000;
+/** The longest wait a write may ask for: for clients whose request timeout is longer than the common 60 s. */
+export const WRITE_WAIT_MAX_MS = 120_000;
 
 /** What {@link setBlockData} needs of a project; a `Project` of the middle layer has it. */
 export type BlockDataProject = {
@@ -99,10 +99,46 @@ const setBlockDataInput = z.object({
     .describe(
       `Timeout in ms for the \`update\` expression (default ${DEFAULT_EXPRESSION_TIMEOUT}).`,
     ),
+  wait: z
+    .boolean()
+    .optional()
+    .describe(
+      "Wait for the block's outputs to settle on the new data before answering (default true).",
+    ),
+  timeout: z
+    .number()
+    .optional()
+    .describe(
+      `The longest wait in ms (default ${WRITE_WAIT_DEFAULT_MS}, at most ${WRITE_WAIT_MAX_MS}).`,
+    ),
 });
 
 /** Input of the `set_block_data` tool. */
 export type SetBlockDataInput = z.infer<typeof setBlockDataInput>;
+
+/** What {@link writeBlockData} did. */
+export type WriteOutcome =
+  | { kind: "refused"; result: ReturnType<typeof errorResult> }
+  | { kind: "written"; unchanged: boolean; changes: ReturnType<typeof diffValues> };
+
+/**
+ * Writes a block's data, or one plugin's data, whole (D-004, D-007), and returns the result of
+ * the tool: {@link writeBlockData} without waiting for the block.
+ */
+export async function setBlockData(
+  project: BlockDataProject,
+  author: AuthorMarker,
+  input: Omit<SetBlockDataInput, "projectId" | "wait" | "timeout">,
+) {
+  const outcome = await writeBlockData(project, author, input);
+  if (outcome.kind === "refused") return outcome.result;
+  return textResult({ ok: true, ...writeSummary(outcome) });
+}
+
+/** The `unchanged` and `changes` part of the result of a write. */
+function writeSummary(outcome: Extract<WriteOutcome, { kind: "written" }>) {
+  return outcome.unchanged ? { unchanged: true, changes: [] } : outcome.changes;
+}
 
 /**
  * Writes a block's data, or one plugin's data, whole (D-004, D-007). The steps:
@@ -115,32 +151,42 @@ export type SetBlockDataInput = z.infer<typeof setBlockDataInput>;
  * 5. a value equal to the current one is not written: `unchanged: true`;
  * 6. one `mutateBlockStorage`: `update-block-data`, or `update-plugin-data` with `pluginId`.
  *
- * Returns `{ok, unchanged?, changes, moreChanges?}`, the changed paths of the write.
+ * Returns whether the value was written and its changed paths, or the error result of a refusal
+ * (nothing is written then).
  */
-export async function setBlockData(
+export async function writeBlockData(
   project: BlockDataProject,
   author: AuthorMarker,
-  input: Omit<SetBlockDataInput, "projectId">,
-) {
+  input: Omit<SetBlockDataInput, "projectId" | "wait" | "timeout">,
+): Promise<WriteOutcome> {
+  const refuse = (result: ReturnType<typeof errorResult>): WriteOutcome => ({
+    kind: "refused",
+    result,
+  });
   const { blockId, pluginId, data, update, removeKeys, updateTimeout } = input;
   if ((data === undefined) === (update === undefined))
-    return errorResult(
-      "Give either `data` or `update`. Nothing was changed.",
-      "`data` is the whole new value; `update` is an expression computing it from the current " +
-        "one.",
+    return refuse(
+      errorResult(
+        "Give either `data` or `update`. Nothing was changed.",
+        "`data` is the whole new value; `update` is an expression computing it from the current " +
+          "one.",
+      ),
     );
 
   const overview = await project.overview.getValue();
-  if (!overview) return errorResult("Project overview not available yet. Nothing was changed.");
+  if (!overview)
+    return refuse(errorResult("Project overview not available yet. Nothing was changed."));
   const block = overview.blocks.find((b) => b.id === blockId);
   if (!block)
-    return errorResult(
-      `Block ${blockId} not found. Nothing was changed.`,
-      "Use get_project_overview to list the block IDs of the project.",
+    return refuse(
+      errorResult(
+        `Block ${blockId} not found. Nothing was changed.`,
+        "Use get_project_overview to list the block IDs of the project.",
+      ),
     );
 
   const state = await project.getBlockState(blockId).getValue();
-  if (isLegacy(modelApiVersionOf(block, state.blockStorage))) return legacyError(blockId);
+  if (isLegacy(modelApiVersionOf(block, state.blockStorage))) return refuse(legacyError(blockId));
 
   const storage = readStorageView(state.blockStorage);
   let current: unknown;
@@ -148,11 +194,13 @@ export async function setBlockData(
     const plugin = storage.plugins[pluginId];
     if (plugin === undefined) {
       const known = Object.keys(storage.plugins);
-      return errorResult(
-        `Block ${blockId} has no plugin "${pluginId}". Nothing was changed.`,
-        known.length > 0
-          ? `Its plugins: ${known.join(", ")}.`
-          : "The block has no plugins: omit pluginId to write the block's own data.",
+      return refuse(
+        errorResult(
+          `Block ${blockId} has no plugin "${pluginId}". Nothing was changed.`,
+          known.length > 0
+            ? `Its plugins: ${known.join(", ")}.`
+            : "The block has no plugins: omit pluginId to write the block's own data.",
+        ),
       );
     }
     current = plugin.data;
@@ -165,38 +213,47 @@ export async function setBlockData(
     try {
       next = await safeEval(update, { data: current }, updateTimeout ?? DEFAULT_EXPRESSION_TIMEOUT);
     } catch (e: unknown) {
-      return transformFailedResult(
-        e,
-        "Nothing was changed. The expression gets the current data as `data` and must return " +
-          "the whole new data, e.g. `({ ...data, key: 1 })`.",
+      return refuse(
+        transformFailedResult(
+          e,
+          "Nothing was changed. The expression gets the current data as `data` and must return " +
+            "the whole new data, e.g. `({ ...data, key: 1 })`.",
+        ),
       );
     }
     if (next === undefined || next === null)
-      return errorResult(
-        "The `update` expression returned no value. Nothing was changed.",
-        "Return the whole new data, e.g. `({ ...data, key: 1 })`.",
+      return refuse(
+        errorResult(
+          "The `update` expression returned no value. Nothing was changed.",
+          "Return the whole new data, e.g. `({ ...data, key: 1 })`.",
+        ),
       );
   } else {
     next = data;
   }
 
   if (isRecord(current) && !isRecord(next))
-    return errorResult(
-      "The current data is an object; the new data must be an object too. Nothing was changed.",
-      "Read the data with get_block_state, change it and write the whole object back.",
+    return refuse(
+      errorResult(
+        "The current data is an object; the new data must be an object too. Nothing was changed.",
+        "Read the data with get_block_state, change it and write the whole object back.",
+      ),
     );
 
   const allowed = new Set(removeKeys ?? []);
   const dropped = missingTopLevelKeys(current, next).filter((k) => !allowed.has(k));
   if (dropped.length > 0)
-    return errorResult(
-      `The new data leaves out top-level keys of the current data: ${dropped.join(", ")}. ` +
-        "Nothing was changed.",
-      "Send the whole object: read it with get_block_state, change it and write all of it back. " +
-        "To remove keys on purpose, name them in `removeKeys`.",
+    return refuse(
+      errorResult(
+        `The new data leaves out top-level keys of the current data: ${dropped.join(", ")}. ` +
+          "Nothing was changed.",
+        "Send the whole object: read it with get_block_state, change it and write all of it " +
+          "back. To remove keys on purpose, name them in `removeKeys`.",
+      ),
     );
 
-  if (deepEqual(current, next)) return textResult({ ok: true, unchanged: true, changes: [] });
+  if (deepEqual(current, next))
+    return { kind: "written", unchanged: true, changes: { changes: [] } };
 
   const payload =
     pluginId !== undefined
@@ -205,10 +262,98 @@ export async function setBlockData(
   try {
     await project.mutateBlockStorage(blockId, payload, author);
   } catch (e: unknown) {
-    if (e instanceof ModelAPIVersionMismatchError) return legacyError(blockId);
+    if (e instanceof ModelAPIVersionMismatchError) return refuse(legacyError(blockId));
     throw e;
   }
-  return textResult({ ok: true, ...diffValues(current, next) });
+  return { kind: "written", unchanged: false, changes: diffValues(current, next) };
+}
+
+/**
+ * The readiness of a block (see {@link Readiness}): the block's overview entry, those of the blocks
+ * above, and what its model makes of its current data. `undefined` when the project has no such
+ * block. A model that cannot be run leaves out what only the model says.
+ */
+export async function readinessOf(
+  project: Pick<Project, "overview" | "getBlockReadiness">,
+  blockId: string,
+): Promise<Readiness | undefined> {
+  const overview = await project.overview.getValue();
+  const block = overview?.blocks.find((b) => b.id === blockId);
+  if (overview === undefined || block === undefined) return undefined;
+  let model;
+  try {
+    model = await project.getBlockReadiness(blockId).getValue();
+  } catch {
+    model = undefined;
+  }
+  return buildReadiness(block, overview.blocks, model);
+}
+
+/** Options of {@link settleAfterChange}. */
+export type SettleAfterChangeOptions = {
+  /** Wait for the outputs to settle; otherwise look once. */
+  wait: boolean;
+  timeoutMs: number;
+  /** The marker of the write to wait for; none after a skipped write or for a new block. */
+  expectAuthor?: AuthorMarker;
+  /** The tool call: its abort signal ends the wait, its progress token asks for progress. */
+  call?: WaitContext;
+  /** Say when the pre-run outputs show an earlier configuration (after a write, D-008). */
+  notePrerun: boolean;
+};
+
+/**
+ * What a tool that changed a block adds to its result: whether the block's outputs settled on the
+ * change (after waiting up to `timeoutMs`), how long it waited, the readiness and an output
+ * summary; unsettled, what the outputs wait for.
+ */
+export async function settleAfterChange(
+  project: Project,
+  blockId: string,
+  options: SettleAfterChangeOptions,
+) {
+  const settle = await awaitBlockSettled(project, blockId, {
+    timeoutMs: options.wait ? options.timeoutMs : 0,
+    signal: options.call?.mcpReq.signal,
+    expectAuthor: options.expectAuthor,
+    waitForRun: false,
+    onProgress: options.wait
+      ? progressReporter(options.call, "Waiting for the block's outputs to settle")
+      : undefined,
+  });
+  const readiness = await readinessOf(project, blockId);
+  const notes: string[] = [];
+  if (settle.superseded)
+    notes.push(
+      "A later write replaced this one; the outputs and readiness are of the later write.",
+    );
+  if (options.notePrerun && readiness?.prerun !== undefined && readiness.prerun !== "staged")
+    notes.push(
+      `The pre-run does not run on this data (prerun: ${readiness.prerun}), so the pre-run ` +
+        "outputs still show the previous configuration.",
+    );
+  if (!settle.settled && settle.waitingOn !== undefined)
+    notes.push(
+      `The outputs wait for block ${settle.waitingOn} above, which is running; ` +
+        "await_block_done on it waits for it.",
+    );
+  else if (!settle.settled && options.wait)
+    notes.push("The outputs are still computing; get_block_state shows them when they settle.");
+  return {
+    settled: settle.settled,
+    waitedMs: settle.waitedMs,
+    ...(settle.superseded ? { superseded: true } : {}),
+    ...(settle.settled
+      ? {}
+      : {
+          pendingOutputs: settle.pendingOutputs,
+          ...(settle.waitingOn !== undefined ? { waitingOn: settle.waitingOn } : {}),
+          runningUpstreams: settle.runningUpstreams,
+        }),
+    readiness,
+    outputs: summarizeOutputs(settle.state.outputs),
+    ...(notes.length > 0 ? { note: notes.join(" ") } : {}),
+  };
 }
 
 export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext): void {
@@ -219,8 +364,9 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
       annotations: hints.read,
       description:
         "Get the project's blocks in order, each with its status and what it depends on. " +
-        "`status`: running, limbo (waits for an upstream), up-to-date, ready (can run), blocked " +
-        "(cannot run: invalid inputs, an invalid upstream or a missing reference). " +
+        "`status`: running, limbo (results from before an upstream changed: it failed, was " +
+        "stopped or ran again), up-to-date, ready (can run), blocked (cannot run: invalid " +
+        "inputs, an invalid upstream or a missing reference; get_block_state says why). " +
         "`modelApiVersion` 1 marks a legacy block, which MCP reads but does not write. " +
         "Built from stored state; no block model is run.",
       inputSchema: z.object({
@@ -266,8 +412,13 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
         "Get one block: its data (the configuration set_block_data writes), the data of its " +
         "plugins, and a summary of its outputs.\n\n" +
         "Default result: `{ modelApiVersion, dataVersion, data, plugins?, outputs: [{ key, " +
-        "status, hasValue, tokensEstimate?, error? }] }`. Output `status` is ok, pending (no " +
-        "final value yet) or error, with the error text. Data over about 6000 tokens comes as " +
+        "status, hasValue, tokensEstimate?, error? }], outputsSettled, readiness }`. Output " +
+        "`status` is ok, pending (no final value yet) or error, with the error text; " +
+        "`outputsSettled` is true when no output is pending. `readiness`: `{ status, blockers: " +
+        "[{ kind, message, blockId? }], warnings, prerun, prerunReason? }`, why the block can or " +
+        "cannot run, in the words of the block's own model (kind args), or a missing reference " +
+        "or a block above that cannot run; `prerun` says whether the pre-run outputs follow the " +
+        "current data (staged) or still show an earlier one. Data over about 6000 tokens comes as " +
         "`dataOutline` (keys, types, sizes); read parts of it with `transform`. A legacy block " +
         "(`legacy: true`) shows its outputs only.\n\n" +
         "Transform examples:\n" +
@@ -297,8 +448,8 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
     },
     async ({ projectId, blockId, transform, transformTimeout }) => {
       return await ctx.withProject(projectId, async (project) => {
-        const overview = await project.overview.getValue();
-        const block = overview?.blocks.find((b) => b.id === blockId);
+        const { block, error } = await findBlock(project, projectId, blockId);
+        if (error) return error;
         const state = await project.getBlockState(blockId).getValue();
         ctx.rememberHandles(projectId, state.outputs);
         if (transform) {
@@ -326,7 +477,11 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
             );
           }
         }
-        return textResult(blockView(block, state));
+        return textResult({
+          ...blockView(block, state),
+          outputsSettled: pendingOutputKeys(state.outputs).length === 0,
+          readiness: await readinessOf(project, blockId),
+        });
       });
     },
   );
@@ -344,15 +499,39 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
         "is refused unless the key is named in `removeKeys`. A write equal to the current data " +
         "is skipped (`unchanged: true`). The write re-derives the block's args; the block's " +
         "results, and those of blocks below it, become stale until they run again.\n\n" +
-        "Result: `{ ok, unchanged?, changes: [{ path, op, from?, to? }], moreChanges? }`, at " +
-        "most 50 changed paths. Blocks on the legacy block API cannot be written.",
+        "By default the call then waits (up to `timeout`) for the block's outputs to settle on " +
+        "the new data: the pre-run outputs (option lists, previews) recompute without run_block.\n\n" +
+        "Result: `{ ok, unchanged?, changes: [{ path, op, from?, to? }], moreChanges?, settled, " +
+        "waitedMs, readiness, outputs, superseded?, note? }`: at most 50 changed paths; " +
+        "`settled` false comes with `pendingOutputs`, `waitingOn` (a running block above) and " +
+        "`runningUpstreams`; `readiness` as get_block_state gives it, the block's own messages " +
+        "on what keeps it from running; `note` says when the pre-run outputs still show the " +
+        "previous configuration. Blocks on the legacy block API cannot be written.",
       inputSchema: setBlockDataInput,
     },
-    async ({ projectId, ...input }) => {
-      return await ctx.withProject(
-        projectId,
-        async (project) => await setBlockData(project, ctx.getAuthorMarker(), input),
-      );
+    async ({ projectId, wait, timeout, ...input }, call) => {
+      return await ctx.withProject(projectId, async (project) => {
+        const author = ctx.getAuthorMarker();
+        const outcome = await writeBlockData(project, author, input);
+        if (outcome.kind === "refused") return outcome.result;
+        return textResult({
+          ok: true,
+          ...writeSummary(outcome),
+          ...(await settleAfterChange(project, input.blockId, {
+            wait: wait ?? true,
+            timeoutMs: clampWait(
+              timeout,
+              WRITE_WAIT_DEFAULT_MS,
+              WRITE_WAIT_MIN_MS,
+              WRITE_WAIT_MAX_MS,
+            ),
+            // A skipped write leaves no marker to wait for.
+            expectAuthor: outcome.unchanged ? undefined : author,
+            call,
+            notePrerun: true,
+          })),
+        });
+      });
     },
   );
 }
