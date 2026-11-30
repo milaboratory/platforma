@@ -1,6 +1,6 @@
 import type { MiLogger } from "@milaboratories/helpers";
 import type { ToolRegistrar } from "./tools/types";
-import { isTimedOutResult } from "./tools/types";
+import { isTimedOutResult, transformFailureClass } from "./tools/types";
 
 /**
  * A call taking longer than this many milliseconds is reported as slow, unless its tool is one of
@@ -19,6 +19,33 @@ const MAX_SUMMARY_LENGTH = 300;
 
 /** How many errors of a `cause` chain are written. */
 const MAX_CAUSE_DEPTH = 10;
+
+/** Top-level arguments that are written as they are, in their own fields: ids the log needs. */
+const ID_ARGUMENTS: ReadonlySet<string> = new Set(["projectId", "blockId"]);
+
+/**
+ * Top-level arguments that hold code. Besides the whole value, every name and string literal in the
+ * code is removed from a line: an error quotes the part of the code that failed, not all of it.
+ */
+const CODE_ARGUMENTS: ReadonlySet<string> = new Set(["transform", "code"]);
+
+/** Shortest string removed from a line; a shorter one would hit ordinary words and says little. */
+const MIN_REDACTED_LENGTH = 3;
+
+/** Words of JavaScript itself, left in a line even when the code of an argument uses them. */
+const JS_WORDS: ReadonlySet<string> = new Set(
+  (
+    "async await break case catch class const continue debugger default delete else export " +
+    "extends false finally for function import instanceof let new null return static super " +
+    "switch this throw true try typeof undefined var void while with yield"
+  ).split(" "),
+);
+
+/** What replaces an argument value in a line. */
+const ARG_MARK = "<arg>";
+
+/** What replaces a secret in a line. */
+const SECRET_MARK = "<secret>";
 
 /** A value that needs no quotes to stay one `key=value` token. */
 const BARE_VALUE = /^[A-Za-z0-9_.:#+\-/@,]+$/;
@@ -56,9 +83,14 @@ export type ServerLogOptions = {
   now?: () => number;
 };
 
-/** What is known about a call when it starts. Holds no argument values but the two ids. */
+/** What is known about a call when it starts. */
 type StartedCall = {
   id: string;
+  /**
+   * The arguments, as the handler got them. They are not written: they are read only to remove
+   * their values from the text of a failure, and only when the call failed.
+   */
+  args: unknown;
   tool: string;
   /** Other calls that were being served when this one started. */
   inFlight: number;
@@ -79,14 +111,17 @@ type Finish = { thrown: false; result: unknown } | { thrown: true; error: unknow
  * that happen outside tool handlers.
  *
  * Two rules hold for everything here. No argument value is ever written, only sizes, the names of
- * the top-level arguments and the project and block ids. And nothing here throws: a logger that
- * fails, or a value that cannot be measured, costs a line or a field, never the call.
+ * the top-level arguments and the project and block ids: the texts of errors, which quote what they
+ * were given, are written with every argument value replaced by `<arg>`, and the error of a
+ * `transform` only by its class. And nothing here throws: a logger that fails, or a value that
+ * cannot be measured, costs a line or a field, never the call.
  */
 export class ServerLog {
   private readonly logger: MiLogger;
   private readonly instanceId: string;
   private readonly txCounters: () => TxCounters | undefined;
-  private readonly secrets: readonly string[];
+  /** Removes the secrets from a text; for the lines and fields that are not about a call's arguments. */
+  private readonly secrets: Redactor;
   private readonly slowCallMs: number;
   private readonly now: () => number;
 
@@ -99,7 +134,9 @@ export class ServerLog {
     this.logger = options.logger;
     this.instanceId = options.instanceId;
     this.txCounters = options.txCounters ?? (() => undefined);
-    this.secrets = (options.secrets ?? []).filter((secret) => secret.length > 0);
+    this.secrets = new Redactor(
+      (options.secrets ?? []).map((secret): [string, string] => [secret, SECRET_MARK]),
+    );
     this.slowCallMs = options.slowCallMs ?? SLOW_CALL_MS;
     this.now = options.now ?? (() => performance.now());
   }
@@ -180,8 +217,8 @@ export class ServerLog {
           id: this.instanceId,
           method,
           status,
-          error: summary(errorMessage(error)),
-        })}\n${describeError(error)}`,
+          error: summary(this.secrets.redact(errorMessage(error))),
+        })}\n${this.secrets.redact(describeError(error))}`,
     );
   }
 
@@ -192,14 +229,15 @@ export class ServerLog {
       () =>
         `mcp-sdk-error ${fields({
           id: this.instanceId,
-          error: summary(errorMessage(error)),
-        })}\n${describeError(error)}`,
+          error: summary(this.secrets.redact(errorMessage(error))),
+        })}\n${this.secrets.redact(describeError(error))}`,
     );
   }
 
   private begin(tool: string, args: unknown): StartedCall {
     const call: StartedCall = {
       id: `${this.instanceId}#${++this.calls}`,
+      args,
       tool,
       inFlight: this.inFlight++,
       startedAt: undefined,
@@ -232,11 +270,12 @@ export class ServerLog {
     );
     const failure = attempt(() => failureOf(finish));
     const outcome: CallOutcome = finish.thrown ? "thrown" : failure === undefined ? "ok" : "error";
+    // A secret is removed before an id is cut, so that no part of it is left.
     const subject = {
       call: call.id,
       tool: call.tool,
-      project: cut(call.projectId),
-      block: cut(call.blockId),
+      project: attempt(() => cut(this.secrets.redact(call.projectId))),
+      block: attempt(() => cut(this.secrets.redact(call.blockId))),
     };
 
     this.write("info", () => {
@@ -248,7 +287,7 @@ export class ServerLog {
         ms,
         outcome,
         // Nothing was returned by a handler that threw.
-        resultBytes: finish.thrown ? 0 : attempt(() => jsonBytes(finish.result)),
+        resultBytes: finish.thrown ? 0 : attempt(() => contentBytes(finish.result)),
         inflight: call.inFlight,
         // Counted on the backend client, so every call in flight at the time gets the same number.
         txConflictsDuring:
@@ -260,12 +299,26 @@ export class ServerLog {
 
     if (outcome !== "ok")
       this.write("error", () => {
-        const text = failure ?? "";
+        // Values are removed from the whole texts, before any is cut: a value cut in two would no
+        // longer be found.
+        const transformClass = finish.thrown ? undefined : transformFailureClass(finish.result);
+        let text: string;
+        let message: string;
+        if (transformClass !== undefined) {
+          // The rest of the error of a transform can hold the data it ran on, such as a thrown
+          // value; the class is a word of a fixed set.
+          text = `Transform failed: ${transformClass}`;
+          message = text;
+        } else {
+          const redactor = this.redactorOf(call);
+          text = redactor.redact(failure ?? "");
+          message = finish.thrown ? redactor.redact(errorMessage(finish.error)) : text;
+        }
         return `mcp-call-failed ${fields({
           ...subject,
           outcome,
           argKeys: (call.argKeys ?? []).join(","),
-          error: summary(finish.thrown ? errorMessage(finish.error) : text),
+          error: summary(message),
         })}\n${text}`;
       });
 
@@ -279,12 +332,25 @@ export class ServerLog {
       );
   }
 
-  /** Writes one line, built by `line`. Neither building it nor the logger can make this throw. */
+  /** Removes from a text the values of the arguments of `call`, and the secrets. */
+  private redactorOf(call: StartedCall): Redactor {
+    // A secret that is also an argument value is written as a secret.
+    return new Redactor([
+      ...this.secrets.entries(),
+      ...[...argumentValues(call.args)].map((value): [string, string] => [value, ARG_MARK]),
+    ]);
+  }
+
+  /**
+   * Writes one line, built by `line`. Neither building it nor the logger can make this throw, and a
+   * logger that returns a promise cannot make it reject unhandled.
+   */
   private write(level: "info" | "warn" | "error", line: () => string): void {
     try {
-      let text = line();
-      for (const secret of this.secrets) text = text.replaceAll(secret, "<secret>");
-      this.logger[level](text);
+      // The texts in a line were redacted before they were cut; this pass over the whole line is
+      // for anything that still holds a secret.
+      const returned: unknown = this.logger[level](this.secrets.redact(line()));
+      if (isThenable(returned)) void returned.then(undefined, () => {});
     } catch {
       // A line is lost. The call it describes must not be.
     }
@@ -298,6 +364,15 @@ function attempt<T>(fn: () => T): T | undefined {
   } catch {
     return undefined;
   }
+}
+
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return (
+    (typeof value === "object" || typeof value === "function") &&
+    value !== null &&
+    "then" in value &&
+    typeof value.then === "function"
+  );
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -314,6 +389,178 @@ function stringProperty(value: unknown, key: string): string | undefined {
 function jsonBytes(value: unknown): number {
   const json: string | undefined = JSON.stringify(value);
   return json === undefined ? 0 : Buffer.byteLength(json);
+}
+
+/**
+ * Size of what a tool result carries to the agent: the UTF-8 bytes of its texts plus the length of
+ * its base64 data (images, audio, binary resources) as sent. It is the size of the content, not of
+ * the JSON the result is sent as: the envelope, the escaping and `structuredContent` are not
+ * counted, and the result is not serialized again to measure it. `undefined` for a value that is
+ * not a tool result.
+ */
+function contentBytes(result: unknown): number | undefined {
+  if (!isRecord(result) || !Array.isArray(result.content)) return undefined;
+  const textBytes = (text: string | undefined) =>
+    text === undefined ? 0 : Buffer.byteLength(text);
+  const dataLength = (data: string | undefined) => data?.length ?? 0;
+  let bytes = 0;
+  for (const item of result.content) {
+    const resource = isRecord(item) ? item.resource : undefined;
+    bytes +=
+      textBytes(stringProperty(item, "text")) +
+      dataLength(stringProperty(item, "data")) +
+      textBytes(stringProperty(resource, "text")) +
+      dataLength(stringProperty(resource, "blob"));
+  }
+  return bytes;
+}
+
+/**
+ * The strings of the arguments of a call that must not reach a line: every string in them, as a
+ * key of a nested object or as a value, at any depth; for the arguments that hold code also every
+ * name and string literal in it (see {@link CODE_ARGUMENTS}). The top-level `projectId` and
+ * `blockId` are left out: they are written as ids. Shorter strings than
+ * {@link MIN_REDACTED_LENGTH} are left out too.
+ */
+function argumentValues(args: unknown): Set<string> {
+  const values = new Set<string>();
+  const add = (text: string) => {
+    if (text.length >= MIN_REDACTED_LENGTH) values.add(text);
+  };
+  const seen = new Set<object>();
+  const visit = (value: unknown): void => {
+    if (typeof value === "string") return add(value);
+    if (typeof value !== "object" || value === null || seen.has(value)) return;
+    seen.add(value);
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item);
+      return;
+    }
+    if (!isRecord(value)) return;
+    for (const key of Object.keys(value)) {
+      add(key);
+      visit(value[key]);
+    }
+  };
+  if (!isRecord(args)) {
+    visit(args);
+    return values;
+  }
+  seen.add(args);
+  for (const [key, value] of Object.entries(args)) {
+    if (ID_ARGUMENTS.has(key) && typeof value === "string") continue;
+    visit(value);
+    if (CODE_ARGUMENTS.has(key) && typeof value === "string")
+      for (const token of codeTokens(value)) add(token);
+  }
+  return values;
+}
+
+/** A name in code: an identifier, a property name. */
+const CODE_NAME = /[A-Za-z_$][\w$]*/g;
+
+/** A string literal in code, quoted by any of the three quotes; the text is the first group found. */
+const CODE_STRING = /"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|`((?:[^`\\]|\\.)*)`/g;
+
+/** The names and the texts of the string literals in `code`, but the words of JavaScript itself. */
+function codeTokens(code: string): string[] {
+  const tokens: string[] = [];
+  for (const [name] of code.matchAll(CODE_NAME)) if (!JS_WORDS.has(name)) tokens.push(name);
+  for (const match of code.matchAll(CODE_STRING)) {
+    const text = match[1] ?? match[2] ?? match[3];
+    if (text !== undefined) tokens.push(text);
+  }
+  return tokens;
+}
+
+/** How many first characters of a string {@link Redactor} looks its candidates up by. */
+const PREFIX_LENGTH = 3;
+
+/** The first {@link PREFIX_LENGTH} characters of `text` from `at`, as one number. */
+function prefixKey(text: string, at: number): number {
+  return (
+    text.charCodeAt(at) * 0x1_0000_0000 +
+    text.charCodeAt(at + 1) * 0x1_0000 +
+    text.charCodeAt(at + 2)
+  );
+}
+
+/**
+ * Replaces strings in a text with marks: each occurrence of a string with the mark given for it.
+ * The text is read once, from the start; at each place the longest string that starts there is
+ * replaced. So a string that contains another is replaced whole, and a mark already put in is
+ * never matched again.
+ *
+ * A call can have thousands of strings and its error a stack of some kilobytes, so the strings are
+ * not searched for one by one: at each place of the text only the strings that start with its
+ * next {@link PREFIX_LENGTH} characters are tried.
+ */
+class Redactor {
+  /** The strings and their marks, in the order given; a string given twice keeps its first mark. */
+  private readonly marks = new Map<string, string>();
+  /** The strings of {@link PREFIX_LENGTH} characters or more by their first ones, longest first. */
+  private readonly byPrefix = new Map<number, string[]>();
+  /** The strings shorter than {@link PREFIX_LENGTH}, longest first: tried at every place. */
+  private readonly short: string[] = [];
+
+  constructor(entries: Iterable<readonly [string, string]>) {
+    for (const [text, mark] of entries)
+      if (text.length > 0 && !this.marks.has(text)) this.marks.set(text, mark);
+    for (const text of this.marks.keys()) {
+      if (text.length < PREFIX_LENGTH) {
+        this.short.push(text);
+        continue;
+      }
+      const prefix = prefixKey(text, 0);
+      const bucket = this.byPrefix.get(prefix);
+      if (bucket === undefined) this.byPrefix.set(prefix, [text]);
+      else bucket.push(text);
+    }
+    const longestFirst = (a: string, b: string) => b.length - a.length;
+    for (const bucket of this.byPrefix.values()) bucket.sort(longestFirst);
+    this.short.sort(longestFirst);
+  }
+
+  /** The strings and their marks. */
+  entries(): [string, string][] {
+    return [...this.marks];
+  }
+
+  redact(text: string): string;
+  redact(text: string | undefined): string | undefined;
+  redact(text: string | undefined): string | undefined {
+    if (text === undefined || this.marks.size === 0) return text;
+    const parts: string[] = [];
+    const lastPrefix = text.length - PREFIX_LENGTH;
+    let copied = 0;
+    let at = 0;
+    while (at < text.length) {
+      let found: string | undefined;
+      const bucket = at <= lastPrefix ? this.byPrefix.get(prefixKey(text, at)) : undefined;
+      if (bucket !== undefined)
+        for (const candidate of bucket)
+          if (text.startsWith(candidate, at)) {
+            found = candidate;
+            break;
+          }
+      if (found === undefined)
+        for (const candidate of this.short)
+          if (text.startsWith(candidate, at)) {
+            found = candidate;
+            break;
+          }
+      if (found === undefined) {
+        at++;
+        continue;
+      }
+      parts.push(text.slice(copied, at), this.marks.get(found) ?? ARG_MARK);
+      at += found.length;
+      copied = at;
+    }
+    if (copied === 0) return text;
+    parts.push(text.slice(copied));
+    return parts.join("");
+  }
 }
 
 function cut(id: string | undefined): string | undefined {

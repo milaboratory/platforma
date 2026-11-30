@@ -54,12 +54,25 @@ test("the server logs every call of a session", { timeout: 60_000 }, async () =>
         arguments: { projectId, blockId: "no-such-block", data: { numbers: [4714] } },
       }),
     );
+    // Two transforms that fail: one quotes a name from the expression, one throws the block data.
+    // The agent reads both errors whole.
+    const failTransform = async (transform: string) =>
+      expectToolError(
+        await client.callTool({
+          name: "get_block_state",
+          arguments: { projectId, blockId, transform },
+        }),
+      );
+    const quotingName = await failTransform("data.samples.patient_4711_relapse.file");
+    const throwingData = await failTransform("(() => { throw data })()");
+    expect(quotingName).toContain("patient_4711_relapse");
+    expect(throwingData).toContain("4711");
     await client.callTool({ name: "close_project", arguments: { projectId } });
     await client.callTool({ name: "delete_project", arguments: { projectId } });
 
     // One info line per call, in the order the calls were made.
     const calls = log.filter((line) => line.text.startsWith("mcp-call "));
-    expect(calls.map((line) => line.level)).toEqual(Array(7).fill("info"));
+    expect(calls.map((line) => line.level)).toEqual(Array(9).fill("info"));
     const instance = /^mcp-[0-9a-f]{8}$/.exec(
       fields(calls[0]?.text ?? "").call?.split("#")[0] ?? "",
     );
@@ -83,8 +96,15 @@ test("the server logs every call of a session", { timeout: 60_000 }, async () =>
         outcome: "thrown",
         resultBytes: "0",
       },
-      { call: `${instance?.[0]}#6`, tool: "close_project", project: projectId, outcome: "ok" },
-      { call: `${instance?.[0]}#7`, tool: "delete_project", project: projectId, outcome: "ok" },
+      ...[6, 7].map((n) => ({
+        call: `${instance?.[0]}#${n}`,
+        tool: "get_block_state",
+        project: projectId,
+        block: blockId,
+        outcome: "error",
+      })),
+      { call: `${instance?.[0]}#8`, tool: "close_project", project: projectId, outcome: "ok" },
+      { call: `${instance?.[0]}#9`, tool: "delete_project", project: projectId, outcome: "ok" },
     ]);
     // The project did not exist yet when `create_project` was called.
     expect(fields(calls[0]?.text ?? "")).not.toHaveProperty("project");
@@ -98,9 +118,14 @@ test("the server logs every call of a session", { timeout: 60_000 }, async () =>
       expect(call.txConflictsDuring).toMatch(/^\d+$/);
     }
 
-    // The call that failed has a second line, with the error the client saw and where it was thrown.
+    // Every call that failed has a second line. The one that threw has the error the client saw and
+    // where it was thrown; a failed transform only the class of its error.
     const errors = log.filter((line) => line.level === "error");
-    expect(errors).toHaveLength(1);
+    expect(errors).toHaveLength(3);
+    expect(errors.slice(1).map((line) => line.text.split("\n").slice(1))).toEqual([
+      ["Transform failed: TypeError"],
+      ["Transform failed: Thrown value"],
+    ]);
     const [head, ...details] = (errors[0]?.text ?? "").split("\n");
     expect(head?.startsWith("mcp-call-failed ")).toBe(true);
     expect(fields(head ?? "")).toEqual({
@@ -115,10 +140,20 @@ test("the server logs every call of a session", { timeout: 60_000 }, async () =>
     expect(details[0]).toBe(`Error: ${failure}`);
     expect(details.slice(1).join("\n")).toMatch(/^\s+at .*\n\s+at /);
 
-    // Nothing else was worth a line, and neither block data nor the secret got into one.
-    expect(log.filter((line) => line.level === "warn")).toEqual([]);
+    // Nothing else was worth a line, and neither block data nor the secret got into one. A call can
+    // take over 5 s on a slow machine, so a slow call is the one warning allowed.
+    expect(
+      log.filter((line) => line.level === "warn" && !line.text.startsWith("mcp-call-slow ")),
+    ).toEqual([]);
     const written = log.map((line) => line.text).join("\n");
-    for (const value of ["4711", "4714", "Call Log Test", "Enter Numbers", "enter-numbers"])
+    for (const value of [
+      "4711",
+      "4714",
+      "patient_4711_relapse",
+      "Call Log Test",
+      "Enter Numbers",
+      "enter-numbers",
+    ])
       expect(written).not.toContain(value);
     const secret = new URL(serverUrl).pathname.split("/")[1] ?? "";
     expect(secret).toHaveLength(32);

@@ -3,7 +3,15 @@ import { describe, expect, test } from "vitest";
 import type { ServerLogOptions, TxCounters } from "./server-log";
 import { describeError, fields, ServerLog } from "./server-log";
 import { recordingLogger } from "./test/recording-logger";
-import { errorResult, isTimedOutResult, textResult, timedOutResult } from "./tools/types";
+import { safeEval } from "./tools/sandbox";
+import {
+  errorResult,
+  isTimedOutResult,
+  textResult,
+  timedOutResult,
+  transformFailedResult,
+  transformFailureClass,
+} from "./tools/types";
 
 const instanceId = "mcp-1a2b3c4d";
 
@@ -43,6 +51,11 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+/** The size `resultBytes` gives for a result of text items: the UTF-8 bytes of the texts. */
+function textBytes(result: { content: { text: string }[] }): number {
+  return result.content.reduce((sum, item) => sum + Buffer.byteLength(item.text), 0);
+}
+
 /** Reads the fields of a `key=value` line into a record; the first word is the kind of line. */
 function parse(line: string): Record<string, string> {
   const firstLine = line.split("\n", 1)[0] ?? "";
@@ -70,7 +83,7 @@ describe("a call that succeeds", () => {
         text:
           "mcp-call call=mcp-1a2b3c4d#1 tool=add_block project=NG:0x35B1EB block=b-1 " +
           `argsBytes=${Buffer.byteLength(JSON.stringify(args))} ms=331 outcome=ok ` +
-          `resultBytes=${Buffer.byteLength(JSON.stringify(result))} inflight=0`,
+          `resultBytes=${textBytes(result)} inflight=0`,
       },
     ]);
   });
@@ -81,7 +94,7 @@ describe("a call that succeeds", () => {
     await log.run("ping", undefined, returning(textResult({ status: "ok" })));
 
     expect(at("info")).toEqual([
-      "mcp-call call=mcp-1a2b3c4d#1 tool=list_projects argsBytes=2 ms=0 outcome=ok resultBytes=41 inflight=0",
+      "mcp-call call=mcp-1a2b3c4d#1 tool=list_projects argsBytes=2 ms=0 outcome=ok resultBytes=2 inflight=0",
       expect.stringMatching(/^mcp-call call=mcp-1a2b3c4d#2 tool=ping argsBytes=0 ms=0 outcome=ok /),
     ]);
   });
@@ -100,7 +113,29 @@ describe("a call that succeeds", () => {
 
     const line = parse(at("info")[0] ?? "");
     expect(line.argsBytes).toBe(String('{"title":"é"}'.length + 1));
-    expect(line.resultBytes).toBe(String(JSON.stringify(textResult("ü")).length + 1));
+    expect(line.resultBytes).toBe(String('"ü"'.length + 1));
+  });
+
+  test("measures the content of a result, not the JSON around it", async () => {
+    const { log, at, returning } = logOnManualClock();
+    const image = "iVBORw0KGgo=";
+    const result = {
+      content: [
+        { type: "text", text: 'a "quoted"\nline' },
+        { type: "image", data: image, mimeType: "image/png" },
+        { type: "resource", resource: { uri: "file:///a", text: "é" } },
+        { type: "resource", resource: { uri: "file:///b", blob: image } },
+      ],
+    };
+
+    await log.run("capture_screenshot", {}, returning(result));
+    await log.run("ping", undefined, returning("not a tool result"));
+
+    const [first, second] = at("info").map(parse);
+    expect(first?.resultBytes).toBe(
+      String(Buffer.byteLength('a "quoted"\nline') + image.length + 2 + image.length),
+    );
+    expect(second).not.toHaveProperty("resultBytes");
   });
 });
 
@@ -119,7 +154,7 @@ describe("a call that returns an error result", () => {
         text:
           "mcp-call call=mcp-1a2b3c4d#1 tool=await_block_done project=p-1 block=b-9 " +
           `argsBytes=${JSON.stringify(args).length} ms=12 outcome=error ` +
-          `resultBytes=${JSON.stringify(result).length} inflight=0`,
+          `resultBytes=${textBytes(result)} inflight=0`,
       },
       {
         level: "error",
@@ -427,6 +462,197 @@ describe("argument values", () => {
   });
 });
 
+describe("argument values in the text of a failure", () => {
+  /** What a tool with a `transform` does: runs it on `context`, and on failure says so. */
+  const transforming =
+    (transform: string, context: Record<string, unknown>, timeout = 5000) =>
+    async () => {
+      try {
+        return textResult(await safeEval(transform, context, timeout));
+      } catch (e: unknown) {
+        return transformFailedResult(e, "Check your JS expression syntax.");
+      }
+    };
+
+  /** The text of the first content item of a result: what the agent reads. */
+  const agentText = (result: { content: { text: string }[] }): string =>
+    result.content[0]?.text ?? "";
+
+  test("of a transform are not written: only that it failed and the class of the error", async () => {
+    const { log, at, everything } = logOnManualClock();
+    const blockData = { donors: { "donor-zurich-17": { file: "/data/secret-study/R1.fastq.gz" } } };
+    const call = (transform: string, timeout?: number) =>
+      log.run(
+        "get_block_state",
+        { projectId: "p-1", blockId: "b-1", transform, transformTimeout: 5000 },
+        transforming(transform, { data: blockData }, timeout),
+      );
+
+    const typeError = await call("data.samples.patient_4711_relapse.file");
+    const referenceError = await call("unknownSampleZurich + 1");
+    const thrownData = await call("(() => { throw data })()");
+    await call("(() => { while (true) {} })()", 10);
+
+    // The agent reads the whole error, the log does not.
+    expect(agentText(typeError)).toContain("'patient_4711_relapse'");
+    expect(agentText(referenceError)).toContain("unknownSampleZurich");
+    expect(agentText(thrownData)).toContain("donor-zurich-17");
+    expect(at("error")).toEqual(
+      ["TypeError", "ReferenceError", "Thrown value", "timeout"].map(
+        (errorClass, i) =>
+          `mcp-call-failed call=mcp-1a2b3c4d#${i + 1} tool=get_block_state project=p-1 block=b-1 ` +
+          "outcome=error argKeys=projectId,blockId,transform,transformTimeout " +
+          `error="Transform failed: ${errorClass}"\nTransform failed: ${errorClass}`,
+      ),
+    );
+    for (const value of ["patient_4711_relapse", "unknownSampleZurich", "donor-zurich-17", "R1."])
+      expect(everything()).not.toContain(value);
+  });
+
+  test("of a transform are recognised by how the result was made, not by what it says", async () => {
+    const { log, at } = logOnManualClock();
+    const named = await safeEval(
+      "(() => { const e = new Error('x'); e.name = 'donor_17'; throw e })()",
+      {},
+      5000,
+    ).catch((e: unknown) => e);
+
+    expect(transformFailureClass(transformFailedResult(named, "hint"))).toBe("Error");
+    expect(transformFailureClass(transformFailedResult(new SyntaxError("bad JSON"), "hint"))).toBe(
+      "SyntaxError",
+    );
+    expect(transformFailureClass(transformFailedResult("a string", "hint"))).toBe("Thrown value");
+    expect(transformFailureClass(errorResult("Transform failed: TypeError: x"))).toBeUndefined();
+
+    // A result that only says it is a failed transform is written as any other error, redacted.
+    await log.run("get_block_state", { transform: "data.sampleZurich" }, async () =>
+      errorResult("Transform failed: TypeError: no sampleZurich"),
+    );
+    expect(at("error")[0]).toContain("\nTransform failed: TypeError: no <arg>");
+  });
+
+  test("thrown by a handler are replaced, in the message, the stack and every cause", async () => {
+    const { log, at, everything, throwing } = logOnManualClock();
+    const folder = "/Users/someone/blocks/missing-dev-block";
+    const password = "correct-horse-battery-staple";
+    const error = new Error(`Block folder ${folder} does not exist`, {
+      cause: new Error(`login with ${password} refused`),
+    });
+
+    await expect(
+      log.run(
+        "add_block",
+        { projectId: "p-1", label: "Enter", spec: { type: "dev-v2", folder }, password },
+        throwing(error),
+      ),
+    ).rejects.toBe(error);
+
+    const written = everything();
+    expect(written).not.toContain(folder);
+    expect(written).not.toContain(password);
+    const [head, ...rest] = (at("error")[0] ?? "").split("\n");
+    // `folder` goes too: the key of a nested object is removed like a value, as block data can
+    // be keyed by sample names.
+    expect(parse(head ?? "").error).toBe("Block <arg> <arg> does not exist");
+    const details = rest.join("\n");
+    expect(details).toMatch(/^Error: Block <arg> <arg> does not exist\n\s+at /);
+    expect(details).toMatch(/\nCaused by: Error: login with <arg> refused\n\s+at /);
+    // The stacks are kept.
+    expect(details.match(/server-log\.test\.ts/g)?.length).toBeGreaterThanOrEqual(2);
+  });
+
+  test("returned in an error result are replaced, the ids are not", async () => {
+    const { log, at, returning } = logOnManualClock();
+    const password = "correct-horse-battery-staple";
+
+    await log.run(
+      "connect_to_server",
+      { projectId: "p-17", blockId: "b-17", login: "someone", password },
+      returning(errorResult(`p-17/b-17: login someone with ${password} failed`)),
+    );
+
+    expect(at("error")).toEqual([
+      "mcp-call-failed call=mcp-1a2b3c4d#1 tool=connect_to_server project=p-17 block=b-17 " +
+        'outcome=error argKeys=projectId,blockId,login,password error="p-17/b-17: login <arg> with <arg> failed"\n' +
+        "p-17/b-17: login <arg> with <arg> failed",
+    ]);
+  });
+
+  test("are replaced before the text is cut, so no part of a value is left", async () => {
+    const { log, at, everything, returning } = logOnManualClock();
+    const value = `sample-${"q".repeat(40)}`;
+
+    await log.run(
+      "set_block_data",
+      { data: { name: value } },
+      returning(errorResult(`${"z".repeat(290)}${value}`)),
+    );
+
+    expect(everything()).not.toContain("sample-");
+    expect(parse(at("error")[0] ?? "").error).toBe(`${"z".repeat(290)}<arg>`);
+  });
+
+  test("are found at any depth, as values and as keys", async () => {
+    const { log, everything, returning } = logOnManualClock();
+    const args = {
+      data: { donors: [{ "donor-key-zurich": { files: [["/deep/reads_R1.fastq.gz"]] } }] },
+    };
+
+    await log.run(
+      "set_block_data",
+      args,
+      returning(errorResult("no file /deep/reads_R1.fastq.gz under donor-key-zurich")),
+    );
+
+    expect(everything()).toContain("no file <arg> under <arg>");
+  });
+
+  test("that contain one another are replaced whole", async () => {
+    const { log, everything, returning } = logOnManualClock();
+
+    await log.run(
+      "set_block_data",
+      { data: { inner: "zurich", outer: "donor-zurich-17" } },
+      returning(errorResult("bad value donor-zurich-17, and zurich")),
+    );
+
+    expect(everything()).toContain("bad value <arg>, and <arg>");
+  });
+
+  test("of code are replaced name by name, but the words of JavaScript", async () => {
+    const { log, everything, throwing } = logOnManualClock();
+    const code = 'window.revealSample("donor 17 relapse", null)';
+
+    await expect(
+      log.run(
+        "execute_js",
+        { code },
+        throwing(
+          new TypeError(
+            "window.revealSample is not a function, called with donor 17 relapse and null",
+          ),
+        ),
+      ),
+    ).rejects.toThrow();
+
+    expect(everything()).toContain(
+      "TypeError: <arg>.<arg> is not a function, called with <arg> and null",
+    );
+  });
+
+  test("shorter than three characters are left, they would hit ordinary words", async () => {
+    const { log, everything, returning } = logOnManualClock();
+
+    await log.run(
+      "set_block_data",
+      { data: { a: "in", b: 17 } },
+      returning(errorResult("not in range")),
+    );
+
+    expect(everything()).toContain("\nnot in range");
+  });
+});
+
 describe("a secret given to the log", () => {
   test("is replaced in every line, wherever it came from", async () => {
     const secret = "0123456789abcdef0123456789abcdef";
@@ -444,6 +670,53 @@ describe("a secret given to the log", () => {
     expect(lines).toHaveLength(6);
     expect(everything()).not.toContain(secret);
     expect(everything()).toContain("<secret>");
+  });
+
+  test("is replaced before a text or an id is cut, so no part of it is left", async () => {
+    const secret = "5ec7e75ec7e75ec7e75ec7e75ec7e7aa";
+    const { log, everything, returning, throwing } = logOnManualClock({ secrets: [secret] });
+    const message = `${"x".repeat(280)} /${secret}/mcp`;
+
+    log.sdkError(new Error(message));
+    log.requestFailed("POST", 500, new Error(message));
+    await expect(log.run("ping", undefined, throwing(new Error(message)))).rejects.toThrow();
+    await log.run(
+      "open_project",
+      { projectId: `${"y".repeat(190)}${secret}` },
+      returning(textResult(1)),
+    );
+
+    expect(everything()).not.toContain(secret.slice(0, 8));
+    expect(everything()).toContain(`${"x".repeat(280)} /<secret>/mcp`);
+  });
+});
+
+describe("a logger that returns a promise", () => {
+  test("that rejects does not make a rejection nobody handles", async () => {
+    const unhandled: unknown[] = [];
+    const record = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", record);
+    try {
+      const rejecting = async () => {
+        throw new Error("the log file is gone");
+      };
+      const log = new ServerLog({
+        logger: { info: rejecting, warn: rejecting, error: rejecting },
+        instanceId,
+        slowCallMs: -1,
+      });
+
+      const ok = textResult({ ok: true });
+      expect(await log.run("ping", undefined, async () => ok)).toBe(ok);
+      await log.run("ping", undefined, async () => errorResult("no"));
+      log.sdkError(new Error("no"));
+      // Node reports an unhandled rejection after the microtasks of the turn have run.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", record);
+    }
   });
 });
 
@@ -534,7 +807,7 @@ describe("what cannot be measured", () => {
     await log.run("disconnect", {}, async () => "done");
 
     expect(at("info")).toEqual([
-      "mcp-call call=mcp-1a2b3c4d#1 tool=disconnect argsBytes=2 ms=0 outcome=ok resultBytes=6 inflight=0",
+      "mcp-call call=mcp-1a2b3c4d#1 tool=disconnect argsBytes=2 ms=0 outcome=ok inflight=0",
     ]);
   });
 
@@ -551,7 +824,7 @@ describe("what cannot be measured", () => {
     expect(await log.run("ping", undefined, async () => "pong")).toBe("pong");
 
     expect(recorded.at("info")).toEqual([
-      "mcp-call call=mcp-1a2b3c4d#1 tool=ping argsBytes=0 outcome=ok resultBytes=6 inflight=0",
+      "mcp-call call=mcp-1a2b3c4d#1 tool=ping argsBytes=0 outcome=ok inflight=0",
     ]);
   });
 });

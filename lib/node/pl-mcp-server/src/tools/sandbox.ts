@@ -19,10 +19,57 @@ const EXPRESSION_FILE = "transform.js";
 const SINGLE_EXPRESSION_HINT =
   "A transform is a single expression; to run several statements, wrap them in an immediately invoked function: (() => { ...; return value; })()";
 
+/**
+ * The classes of the errors built into the JavaScript of the sandbox. Only these names are used as
+ * the class of a failure: code can give an error any name, data included.
+ */
+const BUILT_IN_ERRORS: ReadonlySet<string> = new Set([
+  "Error",
+  "AggregateError",
+  "EvalError",
+  "InternalError",
+  "RangeError",
+  "ReferenceError",
+  "SyntaxError",
+  "TypeError",
+  "URIError",
+]);
+
+/**
+ * What kind of failure an error is, in words that hold nothing of the code or its data: the name of
+ * a built-in error class, or `Error` for any other name.
+ */
+export function errorClassOf(name: string): string {
+  return BUILT_IN_ERRORS.has(name) ? name : "Error";
+}
+
+/** The class of the failure of an evaluation that threw a value that is not an error. */
+export const THROWN_VALUE = "Thrown value";
+
+/** The class of the failure of an evaluation that ran out of time. */
+export const TIMEOUT = "timeout";
+
+/**
+ * Thrown by {@link safeEval} when the evaluation fails. The message is the whole error, for the
+ * agent; `errorClass` says only what kind of failure it was, for the log.
+ */
+export class SandboxError extends Error {
+  /** See {@link errorClassOf}, {@link THROWN_VALUE} and {@link TIMEOUT}. */
+  readonly errorClass: string;
+
+  constructor(message: string, errorClass: string) {
+    super(message);
+    this.name = "SandboxError";
+    this.errorClass = errorClass;
+  }
+}
+
 /** A value thrown inside the sandbox. */
 type Thrown = {
   /** `Name: message` of an error, or the thrown value itself when it is not an error. */
   text: string;
+  /** See {@link SandboxError.errorClass}. */
+  errorClass: string;
   /** For a syntax error: the file whose text failed to parse, as QuickJS names it. */
   syntaxErrorFile?: string;
 };
@@ -37,21 +84,25 @@ function parseThrown(dumped: unknown): Thrown {
   if (typeof dumped === "object" && dumped !== null && "name" in dumped && "message" in dumped) {
     const { name, message } = dumped;
     if (typeof name === "string" && typeof message === "string") {
-      const text = message === "" ? name : `${name}: ${message}`;
+      // An error with neither a name nor a message still reads as an error.
+      const label = name === "" ? "Error" : name;
+      const text = message === "" ? label : `${label}: ${message}`;
+      const errorClass = errorClassOf(name);
       if (name === "SyntaxError" && "fileName" in dumped && typeof dumped.fileName === "string")
-        return { text, syntaxErrorFile: dumped.fileName };
-      return { text };
+        return { text, errorClass, syntaxErrorFile: dumped.fileName };
+      return { text, errorClass };
     }
   }
-  if (typeof dumped === "string") return { text: `Thrown value: ${dumped}` };
+  const errorClass = THROWN_VALUE;
+  if (typeof dumped === "string") return { text: `${THROWN_VALUE}: ${dumped}`, errorClass };
   if (typeof dumped === "object" && dumped !== null) {
     // A thrown promise is dumped as its state, and the settled value can be a bigint.
     const json = JSON.stringify(dumped, (_key, value: unknown) =>
       typeof value === "bigint" ? `${value}n` : value,
     );
-    return { text: `Thrown value: ${json}` };
+    return { text: `${THROWN_VALUE}: ${json}`, errorClass };
   }
-  return { text: `Thrown value: ${String(dumped)}` };
+  return { text: `${THROWN_VALUE}: ${String(dumped)}`, errorClass };
 }
 
 /**
@@ -59,9 +110,9 @@ function parseThrown(dumped: unknown): Thrown {
  * Variables from `context` are injected as globals.
  * Data is marshaled via JSON — no access to Node APIs, filesystem, or process.
  *
- * A failed evaluation throws an `Error` whose message is the error as QuickJS reports it (`Name: message`),
+ * A failed evaluation throws a {@link SandboxError} whose message is the error as QuickJS reports it (`Name: message`),
  * with a hint on writing several statements when the expression does not parse. An evaluation that runs longer than
- * `timeout` milliseconds throws an `Error` saying that it timed out.
+ * `timeout` milliseconds throws a {@link SandboxError} saying that it timed out.
  */
 export async function safeEval(
   expression: string,
@@ -100,7 +151,8 @@ ${Object.keys(context)
     const setupResult = vm.evalCode(setup, "setup.js", { type: "global" });
     if (setupResult.error) {
       const thrown = takeThrown(setupResult.error);
-      throw new Error(thrown ? `Context setup failed: ${thrown.text}` : timeoutMessage);
+      if (!thrown) throw new SandboxError(timeoutMessage, TIMEOUT);
+      throw new SandboxError(`Context setup failed: ${thrown.text}`, thrown.errorClass);
     }
     setupResult.value.dispose();
 
@@ -108,11 +160,12 @@ ${Object.keys(context)
     const result = vm.evalCode(`JSON.stringify((${expression}))`, EXPRESSION_FILE);
     if (result.error) {
       const thrown = takeThrown(result.error);
-      if (!thrown) throw new Error(timeoutMessage);
-      throw new Error(
+      if (!thrown) throw new SandboxError(timeoutMessage, TIMEOUT);
+      throw new SandboxError(
         thrown.syntaxErrorFile === EXPRESSION_FILE
           ? `${thrown.text}. ${SINGLE_EXPRESSION_HINT}`
           : thrown.text,
+        thrown.errorClass,
       );
     }
     const json = vm.getString(result.value);

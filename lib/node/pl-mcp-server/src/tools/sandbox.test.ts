@@ -1,7 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { safeEval } from "./sandbox";
+import { safeEval, SandboxError } from "./sandbox";
 
 const TIMEOUT = 5000;
+
+/** The class of the failure `safeEval` throws: what the server's log writes of it. */
+async function failureClass(
+  expression: string,
+  context: Record<string, unknown> = {},
+  timeout: number = TIMEOUT,
+): Promise<string> {
+  try {
+    await safeEval(expression, context, timeout);
+  } catch (e: unknown) {
+    if (e instanceof SandboxError) return e.errorClass;
+    throw e;
+  }
+  throw new Error(`Expected the evaluation to fail: ${expression}`);
+}
 
 /** The message of the error `safeEval` throws: the text a tool puts after `Transform failed: `. */
 async function failureMessage(
@@ -110,6 +125,36 @@ describe("safeEval", () => {
     expect(await safeEval("a + 1", { a: 1 }, TIMEOUT)).toBe(2);
   });
 
+  it("reports an error with an empty name and message as an error", async () => {
+    expect(
+      await failureMessage('(() => { const e = new Error(""); e.name = ""; throw e; })()'),
+    ).toBe("Error");
+    expect(
+      await failureMessage('(() => { const e = new Error("boom"); e.name = ""; throw e; })()'),
+    ).toBe("Error: boom");
+  });
+
+  it("says what class of failure it was, in words the code cannot choose", async () => {
+    expect(await failureClass(STATEMENTS, ROWS)).toBe("SyntaxError");
+    expect(await failureClass("missingVariable.length")).toBe("ReferenceError");
+    expect(await failureClass("rows[5][0]", ROWS)).toBe("TypeError");
+    expect(await failureClass('(() => { throw new Error("boom"); })()')).toBe("Error");
+    expect(await failureClass('(() => { throw "plain text"; })()')).toBe("Thrown value");
+    expect(await failureClass("(() => { throw rows; })()", ROWS)).toBe("Thrown value");
+    // A name the code gave its error can be anything, data included.
+    expect(
+      await failureClass(
+        '(() => { const e = new Error("x"); e.name = rows[0][1]; throw e; })()',
+        ROWS,
+      ),
+    ).toBe("Error");
+    expect(await failureClass('(() => { throw { name: "donor_17", message: "" }; })()')).toBe(
+      "Error",
+    );
+    expect(await failureClass(ENDLESS_LOOP, {}, 50)).toBe("timeout");
+    expect(await failureClass("1", { "not-an-identifier": 1 })).toBe("SyntaxError");
+  });
+
   it.each([
     ["statements", STATEMENTS, ROWS, TIMEOUT],
     ["unknown variable", "missingVariable.length", {}, TIMEOUT],
@@ -121,6 +166,12 @@ describe("safeEval", () => {
     ["value JSON cannot hold", "10n", {}, TIMEOUT],
     ["endless loop", ENDLESS_LOOP, {}, 50],
     ["context setup", "1", { "not-an-identifier": 1 }, TIMEOUT],
+    [
+      "error without name or message",
+      '(() => { const e = new Error(""); e.name = ""; throw e; })()',
+      {},
+      TIMEOUT,
+    ],
   ])(
     "keeps [object Object] out of the message: %s",
     async (_name, expression, context, timeout) => {

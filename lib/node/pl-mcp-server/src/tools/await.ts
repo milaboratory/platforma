@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { summarizeOutputs } from "./tokens";
 import { safeEval } from "./sandbox";
-import { errorResult, hints, textResult, timedOutResult } from "./types";
+import { errorResult, hints, textResult, timedOutResult, transformFailedResult } from "./types";
 
 export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): void {
   server.registerTool(
@@ -108,8 +108,8 @@ export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): voi
               );
               return textResult({ status: "Done", block: blockInfo, result });
             } catch (e: unknown) {
-              return errorResult(
-                `Transform failed: ${e instanceof Error ? e.message : String(e)}`,
+              return transformFailedResult(
+                e,
                 "Check your JS expression syntax. Available variables: data, outputs, block.",
               );
             }

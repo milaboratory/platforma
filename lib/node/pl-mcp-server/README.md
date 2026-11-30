@@ -103,14 +103,21 @@ mcp-call call=mcp-1a2b3c4d#57 tool=set_block_data project=NG:0x35B1EB block=0b6d
 
 - `call`: the id of the server instance (also the author id of the writes it makes) and the number of the call. The other lines about the same call carry the same id.
 - `project`, `block`: the `projectId` and `blockId` arguments, when the call has them.
-- `argsBytes`, `resultBytes`: sizes as JSON. `resultBytes` is 0 when the handler threw.
+- `argsBytes`: the size of the arguments as JSON, in bytes.
+- `resultBytes`: the size of the content of the result: the UTF-8 bytes of its texts plus the length of its base64 data (images, binary resources). The JSON around the content is not counted. 0 when the handler threw.
 - `outcome`: `ok`, `error` (the handler returned `isError: true`) or `thrown`.
 - `inflight`: other calls that were being served when this one started.
 - `txConflictsDuring`: commit conflicts of the backend client between the start and the end of the call. The client counts them for all its work, so calls in flight at the same time report the same conflicts. Absent without a backend.
 
-`mcp-call-failed` adds `argKeys` (the names of the top-level arguments) and `error` (the first line of the error); the lines after the first hold the whole error: for a thrown one its stack and the stack of every `cause`, for an error result its text.
+`mcp-call-failed` adds `argKeys` (the names of the top-level arguments) and `error` (the first line of the error); the lines after the first hold the whole error: for a thrown one its stack and the stack of every `cause`, for an error result its text. The error of a failed `transform` is the exception: the line holds only `Transform failed: ` and the class of the error (`TypeError`, `ReferenceError`, `SyntaxError`, … , `Thrown value`, `timeout`), since the rest can quote the block data the expression ran on. The agent still gets the whole error in the result.
 
-Argument values are never written, only the two ids, sizes and names: arguments carry passwords, block data, paths and code. A call refused before its handler (arguments that do not fit the schema, an unknown tool) writes no line.
+Argument values are never written: arguments carry passwords, block data, paths and code. A line holds of the arguments only the `projectId` and `blockId`, their size and their top-level names. Error texts quote what they were given, so every argument value is removed from them before they are written, and replaced with `<arg>`:
+
+- every string in the arguments at any depth, values and the keys of nested objects, 3 characters or longer, removed wherever it occurs in the message, the stacks and the causes;
+- for `transform` and `code` (of `execute_js`), also every name and string literal in the code, but the words of JavaScript (`null`, `function`, …);
+- the longest values first, so a value that contains another is replaced whole, and before the text is cut to the length of a line, so no part of a value is left.
+
+`projectId` and `blockId` are not removed, in their fields or in a text: they are ids, and the log needs them. Stacks are kept, with values removed. The secret of the URL is replaced with `<secret>` the same way, before anything is cut. A call refused before its handler (arguments that do not fit the schema, an unknown tool) writes no line.
 
 ## Development
 

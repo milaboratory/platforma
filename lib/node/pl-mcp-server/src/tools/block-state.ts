@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { summarizeOutputs } from "./tokens";
 import { safeEval } from "./sandbox";
-import { errorResult, hints, textResult } from "./types";
+import { errorResult, hints, textResult, transformFailedResult } from "./types";
 
 export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext): void {
   server.registerTool(
@@ -83,8 +83,8 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
           );
           return textResult(result);
         } catch (e: unknown) {
-          return errorResult(
-            `Transform failed: ${e instanceof Error ? e.message : String(e)}`,
+          return transformFailedResult(
+            e,
             "Check your JS expression syntax. Available variables: data, outputs.",
           );
         }
