@@ -1,5 +1,12 @@
 # @milaboratories/pl-middle-layer
 
+## 2.8.5
+
+### Patch Changes
+
+- Updated dependencies [1eb87ab]
+  - @milaboratories/pl-drivers@2.0.10
+
 ## 2.8.4
 
 ### Patch Changes
