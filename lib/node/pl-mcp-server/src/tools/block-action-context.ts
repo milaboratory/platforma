@@ -70,7 +70,7 @@ export function registerBlockActionContextTools(server: ToolRegistrar, ctx: Tool
         "childrenOmitted or transitionsOmitted has more. Pass its contextId to read below it. " +
         "Reads the current state; call again to refresh.",
       inputSchema: z.object({
-        projectId: z.string().describe("Project ID (must be opened)"),
+        projectId: z.string().describe("Project ID"),
         blockId: z.string().describe("Block ID"),
         mode: z
           .enum(["prod", "staging"])
@@ -97,20 +97,21 @@ export function registerBlockActionContextTools(server: ToolRegistrar, ctx: Tool
       }),
     },
     async ({ projectId, blockId, mode, contextId, maxDepth, maxTransitions }) => {
-      const project = await ctx.getOpenedProject(projectId);
-      const tree = await project.getBlockActionContext(blockId, mode ?? "prod");
-      if (tree === undefined)
-        return errorResult(
-          "Block has no action context tree: it was not rendered yet, or the backend does not support block action context.",
-        );
+      return await ctx.withProject(projectId, async (project) => {
+        const tree = await project.getBlockActionContext(blockId, mode ?? "prod");
+        if (tree === undefined)
+          return errorResult(
+            "Block has no action context tree: it was not rendered yet, or the backend does not support block action context.",
+          );
 
-      const node = contextId === undefined ? tree : findBlockActionContextNode(tree, contextId);
-      if (node === undefined)
-        return errorResult(
-          `Action context ${contextId} is not in the action context tree of the block. Call without contextId to see the tree.`,
-        );
+        const node = contextId === undefined ? tree : findBlockActionContextNode(tree, contextId);
+        if (node === undefined)
+          return errorResult(
+            `Action context ${contextId} is not in the action context tree of the block. Call without contextId to see the tree.`,
+          );
 
-      return textResult(limitBlockActionContextTree(node, { maxDepth, maxTransitions }));
+        return textResult(limitBlockActionContextTree(node, { maxDepth, maxTransitions }));
+      });
     },
   );
 }

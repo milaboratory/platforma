@@ -15,26 +15,27 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
       description:
         "Get project overview with all blocks and their statuses (calculationStatus, canRun, stale, errors, upstreams/downstreams)",
       inputSchema: z.object({
-        projectId: z.string().describe("Project ID (must be opened)"),
+        projectId: z.string().describe("Project ID"),
       }),
     },
     async ({ projectId }) => {
-      const project = await ctx.getOpenedProject(projectId);
-      const overview = await project.overview.getValue();
-      if (!overview) return errorResult("Project overview not available yet.");
-      return textResult({
-        label: overview.meta.label,
-        blocks: overview.blocks.map((b) => ({
-          id: b.id,
-          title: b.title ?? b.label,
-          calculationStatus: b.calculationStatus,
-          canRun: b.canRun,
-          stale: b.stale,
-          inputsValid: b.inputsValid,
-          outputErrors: b.outputErrors,
-          upstreams: b.upstreams,
-          downstreams: b.downstreams,
-        })),
+      return await ctx.withProject(projectId, async (project) => {
+        const overview = await project.overview.getValue();
+        if (!overview) return errorResult("Project overview not available yet.");
+        return textResult({
+          label: overview.meta.label,
+          blocks: overview.blocks.map((b) => ({
+            id: b.id,
+            title: b.title ?? b.label,
+            calculationStatus: b.calculationStatus,
+            canRun: b.canRun,
+            stale: b.stale,
+            inputsValid: b.inputsValid,
+            outputErrors: b.outputErrors,
+            upstreams: b.upstreams,
+            downstreams: b.downstreams,
+          })),
+        });
       });
     },
   );
@@ -71,27 +72,28 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
       }),
     },
     async ({ projectId, blockId, transform, transformTimeout }) => {
-      const project = await ctx.getOpenedProject(projectId);
-      const state = await project.getBlockState(blockId).getValue();
-      const data = deriveDataFromStorage(state.blockStorage);
-      if (transform) {
-        try {
-          const result = await safeEval(
-            transform,
-            { data, outputs: state.outputs },
-            transformTimeout,
-          );
-          return textResult(result);
-        } catch (e: unknown) {
-          return transformFailedResult(
-            e,
-            "Check your JS expression syntax. Available variables: data, outputs.",
-          );
+      return await ctx.withProject(projectId, async (project) => {
+        const state = await project.getBlockState(blockId).getValue();
+        const data = deriveDataFromStorage(state.blockStorage);
+        if (transform) {
+          try {
+            const result = await safeEval(
+              transform,
+              { data, outputs: state.outputs },
+              transformTimeout,
+            );
+            return textResult(result);
+          } catch (e: unknown) {
+            return transformFailedResult(
+              e,
+              "Check your JS expression syntax. Available variables: data, outputs.",
+            );
+          }
         }
-      }
-      return textResult({
-        data,
-        outputs: summarizeOutputs(state.outputs as Record<string, unknown> | undefined),
+        return textResult({
+          data,
+          outputs: summarizeOutputs(state.outputs as Record<string, unknown> | undefined),
+        });
       });
     },
   );
@@ -109,27 +111,27 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
       }),
     },
     async ({ projectId, blockId, data }) => {
-      const project = await ctx.getOpenedProject(projectId);
+      return await ctx.withProject(projectId, async (project) => {
+        // V1 state shape: { args, uiState } — callers may pass either the full state
+        // or just the args object. Unwrap once for both V2 and V1 paths.
+        const value = data.args ?? data;
 
-      // V1 state shape: { args, uiState } — callers may pass either the full state
-      // or just the args object. Unwrap once for both V2 and V1 paths.
-      const value = data.args ?? data;
-
-      // Try V2 (BlockModelV3 storage facade) first, fall back to V1 (legacy setBlockArgs).
-      try {
-        await project.mutateBlockStorage(
-          blockId,
-          { operation: "update-block-data", value },
-          ctx.getAuthorMarker(),
-        );
-      } catch (e: unknown) {
-        if (e instanceof ModelAPIVersionMismatchError) {
-          await project.setBlockArgs(blockId, value, ctx.getAuthorMarker());
-        } else {
-          throw e;
+        // Try V2 (BlockModelV3 storage facade) first, fall back to V1 (legacy setBlockArgs).
+        try {
+          await project.mutateBlockStorage(
+            blockId,
+            { operation: "update-block-data", value },
+            ctx.getAuthorMarker(),
+          );
+        } catch (e: unknown) {
+          if (e instanceof ModelAPIVersionMismatchError) {
+            await project.setBlockArgs(blockId, value, ctx.getAuthorMarker());
+          } else {
+            throw e;
+          }
         }
-      }
-      return textResult({ ok: true });
+        return textResult({ ok: true });
+      });
     },
   );
 }

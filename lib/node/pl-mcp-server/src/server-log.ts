@@ -205,6 +205,14 @@ export class ServerLog {
     );
   }
 
+  /** The server gave back its hold on a project it had kept loaded between calls. */
+  projectReleased(projectId: string, reason: string): void {
+    this.write(
+      "info",
+      () => `mcp-project-release ${fields({ id: this.instanceId, project: projectId, reason })}`,
+    );
+  }
+
   /**
    * An HTTP request failed outside the MCP handler. `status` is what it is answered with, absent
    * when the answer had already begun.

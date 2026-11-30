@@ -18,6 +18,19 @@ import { errorResult, hints, textResult, transformFailedResult } from "./types";
 const HEX_HASH_RE = /^[a-f0-9]{64}$/;
 
 /**
+ * The error of a tool given a handle the driver no longer knows. A handle lives as long as the
+ * project it came from stays loaded, and the server lets a project go some time after the last
+ * call on it.
+ */
+function staleHandleResult(kind: "PFrame" | "PTable", handle: string, err: unknown) {
+  return errorResult(
+    `${kind} handle ${handle} is not valid: ${err instanceof Error ? err.message : String(err)}`,
+    "Handles stop working some time after the last call on their project. " +
+      "Call get_block_outputs again for a fresh handle.",
+  );
+}
+
+/**
  * Try to resolve a 64-char hex handle as PTable, then PFrame.
  * Returns a summary object or the original string if neither works.
  */
@@ -138,28 +151,29 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
       }),
     },
     async ({ projectId, blockId, maxColumns }) => {
-      const project = await ctx.getOpenedProject(projectId);
-      const state = await project.getBlockState(blockId).getValue();
-      if (!state.outputs)
-        return errorResult(
-          "Block has no outputs yet.",
-          "The block may not have been run. Use get_project_overview to check its calculationStatus, then run_block if needed.",
-        );
+      return await ctx.withProject(projectId, async (project) => {
+        const state = await project.getBlockState(blockId).getValue();
+        if (!state.outputs)
+          return errorResult(
+            "Block has no outputs yet.",
+            "The block may not have been run. Use get_project_overview to check its calculationStatus, then run_block if needed.",
+          );
 
-      const outputs = state.outputs as Record<string, { ok?: boolean; value?: unknown }>;
-      const driver = ctx.requireMl().internalDriverKit.pFrameDriver;
-      const cache = new Map<string, unknown>();
+        const outputs = state.outputs as Record<string, { ok?: boolean; value?: unknown }>;
+        const driver = ctx.requireMl().internalDriverKit.pFrameDriver;
+        const cache = new Map<string, unknown>();
 
-      const result: Record<string, unknown> = {};
-      for (const [key, output] of Object.entries(outputs)) {
-        if (!output?.ok || output.value == null) {
-          result[key] = { ok: output?.ok ?? false };
-          continue;
+        const result: Record<string, unknown> = {};
+        for (const [key, output] of Object.entries(outputs)) {
+          if (!output?.ok || output.value == null) {
+            result[key] = { ok: output?.ok ?? false };
+            continue;
+          }
+          result[key] = await resolveHandlesInValue(output.value, driver, maxColumns, cache);
         }
-        result[key] = await resolveHandlesInValue(output.value, driver, maxColumns, cache);
-      }
 
-      return textResult(result);
+        return textResult(result);
+      });
     },
   );
 
@@ -178,7 +192,12 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
     },
     async ({ pFrameHandle }) => {
       const pFrameDriver = ctx.requireMl().internalDriverKit.pFrameDriver;
-      const columns = await pFrameDriver.listColumns(pFrameHandle as PFrameHandle);
+      let columns;
+      try {
+        columns = await pFrameDriver.listColumns(pFrameHandle as PFrameHandle);
+      } catch (err) {
+        return staleHandleResult("PFrame", pFrameHandle, err);
+      }
       return textResult(
         columns.map((c) => ({
           columnId: c.columnId,
@@ -244,7 +263,7 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
       try {
         spec = await pFrameDriver.getSpec(handle);
       } catch (err) {
-        return textResult({ error: `getSpec failed: ${err}` });
+        return staleHandleResult("PTable", pTableHandle, err);
       }
 
       const effectiveLimit = Math.min(limit, maxLimit);

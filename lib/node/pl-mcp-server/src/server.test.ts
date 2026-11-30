@@ -75,7 +75,7 @@ describe.each(eras)("to a $era client", (era) => {
 
     test("sends instructions that fit the length clients keep", () => {
       const instructions = client.getInstructions() ?? "";
-      expect(instructions).toContain("open_project");
+      expect(instructions).toContain("list_projects");
       expect(instructions.length).toBeGreaterThan(0);
       expect(instructions.length).toBeLessThanOrEqual(4096);
     });
@@ -85,6 +85,15 @@ describe.each(eras)("to a $era client", (era) => {
       const mentioned = instructions.match(/\b[a-z]+(?:_[a-z]+)+\b/g) ?? [];
       const known = new Set(tools.map((tool) => tool.name));
       expect(mentioned.filter((name) => !known.has(name))).toEqual([]);
+    });
+
+    // A project is loaded by whatever tool needs it; an agent is never asked to open one.
+    test("nothing it says asks for a project to be opened", () => {
+      const said = [
+        client.getInstructions() ?? "",
+        ...tools.map((tool) => JSON.stringify(tool)),
+      ].join("\n");
+      expect(said).not.toMatch(/open_project|close_project|\bopened\b|must be open/i);
     });
 
     test("says its set of tools does not change", () => {
@@ -183,7 +192,6 @@ describe.each(eras)("to a $era client", (era) => {
       "await_block_done",
       "capture_screenshot",
       "click",
-      "close_project",
       "connect_to_server",
       "create_project",
       "delete_project",
@@ -202,7 +210,6 @@ describe.each(eras)("to a $era client", (era) => {
       "list_columns",
       "list_connections",
       "list_projects",
-      "open_project",
       "ping",
       "press_key",
       "query_table",
@@ -229,7 +236,7 @@ describe.each(eras)("to a $era client", (era) => {
 
     test("required arguments are the ones without `optional` or a default", () => {
       expect(inputSchemaOf("add_block").required).toEqual(["projectId", "label", "spec"]);
-      expect(inputSchemaOf("open_project").required).toEqual(["projectId"]);
+      expect(inputSchemaOf("get_project_overview").required).toEqual(["projectId"]);
     });
 
     test("an optional argument keeps its description", () => {
@@ -251,7 +258,10 @@ describe.each(eras)("to a $era client", (era) => {
   });
 
   test("arguments of the wrong type are refused before the tool runs", async () => {
-    const result = await client.callTool({ name: "open_project", arguments: { projectId: 5 } });
+    const result = await client.callTool({
+      name: "get_project_overview",
+      arguments: { projectId: 5 },
+    });
     expect(result.isError).toBe(true);
     expect(JSON.stringify(result.content)).toContain("Input validation error");
   });

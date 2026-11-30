@@ -101,7 +101,11 @@ describe("a call that succeeds", () => {
 
   test("takes an id only from a string argument", async () => {
     const { log, at, returning } = logOnManualClock();
-    await log.run("open_project", { projectId: 5, blockId: { id: "b" } }, returning(textResult(1)));
+    await log.run(
+      "get_project_overview",
+      { projectId: 5, blockId: { id: "b" } },
+      returning(textResult(1)),
+    );
 
     expect(parse(at("info")[0] ?? "")).not.toHaveProperty("project");
     expect(parse(at("info")[0] ?? "")).not.toHaveProperty("block");
@@ -452,8 +456,12 @@ describe("argument values", () => {
     const { log, at, returning } = logOnManualClock();
     const odd = 'p 1"\noutcome=ok';
 
-    await log.run("open_project", { projectId: odd }, returning(textResult(1)));
-    await log.run("open_project", { projectId: "x".repeat(5000) }, returning(textResult(1)));
+    await log.run("get_project_overview", { projectId: odd }, returning(textResult(1)));
+    await log.run(
+      "get_project_overview",
+      { projectId: "x".repeat(5000) },
+      returning(textResult(1)),
+    );
 
     const [quoted, long] = at("info");
     expect(quoted).not.toContain("\n");
@@ -660,7 +668,11 @@ describe("a secret given to the log", () => {
       secrets: [secret],
     });
 
-    await log.run("open_project", { projectId: secret }, returning(errorResult(`at /${secret}/`)));
+    await log.run(
+      "get_project_overview",
+      { projectId: secret },
+      returning(errorResult(`at /${secret}/`)),
+    );
     await expect(
       log.run("ping", undefined, throwing(new Error(`http://127.0.0.1:1/${secret}/mcp`))),
     ).rejects.toThrow(secret);
@@ -681,7 +693,7 @@ describe("a secret given to the log", () => {
     log.requestFailed("POST", 500, new Error(message));
     await expect(log.run("ping", undefined, throwing(new Error(message)))).rejects.toThrow();
     await log.run(
-      "open_project",
+      "get_project_overview",
       { projectId: `${"y".repeat(190)}${secret}` },
       returning(textResult(1)),
     );

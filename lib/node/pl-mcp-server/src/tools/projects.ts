@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { ToolContext, ToolRegistrar } from "./types";
-import { hints, textResult } from "./types";
+import { errorResult, hints, textResult } from "./types";
 
 export function registerProjectTools(server: ToolRegistrar, ctx: ToolContext): void {
   server.registerTool(
@@ -8,7 +8,7 @@ export function registerProjectTools(server: ToolRegistrar, ctx: ToolContext): v
     {
       title: "List Projects",
       annotations: hints.read,
-      description: "List all projects with their IDs, labels, and status",
+      description: "List all projects with their IDs, labels, and creation and modification times",
     },
     async () => {
       const ml = ctx.requireMl();
@@ -18,7 +18,6 @@ export function registerProjectTools(server: ToolRegistrar, ctx: ToolContext): v
         projects.map((p) => ({
           projectId: p.id,
           label: p.meta.label,
-          opened: p.opened,
           created: p.created.toISOString(),
           lastModified: p.lastModified.toISOString(),
         })),
@@ -31,8 +30,7 @@ export function registerProjectTools(server: ToolRegistrar, ctx: ToolContext): v
     {
       title: "Create Project",
       annotations: hints.additive,
-      description:
-        "Create a new, empty project and return its ID. Call open_project before adding blocks to it.",
+      description: "Create a new, empty project and return its ID.",
       inputSchema: z.object({ label: z.string().describe("Project name") }),
     },
     async ({ label }) => {
@@ -43,51 +41,25 @@ export function registerProjectTools(server: ToolRegistrar, ctx: ToolContext): v
   );
 
   server.registerTool(
-    "open_project",
-    {
-      title: "Open Project",
-      annotations: hints.idempotent,
-      description: "Open a project for editing. Required before working with blocks.",
-      inputSchema: z.object({
-        projectId: z.string().describe("Project ID from list_projects or create_project"),
-      }),
-    },
-    async ({ projectId }) => {
-      const entry = await ctx.resolveProject(projectId);
-      await ctx.requireMl().openProject(entry.id);
-      await ctx.callbacks.onProjectOpened?.(projectId);
-      return textResult({ ok: true });
-    },
-  );
-
-  server.registerTool(
-    "close_project",
-    {
-      title: "Close Project",
-      annotations: hints.idempotent,
-      description:
-        "Close an opened project, releasing its resources in the application. Nothing is deleted.",
-      inputSchema: z.object({ projectId: z.string().describe("Project ID") }),
-    },
-    async ({ projectId }) => {
-      const entry = await ctx.resolveProject(projectId);
-      await ctx.requireMl().closeProject(entry.id);
-      await ctx.callbacks.onProjectClosed?.(projectId);
-      return textResult({ ok: true });
-    },
-  );
-
-  server.registerTool(
     "delete_project",
     {
       title: "Delete Project",
       annotations: hints.destructive,
-      description: "Delete a project permanently. The project must be closed first.",
+      description:
+        "Delete a project permanently, with all its blocks and results. Refused while the project " +
+        "is in use by another agent or by the user in the application.",
       inputSchema: z.object({ projectId: z.string().describe("Project ID") }),
     },
     async ({ projectId }) => {
       const entry = await ctx.resolveProject(projectId);
-      await ctx.requireMl().deleteProject(entry.id);
+      const ml = ctx.requireMl();
+      if (ml.projectHolders(entry.id).some((holder) => holder !== ctx.projectHolder))
+        return errorResult(
+          `Project ${projectId} was not deleted: it is still in use by another agent or by the ` +
+            "user in the application.",
+        );
+      ctx.releaseProject(entry.id);
+      await ml.deleteProject(entry.id);
       await ctx.callbacks.onProjectDeleted?.(projectId);
       return textResult({ ok: true });
     },

@@ -2,6 +2,7 @@ import type {
   AuthorMarker,
   MiddleLayer,
   Project,
+  ProjectId,
   ProjectListEntry,
 } from "@milaboratories/pl-middle-layer";
 import type {
@@ -21,7 +22,15 @@ export interface ToolContext {
   getMl: () => MiddleLayer | null;
   requireMl: () => MiddleLayer;
   resolveProject: (projectId: string) => Promise<ProjectListEntry>;
-  getOpenedProject: (projectId: string) => Promise<Project>;
+  /**
+   * Runs `fn` on the project, loading it when it is not loaded. The server holds the project
+   * while `fn` runs, so neither the application nor anyone else can unload it under the call.
+   */
+  withProject: <T>(projectId: string, fn: (project: Project) => Promise<T>) => Promise<T>;
+  /** The label of this server's holds, as the middle layer's `projectHolders` lists them. */
+  projectHolder: string;
+  /** Gives back the hold this server keeps on the project between calls. */
+  releaseProject: (id: ProjectId) => void;
   callbacks: PlMcpServerCallbacks;
   /**
    * Returns the marker for the next write made through MCP. All writes of one server instance carry

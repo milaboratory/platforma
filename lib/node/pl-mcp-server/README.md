@@ -47,7 +47,7 @@ Claude Code  ──MCP──▶  pl-mcp-server (worker)  ──IPC──▶  Des
 
 4. **Connect to the backend** — use `list_connections` to see already saved connections. You could easily reuse them. Or call `connect_to_server` directly with URL, username and password to create new connection.
 
-5. **Open a project** — use `open_project` to start working with a specific project.
+5. **Pick a project** — use `list_projects` or `create_project`. Every tool that works on a project takes its `projectId`.
 
 ## Connecting From Claude Desktop App (Chat)
 
@@ -70,7 +70,7 @@ Claude Desktop App uses stdio transport, so it cannot connect to the HTTP MCP en
 
    Replace the URL with the actual MCP Server URL from the Platforma Desktop App settings.
 
-3. **Restart Claude Desktop App** — the Platforma tools will appear in your chat sessions. Follow the same workflow: `list_connections` -> `connect_to_server` -> `open_project`.
+3. **Restart Claude Desktop App** — the Platforma tools will appear in your chat sessions. Follow the same workflow: `list_connections` -> `connect_to_server` -> `list_projects`.
 
 ## Skill
 

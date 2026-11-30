@@ -23,55 +23,56 @@ export function registerLogTools(server: ToolRegistrar, ctx: ToolContext): void 
       }),
     },
     async ({ projectId, blockId, lines, sampleId }) => {
-      const project = await ctx.getOpenedProject(projectId);
-      const state = await project.getBlockState(blockId).getValue();
-      if (!state.outputs)
-        return errorResult(
-          "Block has no outputs yet.",
-          "The block may not have been run. Use get_project_overview to check its calculationStatus, then run_block if needed.",
-        );
+      return await ctx.withProject(projectId, async (project) => {
+        const state = await project.getBlockState(blockId).getValue();
+        if (!state.outputs)
+          return errorResult(
+            "Block has no outputs yet.",
+            "The block may not have been run. Use get_project_overview to check its calculationStatus, then run_block if needed.",
+          );
 
-      // Scan all outputs for log handles (log+ready:// or log+live://)
-      const outputs = state.outputs as Record<
-        string,
-        { ok?: boolean; value?: { data?: { key: string[]; value: unknown }[] } }
-      >;
-      const logEntries: { outputKey: string; key: string[]; handle: AnyLogHandle }[] = [];
-      for (const [outputKey, output] of Object.entries(outputs)) {
-        if (!output?.ok || !output.value?.data) continue;
-        for (const entry of output.value.data) {
-          if (isAnyLogHandle(entry.value)) {
-            logEntries.push({ outputKey, key: entry.key, handle: entry.value });
+        // Scan all outputs for log handles (log+ready:// or log+live://)
+        const outputs = state.outputs as Record<
+          string,
+          { ok?: boolean; value?: { data?: { key: string[]; value: unknown }[] } }
+        >;
+        const logEntries: { outputKey: string; key: string[]; handle: AnyLogHandle }[] = [];
+        for (const [outputKey, output] of Object.entries(outputs)) {
+          if (!output?.ok || !output.value?.data) continue;
+          for (const entry of output.value.data) {
+            if (isAnyLogHandle(entry.value)) {
+              logEntries.push({ outputKey, key: entry.key, handle: entry.value });
+            }
           }
         }
-      }
 
-      if (logEntries.length === 0) {
-        return errorResult(
-          "No log handles found in block outputs.",
-          "This block may not produce logs, or it hasn't run yet. Use get_block_outputs to inspect available output types.",
-        );
-      }
-
-      const logDriver = ctx.requireMl().driverKit.logDriver;
-      const results: Record<string, string> = {};
-
-      for (const entry of logEntries) {
-        const key = entry.key.join("/");
-        if (sampleId && !entry.key.includes(sampleId)) continue;
-        try {
-          const response = await logDriver.lastLines(entry.handle, lines);
-          if (response.shouldUpdateHandle) {
-            results[key] = "[log handle stale — block may still be running, retry later]";
-          } else {
-            results[key] = new TextDecoder().decode(response.data);
-          }
-        } catch (err) {
-          results[key] = `Error reading log: ${err}`;
+        if (logEntries.length === 0) {
+          return errorResult(
+            "No log handles found in block outputs.",
+            "This block may not produce logs, or it hasn't run yet. Use get_block_outputs to inspect available output types.",
+          );
         }
-      }
 
-      return textResult(results);
+        const logDriver = ctx.requireMl().driverKit.logDriver;
+        const results: Record<string, string> = {};
+
+        for (const entry of logEntries) {
+          const key = entry.key.join("/");
+          if (sampleId && !entry.key.includes(sampleId)) continue;
+          try {
+            const response = await logDriver.lastLines(entry.handle, lines);
+            if (response.shouldUpdateHandle) {
+              results[key] = "[log handle stale — block may still be running, retry later]";
+            } else {
+              results[key] = new TextDecoder().decode(response.data);
+            }
+          } catch (err) {
+            results[key] = `Error reading log: ${err}`;
+          }
+        }
+
+        return textResult(results);
+      });
     },
   );
 

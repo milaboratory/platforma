@@ -21,7 +21,7 @@ function errorMessage(e: unknown): string {
 }
 
 const addBlockInput = z.object({
-  projectId: z.string().describe("Project ID (must be opened)"),
+  projectId: z.string().describe("Project ID"),
   label: z.string().describe("Block label"),
   spec: z
     .union([
@@ -152,7 +152,7 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
       title: "Add Block",
       annotations: hints.additive,
       description:
-        "Add a block to an opened project, optionally configured from initialization params.\n\n" +
+        "Add a block to a project, optionally configured from initialization params.\n\n" +
         "`spec` names the block: `kind` (a block kind reference, resolved to the newest block " +
         "implementing it), `from-registry-v2` (an exact published block) or `dev-v2` (a local dev " +
         "block folder).\n\n" +
@@ -167,16 +167,20 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
     },
     async (input) => {
       const ml = ctx.requireMl();
-      return await addBlock(
-        {
-          project: await ctx.getOpenedProject(input.projectId),
-          resolveKind: (kind, registryUrl, allowUnstable) =>
-            ml.blockRegistryProvider
-              .getRegistry(registryUrl ?? centralBlockRegistryUrl())
-              .resolveKind(kind, { allowUnstable }),
-          author: ctx.getAuthorMarker(),
-        },
-        input,
+      return await ctx.withProject(
+        input.projectId,
+        async (project) =>
+          await addBlock(
+            {
+              project,
+              resolveKind: (kind, registryUrl, allowUnstable) =>
+                ml.blockRegistryProvider
+                  .getRegistry(registryUrl ?? centralBlockRegistryUrl())
+                  .resolveKind(kind, { allowUnstable }),
+              author: ctx.getAuthorMarker(),
+            },
+            input,
+          ),
       );
     },
   );
@@ -189,7 +193,7 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
       description:
         "Update an existing block's pack (reload from registry or dev folder). Use after rebuilding a dev block to pick up changes without removing/re-adding it.",
       inputSchema: z.object({
-        projectId: z.string().describe("Project ID (must be opened)"),
+        projectId: z.string().describe("Project ID"),
         blockId: z.string().describe("Block ID to update"),
         spec: z
           .union([
@@ -215,14 +219,15 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
       }),
     },
     async ({ projectId, blockId, spec, resetArgs }) => {
-      const project = await ctx.getOpenedProject(projectId);
-      await project.updateBlockPack(
-        blockId,
-        spec as BlockPackSpecAny,
-        resetArgs ?? false,
-        ctx.getAuthorMarker(),
-      );
-      return textResult({ ok: true });
+      return await ctx.withProject(projectId, async (project) => {
+        await project.updateBlockPack(
+          blockId,
+          spec as BlockPackSpecAny,
+          resetArgs ?? false,
+          ctx.getAuthorMarker(),
+        );
+        return textResult({ ok: true });
+      });
     },
   );
 
@@ -232,16 +237,17 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
       title: "Remove Block",
       annotations: hints.destructive,
       description:
-        "Remove a block from an opened project, with its configuration and results. Blocks below that refer to it are left with a missing reference.",
+        "Remove a block from a project, with its configuration and results. Blocks below that refer to it are left with a missing reference.",
       inputSchema: z.object({
         projectId: z.string().describe("Project ID"),
         blockId: z.string().describe("Block ID to remove"),
       }),
     },
     async ({ projectId, blockId }) => {
-      const project = await ctx.getOpenedProject(projectId);
-      await project.deleteBlock(blockId, ctx.getAuthorMarker());
-      return textResult({ ok: true });
+      return await ctx.withProject(projectId, async (project) => {
+        await project.deleteBlock(blockId, ctx.getAuthorMarker());
+        return textResult({ ok: true });
+      });
     },
   );
 
@@ -259,9 +265,10 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
       }),
     },
     async ({ projectId, blockId }) => {
-      const project = await ctx.getOpenedProject(projectId);
-      await project.runBlock(blockId);
-      return textResult({ ok: true });
+      return await ctx.withProject(projectId, async (project) => {
+        await project.runBlock(blockId);
+        return textResult({ ok: true });
+      });
     },
   );
 
@@ -277,9 +284,10 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
       }),
     },
     async ({ projectId, blockId }) => {
-      const project = await ctx.getOpenedProject(projectId);
-      await project.stopBlock(blockId);
-      return textResult({ ok: true });
+      return await ctx.withProject(projectId, async (project) => {
+        await project.stopBlock(blockId);
+        return textResult({ ok: true });
+      });
     },
   );
 
@@ -295,9 +303,10 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
       }),
     },
     async ({ projectId, blockIds }) => {
-      const project = await ctx.getOpenedProject(projectId);
-      await project.reorderBlocks(blockIds);
-      return textResult({ ok: true });
+      return await ctx.withProject(projectId, async (project) => {
+        await project.reorderBlocks(blockIds);
+        return textResult({ ok: true });
+      });
     },
   );
 
@@ -358,7 +367,9 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
     {
       title: "Show Block in the Application",
       annotations: hints.idempotent,
-      description: "Navigate the desktop UI to show a specific block's interface",
+      description:
+        "Show a block to the user in the application: the application's window opens the block. " +
+        "Use it only when the user asks to be shown something; working with blocks does not need it.",
       inputSchema: z.object({
         projectId: z.string().describe("Project ID"),
         blockId: z.string().describe("Block ID to display"),
@@ -367,8 +378,7 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
     async ({ projectId, blockId }) => {
       if (!ctx.callbacks.selectBlock) {
         return errorResult(
-          "Failed to select the block.",
-          "This feature requires server connected and open project. Use get_connection_status and list_projects to check. If there are no connection, use list_connections and ask user which should be used.",
+          "Failed to show the block: this server is not running inside the desktop application.",
         );
       }
       await ctx.callbacks.selectBlock(projectId, blockId);

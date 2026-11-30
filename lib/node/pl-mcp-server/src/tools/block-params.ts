@@ -16,13 +16,14 @@ export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext
         "change an existing block use get_block_state and set_block_data.\n\n" +
         "Returns `{ kind, params }`. `kind` is absent for a block that declares none.",
       inputSchema: z.object({
-        projectId: z.string().describe("Project ID (must be opened)"),
+        projectId: z.string().describe("Project ID"),
         blockId: z.string().describe("Block ID"),
       }),
     },
     async ({ projectId, blockId }) => {
-      const project = await ctx.getOpenedProject(projectId);
-      return textResult(await project.getBlockInitializationParams(blockId));
+      return await ctx.withProject(projectId, async (project) => {
+        return textResult(await project.getBlockInitializationParams(blockId));
+      });
     },
   );
 }
