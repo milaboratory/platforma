@@ -2,6 +2,7 @@ export { MiddleLayer } from "./middle_layer";
 export { Project } from "./project";
 export type { AddBlockOps } from "./project";
 export type { ProjectHandle, ProjectHandleEnd } from "./project_holds";
+export { isProjectInUseError, ProjectInUseError } from "./project_holds";
 export * from "./driver_kit";
 export * from "./ops";
 export type { TreeSnapshotMiss, TreeSnapshotStat } from "./tree_snapshot_store";

@@ -8,6 +8,7 @@ import type { ProjectId } from "../model/project_model";
 import { withMl } from "../test/with_ml";
 import { countWriteTx, onceAfterWriteTx } from "../test/write_tx_hooks";
 import { MiddleLayer } from "./middle_layer";
+import { ProjectInUseError } from "./project_holds";
 
 /**
  * Shared project handles against a live backend: a project stays loaded while anyone holds it,
@@ -246,5 +247,53 @@ test("T-ML9: closing the middle layer ends every hold and refuses later acquires
     expect(a.signal.reason).toBe("closed");
     expect(ml.isProjectOpened(id)).toBe(false);
     await expect(ml.acquireProject(id, "b")).rejects.toThrow("Middle layer is closed");
+  });
+});
+
+test("T-ML10: two concurrent legacy opens take one hold, and one close lets the project go", async () => {
+  await withMl(async (ml) => {
+    const id = await ml.createProject({ label: "opened twice at once" });
+    await Promise.all([ml.openProject(id), ml.openProject(id)]);
+    expect(ml.projectHolders(id)).toEqual(["legacy"]);
+    await ml.closeProject(id);
+    expect(ml.isProjectOpened(id)).toBe(false);
+    expect(ml.projectHolders(id)).toEqual([]);
+  });
+});
+
+test("T-ML11: a delete that refuses other holders is refused by an acquire still loading", async () => {
+  await withMl(async (ml) => {
+    const id = await ml.createProject({ label: "loading elsewhere" });
+    const loading = ml.acquireProject(id, "desktop");
+    // The acquire has not finished loading; it is a holder already.
+    expect(ml.isProjectOpened(id)).toBe(false);
+    expect(ml.projectHolders(id)).toEqual(["desktop"]);
+
+    const refused = ml.deleteProject(id, { refuseIfHeldBy: (holder) => holder !== "mcp:me" });
+    await expect(refused).rejects.toBeInstanceOf(ProjectInUseError);
+    await expect(refused).rejects.toMatchObject({ projectId: id, holders: ["desktop"] });
+
+    const tab = await loading;
+    expect(tab.ended).toBe(false);
+    expect((await tab.project.overview.awaitStableValue()).meta.label).toBe("loading elsewhere");
+    const listed = await ml.projectList.awaitStableValue();
+    expect(listed.map((p) => p.id)).toContain(id);
+
+    // The holds it allows do not refuse it: they end with the delete.
+    await tab.release();
+    const mine = await ml.acquireProject(id, "mcp:me");
+    await ml.deleteProject(id, { refuseIfHeldBy: (holder) => holder !== "mcp:me" });
+    expect(mine.signal.reason).toBe("deleted");
+    expect(ml.isProjectOpened(id)).toBe(false);
+  });
+});
+
+test("T-ML12: a legacy hold taken by a delete is forgotten", async () => {
+  await withMl(async (ml) => {
+    const id = await ml.createProject({ label: "legacy deleted" });
+    await ml.openProject(id);
+    expect(ml["legacyHolds"].has(id)).toBe(true);
+    await ml.deleteProject(id);
+    expect(ml["legacyHolds"].has(id)).toBe(false);
   });
 });

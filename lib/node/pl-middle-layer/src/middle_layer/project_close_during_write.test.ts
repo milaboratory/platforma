@@ -72,3 +72,70 @@ test("a committed write resolves when the project is closed before its refresh",
     expect(await blockIds(ml, id)).toEqual([]);
   });
 });
+
+/**
+ * Replaces, once, the refresh of the project tree that a write runs after its commit. Returns the
+ * function that puts the original back.
+ */
+function onceInWriteRefresh(
+  project: Project,
+  refresh: (original: () => Promise<void>) => Promise<void>,
+) {
+  const tree = project["projectTree"];
+  const unwrapped = tree.refreshState;
+  const original = unwrapped.bind(tree);
+  let fired = false;
+  tree.refreshState = async () => {
+    if (fired) return await original();
+    fired = true;
+    return await refresh(original);
+  };
+  return {
+    fired: () => fired,
+    restore: () => {
+      tree.refreshState = unwrapped;
+    },
+  };
+}
+
+test("a committed write resolves when the project is destroyed while its refresh runs", async () => {
+  await withMl(async (ml) => {
+    const id = await ml.createProject({ label: "destroyed during refresh" });
+    const handle = await ml.acquireProject(id, "writer");
+    const project = handle.project;
+    // The refresh has started when the last hold goes: it then finds the tree terminated.
+    const hook = onceInWriteRefresh(project, async (original) => {
+      await handle.release();
+      await original();
+    });
+    let blockId: string;
+    try {
+      blockId = await project.addBlock("Numbers", EnterNumbers);
+    } finally {
+      hook.restore();
+    }
+    expect(hook.fired()).toBe(true);
+    expect(ml.isProjectOpened(id)).toBe(false);
+    expect(await blockIds(ml, id)).toEqual([blockId]);
+  });
+});
+
+test("a refresh that fails on a project still loaded fails the write", async () => {
+  await withMl(async (ml) => {
+    const id = await ml.createProject({ label: "refresh fails" });
+    const handle = await ml.acquireProject(id, "writer");
+    const hook = onceInWriteRefresh(handle.project, async () => {
+      throw new Error("refresh failed");
+    });
+    try {
+      await expect(handle.project.addBlock("Numbers", EnterNumbers)).rejects.toThrow(
+        "refresh failed",
+      );
+    } finally {
+      hook.restore();
+    }
+    expect(hook.fired()).toBe(true);
+    expect(handle.ended).toBe(false);
+    await handle.release();
+  });
+});
