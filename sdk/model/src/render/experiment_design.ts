@@ -70,8 +70,10 @@ export function listExperimentDesigns(): ExperimentDesign[] {
 }
 
 /**
- * Designs as a dropdown takes them. Labels come from each object's own annotations, the same
- * way a dataset's do, so two designs with the same name are still told apart.
+ * Designs as a dropdown takes them, labelled from each object's own annotations.
+ *
+ * Two designs the user gave the same name get the same label: disambiguation here works off
+ * the trace, and a design carries none. Writing one in the export would fix it.
  */
 export function deriveExperimentDesignOptions(
   designs: ExperimentDesign[],

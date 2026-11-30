@@ -168,6 +168,9 @@ export function isExperimentDesignSpec(spec: PObjectSpec): spec is ExperimentDes
 /**
  * The axis whose values the design's positions name, or undefined when the annotation is
  * missing or unreadable. A consumer compares it with the first axis of a candidate column.
+ *
+ * No caller yet: the coverage check that needs it stays in Enrichment until a second block
+ * wants it, so that its assumptions about abundance columns get settled against real specs.
  */
 export function experimentDesignSampleAxis(spec: ExperimentDesignSpec): AxisId | undefined {
   const raw = spec.annotations?.[EXPERIMENT_DESIGN_SAMPLE_AXIS_ANNOTATION];
