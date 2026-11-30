@@ -1,0 +1,570 @@
+import { parse } from "@babel/parser";
+
+/**
+ * Cuts the params declaration of a block kind out of its published TypeScript declarations.
+ *
+ * A kind's `kind.d.ts` is built with every dependency inlined: zod, the model SDK and the kind
+ * envelope, 75 KB and more around a params type of 1–15 KB. The cut starts at the params type,
+ * the type argument of `declare const kind: CompiledBlockKind<X>` (or the type `BlockParams` in a
+ * file without that constant, the shape of a small params declaration), and takes the
+ * declarations it references, transitively:
+ *
+ * - SDK id types ({@link SDK_TYPES}) are not followed. Their declarations in `kind.d.ts` are zod
+ *   inferences; a short declaration of each one used is put in front instead.
+ * - Value declarations are followed only where a type reads a value: `typeof X` and computed keys
+ *   such as `[Domain.Alphabet]` (the const enums of the SDK).
+ * - Namespaces and declarations named `Zod*` are never followed; they are listed as omitted.
+ *
+ * Over `capBytes` the result is an outline: the top-level fields of the params type with their
+ * types summarised, and the names of the declarations left out.
+ */
+
+/** The size over which only an outline of the params type is returned. */
+export const PARAMS_CONTRACT_CAP_BYTES = 16 * 1024;
+
+export interface ParamsContract {
+  /** Name of the params type in {@link declaration}. */
+  typeName: string;
+  /** TypeScript declarations: the params type and everything it references. */
+  declaration: string;
+  /** `false` when the full declaration was over the cap and {@link declaration} is an outline. */
+  complete: boolean;
+  /** Size of the full declaration in bytes, also when only the outline is returned. */
+  fullBytes: number;
+  /** SDK types used by the params, declared in short form at the top of {@link declaration}. */
+  sdkTypes: string[];
+  /** Types declared in the source but not in {@link declaration}. */
+  omittedTypes: string[];
+}
+
+/**
+ * Types of the SDK the params of many kinds use, with the declaration that stands for each in
+ * the cut. The cut stops at these names.
+ */
+const SDK_TYPES: Record<string, string> = {
+  PlRef:
+    "/** Reference to an output of another block of this project. Copy it from a tool result. */\n" +
+    "type PlRef = { __isRef: true; blockId: string; name: string; requireEnrichments?: true };",
+  PlId: "/** Id made by Platforma: 24 base32 characters. */\ntype PlId = string;",
+  ImportFileHandle:
+    "/** Handle of a file to import into a block. Copy it from a tool result. */\n" +
+    "type ImportFileHandle = `upload://upload/${string}` | `index://index/${string}`;",
+  PObjectId: "/** Id of a column. Copy it from a tool result. */\ntype PObjectId = string;",
+  SUniversalPColumnId:
+    "/** Id of a column. Copy it from a tool result. */\ntype SUniversalPColumnId = string;",
+  ColumnUniversalId:
+    "/** Id of a column. Copy it from a tool result. */\ntype ColumnUniversalId = string;",
+  AxisId:
+    "/** Identity of an axis of a column. */\n" +
+    'type AxisId = { readonly type: "Int" | "Long" | "String"; readonly name: string; ' +
+    "readonly domain?: Record<string, string>; readonly contextDomain?: Record<string, string> };",
+  PColumnSpec:
+    "/** Spec of a column, as tool results show it. */\ntype PColumnSpec = Record<string, unknown>;",
+  CanonicalizedJson:
+    "/** JSON text of a value of type T, in canonical form. */\n" +
+    "type CanonicalizedJson<T = unknown> = string;",
+};
+
+/** Field types longer than this are summarised in an outline. */
+const OUTLINE_TYPE_CHARS = 100;
+
+/** A node of the Babel AST, read structurally. */
+type Node = { type: string; start: number; end: number; [key: string]: unknown };
+
+type DeclKind = "type" | "value" | "both" | "namespace";
+
+interface Decl {
+  name: string;
+  kind: DeclKind;
+  /** The declaration itself, without `export`. */
+  node: Node;
+  /** The top-level statement, which carries the leading comments. */
+  statement: Node;
+}
+
+function isNode(value: unknown): value is Node {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "type" in value &&
+    typeof value.type === "string" &&
+    "start" in value &&
+    typeof value.start === "number" &&
+    "end" in value &&
+    typeof value.end === "number"
+  );
+}
+
+/** A string property of a node, such as the `name` of an identifier. */
+function text(node: Node | undefined, key: string): string | undefined {
+  const value = node?.[key];
+  return typeof value === "string" ? value : undefined;
+}
+
+function child(node: Node, key: string): Node | undefined {
+  const value = node[key];
+  return isNode(value) ? value : undefined;
+}
+
+function children(node: Node, key: string): Node[] {
+  const value = node[key];
+  return Array.isArray(value) ? value.filter(isNode) : [];
+}
+
+function identifierName(node: Node | undefined): string | undefined {
+  return node?.type === "Identifier" ? text(node, "name") : undefined;
+}
+
+/** The leftmost name of `A`, `A.B.C`, `A<T>.B`: what the reference resolves through. */
+function rootName(node: Node | undefined): string | undefined {
+  if (node === undefined) return undefined;
+  switch (node.type) {
+    case "Identifier":
+      return text(node, "name");
+    case "TSQualifiedName":
+      return rootName(child(node, "left"));
+    case "MemberExpression":
+      return rootName(child(node, "object"));
+    default:
+      return undefined;
+  }
+}
+
+const SKIPPED_KEYS = new Set([
+  "loc",
+  "leadingComments",
+  "trailingComments",
+  "innerComments",
+  "extra",
+]);
+
+function forEachChild(node: Node, fn: (child: Node) => void): void {
+  for (const [key, value] of Object.entries(node)) {
+    if (SKIPPED_KEYS.has(key)) continue;
+    if (Array.isArray(value)) value.filter(isNode).forEach(fn);
+    else if (isNode(value)) fn(value);
+  }
+}
+
+function declsOf(statement: Node): Decl[] {
+  const node =
+    statement.type === "ExportNamedDeclaration" ? child(statement, "declaration") : statement;
+  if (node === undefined) return [];
+  const one = (name: string | undefined, kind: DeclKind): Decl[] =>
+    name === undefined ? [] : [{ name, kind, node, statement }];
+  switch (node.type) {
+    case "TSTypeAliasDeclaration":
+    case "TSInterfaceDeclaration":
+      return one(identifierName(child(node, "id")), "type");
+    case "TSEnumDeclaration":
+    case "ClassDeclaration":
+      return one(identifierName(child(node, "id")), "both");
+    case "TSModuleDeclaration":
+      return one(identifierName(child(node, "id")), "namespace");
+    case "TSDeclareFunction":
+    case "FunctionDeclaration":
+      return one(identifierName(child(node, "id")), "value");
+    case "VariableDeclaration":
+      return children(node, "declarations").flatMap((d) =>
+        one(identifierName(child(d, "id")), "value"),
+      );
+    default:
+      return [];
+  }
+}
+
+/** The type argument of `kind: CompiledBlockKind<X>`, when the file declares such a constant. */
+function kindTypeArgument(decls: Map<string, Decl[]>): Node | undefined {
+  for (const decl of decls.get("kind") ?? []) {
+    if (decl.node.type !== "VariableDeclaration") continue;
+    for (const declarator of children(decl.node, "declarations")) {
+      const id = child(declarator, "id");
+      if (identifierName(id) !== "kind") continue;
+      const type = child(child(id!, "typeAnnotation") ?? id!, "typeAnnotation");
+      if (type?.type !== "TSTypeReference") continue;
+      const typeName = child(type, "typeName");
+      const last = typeName?.type === "TSQualifiedName" ? child(typeName, "right") : typeName;
+      if (identifierName(last) !== "CompiledBlockKind") continue;
+      const [arg] = children(child(type, "typeParameters") ?? type, "params");
+      if (arg !== undefined) return arg;
+    }
+  }
+  return undefined;
+}
+
+/** Names bound by `infer X` inside `node`, visible in the true branch of a conditional type. */
+function inferNames(node: Node, into: Set<string>): void {
+  if (node.type === "TSInferType") {
+    const name = text(child(node, "typeParameter"), "name");
+    if (name !== undefined) into.add(name);
+  }
+  forEachChild(node, (c) => inferNames(c, into));
+}
+
+function typeParameterNames(node: Node): string[] {
+  const names: string[] = [];
+  const declaration = child(node, "typeParameters");
+  if (declaration?.type === "TSTypeParameterDeclaration")
+    for (const p of children(declaration, "params"))
+      if (typeof p.name === "string") names.push(p.name);
+  if (node.type === "TSMappedType") {
+    const name = text(child(node, "typeParameter"), "name");
+    if (name !== undefined) names.push(name);
+  }
+  return names;
+}
+
+type RefMode = "type" | "value" | "qualified";
+
+class Cutter {
+  readonly included = new Set<Decl>();
+  readonly sdkTypes = new Set<string>();
+  readonly omitted = new Set<string>();
+  /** With `follow` off: the declared types referenced, which are not walked into. */
+  readonly named = new Set<string>();
+
+  private readonly decls: Map<string, Decl[]>;
+  private readonly follow: boolean;
+
+  constructor(decls: Map<string, Decl[]>, follow = true) {
+    this.decls = decls;
+    this.follow = follow;
+  }
+
+  walk(node: Node, scope: ReadonlySet<string>): void {
+    const bound = typeParameterNames(node);
+    const inner = bound.length === 0 ? scope : new Set([...scope, ...bound]);
+
+    switch (node.type) {
+      case "TSTypeReference": {
+        const typeName = child(node, "typeName");
+        this.reference(
+          rootName(typeName),
+          typeName?.type === "Identifier" ? "type" : "qualified",
+          inner,
+        );
+        break;
+      }
+      case "TSExpressionWithTypeArguments":
+      case "TSInterfaceHeritage":
+      case "TSClassImplements":
+        this.reference(rootName(child(node, "expression")), "type", inner);
+        break;
+      case "TSTypeQuery":
+        this.reference(rootName(child(node, "exprName")), "value", inner);
+        break;
+      case "TSConditionalType": {
+        const extendsType = child(node, "extendsType");
+        const infers = new Set(inner);
+        if (extendsType !== undefined) inferNames(extendsType, infers);
+        for (const key of ["checkType", "extendsType", "falseType"]) {
+          const c = child(node, key);
+          if (c !== undefined) this.walk(c, inner);
+        }
+        const trueType = child(node, "trueType");
+        if (trueType !== undefined) this.walk(trueType, infers);
+        return;
+      }
+    }
+    if (node.computed === true) this.reference(rootName(child(node, "key")), "value", inner);
+
+    forEachChild(node, (c) => this.walk(c, inner));
+  }
+
+  reference(name: string | undefined, mode: RefMode, scope: ReadonlySet<string>): void {
+    if (name === undefined || scope.has(name)) return;
+    if (name in SDK_TYPES) {
+      this.sdkTypes.add(name);
+      return;
+    }
+    const all = this.decls.get(name);
+    if (all === undefined) return; // A global of the TypeScript library, such as Record.
+    if (name.startsWith("Zod")) {
+      this.omitted.add(name);
+      return;
+    }
+    const wanted: DeclKind[] =
+      mode === "type"
+        ? ["type", "both", "namespace"]
+        : mode === "value"
+          ? ["value", "both"]
+          : ["both", "namespace"];
+    for (const decl of all.filter((d) => wanted.includes(d.kind))) {
+      if (decl.kind === "namespace") this.omitted.add(name);
+      else if (!this.follow) this.named.add(name);
+      else if (!this.included.has(decl)) {
+        this.included.add(decl);
+        this.walk(decl.node, new Set());
+      }
+    }
+  }
+}
+
+/** The JSDoc comment right before a statement, if any. */
+function docComment(statement: Node): string | undefined {
+  const comments = statement.leadingComments;
+  const last: unknown = Array.isArray(comments) ? comments.at(-1) : undefined;
+  if (typeof last !== "object" || last === null || !("type" in last) || !("value" in last))
+    return undefined;
+  return last.type === "CommentBlock" &&
+    typeof last.value === "string" &&
+    last.value.startsWith("*")
+    ? `/*${last.value}*/`
+    : undefined;
+}
+
+function declarationText(source: string, decl: Decl): string {
+  const doc = docComment(decl.statement);
+  let text = source.slice(decl.node.start, decl.node.end);
+  if (decl.kind === "value" && !text.startsWith("declare ")) text = `declare ${text}`;
+  return doc === undefined ? text : `${doc}\n${text}`;
+}
+
+function squash(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
+/** A field type in an outline: its text when short, else a summary that is still valid TypeScript. */
+function summarizeType(source: string, node: Node): string {
+  const text = squash(source.slice(node.start, node.end));
+  if (text.length <= OUTLINE_TYPE_CHARS) return text;
+  switch (node.type) {
+    case "TSTypeReference":
+      return `${squash(source.slice(node.start, child(node, "typeName")!.end))} /* <…> */`;
+    case "TSTypeLiteral":
+      return "{ /* … */ }";
+    case "TSArrayType":
+      return `Array<${summarizeType(source, child(node, "elementType")!)}>`;
+    case "TSUnionType": {
+      const parts = children(node, "types").map((t) => summarizeType(source, t));
+      const shown: string[] = [];
+      for (const part of parts) {
+        if (shown.length > 0 && [...shown, part].join(" | ").length > OUTLINE_TYPE_CHARS) break;
+        shown.push(part);
+      }
+      const rest = parts.length - shown.length;
+      return rest === 0 ? shown.join(" | ") : `${shown.join(" | ")} /* | ${rest} more */`;
+    }
+    default:
+      return `unknown /* ${node.type} */`;
+  }
+}
+
+/** String literal keys of `"a" | "b"`, as written in `Omit`/`Pick`. */
+function literalKeys(node: Node | undefined): string[] {
+  if (node === undefined) return [];
+  if (node.type === "TSUnionType") return children(node, "types").flatMap(literalKeys);
+  const literal = child(node, "literal");
+  const value = literal?.type === "StringLiteral" ? text(literal, "value") : undefined;
+  return node.type === "TSLiteralType" && value !== undefined ? [value] : [];
+}
+
+function memberKey(source: string, member: Node): string {
+  const key = child(member, "key");
+  if (key === undefined) return "";
+  return key.type === "Identifier"
+    ? (text(key, "name") ?? "")
+    : key.type === "StringLiteral"
+      ? (text(key, "value") ?? "")
+      : source.slice(key.start, key.end);
+}
+
+/**
+ * The members of the object type a params type comes down to, through local aliases, interfaces,
+ * intersections and `Partial`/`Required`/`Readonly`/`Omit`/`Pick`. `undefined` for any other
+ * shape, such as a union.
+ */
+function objectMembers(
+  source: string,
+  decls: Map<string, Decl[]>,
+  node: Node,
+  depth = 0,
+): Node[] | undefined {
+  if (depth > 20) return undefined;
+  const next = (n: Node | undefined) =>
+    n === undefined ? undefined : objectMembers(source, decls, n, depth + 1);
+  switch (node.type) {
+    case "TSTypeLiteral":
+      return children(node, "members");
+    case "TSParenthesizedType":
+      return next(child(node, "typeAnnotation"));
+    case "TSIntersectionType": {
+      const parts = children(node, "types").map(next);
+      return parts.every((p) => p !== undefined) ? parts.flat() : undefined;
+    }
+    case "TSTypeReference": {
+      const name = identifierName(child(node, "typeName"));
+      const args = children(child(node, "typeParameters") ?? node, "params");
+      if (name === undefined) return undefined;
+      if (["Partial", "Required", "Readonly"].includes(name) && args.length === 1)
+        return next(args[0]);
+      if ((name === "Omit" || name === "Pick") && args.length === 2) {
+        const keys = literalKeys(args[1]);
+        return next(args[0])?.filter(
+          (m) => keys.includes(memberKey(source, m)) === (name === "Pick"),
+        );
+      }
+      const decl = decls.get(name)?.find((d) => d.kind === "type");
+      if (decl?.node.type === "TSTypeAliasDeclaration")
+        return next(child(decl.node, "typeAnnotation"));
+      if (decl?.node.type === "TSInterfaceDeclaration")
+        return children(child(decl.node, "body")!, "body");
+      return undefined;
+    }
+    default:
+      return undefined;
+  }
+}
+
+function outline(
+  source: string,
+  typeName: string,
+  root: Node,
+  members: Node[] | undefined,
+  fullBytes: number,
+  capBytes: number,
+): string {
+  const header =
+    `// Outline: the full declaration is ${fullBytes} bytes, over the limit of ${capBytes}. ` +
+    "Field types are summarised; the types they name are listed in omittedTypes.";
+  if (members === undefined) return `${header}\ntype ${typeName} = ${summarizeType(source, root)};`;
+
+  const lines = members.map((member) => {
+    const doc = docComment(member)
+      ?.replace(/^\/\*\*\s*/, "")
+      .split("\n")
+      .map((l) => l.replace(/^\s*\*\s?/, "").trim())
+      .find((l) => l.length > 0 && !l.startsWith("*/"));
+    const docLine = doc === undefined ? "" : `  /** ${doc.replace(/\*\/.*$/, "").trim()} */\n`;
+    if (member.type !== "TSPropertySignature")
+      return `${docLine}  ${squash(source.slice(member.start, member.end)).slice(0, OUTLINE_TYPE_CHARS)}`;
+    const type = child(child(member, "typeAnnotation") ?? member, "typeAnnotation");
+    const key = squash(source.slice(child(member, "key")!.start, child(member, "key")!.end));
+    const shownKey = member.computed === true ? `[${key}]` : key;
+    const optional = member.optional === true ? "?" : "";
+    const readonly = member.readonly === true ? "readonly " : "";
+    const shownType = type === undefined ? "unknown" : summarizeType(source, type);
+    return `${docLine}  ${readonly}${shownKey}${optional}: ${shownType};`;
+  });
+  return `${header}\ntype ${typeName} = {\n${lines.join("\n")}\n};`;
+}
+
+/**
+ * Where the params type starts: `type` is the type node, `declared` the declaration that names
+ * it, when there is one. The kind's type argument is used as written, unless it is a bare name
+ * of a local type, or the same text as a local `BlockParams` (the inline argument a build makes
+ * of a named type), whose doc comment is then kept.
+ */
+function paramsRoot(source: string, decls: Map<string, Decl[]>): { type: Node; declared?: Decl } {
+  const blockParams = decls.get("BlockParams")?.find((d) => d.kind === "type");
+  const aliasType = (decl: Decl): Node =>
+    decl.node.type === "TSTypeAliasDeclaration"
+      ? child(decl.node, "typeAnnotation")!
+      : {
+          type: "TSTypeReference",
+          start: decl.node.start,
+          end: decl.node.end,
+          typeName: child(decl.node, "id"),
+        };
+
+  const argument = kindTypeArgument(decls);
+  if (argument === undefined) {
+    if (blockParams === undefined)
+      throw new Error("No params type: neither `kind: CompiledBlockKind<…>` nor `BlockParams`.");
+    return { type: aliasType(blockParams), declared: blockParams };
+  }
+
+  const name = identifierName(child(argument, "typeName"));
+  const local = decls.get(name ?? "")?.find((d) => d.kind === "type");
+  if (
+    argument.type === "TSTypeReference" &&
+    child(argument, "typeParameters") === undefined &&
+    local
+  )
+    return { type: aliasType(local), declared: local };
+
+  const sameText =
+    blockParams?.node.type === "TSTypeAliasDeclaration" &&
+    squash(source.slice(argument.start, argument.end)) ===
+      squash(source.slice(aliasType(blockParams).start, aliasType(blockParams).end));
+  return sameText ? { type: argument, declared: blockParams } : { type: argument };
+}
+
+/**
+ * Cuts the params declaration out of `dts`, a kind's `kind.d.ts` or a params declaration
+ * published beside it.
+ *
+ * @throws when `dts` is not TypeScript or declares no params type.
+ */
+export function extractParamsContract(
+  dts: string,
+  capBytes: number = PARAMS_CONTRACT_CAP_BYTES,
+): ParamsContract {
+  const { program } = parse(dts, {
+    sourceType: "module",
+    plugins: [["typescript", { dts: true }]],
+    // Bundled declarations re-export names in ways the parser's scope checks reject; only the
+    // shape of the declarations matters here.
+    errorRecovery: true,
+  });
+  if (!isNode(program)) throw new Error("The declaration did not parse to a program.");
+
+  const decls = new Map<string, Decl[]>();
+  for (const statement of children(program, "body"))
+    for (const decl of declsOf(statement)) {
+      const list = decls.get(decl.name) ?? [];
+      list.push(decl);
+      decls.set(decl.name, list);
+    }
+
+  const cutter = new Cutter(decls);
+  const root = paramsRoot(dts, decls);
+  if (root.declared !== undefined) cutter.reference(root.declared.name, "type", new Set());
+  else cutter.walk(root.type, new Set());
+  const typeName =
+    root.declared?.name ??
+    ([...cutter.included].some((d) => d.name === "BlockParams") ? "KindParams" : "BlockParams");
+
+  const sdkTypes = [...cutter.sdkTypes].sort();
+  const sdkDeclarations = sdkTypes.map((name) => SDK_TYPES[name]);
+  const full = [
+    ...sdkDeclarations,
+    ...[...cutter.included]
+      .sort((a, b) => a.node.start - b.node.start)
+      .map((decl) => declarationText(dts, decl)),
+    ...(root.declared === undefined
+      ? [`type ${typeName} = ${dts.slice(root.type.start, root.type.end)};`]
+      : []),
+  ].join("\n");
+  const fullBytes = Buffer.byteLength(full, "utf8");
+
+  if (fullBytes <= capBytes)
+    return {
+      typeName,
+      declaration: full,
+      complete: true,
+      fullBytes,
+      sdkTypes,
+      omittedTypes: [...cutter.omitted].sort(),
+    };
+
+  // The outline names types it does not declare: those are the omitted ones worth listing. The
+  // whole closure can run to hundreds of names, most of them far from the params.
+  const members = objectMembers(dts, decls, root.type);
+  const named = new Cutter(decls, false);
+  for (const node of members ?? [root.type]) named.walk(node, new Set());
+  const outlineSdkTypes = [...named.sdkTypes].sort();
+  const doc = root.declared === undefined ? undefined : docComment(root.declared.statement);
+  return {
+    typeName,
+    declaration: [
+      ...outlineSdkTypes.map((name) => SDK_TYPES[name]),
+      ...(doc === undefined ? [] : [doc]),
+      outline(dts, typeName, root.type, members, fullBytes, capBytes),
+    ].join("\n"),
+    complete: false,
+    fullBytes,
+    sdkTypes: outlineSdkTypes,
+    omittedTypes: [...new Set([...named.named, ...named.omitted])].sort(),
+  };
+}

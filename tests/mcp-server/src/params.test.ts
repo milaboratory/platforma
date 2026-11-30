@@ -190,3 +190,64 @@ test("before places the new block ahead of an existing one", { timeout: 60_000 }
     expect(await blockIdsOf(client, projectId)).toEqual([secondId, firstId]);
   });
 });
+
+test(
+  "get_block_contract declares the params of a dev block's kind",
+  { timeout: 60_000 },
+  async () => {
+    await withMcpServer(async ({ client }) => {
+      const contract = (await call(client, "get_block_contract", { spec: enterNumbersSpec })) as {
+        kind: string;
+        source: string;
+        typeName: string;
+        complete: boolean;
+        declaration: string;
+      };
+
+      expect(contract.kind).toContain("test-enter-numbers.kind@");
+      expect(contract).toMatchObject({
+        source: "kind.d.ts",
+        typeName: "BlockParams",
+        complete: true,
+      });
+      expect(contract.declaration).toContain("type BlockParams = {\n  numbers?: number[];\n};");
+      expect(contract.declaration).not.toContain("CompiledBlockKind");
+    });
+  },
+);
+
+// Reads the central block registry: the kind resolves to a published block, whose kind files are
+// read from the registry.
+test(
+  "get_block_contract declares the params of a published kind",
+  { timeout: 60_000 },
+  async () => {
+    await withMcpServer(async ({ client }) => {
+      const kind = "@platforma-open/milaboratories.samples-and-data.kind@1.2.0";
+      const contract = (await call(client, "get_block_contract", {
+        spec: { type: "kind", kind },
+      })) as {
+        kind: string;
+        source: string;
+        complete: boolean;
+        declaration: string;
+        sdkTypes: string[];
+      };
+
+      expect(contract).toMatchObject({ kind, source: "kind.d.ts", complete: true });
+      expect(contract.sdkTypes).toEqual(["ImportFileHandle", "PlId"]);
+      expect(contract.declaration).toContain("type BlockParams = Partial<{");
+      expect(contract.declaration).not.toMatch(/Zod/);
+
+      const error = expectToolError(
+        await client.callTool({
+          name: "get_block_contract",
+          arguments: {
+            spec: { type: "kind", kind: "@platforma-open/milaboratories.no-such-block.kind@1.0.0" },
+          },
+        }),
+      );
+      expect(error).toContain("was not resolved to a block");
+    });
+  },
+);
