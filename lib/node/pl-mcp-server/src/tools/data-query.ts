@@ -1,4 +1,3 @@
-import type { McpServer } from "@modelcontextprotocol/server";
 import type {
   PFrameHandle,
   PTableHandle,
@@ -12,7 +11,7 @@ import {
   PFrameDriver,
 } from "@milaboratories/pl-model-common";
 import { z } from "zod";
-import type { ToolContext } from "./types";
+import type { ToolContext, ToolRegistrar } from "./types";
 import { safeEval } from "./sandbox";
 import { errorResult, hints, textResult } from "./types";
 
@@ -118,7 +117,7 @@ function vectorToJson(vector: PTableVector, rows: number): (string | number | nu
   return result;
 }
 
-export function registerDataQueryTools(server: McpServer, ctx: ToolContext): void {
+export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext): void {
   server.registerTool(
     "get_block_outputs",
     {

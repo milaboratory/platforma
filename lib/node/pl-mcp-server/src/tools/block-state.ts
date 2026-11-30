@@ -1,13 +1,12 @@
-import type { McpServer } from "@modelcontextprotocol/server";
 import { deriveDataFromStorage } from "@platforma-sdk/model";
 import { ModelAPIVersionMismatchError } from "@milaboratories/pl-errors";
 import { z } from "zod";
-import type { ToolContext } from "./types";
+import type { ToolContext, ToolRegistrar } from "./types";
 import { summarizeOutputs } from "./tokens";
 import { safeEval } from "./sandbox";
 import { errorResult, hints, textResult } from "./types";
 
-export function registerBlockStateTools(server: McpServer, ctx: ToolContext): void {
+export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext): void {
   server.registerTool(
     "get_project_overview",
     {

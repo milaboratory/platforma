@@ -9,11 +9,16 @@ import path from "node:path";
 /** The protocol revision the tests talk to the server in. */
 const PROTOCOL_VERSION = "2026-07-28";
 
+/** One message the server wrote to its logger. */
+export type LoggedLine = { level: "info" | "warn" | "error"; text: string };
+
 export interface McpTestContext {
   /** A client of the {@link PROTOCOL_VERSION} revision, connected to the server. */
   client: Client;
   ml: MiddleLayer;
   serverUrl: string;
+  /** What the server has written to its logger so far, in order. */
+  log: LoggedLine[];
 }
 
 export async function withMcpServer(cb: (ctx: McpTestContext) => Promise<void>): Promise<void> {
@@ -34,7 +39,16 @@ export async function withMcpServer(cb: (ctx: McpTestContext) => Promise<void>):
     ml.addRuntimeCapability("requiresUIAPIVersion", 3);
     ml.addRuntimeCapability("requiresCreatePTable", 2);
 
-    const mcpServer = new PlMcpServer({ middleLayer: ml, port: 0, secret });
+    const log: LoggedLine[] = [];
+    const record = (level: LoggedLine["level"]) => (msg: unknown) => {
+      log.push({ level, text: String(msg) });
+    };
+    const mcpServer = new PlMcpServer({
+      middleLayer: ml,
+      port: 0,
+      secret,
+      logger: { info: record("info"), warn: record("warn"), error: record("error") },
+    });
     await mcpServer.start();
 
     // Pinned: by default the client would start with the 2025 handshake, and the suite would not
@@ -51,7 +65,7 @@ export async function withMcpServer(cb: (ctx: McpTestContext) => Promise<void>):
           `Expected the test client to speak ${PROTOCOL_VERSION}, ` +
             `got ${client.getNegotiatedProtocolVersion()}`,
         );
-      await cb({ client, ml, serverUrl: mcpServer.url });
+      await cb({ client, ml, serverUrl: mcpServer.url, log });
     } finally {
       await client.close();
       await mcpServer.stop();

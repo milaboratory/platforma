@@ -1,8 +1,7 @@
-import type { McpServer } from "@modelcontextprotocol/server";
-import type { ToolContext } from "./types";
+import type { ToolContext, ToolRegistrar } from "./types";
 import { hints, textResult } from "./types";
 
-export function registerPingTool(server: McpServer, ctx: ToolContext): void {
+export function registerPingTool(server: ToolRegistrar, ctx: ToolContext): void {
   server.registerTool(
     "ping",
     {

@@ -4,6 +4,14 @@ import type {
   Project,
   ProjectListEntry,
 } from "@milaboratories/pl-middle-layer";
+import type {
+  Icon,
+  RegisteredTool,
+  ScopeChallengeHandler,
+  StandardSchemaWithJSON,
+  ToolAnnotations,
+  ToolCallback,
+} from "@modelcontextprotocol/server";
 import type { PlMcpServerCallbacks } from "../server";
 
 export type { AuthorMarker };
@@ -20,6 +28,31 @@ export interface ToolContext {
    * every call.
    */
   getAuthorMarker: () => AuthorMarker;
+}
+
+/**
+ * What a tool is registered with: the `registerTool` of an `McpServer`, in its form that takes
+ * schemas. The `register*Tools` functions get this and not the server, so that every tool they
+ * register goes through whatever the server put around the registration (the call log).
+ */
+export interface ToolRegistrar {
+  registerTool<
+    OutputArgs extends StandardSchemaWithJSON,
+    InputArgs extends StandardSchemaWithJSON | undefined = undefined,
+  >(
+    name: string,
+    config: {
+      title?: string;
+      description?: string;
+      inputSchema?: InputArgs;
+      outputSchema?: OutputArgs;
+      annotations?: ToolAnnotations;
+      icons?: Icon[];
+      scopeChallenge?: ScopeChallengeHandler;
+      _meta?: Record<string, unknown>;
+    },
+    cb: ToolCallback<InputArgs>,
+  ): RegisteredTool;
 }
 
 /**
@@ -98,4 +131,23 @@ export function errorResult(message: string, hint?: string) {
     content: [{ type: "text" as const, text }],
     isError: true,
   };
+}
+
+/** The results made by {@link timedOutResult}. */
+const timedOutResults = new WeakSet<object>();
+
+/**
+ * Returns the result of a tool that waited for something and ran out of time: the JSON of `data`
+ * with `timedOut: true` in front. It is not an error result, the caller is expected to wait again.
+ * The server's log recognises such a result with {@link isTimedOutResult}.
+ */
+export function timedOutResult(data: Record<string, unknown>) {
+  const result = textResult({ timedOut: true, ...data });
+  timedOutResults.add(result);
+  return result;
+}
+
+/** Whether `result` was made by {@link timedOutResult}. */
+export function isTimedOutResult(result: unknown): boolean {
+  return typeof result === "object" && result !== null && timedOutResults.has(result);
 }

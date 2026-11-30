@@ -3371,6 +3371,9 @@ importers:
 
   lib/node/pl-mcp-server:
     dependencies:
+      '@milaboratories/helpers':
+        specifier: workspace:*
+        version: link:../../util/helpers
       '@modelcontextprotocol/node':
         specifier: 'catalog:'
         version: 2.1.2(@modelcontextprotocol/server@2.4.0)

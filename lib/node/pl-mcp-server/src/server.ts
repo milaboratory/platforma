@@ -2,11 +2,14 @@ import { toNodeHandler } from "@modelcontextprotocol/node";
 import { createMcpHandler, McpServer, type McpHttpHandler } from "@modelcontextprotocol/server";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { randomUUID } from "node:crypto";
+import type { MiLogger } from "@milaboratories/helpers";
 import type { MiddleLayer } from "@milaboratories/pl-middle-layer";
 import type { Branded } from "@milaboratories/pl-model-common";
 import { version } from "../package.json";
 import { SERVER_INSTRUCTIONS } from "./instructions";
-import type { ToolContext } from "./tools/types";
+import type { TxCounters } from "./server-log";
+import { ServerLog } from "./server-log";
+import type { ToolContext, ToolRegistrar } from "./tools/types";
 import { authorMarkerSource } from "./tools/types";
 import { registerPingTool } from "./tools/ping";
 import { registerConnectionTools } from "./tools/connection";
@@ -91,6 +94,12 @@ export interface PlMcpServerOptions {
   secret: McpSecret;
   /** Optional callbacks for project lifecycle events (e.g. to sync UI state). */
   callbacks?: PlMcpServerCallbacks;
+  /**
+   * Where the server writes what it does: a line per tool call, the errors of failed calls, slow
+   * calls, its start and stop, and the failures outside tool handlers. Argument values and the
+   * secret are never written. Without a logger the server writes nothing.
+   */
+  logger?: MiLogger;
 }
 
 export class PlMcpServer {
@@ -106,19 +115,32 @@ export class PlMcpServer {
    * same author id, whichever client and connection it came from.
    */
   private readonly toolContext: ToolContext;
+  /** Writes the server's log; absent when the server was given no logger. */
+  private readonly log: ServerLog | undefined;
 
   constructor(options: PlMcpServerOptions) {
     this.ml = options.middleLayer ?? null;
     this.port = options.port;
     this.secret = options.secret;
     this.callbacks = options.callbacks ?? {};
+    // Also the first part of every call id in the log, which ties a logged call to the writes it
+    // made.
+    const instanceId = `mcp-${randomUUID().slice(0, 8)}`;
+    this.log = options.logger
+      ? new ServerLog({
+          logger: options.logger,
+          instanceId,
+          txCounters: () => this.txCounters(),
+          secrets: [this.secret],
+        })
+      : undefined;
     this.toolContext = {
       getMl: () => this.ml,
       requireMl: () => this.requireMl(),
       resolveProject: (id) => this.resolveProject(id),
       getOpenedProject: (id) => this.getOpenedProject(id),
       callbacks: this.callbacks,
-      getAuthorMarker: authorMarkerSource(`mcp-${randomUUID().slice(0, 8)}`),
+      getAuthorMarker: authorMarkerSource(instanceId),
     };
   }
 
@@ -145,6 +167,8 @@ export class PlMcpServer {
       // with keep-alives is what keeps a client from timing out while it waits for the headers;
       // without this a 2026-07-28 request gets one JSON body, and no bytes until the tool returns.
       responseMode: "sse",
+      // Errors the handler has nobody to answer with, and requests it refused.
+      onerror: (error) => this.log?.sdkError(error),
     });
     const serveMcp = toNodeHandler(handler);
     this.handler = handler;
@@ -175,7 +199,9 @@ export class PlMcpServer {
         }
 
         await serveMcp(req, res);
-      } catch {
+      } catch (error: unknown) {
+        // With the headers already sent there is no status left to answer with.
+        this.log?.requestFailed(req.method, res.headersSent ? undefined : 500, error);
         if (!res.headersSent) {
           res.writeHead(500, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ error: "Internal Server Error" }));
@@ -198,6 +224,7 @@ export class PlMcpServer {
         if (addr && typeof addr === "object") {
           this.port = addr.port;
         }
+        this.log?.serverStarted(this.port, version);
         return;
       } catch (err: unknown) {
         if (
@@ -234,6 +261,7 @@ export class PlMcpServer {
         server.closeAllConnections();
       });
       this.httpServer = undefined;
+      this.log?.serverStopped(this.port);
     }
   }
 
@@ -248,19 +276,16 @@ export class PlMcpServer {
   }
 
   private registerTools(server: McpServer): void {
-    const ctx = this.toolContext;
-    registerPingTool(server, ctx);
-    registerConnectionTools(server, ctx);
-    registerProjectTools(server, ctx);
-    registerBlockTools(server, ctx);
-    registerBlockParamsTools(server, ctx);
-    registerBlockStateTools(server, ctx);
-    registerBlockActionContextTools(server, ctx);
-    registerAwaitTools(server, ctx);
-    registerLogTools(server, ctx);
-    registerDataQueryTools(server, ctx);
-    registerScreenshotTool(server, ctx);
-    registerUIInteractionTools(server, ctx);
+    // The tools are registered through the log, which puts itself around every call. Nothing below
+    // sees the server itself, so a tool added here cannot be left out of the log.
+    registerAllTools(this.log ? this.log.registrar(server) : server, this.toolContext);
+  }
+
+  /** The counters of the backend client in use, for the log; `undefined` when not connected. */
+  private txCounters(): TxCounters | undefined {
+    const pl = this.ml?.pl;
+    if (pl === undefined) return undefined;
+    return { client: pl, conflicts: pl.txConflictStat.txCount };
   }
 
   /** Throws if MiddleLayer is not available (not connected to a server). */
@@ -285,4 +310,20 @@ export class PlMcpServer {
     const entry = await this.resolveProject(projectId);
     return ml.getOpenedProject(entry.id);
   }
+}
+
+/** Registers every tool of the server with `tools`. */
+function registerAllTools(tools: ToolRegistrar, ctx: ToolContext): void {
+  registerPingTool(tools, ctx);
+  registerConnectionTools(tools, ctx);
+  registerProjectTools(tools, ctx);
+  registerBlockTools(tools, ctx);
+  registerBlockParamsTools(tools, ctx);
+  registerBlockStateTools(tools, ctx);
+  registerBlockActionContextTools(tools, ctx);
+  registerAwaitTools(tools, ctx);
+  registerLogTools(tools, ctx);
+  registerDataQueryTools(tools, ctx);
+  registerScreenshotTool(tools, ctx);
+  registerUIInteractionTools(tools, ctx);
 }

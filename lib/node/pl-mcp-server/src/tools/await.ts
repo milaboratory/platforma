@@ -1,13 +1,12 @@
-import type { McpServer } from "@modelcontextprotocol/server";
 import { isTimeoutError } from "@milaboratories/pl-middle-layer";
 import { deriveDataFromStorage } from "@platforma-sdk/model";
 import { z } from "zod";
-import type { ToolContext } from "./types";
+import type { ToolContext, ToolRegistrar } from "./types";
 import { summarizeOutputs } from "./tokens";
 import { safeEval } from "./sandbox";
-import { errorResult, hints, textResult } from "./types";
+import { errorResult, hints, textResult, timedOutResult } from "./types";
 
-export function registerAwaitTools(server: McpServer, ctx: ToolContext): void {
+export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): void {
   server.registerTool(
     "await_block_done",
     {
@@ -75,8 +74,7 @@ export function registerAwaitTools(server: McpServer, ctx: ToolContext): void {
               .awaitStableValue(AbortSignal.timeout(remaining));
           } catch (e: unknown) {
             if (isTimeoutError(e)) {
-              return textResult({
-                timedOut: true,
+              return timedOutResult({
                 status: "Done",
                 note: "Computation done but outputs did not stabilize in time. Retry with a longer timeout.",
               });
@@ -143,8 +141,7 @@ export function registerAwaitTools(server: McpServer, ctx: ToolContext): void {
       // Timed out while running
       const overview = await project.overview.getValue();
       const block = overview?.blocks.find((b) => b.id === blockId);
-      return textResult({
-        timedOut: true,
+      return timedOutResult({
         status: block?.calculationStatus ?? "Unknown",
         hint: "The block is still running. Call await_block_done again with a longer timeout.",
       });

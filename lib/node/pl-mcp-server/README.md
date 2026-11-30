@@ -82,6 +82,36 @@ The desktop app uses Electron with potentially multiple WebContents layers. Scre
 
 To click on an element visible in a screenshot: divide the screenshot pixel coordinates by the device pixel ratio (typically 2 on macOS Retina).
 
+## Log
+
+Give the server a logger (`PlMcpServerOptions.logger`, the `MiLogger` of the middle layer) and it writes what it does; without one it writes nothing. Every entry is one string that starts with its kind and continues with `key=value` fields; a value that is not a plain token is written as a JSON string.
+
+| Kind                 | Level | When                                                                   |
+| -------------------- | ----- | ---------------------------------------------------------------------- |
+| `mcp-call`           | info  | A tool call ended. One line per call that reached its handler.         |
+| `mcp-call-failed`    | error | The call threw or returned an error; follows its `mcp-call` line.      |
+| `mcp-call-timeout`   | warn  | A wait (`await_block_done`) answered that it ran out of time.          |
+| `mcp-call-slow`      | warn  | The call took over 5 s. Not written for `await_block_done`.            |
+| `mcp-sdk-error`      | error | The MCP handler refused a request or failed outside a tool handler.    |
+| `mcp-request-failed` | error | An HTTP request failed outside the MCP handler (answered 500).         |
+| `mcp-server-start`   | info  | The server listens. The secret in the URL is replaced with `<secret>`. |
+| `mcp-server-stop`    | info  | The server stopped; `calls` is how many tool calls it served.          |
+
+```
+mcp-call call=mcp-1a2b3c4d#57 tool=set_block_data project=NG:0x35B1EB block=0b6d2a3e-5f0c-4c1d-9e7a-2f4b8c6d1e90 argsBytes=111 ms=107 outcome=ok resultBytes=52 inflight=0 txConflictsDuring=0
+```
+
+- `call`: the id of the server instance (also the author id of the writes it makes) and the number of the call. The other lines about the same call carry the same id.
+- `project`, `block`: the `projectId` and `blockId` arguments, when the call has them.
+- `argsBytes`, `resultBytes`: sizes as JSON. `resultBytes` is 0 when the handler threw.
+- `outcome`: `ok`, `error` (the handler returned `isError: true`) or `thrown`.
+- `inflight`: other calls that were being served when this one started.
+- `txConflictsDuring`: commit conflicts of the backend client between the start and the end of the call. The client counts them for all its work, so calls in flight at the same time report the same conflicts. Absent without a backend.
+
+`mcp-call-failed` adds `argKeys` (the names of the top-level arguments) and `error` (the first line of the error); the lines after the first hold the whole error: for a thrown one its stack and the stack of every `cause`, for an error result its text.
+
+Argument values are never written, only the two ids, sizes and names: arguments carry passwords, block data, paths and code. A call refused before its handler (arguments that do not fit the schema, an unknown tool) writes no line.
+
 ## Development
 
 ```bash
