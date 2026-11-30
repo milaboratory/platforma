@@ -1,4 +1,5 @@
 import { BLOCK_STORAGE_FACADE_VERSION, isBlockStorage } from "@platforma-sdk/model";
+import { importsOf, type ImportsSummary } from "./imports";
 import { estimateTokens, summarizeOutputs, type OutputSummary } from "./tokens";
 import { errorResult } from "./types";
 import { isRecord, jsonChars, outlineValue, type ValueOutline } from "./value-outline";
@@ -118,17 +119,21 @@ export type BlockView =
       dataVersion: string | undefined;
       plugins?: Record<string, { name: string; dataVersion: string | undefined } & BoundedData>;
       outputs: OutputSummary[];
+      /** The files the block imports, when its outputs carry import progress. */
+      imports?: ImportsSummary;
     } & BoundedData)
   | {
       modelApiVersion: number;
       legacy: true;
       note: string;
       outputs: OutputSummary[];
+      imports?: ImportsSummary;
     };
 
 /**
- * The shared block view: model API version, data (or its outline), plugin data and the output
- * summary. A legacy block shows its outputs only. Built from stored fields; nothing is run.
+ * The shared block view: model API version, data (or its outline), plugin data, the output
+ * summary and, when the outputs carry import progress, the imports summary. A legacy block shows
+ * its outputs only. Built from stored fields; nothing is run.
  *
  * @param block the block's entry in the project overview (for its feature flags)
  * @param state the block state: its raw storage and outputs
@@ -137,7 +142,9 @@ export function blockView(
   block: BlockWithFlags | undefined,
   state: { blockStorage: unknown; outputs?: unknown },
 ): BlockView {
-  const outputs = summarizeOutputs(isRecord(state.outputs) ? state.outputs : undefined);
+  const rawOutputs = isRecord(state.outputs) ? state.outputs : undefined;
+  const outputs = summarizeOutputs(rawOutputs);
+  const imports = importsOf(rawOutputs);
   const modelApiVersion = modelApiVersionOf(block, state.blockStorage);
   if (modelApiVersion !== undefined && isLegacy(modelApiVersion))
     return {
@@ -147,6 +154,7 @@ export function blockView(
         "The block is built on the legacy block API: MCP shows its outputs, does not show " +
         "or write its data. It can still be run.",
       outputs,
+      ...(imports !== undefined ? { imports } : {}),
     };
   const storage = readStorageView(state.blockStorage);
   const view: BlockView = {
@@ -154,6 +162,7 @@ export function blockView(
     dataVersion: storage.dataVersion,
     ...boundData(storage.data, "Use get_block_state with `transform`, e.g. `data.someKey`."),
     outputs,
+    ...(imports !== undefined ? { imports } : {}),
   };
   const handles = Object.keys(storage.plugins);
   if (handles.length > 0)

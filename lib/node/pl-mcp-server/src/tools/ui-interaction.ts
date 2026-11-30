@@ -148,7 +148,7 @@ export function registerUIInteractionTools(server: ToolRegistrar, ctx: ToolConte
       title: "Execute JavaScript",
       annotations: { ...hints.unpredictable, openWorldHint: true },
       description:
-        "Execute JavaScript in a renderer and return the result. By default runs in the topmost webContents (main app / topmost modal). Pass projectId + blockId to run inside that block's webview, where `window.platforma` is exposed and the driverKit (e.g. `window.platforma.lsDriver.getLocalFileHandle`) is callable. The block must already be open — call `select_block` first if needed.",
+        "Execute JavaScript in a renderer and return the result. By default runs in the topmost webContents (main app / topmost modal). Pass projectId + blockId to run inside that block's webview, where `window.platforma` is exposed. The block must already be open — call `select_block` first if needed. Not needed for files: list_files, get_file_handles and read_file find, hand over and read them without the window.",
       inputSchema: z.object({
         code: z.string().describe("JavaScript code to execute"),
         projectId: z

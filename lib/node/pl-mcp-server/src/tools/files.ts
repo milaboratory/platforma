@@ -1,0 +1,890 @@
+import type {
+  ImportFileHandle,
+  LocalBlobHandle,
+  LocalImportFileHandle,
+  RemoteBlobHandle,
+  StorageEntry,
+  StorageHandle,
+  TableRange,
+} from "@milaboratories/pl-model-common";
+import * as fsp from "node:fs/promises";
+import * as path from "node:path";
+import { z } from "zod";
+import { isImportHandle } from "./imports";
+import { safeEval } from "./sandbox";
+import type { ToolContext, ToolRegistrar } from "./types";
+import { errorResult, hints, RESULT_CHAR_LIMIT, textResult, transformFailedResult } from "./types";
+import { isRecord } from "./value-outline";
+
+/** Entries `list_files` gives by default. */
+export const LIST_DEFAULT_LIMIT = 100;
+/** The most entries one `list_files` page has. */
+export const LIST_MAX_LIMIT = 500;
+/** The most files one `get_file_handles` call makes handles for. */
+export const MAX_HANDLES = 200;
+/** Bytes `read_file` reads by default. */
+export const READ_DEFAULT_BYTES = 16_384;
+/** The most bytes `read_file` returns. */
+export const READ_MAX_BYTES = 65_536;
+/** The most bytes `read_file` reads for a `transform`. */
+export const READ_MAX_TRANSFORM_BYTES = 4 * 1024 * 1024;
+/** How long one read of a block's blob may take before it is given up. */
+const BLOB_READ_TIMEOUT_MS = 60_000;
+/** Default timeout of a `transform`, in milliseconds. */
+const DEFAULT_TRANSFORM_TIMEOUT = 5000;
+/** How many new import handles of one write are checked at once. */
+const HANDLE_CHECK_CONCURRENCY = 16;
+
+/** What the file tools use of the middle layer's ls driver (`InternalLsDriver`). */
+export type FileLsDriver = {
+  getStorageList(): Promise<StorageEntry[]>;
+  getLocalFileHandle(localPath: string): Promise<LocalImportFileHandle>;
+  getLocalFileSize(file: LocalImportFileHandle): Promise<number>;
+  getLocalFileContent(file: LocalImportFileHandle, range?: TableRange): Promise<Uint8Array>;
+  listRemoteFilesWithFileStats(
+    storage: StorageHandle,
+    fullPath: string,
+  ): Promise<{
+    entries: (
+      | { type: "dir"; name: string; fullPath: string; size: number }
+      | { type: "file"; name: string; fullPath: string; handle: ImportFileHandle; size: number }
+    )[];
+  }>;
+};
+
+/** What `read_file` uses of the middle layer's blob driver (`DownloadDriver`). */
+export type FileBlobDriver = {
+  getLocalPath(handle: LocalBlobHandle): string;
+  getContent(
+    handle: LocalBlobHandle | RemoteBlobHandle,
+    options: { range?: { from: number; to: number }; signal?: AbortSignal },
+  ): Promise<Uint8Array>;
+};
+
+// ---------------------------------------------------------------------------------------------
+// Handles parsed from strings: the only place their brands are put on.
+// ---------------------------------------------------------------------------------------------
+
+/** An `upload://` handle as the ls driver takes it; `undefined` for any other string. */
+export function asUploadHandle(s: string): LocalImportFileHandle | undefined {
+  return s.startsWith("upload://upload/") ? (s as LocalImportFileHandle) : undefined;
+}
+
+const LOCAL_BLOB_RE = /^blob\+local:\/\/download\/.*#.*$/;
+const REMOTE_BLOB_RE = /^blob\+remote:\/\/download\/.+\/(\d+)#.*$/;
+
+/** A blob handle of a block output, with the size a remote one carries. */
+export type ParsedBlobHandle =
+  | { kind: "local"; handle: LocalBlobHandle }
+  | { kind: "remote"; handle: RemoteBlobHandle; size: number };
+
+/** Parses a block-output blob handle (`blob+local://` or `blob+remote://`); else `undefined`. */
+export function parseBlobHandle(s: string): ParsedBlobHandle | undefined {
+  if (LOCAL_BLOB_RE.test(s)) return { kind: "local", handle: s as LocalBlobHandle };
+  const remote = REMOTE_BLOB_RE.exec(s);
+  if (remote !== null)
+    return { kind: "remote", handle: s as RemoteBlobHandle, size: Number(remote[1]) };
+  return undefined;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Storages
+// ---------------------------------------------------------------------------------------------
+
+/** Whether a storage is on this computer (`local://` handle) or a remote data library. */
+export function storageKind(entry: StorageEntry): "local" | "remote" {
+  return entry.handle.startsWith("local://") ? "local" : "remote";
+}
+
+/** The root folder of a local storage, from its handle (`local://<id>/<encoded root>`). */
+export function localStorageRoot(entry: StorageEntry): string {
+  return decodeURIComponent(entry.handle.slice(entry.handle.lastIndexOf("/") + 1));
+}
+
+/** Finds a storage by its id, then by its name. */
+export function findStorage(storages: StorageEntry[], ref: string): StorageEntry | undefined {
+  return storages.find((s) => s.id === ref) ?? storages.find((s) => s.name === ref);
+}
+
+function unknownStorage(ref: string, storages: StorageEntry[]) {
+  return errorResult(
+    `No storage "${ref}".`,
+    `Storages: ${storages.map((s) => s.id).join(", ") || "none"}. list_files with no arguments lists them.`,
+  );
+}
+
+/** A path of a local storage made absolute: a relative one is under the storage's root. */
+function localPath(entry: StorageEntry | undefined, p: string): string {
+  if (path.isAbsolute(p)) return p;
+  return path.join(entry === undefined ? "/" : localStorageRoot(entry), p);
+}
+
+// ---------------------------------------------------------------------------------------------
+// list_files
+// ---------------------------------------------------------------------------------------------
+
+/** One entry of a folder. */
+export type ListedEntry = { name: string; type: "file" | "dir"; path: string; size?: number };
+
+/** A page of a folder's entries. */
+export type ListPage = {
+  total: number;
+  offset: number;
+  entries: ListedEntry[];
+  hasMore: boolean;
+  nextOffset?: number;
+};
+
+/** Options of {@link pageEntries}. */
+export type PageOptions = {
+  pattern?: RegExp;
+  type?: "file" | "dir";
+  offset: number;
+  limit: number;
+};
+
+/**
+ * Filters entries by `pattern` (tested against the name) and `type`, sorts them by name and
+ * returns the page `[offset, offset + limit)`.
+ */
+export function pageEntries<E extends { name: string; type: "file" | "dir" }>(
+  entries: E[],
+  options: PageOptions,
+): { total: number; page: E[]; hasMore: boolean; nextOffset?: number } {
+  const matching = entries
+    .filter((e) => (options.type === undefined || e.type === options.type) && matches(e, options))
+    .toSorted((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  const page = matching.slice(options.offset, options.offset + options.limit);
+  const end = options.offset + page.length;
+  const hasMore = end < matching.length;
+  return { total: matching.length, page, hasMore, ...(hasMore ? { nextOffset: end } : {}) };
+}
+
+function matches(entry: { name: string }, options: PageOptions): boolean {
+  if (options.pattern === undefined) return true;
+  options.pattern.lastIndex = 0;
+  return options.pattern.test(entry.name);
+}
+
+/** The page size asked for, clamped to `[1, LIST_MAX_LIMIT]`. */
+export function clampLimit(limit: number | undefined, fallback: number, max: number): number {
+  if (limit === undefined || !Number.isFinite(limit)) return fallback;
+  return Math.min(max, Math.max(1, Math.floor(limit)));
+}
+
+/** Compiles the `pattern` of `list_files`; an error text when it is not a valid regexp. */
+export function compilePattern(pattern: string | undefined): RegExp | string | undefined {
+  if (pattern === undefined || pattern === "") return undefined;
+  try {
+    return new RegExp(pattern);
+  } catch (e: unknown) {
+    return e instanceof Error ? e.message : String(e);
+  }
+}
+
+/**
+ * Lists a local folder. Every entry's type comes from the folder listing (a symbolic link from a
+ * `stat` of its target); sizes are read with one `stat` per file of the returned page only, so a
+ * large folder costs one listing, not one `stat` per entry.
+ */
+export async function listLocalFolder(dir: string, options: PageOptions): Promise<ListPage> {
+  const dirents = await fsp.readdir(dir, { withFileTypes: true });
+  const entries: ListedEntry[] = [];
+  for (const d of dirents) {
+    const full = path.join(dir, d.name);
+    let type: "file" | "dir" | undefined;
+    if (d.isFile()) type = "file";
+    else if (d.isDirectory()) type = "dir";
+    else if (d.isSymbolicLink()) {
+      try {
+        const st = await fsp.stat(full);
+        type = st.isFile() ? "file" : st.isDirectory() ? "dir" : undefined;
+      } catch {
+        type = undefined; // a dangling link
+      }
+    }
+    if (type !== undefined) entries.push({ name: d.name, type, path: full });
+  }
+  const { total, page, hasMore, nextOffset } = pageEntries(entries, options);
+  const withSizes = await Promise.all(
+    page.map(async (e): Promise<ListedEntry> => {
+      if (e.type !== "file") return e;
+      try {
+        return { ...e, size: (await fsp.stat(e.path)).size };
+      } catch {
+        return e;
+      }
+    }),
+  );
+  return {
+    total,
+    offset: options.offset,
+    entries: withSizes,
+    hasMore,
+    ...(nextOffset !== undefined ? { nextOffset } : {}),
+  };
+}
+
+/** Lists a folder of a remote storage; the listing gives sizes. */
+export async function listRemoteFolder(
+  ls: FileLsDriver,
+  storage: StorageEntry,
+  dir: string,
+  options: PageOptions,
+): Promise<ListPage> {
+  const listing = await ls.listRemoteFilesWithFileStats(storage.handle, dir);
+  const entries = listing.entries.map((e): ListedEntry => ({
+    name: e.name,
+    type: e.type,
+    path: e.fullPath,
+    ...(e.type === "file" ? { size: e.size } : {}),
+  }));
+  const { total, page, hasMore, nextOffset } = pageEntries(entries, options);
+  return {
+    total,
+    offset: options.offset,
+    entries: page,
+    hasMore,
+    ...(nextOffset !== undefined ? { nextOffset } : {}),
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// get_file_handles
+// ---------------------------------------------------------------------------------------------
+
+/** The handle of one file, or why there is none. */
+export type HandleResult =
+  | { path: string; handle: ImportFileHandle; size?: number }
+  | { path: string; error: string };
+
+/** Makes the import handle of a local file; a folder or a relative path gets an error. */
+export async function localFileHandle(ls: FileLsDriver, p: string): Promise<HandleResult> {
+  if (!path.isAbsolute(p)) return { path: p, error: "Not an absolute path." };
+  try {
+    const st = await fsp.stat(p);
+    if (!st.isFile()) return { path: p, error: "Not a file." };
+    return { path: p, handle: await ls.getLocalFileHandle(p), size: st.size };
+  } catch (e: unknown) {
+    return { path: p, error: errorText(e) };
+  }
+}
+
+function trimSlashes(p: string): string {
+  return p.replace(/^\/+|\/+$/g, "");
+}
+
+/**
+ * The `index://` handles of files of a remote storage. A handle carries what the storage's
+ * listing gives, so the folder of each file is listed (once per folder) and the file looked up in
+ * it by its full path.
+ */
+export async function remoteFileHandles(
+  ls: FileLsDriver,
+  storage: StorageEntry,
+  paths: string[],
+): Promise<HandleResult[]> {
+  const folderOf = (p: string) => {
+    const trimmed = trimSlashes(p);
+    const slash = trimmed.lastIndexOf("/");
+    return slash < 0 ? "" : trimmed.slice(0, slash);
+  };
+  const listings = new Map<
+    string,
+    Promise<Awaited<ReturnType<FileLsDriver["listRemoteFilesWithFileStats"]>>>
+  >();
+  return await Promise.all(
+    paths.map(async (p): Promise<HandleResult> => {
+      const folder = folderOf(p);
+      let listing = listings.get(folder);
+      if (listing === undefined) {
+        listing = ls.listRemoteFilesWithFileStats(storage.handle, folder);
+        listings.set(folder, listing);
+      }
+      try {
+        const { entries } = await listing;
+        const entry = entries.find(
+          (e) => e.fullPath === p || trimSlashes(e.fullPath) === trimSlashes(p),
+        );
+        if (entry === undefined) return { path: p, error: "No such file in the storage." };
+        if (entry.type !== "file") return { path: p, error: "Not a file." };
+        return { path: p, handle: entry.handle, size: entry.size };
+      } catch (e: unknown) {
+        return { path: p, error: errorText(e) };
+      }
+    }),
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// read_file
+// ---------------------------------------------------------------------------------------------
+
+/** A range clamped to a size: `[from, to)`, empty at or past the end. */
+export function clampRange(
+  offset: number,
+  length: number,
+  size: number,
+): { from: number; to: number } {
+  const from = Math.min(Math.max(0, offset), size);
+  return { from, to: Math.min(from + Math.max(0, length), size) };
+}
+
+/**
+ * The length of the part of `bytes` that ends on a whole UTF-8 character: up to 3 bytes of a
+ * character cut by the end of the range are left for the next read.
+ */
+export function wholeUtf8Length(bytes: Uint8Array): number {
+  const n = bytes.length;
+  for (let back = 1; back <= Math.min(4, n); back++) {
+    const b = bytes[n - back];
+    if ((b & 0xc0) === 0x80) continue; // a continuation byte: look further back
+    const need = b >= 0xf0 ? 4 : b >= 0xe0 ? 3 : b >= 0xc0 ? 2 : 1;
+    return need > back ? n - back : n;
+  }
+  return n;
+}
+
+/** Decoded content: text when it is UTF-8 without NUL bytes, otherwise binary. */
+export type Decoded =
+  | { encoding: "utf-8"; text: string; usedBytes: number }
+  | { encoding: "binary"; usedBytes: number };
+
+/**
+ * Decodes a range of a file. `eof` says the range ends at the end of the file; when it does not,
+ * a character cut by the range end is left out (`usedBytes` is less than the range).
+ */
+export function decodeContent(bytes: Uint8Array, eof: boolean): Decoded {
+  const used = eof ? bytes.length : wholeUtf8Length(bytes);
+  const part = bytes.subarray(0, used);
+  if (part.includes(0)) return { encoding: "binary", usedBytes: bytes.length };
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(part);
+    return { encoding: "utf-8", text, usedBytes: used };
+  } catch {
+    return { encoding: "binary", usedBytes: bytes.length };
+  }
+}
+
+/** Characters of a `read_file` result the content may take; the rest is for the other fields. */
+export const READ_CONTENT_CHARS = RESULT_CHAR_LIMIT - 1000;
+
+/**
+ * Cuts decoded content so that the result stays under the result size limit: text to the
+ * characters whose JSON fits in {@link READ_CONTENT_CHARS}, base64 to the bytes whose encoding
+ * fits. `usedBytes` then counts the bytes kept, so `nextOffset` continues after them.
+ */
+export function fitToResult(decoded: Decoded, base64: boolean): Decoded {
+  if (decoded.encoding === "binary") {
+    if (!base64) return decoded;
+    const maxBytes = Math.floor(READ_CONTENT_CHARS / 4) * 3;
+    return decoded.usedBytes <= maxBytes ? decoded : { encoding: "binary", usedBytes: maxBytes };
+  }
+  if (JSON.stringify(decoded.text).length <= READ_CONTENT_CHARS) return decoded;
+  // The longest prefix whose JSON fits; a cut never splits a surrogate pair.
+  let lo = 0;
+  let hi = decoded.text.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (JSON.stringify(decoded.text.slice(0, mid)).length <= READ_CONTENT_CHARS) lo = mid;
+    else hi = mid - 1;
+  }
+  let cut = lo;
+  const code = decoded.text.charCodeAt(cut - 1);
+  if (cut > 0 && code >= 0xd800 && code <= 0xdbff) cut--;
+  const text = decoded.text.slice(0, cut);
+  return { encoding: "utf-8", text, usedBytes: Buffer.byteLength(text, "utf8") };
+}
+
+/** What a source of `read_file` reads: its size, and a range of its bytes. */
+type ReadSource = {
+  kind: "local" | "upload" | "blob";
+  size: number;
+  read(range: { from: number; to: number }): Promise<Uint8Array>;
+};
+
+/** Reads a range of a local file. */
+async function readLocalRange(p: string, range: { from: number; to: number }) {
+  const fh = await fsp.open(p, "r");
+  try {
+    const buffer = Buffer.alloc(range.to - range.from);
+    const { bytesRead } = await fh.read(buffer, 0, buffer.length, range.from);
+    return new Uint8Array(buffer.subarray(0, bytesRead));
+  } finally {
+    await fh.close();
+  }
+}
+
+/** The error a `read_file` of an `index://` handle gets. */
+export const INDEX_HANDLE_ERROR =
+  "An index:// handle names a file in a remote data library; MCP cannot read it from here.";
+export const INDEX_HANDLE_HINT =
+  "Give the handle to the block (set_block_data) and read what the block makes of it: blocks " +
+  "that read such a file in their pre-run give its content, or a part of it, as an output blob " +
+  "(a blob+remote:// or blob+local:// handle in get_block_state outputs); read_file reads that " +
+  "handle.";
+
+/** Resolves what `read_file` was given to a source; an error result when it cannot be read. */
+async function resolveSource(
+  ls: FileLsDriver,
+  blob: FileBlobDriver,
+  input: { path?: string; handle?: string },
+  signal: AbortSignal,
+): Promise<ReadSource | ReturnType<typeof errorResult>> {
+  if (input.path !== undefined) {
+    const p = input.path;
+    if (!path.isAbsolute(p)) return errorResult(`Not an absolute path: ${p}`);
+    const st = await fsp.stat(p);
+    if (!st.isFile()) return errorResult(`Not a file: ${p}`);
+    return { kind: "local", size: st.size, read: (range) => readLocalRange(p, range) };
+  }
+  const handle = input.handle ?? "";
+  if (handle.startsWith("index://")) return errorResult(INDEX_HANDLE_ERROR, INDEX_HANDLE_HINT);
+  const upload = asUploadHandle(handle);
+  if (upload !== undefined) {
+    const size = await ls.getLocalFileSize(upload);
+    return {
+      kind: "upload",
+      size,
+      read: (range) =>
+        ls.getLocalFileContent(upload, { offset: range.from, length: range.to - range.from }),
+    };
+  }
+  const parsed = parseBlobHandle(handle);
+  if (parsed !== undefined) {
+    const size =
+      parsed.kind === "remote"
+        ? parsed.size
+        : (await fsp.stat(blob.getLocalPath(parsed.handle))).size;
+    return {
+      kind: "blob",
+      size,
+      read: (range) => blob.getContent(parsed.handle, { range, signal }),
+    };
+  }
+  return errorResult(
+    "Not a handle read_file reads.",
+    "Give `path` (an absolute local path), an upload:// import handle (get_file_handles), or a " +
+      "blob+local:// / blob+remote:// handle from a block's outputs.",
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Import handles written into block data
+// ---------------------------------------------------------------------------------------------
+
+/** One import handle in a value, with its JSON path. */
+export type FoundHandle = { path: string; handle: ImportFileHandle };
+
+const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+
+/** Every import handle in `value`, with its path (`a.b[2]`, `(root)` for the value itself). */
+export function importHandlesIn(value: unknown): FoundHandle[] {
+  const found: FoundHandle[] = [];
+  const walk = (v: unknown, p: string) => {
+    if (isImportHandle(v)) found.push({ path: p || "(root)", handle: v });
+    else if (Array.isArray(v)) v.forEach((item, i) => walk(item, `${p}[${i}]`));
+    else if (isRecord(v))
+      for (const [k, item] of Object.entries(v))
+        walk(
+          item,
+          IDENTIFIER.test(k) ? (p === "" ? k : `${p}.${k}`) : `${p}[${JSON.stringify(k)}]`,
+        );
+  };
+  walk(value, "");
+  return found;
+}
+
+/** A handle a write would store that does not check out. */
+export type InvalidHandle = { path: string; error: string };
+
+/**
+ * Checks the import handles `next` carries that `current` does not: an `upload://` handle must be
+ * signed by this computer and name a file that exists unchanged since the handle was made; an
+ * `index://` handle must parse. Handles already stored are not checked: their file may have
+ * changed since, and that must not keep the rest of the data from being written.
+ */
+export async function invalidNewImportHandles(
+  ls: Pick<FileLsDriver, "getLocalFileSize">,
+  current: unknown,
+  next: unknown,
+): Promise<InvalidHandle[]> {
+  const stored = new Set(importHandlesIn(current).map((h) => h.handle));
+  const fresh = importHandlesIn(next).filter((h) => !stored.has(h.handle));
+  const checked = new Map<string, Promise<string | undefined>>();
+  const check = (handle: ImportFileHandle): Promise<string | undefined> => {
+    const upload = asUploadHandle(handle);
+    if (upload === undefined) return Promise.resolve(indexHandleProblem(handle));
+    return ls.getLocalFileSize(upload).then(
+      () => undefined,
+      (e: unknown) => errorText(e),
+    );
+  };
+  const invalid: InvalidHandle[] = [];
+  for (let i = 0; i < fresh.length; i += HANDLE_CHECK_CONCURRENCY) {
+    const batch = fresh.slice(i, i + HANDLE_CHECK_CONCURRENCY);
+    const problems = await Promise.all(
+      batch.map(({ handle }) => {
+        let p = checked.get(handle);
+        if (p === undefined) {
+          p = check(handle);
+          checked.set(handle, p);
+        }
+        return p;
+      }),
+    );
+    batch.forEach(({ path: p }, j) => {
+      const problem = problems[j];
+      if (problem !== undefined) invalid.push({ path: p, error: problem });
+    });
+  }
+  return invalid;
+}
+
+function indexHandleProblem(handle: string): string | undefined {
+  try {
+    const data: unknown = JSON.parse(decodeURIComponent(handle.slice("index://index/".length)));
+    if (isRecord(data) && typeof data.storageId === "string" && typeof data.path === "string")
+      return undefined;
+  } catch {
+    // reported below
+  }
+  return "The index:// handle does not parse.";
+}
+
+/** The most invalid handles a refusal names. */
+const MAX_INVALID_NAMED = 10;
+
+/** The refusal of a write that carries invalid new import handles. */
+export function invalidHandlesResult(invalid: InvalidHandle[]) {
+  const named = invalid
+    .slice(0, MAX_INVALID_NAMED)
+    .map((h) => `${h.path}: ${h.error}`)
+    .join("; ");
+  const more =
+    invalid.length > MAX_INVALID_NAMED ? ` (and ${invalid.length - MAX_INVALID_NAMED} more)` : "";
+  return errorResult(
+    `The new data has ${invalid.length} import handle(s) that do not check out: ${named}${more}. ` +
+      "Nothing was changed.",
+    "Make the handles with get_file_handles and copy them as they are. A handle of a local file " +
+      "stops checking out when the file is changed, moved or deleted: make a new one.",
+  );
+}
+
+function errorText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tools
+// ---------------------------------------------------------------------------------------------
+
+/** Input of `list_files`. */
+export type ListFilesInput = {
+  storage?: string;
+  path?: string;
+  pattern?: string;
+  type?: "file" | "dir";
+  offset?: number;
+  limit?: number;
+};
+
+/** The storages, or a page of a folder's entries (`list_files`). */
+export async function listFilesResult(ls: FileLsDriver, input: ListFilesInput) {
+  const { storage, path: dir, pattern, type, offset, limit } = input;
+  const storages = await ls.getStorageList();
+  if (storage === undefined && dir === undefined)
+    return textResult({
+      storages: storages.map((s) => ({
+        id: s.id,
+        name: s.name,
+        kind: storageKind(s),
+        initialPath: s.initialFullPath,
+      })),
+    });
+
+  const compiled = compilePattern(pattern);
+  if (typeof compiled === "string")
+    return errorResult(`\`pattern\` is not a valid regular expression: ${compiled}`);
+  const options: PageOptions = {
+    pattern: compiled,
+    type,
+    offset: Math.max(0, Math.floor(offset ?? 0)),
+    limit: clampLimit(limit, LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
+  };
+
+  const entry = storage === undefined ? undefined : findStorage(storages, storage);
+  if (storage !== undefined && entry === undefined) return unknownStorage(storage, storages);
+  try {
+    if (entry !== undefined && storageKind(entry) === "remote") {
+      const folder = dir ?? "";
+      return textResult({
+        storage: entry.id,
+        path: folder,
+        ...(await listRemoteFolder(ls, entry, folder, options)),
+      });
+    }
+    const folder = localPath(entry, dir ?? entry?.initialFullPath ?? "/");
+    return textResult({
+      ...(entry !== undefined ? { storage: entry.id } : {}),
+      path: folder,
+      ...(await listLocalFolder(folder, options)),
+    });
+  } catch (e: unknown) {
+    return errorResult(
+      `Cannot list ${dir ?? "the folder"}: ${errorText(e)}`,
+      "Check the path with list_files on its parent folder.",
+    );
+  }
+}
+
+/** Import handles for files (`get_file_handles`). */
+export async function fileHandlesResult(
+  ls: FileLsDriver,
+  input: { paths: string[]; storage?: string },
+) {
+  const { paths, storage } = input;
+  if (paths.length === 0) return errorResult("`paths` is empty.");
+  if (paths.length > MAX_HANDLES)
+    return errorResult(
+      `${paths.length} paths; at most ${MAX_HANDLES} per call.`,
+      "Split the paths over several calls.",
+    );
+  let results: HandleResult[];
+  if (storage === undefined) {
+    results = await Promise.all(paths.map((p) => localFileHandle(ls, p)));
+  } else {
+    const storages = await ls.getStorageList();
+    const entry = findStorage(storages, storage);
+    if (entry === undefined) return unknownStorage(storage, storages);
+    results =
+      storageKind(entry) === "remote"
+        ? await remoteFileHandles(ls, entry, paths)
+        : await Promise.all(paths.map((p) => localFileHandle(ls, localPath(entry, p))));
+  }
+  const handles = results.filter((r) => "handle" in r);
+  const errors = results.filter((r) => "error" in r);
+  return textResult({ handles, ...(errors.length > 0 ? { errors } : {}) });
+}
+
+/** Input of `read_file`. */
+export type ReadFileInput = {
+  path?: string;
+  handle?: string;
+  offset?: number;
+  length?: number;
+  base64?: boolean;
+  transform?: string;
+  transformTimeout?: number;
+};
+
+/** The signal of one read: the tool call's, and {@link BLOB_READ_TIMEOUT_MS}. */
+export function readSignal(callSignal: AbortSignal | undefined): AbortSignal {
+  const timeout = AbortSignal.timeout(BLOB_READ_TIMEOUT_MS);
+  return callSignal === undefined ? timeout : AbortSignal.any([callSignal, timeout]);
+}
+
+/** A bounded read of a file (`read_file`). */
+export async function readFileResult(
+  ls: FileLsDriver,
+  blob: FileBlobDriver,
+  input: ReadFileInput,
+  signal: AbortSignal,
+) {
+  if ((input.path === undefined) === (input.handle === undefined))
+    return errorResult("Give either `path` or `handle`.");
+
+  let source: ReadSource | ReturnType<typeof errorResult>;
+  try {
+    source = await resolveSource(ls, blob, input, signal);
+  } catch (e: unknown) {
+    return errorResult(
+      `Cannot read ${input.path ?? "the handle"}: ${errorText(e)}`,
+      input.path === undefined
+        ? "A handle of a local file stops working when the file changes; make a new one " +
+            "with get_file_handles. A blob handle comes from get_block_state outputs."
+        : undefined,
+    );
+  }
+  if ("isError" in source) return source;
+
+  const max = input.transform !== undefined ? READ_MAX_TRANSFORM_BYTES : READ_MAX_BYTES;
+  const length = Math.min(max, Math.max(1, Math.floor(input.length ?? READ_DEFAULT_BYTES)));
+  const range = clampRange(Math.floor(input.offset ?? 0), length, source.size);
+  let bytes: Uint8Array;
+  try {
+    bytes = range.to > range.from ? await source.read(range) : new Uint8Array(0);
+  } catch (e: unknown) {
+    return errorResult(`Read failed: ${errorText(e)}`);
+  }
+  const eof = range.from + bytes.length >= source.size;
+  let decoded = decodeContent(bytes, eof);
+  if (input.transform === undefined) decoded = fitToResult(decoded, input.base64 === true);
+  const used = decoded.usedBytes;
+  bytes = bytes.subarray(0, used);
+  const end = range.from + used;
+  const meta = {
+    source: source.kind,
+    size: source.size,
+    offset: range.from,
+    bytesRead: used,
+    eof: end >= source.size,
+    ...(end < source.size ? { nextOffset: end } : {}),
+    encoding: decoded.encoding,
+  };
+  const base64 = decoded.encoding === "binary" ? Buffer.from(bytes).toString("base64") : undefined;
+
+  if (input.transform !== undefined) {
+    try {
+      const result = await safeEval(
+        input.transform,
+        {
+          text: decoded.encoding === "utf-8" ? decoded.text : undefined,
+          base64,
+          size: meta.size,
+          offset: meta.offset,
+          bytesRead: meta.bytesRead,
+          eof: meta.eof,
+        },
+        input.transformTimeout ?? DEFAULT_TRANSFORM_TIMEOUT,
+      );
+      return textResult({ ...meta, result });
+    } catch (e: unknown) {
+      return transformFailedResult(
+        e,
+        "Check the expression. Available variables: text, base64, size, offset, bytesRead, eof.",
+      );
+    }
+  }
+  if (decoded.encoding === "utf-8") return textResult({ ...meta, text: decoded.text });
+  return textResult(input.base64 === true ? { ...meta, base64 } : meta);
+}
+
+export function registerFileTools(server: ToolRegistrar, ctx: ToolContext): void {
+  const drivers = () => {
+    const kit = ctx.requireMl().internalDriverKit;
+    const ls: FileLsDriver = kit.lsDriver;
+    const blob: FileBlobDriver = kit.blobDriver;
+    return { ls, blob };
+  };
+
+  server.registerTool(
+    "list_files",
+    {
+      title: "List Files",
+      annotations: hints.read,
+      description:
+        "List the storages files can be taken from, or the entries of a folder in one. With no " +
+        "arguments: the storages, `[{ id, name, kind: local|remote, initialPath }]` (local: " +
+        "this computer; remote: data libraries of the server). With `storage` (an id) and " +
+        "`path`: the folder's entries `{ name, type: file|dir, path, size? }`, sorted by name, " +
+        "a page at a time (`total`, `hasMore`, `nextOffset`). `path` alone lists a folder of " +
+        "this computer. Listing gives no handles: get_file_handles makes them for the files " +
+        "you pick, and that is how files are given to a block.",
+      inputSchema: z.object({
+        storage: z
+          .string()
+          .optional()
+          .describe("Storage id (or name) from the storage list. Omit for this computer."),
+        path: z
+          .string()
+          .optional()
+          .describe(
+            "Folder to list. Local: absolute, or relative to the storage's root; omitted, the " +
+              "storage's initial folder. Remote: the folder's path in the storage, '' for its top.",
+          ),
+        pattern: z
+          .string()
+          .optional()
+          .describe(
+            "JavaScript regular expression the entry name must match (tested anywhere in the " +
+              "name: anchor it with ^…$ for the whole name), e.g. `^S\\d+_R[12]\\.fastq\\.gz$`.",
+          ),
+        type: z.enum(["file", "dir"]).optional().describe("Only files, or only folders."),
+        offset: z.number().optional().describe("Entries to skip (default 0)."),
+        limit: z
+          .number()
+          .optional()
+          .describe(`Entries per page (default ${LIST_DEFAULT_LIMIT}, at most ${LIST_MAX_LIMIT}).`),
+      }),
+    },
+    async (input) => listFilesResult(drivers().ls, input),
+  );
+
+  server.registerTool(
+    "get_file_handles",
+    {
+      title: "Get File Handles",
+      annotations: hints.read,
+      description:
+        "Make import handles for files: this is how files are given to a block. Put a handle " +
+        "into the block's data where the block takes a file (set_block_data); when the block " +
+        "runs, a file of this computer is uploaded to the server, a file of a data library is " +
+        "used where it is. get_block_state shows the progress under `imports`.\n\n" +
+        "`paths`: absolute paths of files of this computer, or with `storage`, paths in that " +
+        "storage (as list_files gives them). Result: `{ handles: [{ path, handle, size? }], " +
+        `errors?: [{ path, error }] }\`, in the order asked. At most ${MAX_HANDLES} files per ` +
+        "call. Copy handles as they are; a local file's handle stops working when the file " +
+        "changes.",
+      inputSchema: z.object({
+        paths: z.array(z.string()).describe("File paths."),
+        storage: z
+          .string()
+          .optional()
+          .describe("Storage id (or name) the paths are in. Omit for this computer."),
+      }),
+    },
+    async (input) => fileHandlesResult(drivers().ls, input),
+  );
+
+  server.registerTool(
+    "read_file",
+    {
+      title: "Read File",
+      annotations: hints.read,
+      description:
+        "Read a part of a file: a local file (`path`), an upload:// import handle, or a blob " +
+        "handle from a block's outputs (blob+local://, blob+remote://). Reads " +
+        `\`length\` bytes from \`offset\` (default ${READ_DEFAULT_BYTES}, at most ` +
+        `${READ_MAX_BYTES}); a range past the end is cut to it. Result: \`{ size, offset, ` +
+        "bytesRead, eof, nextOffset?, encoding: utf-8|binary, text? , base64? }`: text when the " +
+        "bytes are UTF-8, otherwise only their count (base64 with `base64: true`). With " +
+        "`transform` the server reads up to 4 MiB and returns only the expression's value. " +
+        "index:// handles (files of a data library) cannot be read here: read the block's " +
+        "output blob instead.",
+      inputSchema: z.object({
+        path: z.string().optional().describe("Absolute path of a local file."),
+        handle: z
+          .string()
+          .optional()
+          .describe("An upload:// import handle, or a blob handle from a block's outputs."),
+        offset: z.number().optional().describe("Byte to start at (default 0)."),
+        length: z
+          .number()
+          .optional()
+          .describe(
+            `Bytes to read (default ${READ_DEFAULT_BYTES}; at most ${READ_MAX_BYTES}, or ` +
+              `${READ_MAX_TRANSFORM_BYTES} with \`transform\`).`,
+          ),
+        base64: z
+          .boolean()
+          .optional()
+          .describe("Return binary content as base64 (default false: its byte count only)."),
+        transform: z
+          .string()
+          .optional()
+          .describe(
+            "JS expression evaluated in the server against the content: `text` (UTF-8 content, " +
+              "or undefined), `base64` (binary content, or undefined), `size`, `offset`, " +
+              "`bytesRead`, `eof`. Example: `text.split('\\n').slice(0, 3)` for the first lines.",
+          ),
+        transformTimeout: z
+          .number()
+          .optional()
+          .describe(`Timeout in ms for the transform (default ${DEFAULT_TRANSFORM_TIMEOUT}).`),
+      }),
+    },
+    async (input, call) =>
+      readFileResult(drivers().ls, drivers().blob, input, readSignal(call?.mcpReq.signal)),
+  );
+}

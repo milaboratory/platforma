@@ -278,3 +278,41 @@ describe("tool results", () => {
     expect(textResult({ a: 1 }).content[0].text).toBe('{"a":1}');
   });
 });
+
+describe("set_block_data and import handles", () => {
+  const handle = (p: string) =>
+    `upload://upload/${encodeURIComponent(JSON.stringify({ localPath: p }))}`;
+  const good = handle("/data/good.fastq");
+  const changed = handle("/data/changed.fastq");
+  /** An ls driver for which only `good` names an unchanged file. */
+  const ls = {
+    getLocalFileSize: async (h: string) => {
+      if (h !== good) throw new Error("File has changed since the handle was created.");
+      return 1;
+    },
+  };
+
+  test("a new handle whose file changed is refused by its path; nothing is written", async () => {
+    const { project, writes } = stubProject(storage({ files: [] }));
+    const result = await setBlockData(
+      project,
+      author,
+      input({ update: `({ ...data, files: [${JSON.stringify(changed)}] })` }),
+      ls,
+    );
+    expect(errorText(result)).toMatch(/files\[0\]: File has changed.*Nothing was changed/s);
+    expect(writes).toEqual([]);
+  });
+
+  test("a stored handle whose file changed does not block a write next to it", async () => {
+    const { project, writes } = stubProject(storage({ files: [changed], label: "a" }));
+    const result = await setBlockData(
+      project,
+      author,
+      input({ data: { files: [changed, good], label: "b" } }),
+      ls,
+    );
+    expect(json(result)).toMatchObject({ ok: true });
+    expect(writes).toHaveLength(1);
+  });
+});

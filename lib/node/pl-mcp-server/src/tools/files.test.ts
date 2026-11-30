@@ -1,0 +1,582 @@
+import type {
+  ImportFileHandle,
+  LocalImportFileHandle,
+  StorageEntry,
+  StorageHandle,
+} from "@milaboratories/pl-model-common";
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import {
+  clampRange,
+  compilePattern,
+  decodeContent,
+  type FileBlobDriver,
+  fileHandlesResult,
+  type FileLsDriver,
+  importHandlesIn,
+  invalidNewImportHandles,
+  listFilesResult,
+  listLocalFolder,
+  pageEntries,
+  parseBlobHandle,
+  READ_CONTENT_CHARS,
+  READ_MAX_BYTES,
+  readFileResult,
+  wholeUtf8Length,
+} from "./files";
+import {
+  awaitImportsDone,
+  collectImports,
+  importsOf,
+  MAX_IMPORT_ENTRIES,
+  unfinishedImports,
+  unfinishedImportsOfProject,
+} from "./imports";
+
+/** The JSON of a tool result, or its error text prefixed with `ERROR: `. */
+function out(result: { content: { text: string }[]; isError?: boolean }): any {
+  const text = result.content[0].text;
+  return result.isError ? `ERROR: ${text}` : JSON.parse(text);
+}
+
+function uploadHandle(localPath: string): LocalImportFileHandle {
+  return `upload://upload/${encodeURIComponent(JSON.stringify({ localPath }))}` as LocalImportFileHandle;
+}
+
+function indexHandle(p: string): ImportFileHandle {
+  return `index://index/${encodeURIComponent(JSON.stringify({ storageId: "lib", path: p }))}`;
+}
+
+const LOCAL: StorageEntry = {
+  id: "local",
+  name: "Local",
+  handle: `local://local/${encodeURIComponent("/")}`,
+  initialFullPath: "/home",
+};
+const REMOTE: StorageEntry = {
+  id: "library",
+  name: "Library",
+  handle: "remote://library/x/1",
+  initialFullPath: "",
+};
+
+type RemoteEntry = Awaited<
+  ReturnType<FileLsDriver["listRemoteFilesWithFileStats"]>
+>["entries"][number];
+
+/** An ls driver over real local files and a fixed remote folder tree. */
+function fakeLs(remote: Record<string, RemoteEntry[]> = {}, files: Record<string, Buffer> = {}) {
+  const listed: string[] = [];
+  const ls: FileLsDriver = {
+    getStorageList: async () => [LOCAL, REMOTE],
+    getLocalFileHandle: async (p) => uploadHandle(p),
+    getLocalFileSize: async (h) => {
+      const file = files[h];
+      if (file === undefined) throw new Error("File has changed since the handle was created.");
+      return file.length;
+    },
+    getLocalFileContent: async (h, range) => {
+      const file = files[h];
+      if (file === undefined) throw new Error("no file");
+      const from = range?.offset ?? 0;
+      return new Uint8Array(file.subarray(from, from + (range?.length ?? file.length)));
+    },
+    listRemoteFilesWithFileStats: async (_storage: StorageHandle, dir: string) => {
+      listed.push(dir);
+      return { entries: remote[dir] ?? [] };
+    },
+  };
+  return { ls, listed };
+}
+
+const noBlob: FileBlobDriver = {
+  getLocalPath: () => {
+    throw new Error("unused");
+  },
+  getContent: async () => {
+    throw new Error("unused");
+  },
+};
+
+const signal = new AbortController().signal;
+
+let dir: string;
+beforeAll(async () => {
+  dir = await fs.mkdtemp(path.join(os.tmpdir(), "mcp-files-"));
+  for (const name of ["S1_R1.fastq.gz", "S1_R2.fastq.gz", "S2_R1.fastq.gz", "notes.txt"])
+    await fs.writeFile(path.join(dir, name), name);
+  await fs.mkdir(path.join(dir, "sub"));
+  await fs.writeFile(path.join(dir, "big.txt"), "a".repeat(100_000));
+  await fs.writeFile(path.join(dir, "bin.dat"), Buffer.from([1, 2, 0, 3]));
+});
+afterAll(async () => {
+  await fs.rm(dir, { recursive: true, force: true });
+});
+
+describe("pageEntries", () => {
+  const entries = ["c", "a", "b", "d", "e"].map((name) => ({
+    name,
+    type: name === "d" ? ("dir" as const) : ("file" as const),
+  }));
+
+  test("sorts by name and pages", () => {
+    const first = pageEntries(entries, { offset: 0, limit: 2 });
+    expect(first.page.map((e) => e.name)).toEqual(["a", "b"]);
+    expect(first).toMatchObject({ total: 5, hasMore: true, nextOffset: 2 });
+    const last = pageEntries(entries, { offset: 4, limit: 2 });
+    expect(last.page.map((e) => e.name)).toEqual(["e"]);
+    expect(last.hasMore).toBe(false);
+    expect(last.nextOffset).toBeUndefined();
+  });
+
+  test("filters by pattern and type before paging", () => {
+    const page = pageEntries(entries, { pattern: /^[a-c]$/, type: "file", offset: 0, limit: 10 });
+    expect(page.page.map((e) => e.name)).toEqual(["a", "b", "c"]);
+    expect(pageEntries(entries, { type: "dir", offset: 0, limit: 10 }).total).toBe(1);
+  });
+
+  test("an invalid pattern is reported", () => {
+    expect(typeof compilePattern("(")).toBe("string");
+    expect(compilePattern("")).toBeUndefined();
+  });
+});
+
+describe("list_files", () => {
+  test("lists a local folder with a regexp, sizes on the page only", async () => {
+    const page = await listLocalFolder(dir, {
+      pattern: /_R1\.fastq\.gz$/,
+      offset: 0,
+      limit: 1,
+    });
+    expect(page.total).toBe(2);
+    expect(page.entries).toEqual([
+      { name: "S1_R1.fastq.gz", type: "file", path: path.join(dir, "S1_R1.fastq.gz"), size: 14 },
+    ]);
+    expect(page).toMatchObject({ hasMore: true, nextOffset: 1 });
+  });
+
+  test("folders carry no size", async () => {
+    const page = await listLocalFolder(dir, { type: "dir", offset: 0, limit: 10 });
+    expect(page.entries).toEqual([{ name: "sub", type: "dir", path: path.join(dir, "sub") }]);
+  });
+
+  test("no arguments: the storages", async () => {
+    const { ls } = fakeLs();
+    expect(out(await listFilesResult(ls, {}))).toEqual({
+      storages: [
+        { id: "local", name: "Local", kind: "local", initialPath: "/home" },
+        { id: "library", name: "Library", kind: "remote", initialPath: "" },
+      ],
+    });
+  });
+
+  test("a local storage path; `path` alone is this computer", async () => {
+    const { ls } = fakeLs();
+    const byStorage = out(await listFilesResult(ls, { storage: "local", path: dir, limit: 3 }));
+    expect(byStorage).toMatchObject({ storage: "local", path: dir, total: 7, hasMore: true });
+    expect(byStorage.entries).toHaveLength(3);
+    const byPath = out(await listFilesResult(ls, { path: dir, pattern: "^notes" }));
+    expect(byPath.entries.map((e: { name: string }) => e.name)).toEqual(["notes.txt"]);
+  });
+
+  test("the page size is capped at 500", async () => {
+    const remote = {
+      big: Array.from({ length: 700 }, (_, i): RemoteEntry => ({
+        type: "file",
+        name: `f${String(i).padStart(3, "0")}`,
+        fullPath: `big/f${i}`,
+        handle: indexHandle(`big/f${i}`),
+        size: i,
+      })),
+    };
+    const { ls } = fakeLs(remote);
+    const page = out(await listFilesResult(ls, { storage: "library", path: "big", limit: 10_000 }));
+    expect(page.entries).toHaveLength(500);
+    expect(page).toMatchObject({ total: 700, hasMore: true, nextOffset: 500 });
+    expect(page.entries[1]).toEqual({ name: "f001", type: "file", path: "big/f1", size: 1 });
+    expect(page.entries[0].handle).toBeUndefined();
+  });
+
+  test("unknown storage and invalid pattern are errors", async () => {
+    const { ls } = fakeLs();
+    expect(out(await listFilesResult(ls, { storage: "nope", path: "" }))).toMatch(
+      /^ERROR: No storage "nope"/,
+    );
+    expect(out(await listFilesResult(ls, { path: dir, pattern: "(" }))).toMatch(
+      /^ERROR: `pattern` is not a valid regular expression/,
+    );
+  });
+});
+
+describe("get_file_handles", () => {
+  test("local files get handles; folders, relative and missing paths get errors", async () => {
+    const { ls } = fakeLs();
+    const file = path.join(dir, "notes.txt");
+    const result = out(
+      await fileHandlesResult(ls, {
+        paths: [file, path.join(dir, "sub"), "relative.txt", path.join(dir, "missing")],
+      }),
+    );
+    expect(result.handles).toEqual([{ path: file, handle: uploadHandle(file), size: 9 }]);
+    expect(result.errors.map((e: { error: string }) => e.error)).toEqual([
+      "Not a file.",
+      "Not an absolute path.",
+      expect.stringContaining("ENOENT"),
+    ]);
+  });
+
+  test("remote files: one listing per folder, matched by path", async () => {
+    const a = indexHandle("runs/a.fastq");
+    const { ls, listed } = fakeLs({
+      runs: [
+        { type: "file", name: "a.fastq", fullPath: "runs/a.fastq", handle: a, size: 5 },
+        { type: "dir", name: "sub", fullPath: "runs/sub", size: 0 },
+      ],
+    });
+    const result = out(
+      await fileHandlesResult(ls, {
+        storage: "library",
+        paths: ["runs/a.fastq", "/runs/a.fastq", "runs/sub", "runs/none"],
+      }),
+    );
+    expect(listed).toEqual(["runs"]);
+    expect(result.handles).toEqual([
+      { path: "runs/a.fastq", handle: a, size: 5 },
+      { path: "/runs/a.fastq", handle: a, size: 5 },
+    ]);
+    expect(result.errors).toEqual([
+      { path: "runs/sub", error: "Not a file." },
+      { path: "runs/none", error: "No such file in the storage." },
+    ]);
+  });
+
+  test("at most 200 paths per call", async () => {
+    const { ls } = fakeLs();
+    const many = Array.from({ length: 201 }, (_, i) => `/x/${i}`);
+    expect(out(await fileHandlesResult(ls, { paths: many }))).toMatch(/at most 200 per call/);
+  });
+});
+
+describe("read_file", () => {
+  test("reads 16384 bytes by default, with the next offset", async () => {
+    const { ls } = fakeLs();
+    const r = out(await readFileResult(ls, noBlob, { path: path.join(dir, "big.txt") }, signal));
+    expect(r).toMatchObject({
+      source: "local",
+      size: 100_000,
+      offset: 0,
+      bytesRead: 16_384,
+      eof: false,
+      nextOffset: 16_384,
+      encoding: "utf-8",
+    });
+    expect(r.text).toHaveLength(16_384);
+  });
+
+  test("a range past the end is cut to it: eof, no error", async () => {
+    const { ls } = fakeLs();
+    const file = path.join(dir, "notes.txt");
+    expect(
+      out(await readFileResult(ls, noBlob, { path: file, offset: 5, length: 100 }, signal)),
+    ).toEqual({
+      source: "local",
+      size: 9,
+      offset: 5,
+      bytesRead: 4,
+      eof: true,
+      encoding: "utf-8",
+      text: ".txt",
+    });
+    const past = out(await readFileResult(ls, noBlob, { path: file, offset: 50 }, signal));
+    expect(past).toMatchObject({ offset: 9, bytesRead: 0, eof: true, text: "" });
+  });
+
+  test("the length is capped, and the text cut to fit the result", async () => {
+    const { ls } = fakeLs();
+    const r = out(
+      await readFileResult(
+        ls,
+        noBlob,
+        { path: path.join(dir, "big.txt"), length: 1_000_000 },
+        signal,
+      ),
+    );
+    expect(r.bytesRead).toBeLessThanOrEqual(READ_MAX_BYTES);
+    expect(r.bytesRead).toBe(READ_CONTENT_CHARS - 2);
+    expect(r.nextOffset).toBe(r.bytesRead);
+  });
+
+  test("a transform reads up to 4 MiB and returns its value only", async () => {
+    const { ls } = fakeLs();
+    const r = out(
+      await readFileResult(
+        ls,
+        noBlob,
+        { path: path.join(dir, "big.txt"), length: 1_000_000, transform: "text.length" },
+        signal,
+      ),
+    );
+    expect(r).toMatchObject({ bytesRead: 100_000, eof: true, result: 100_000 });
+    expect(r.text).toBeUndefined();
+  });
+
+  test("binary content: byte count, base64 on request", async () => {
+    const { ls } = fakeLs();
+    const file = path.join(dir, "bin.dat");
+    const plain = out(await readFileResult(ls, noBlob, { path: file }, signal));
+    expect(plain).toMatchObject({ encoding: "binary", bytesRead: 4 });
+    expect(plain.base64).toBeUndefined();
+    const b64 = out(await readFileResult(ls, noBlob, { path: file, base64: true }, signal));
+    expect(Buffer.from(b64.base64, "base64")).toEqual(Buffer.from([1, 2, 0, 3]));
+  });
+
+  test("an upload:// handle is read through the ls driver", async () => {
+    const h = uploadHandle("/data/a.csv");
+    const { ls } = fakeLs({}, { [h]: Buffer.from("a,b\n1,2\n") });
+    const r = out(await readFileResult(ls, noBlob, { handle: h, offset: 4 }, signal));
+    expect(r).toMatchObject({ source: "upload", size: 8, offset: 4, text: "1,2\n", eof: true });
+    const changed = uploadHandle("/data/changed.csv");
+    expect(out(await readFileResult(ls, noBlob, { handle: changed }, signal))).toMatch(
+      /^ERROR: Cannot read the handle: File has changed/,
+    );
+  });
+
+  test("an index:// handle is refused with the way to its content", async () => {
+    const { ls } = fakeLs();
+    const r = out(await readFileResult(ls, noBlob, { handle: indexHandle("x") }, signal));
+    expect(r).toMatch(/^ERROR: An index:\/\/ handle/);
+    expect(r).toContain("pre-run");
+  });
+
+  test("a remote blob is read in a range clamped to the size in its handle", async () => {
+    const asked: { from: number; to: number }[] = [];
+    const blob: FileBlobDriver = {
+      getLocalPath: () => "",
+      getContent: async (_h, { range }) => {
+        if (range === undefined) throw new Error("no range");
+        asked.push(range);
+        return new Uint8Array(range.to - range.from).fill(65);
+      },
+    };
+    const { ls } = fakeLs();
+    const handle = "blob+remote://download/PlBlob/1/42/sig/10#signature";
+    const r = out(await readFileResult(ls, blob, { handle, offset: 6, length: 100 }, signal));
+    expect(asked).toEqual([{ from: 6, to: 10 }]);
+    expect(r).toMatchObject({ source: "blob", size: 10, bytesRead: 4, eof: true, text: "AAAA" });
+    // Past the end: the driver is not asked at all (a remote blob answers 416 there).
+    out(await readFileResult(ls, blob, { handle, offset: 10 }, signal));
+    expect(asked).toHaveLength(1);
+  });
+
+  test("a local blob's size comes from its file", async () => {
+    const file = path.join(dir, "notes.txt");
+    const blob: FileBlobDriver = {
+      getLocalPath: () => file,
+      getContent: async (_h, { range }) =>
+        new Uint8Array(Buffer.from("notes.txt").subarray(range?.from, range?.to)),
+    };
+    const { ls } = fakeLs();
+    const r = out(
+      await readFileResult(ls, blob, { handle: "blob+local://download/x#sig" }, signal),
+    );
+    expect(r).toMatchObject({ source: "blob", size: 9, text: "notes.txt" });
+  });
+
+  test("other strings and both or neither of path and handle are errors", async () => {
+    const { ls } = fakeLs();
+    expect(out(await readFileResult(ls, noBlob, { handle: "nope" }, signal))).toMatch(
+      /^ERROR: Not a handle/,
+    );
+    expect(out(await readFileResult(ls, noBlob, {}, signal))).toMatch(/^ERROR: Give either/);
+  });
+});
+
+describe("decoding", () => {
+  test("a character cut by the range end is left for the next read", () => {
+    const bytes = Buffer.from("aé"); // 61 c3 a9
+    expect(wholeUtf8Length(bytes.subarray(0, 2))).toBe(1);
+    expect(wholeUtf8Length(bytes)).toBe(3);
+    const cut = decodeContent(bytes.subarray(0, 2), false);
+    expect(cut).toEqual({ encoding: "utf-8", text: "a", usedBytes: 1 });
+  });
+
+  test("NUL bytes or invalid UTF-8 make it binary", () => {
+    expect(decodeContent(Buffer.from([0x61, 0]), true).encoding).toBe("binary");
+    expect(decodeContent(Buffer.from([0xff, 0xfe, 0x61]), true).encoding).toBe("binary");
+  });
+
+  test("ranges and blob handles", () => {
+    expect(clampRange(5, 10, 8)).toEqual({ from: 5, to: 8 });
+    expect(clampRange(20, 10, 8)).toEqual({ from: 8, to: 8 });
+    expect(parseBlobHandle("blob+remote://download/T/1/2/s/123#x")).toMatchObject({
+      kind: "remote",
+      size: 123,
+    });
+    expect(parseBlobHandle("blob+local://download/p#x")?.kind).toBe("local");
+    expect(parseBlobHandle("upload://upload/x")).toBeUndefined();
+  });
+});
+
+describe("import handles in written data", () => {
+  const good = uploadHandle("/data/good.fastq");
+  const changed = uploadHandle("/data/changed.fastq");
+  const ls = { getLocalFileSize: fakeLs({}, { [good]: Buffer.from("x") }).ls.getLocalFileSize };
+
+  test("are found with their JSON paths", () => {
+    expect(
+      importHandlesIn({ a: [good], "b c": { d: indexHandle("x") }, e: "upload:/no" }).map(
+        (h) => h.path,
+      ),
+    ).toEqual(["a[0]", '["b c"].d']);
+  });
+
+  test("only new handles are checked: a stored handle with a changed file passes", async () => {
+    const current = { files: [changed] };
+    expect(await invalidNewImportHandles(ls, current, { files: [changed, good] })).toEqual([]);
+  });
+
+  test("a new handle whose file changed, or a broken index handle, is reported by path", async () => {
+    const invalid = await invalidNewImportHandles(
+      ls,
+      { files: [] },
+      { files: [good, changed], lib: "index://index/%7Bnot-json" },
+    );
+    expect(invalid).toEqual([
+      { path: "files[1]", error: "File has changed since the handle was created." },
+      { path: "lib", error: "The index:// handle does not parse." },
+    ]);
+  });
+});
+
+describe("import progress in outputs", () => {
+  const progress = (done: boolean, extra: Record<string, unknown> = {}) => ({
+    done,
+    isUpload: true,
+    ...extra,
+  });
+  const h1 = uploadHandle("/data/one.fastq");
+  const h2 = uploadHandle("/data/two.fastq");
+
+  test("found as the value, in a record keyed by handle, and in [handle, progress] pairs", () => {
+    const entries = collectImports({
+      single: { ok: true, value: progress(true) },
+      byHandle: {
+        ok: true,
+        value: {
+          [h1]: progress(false, { status: { progress: 0.5, bytesProcessed: 50, bytesTotal: 100 } }),
+          [h2]: progress(false),
+        },
+      },
+      pairs: { ok: true, value: [[h1, progress(false, { lastError: "timeout" })]] },
+      nested: { ok: true, value: { samples: { s1: { progress: progress(true) } } } },
+      failed: { ok: false, errors: [{ message: "boom" }] },
+    });
+    expect(entries.map((e) => [e.output, e.path, e.file, e.state])).toEqual([
+      ["single", "(value)", undefined, "done"],
+      ["byHandle", `[${JSON.stringify(h1)}]`, "one.fastq", "inProgress"],
+      ["byHandle", `[${JSON.stringify(h2)}]`, "two.fastq", "notStarted"],
+      ["pairs", "[0][1]", "one.fastq", "failed"],
+      ["nested", '["samples"]["s1"]["progress"]', undefined, "done"],
+    ]);
+  });
+
+  test("summary: counts, bytes, foreign uploads, pending entries failed first", () => {
+    const summary = importsOf({
+      a: {
+        ok: true,
+        value: [
+          progress(true, { status: { progress: 1, bytesProcessed: 10, bytesTotal: 10 } }),
+          progress(false, { status: { progress: 0.1, bytesProcessed: 1, bytesTotal: 10 } }),
+          progress(false, { isUploadSignMatch: false }),
+          progress(false, { lastError: "x" }),
+        ],
+      },
+    });
+    expect(summary).toMatchObject({
+      total: 4,
+      done: 1,
+      inProgress: 1,
+      notStarted: 0,
+      failed: 1,
+      foreign: 1,
+      bytesProcessed: 11,
+      bytesTotal: 20,
+    });
+    expect(summary?.pending?.map((e) => e.state)).toEqual(["failed", "inProgress", "foreign"]);
+    expect(unfinishedImports(summary)).toBe(2);
+    expect(importsOf({ a: { ok: true, value: { x: 1 } } })).toBeUndefined();
+  });
+
+  test("at most 20 pending entries", () => {
+    const summary = importsOf({
+      a: { ok: true, value: Array.from({ length: 25 }, () => progress(false)) },
+    });
+    expect(summary?.pending).toHaveLength(MAX_IMPORT_ENTRIES);
+    expect(summary?.morePending).toBe(5);
+  });
+
+  test("a project's unfinished imports count running blocks only", async () => {
+    const states: Record<string, unknown> = {
+      run: { outputs: { h: { ok: true, value: progress(false) } } },
+      done: { outputs: { h: { ok: true, value: progress(false) } } },
+    };
+    const read: string[] = [];
+    const pending = await unfinishedImportsOfProject({
+      overview: {
+        getValue: async () => ({
+          blocks: [
+            { id: "run", calculationStatus: "Running" },
+            { id: "done", calculationStatus: "Done" },
+          ],
+        }),
+      },
+      getBlockState: (id) => ({
+        getValue: async () => {
+          read.push(id);
+          return states[id] as { outputs?: unknown };
+        },
+      }),
+    });
+    expect(pending).toBe(1);
+    expect(read).toEqual(["run"]);
+  });
+
+  test("awaitImportsDone waits for the state to show them done", async () => {
+    const values = [
+      { outputs: { h: { ok: true, value: progress(false) } } },
+      { outputs: { h: { ok: true, value: progress(true) } } },
+    ];
+    let i = 0;
+    const wait = await awaitImportsDone(
+      {
+        getFullValue: async () => ({ value: values[Math.min(i, 1)], uTag: String(i) }),
+        awaitChange: async () => {
+          i++;
+        },
+      },
+      { timeoutMs: 5_000 },
+    );
+    expect(wait.done).toBe(true);
+    expect(wait.imports).toMatchObject({ total: 1, done: 1 });
+  });
+
+  test("awaitImportsDone runs out of time with what is left", async () => {
+    const wait = await awaitImportsDone(
+      {
+        getFullValue: async () => ({
+          value: { outputs: { h: { ok: true, value: progress(false) } } },
+          uTag: "1",
+        }),
+        awaitChange: (s?: AbortSignal) =>
+          new Promise<void>((_, reject) =>
+            s?.addEventListener("abort", () => reject(new Error("aborted"))),
+          ),
+      },
+      { timeoutMs: 50 },
+    );
+    expect(wait).toMatchObject({ done: false, aborted: false });
+    expect(wait.imports?.notStarted).toBe(1);
+  });
+});
