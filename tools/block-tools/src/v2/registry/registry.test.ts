@@ -1,4 +1,4 @@
-import { test, expect } from "vitest";
+import { describe, test, expect } from "vitest";
 import { RegistryStorage, storageByUrl } from "../../io";
 import { randomUUID } from "crypto";
 import path from "path";
@@ -14,7 +14,15 @@ import { folderReaderByUrl } from "../../io";
 import { calculateSha256 } from "../../util";
 import type { BlockKindReference } from "@milaboratories/pl-model-common";
 import { OverviewSnapshotsPrefix } from "./schema_internal";
-import { KindManifest, KindOverview, kindOverviewPath, npmNameToKindPath } from "./schema_kinds";
+import {
+  KindManifest,
+  KindOverview,
+  kindContentPrefix,
+  kindOverviewPath,
+  npmNameToKindPath,
+} from "./schema_kinds";
+import type { MiLogger } from "@milaboratories/ts-helpers";
+import { makeParamsDeclaration } from "../kind/params-contract";
 import { resolveKind } from "./kind_resolver";
 
 type TestStorageInstance = {
@@ -534,7 +542,7 @@ test("readKindFile reads the files of a published kind version", async () => {
 
     expect(await reader.readKindFile(ref, "kind.d.ts")).toEqual(kindDts);
     // A file the version does not have, and a version that is not published, read as absent.
-    expect(await reader.readKindFile(ref, "params.d.ts")).toBeUndefined();
+    expect(await reader.readKindFile(ref, "no-such-file.d.ts")).toBeUndefined();
     expect(
       await reader.readKindFile(`${kindTestKindNpmName}@2.0.0` as BlockKindReference, "kind.d.ts"),
     ).toBeUndefined();
@@ -546,6 +554,159 @@ test("readKindFile reads the files of a published kind version", async () => {
   } finally {
     await fsp.rm(storagePath, { recursive: true, force: true });
   }
+});
+
+/** A logger that keeps the warnings. */
+function warningsLogger(): { logger: MiLogger; warnings: string[] } {
+  const warnings: string[] = [];
+  return {
+    warnings,
+    logger: { info: () => {}, warn: (msg) => warnings.push(String(msg)), error: () => {} },
+  };
+}
+
+/** The kind manifest of `files` for `kindTestKindNpmName@{version}`. */
+async function kindManifestOf(
+  files: Record<string, Buffer>,
+  version = "1.0.0",
+): Promise<KindManifest> {
+  return KindManifest.parse({
+    schema: "v1",
+    kind: { name: kindTestKindNpmName, version },
+    sourceHash: "0".repeat(64),
+    files: await Promise.all(
+      Object.entries(files).map(async ([name, bytes]) => ({
+        name,
+        size: bytes.length,
+        sha256: await calculateSha256(bytes),
+      })),
+    ),
+  });
+}
+
+function readerOf(files: Record<string, Buffer>) {
+  return async (fileName: string) => {
+    const bytes = files[fileName];
+    if (bytes === undefined) throw new Error(`Unknown file: ${fileName}`);
+    return bytes;
+  };
+}
+
+const paramsKindDts = Buffer.from(`
+type CompiledBlockKind<P> = { parse: (value: unknown) => P };
+/** Numbers to sum. */
+export type BlockParams = { numbers?: number[]; source?: PlRef };
+export declare const kind: CompiledBlockKind<BlockParams>;
+`);
+
+describe("the params declaration of a published kind", () => {
+  const ref = `${kindTestKindNpmName}@1.0.0` as BlockKindReference;
+  const paramsPath = `${kindContentPrefix(kindTestKindNpmName, "1.0.0")}/params.d.ts`;
+
+  async function withRegistry(
+    body: (ctx: {
+      storage: RegistryStorage;
+      registry: BlockRegistryV2;
+      warnings: string[];
+      storageUrl: string;
+    }) => Promise<void>,
+  ): Promise<void> {
+    const storagePath = path.resolve("tmp", randomUUID().toString());
+    const storageUrl = "file://" + storagePath;
+    const storage = storageByUrl(storageUrl);
+    const { logger, warnings } = warningsLogger();
+    try {
+      await body({ storage, registry: new BlockRegistryV2(storage, logger), warnings, storageUrl });
+    } finally {
+      await fsp.rm(storagePath, { recursive: true, force: true });
+    }
+  }
+
+  test("publishing a kind writes params.d.ts cut out of kind.d.ts", async () => {
+    await withRegistry(async ({ storage, registry, warnings, storageUrl }) => {
+      const files = { "kind.d.ts": paramsKindDts };
+      await registry.publishKind(await kindManifestOf(files), readerOf(files));
+
+      const expected = makeParamsDeclaration(paramsKindDts.toString(), { kind: ref }).text!;
+      expect(expected).toContain("type BlockParams = { numbers?: number[]; source?: PlRef };");
+      expect((await storage.getFile(paramsPath))?.toString()).toBe(expected);
+      expect(warnings).toEqual([]);
+      // Derived content: the manifest lists the build's files only.
+      const manifest = KindManifest.parse(
+        JSON.parse(
+          (await storage.getFile(
+            `${kindContentPrefix(kindTestKindNpmName, "1.0.0")}/manifest.json`,
+          ))!.toString(),
+        ),
+      );
+      expect(manifest.files.map((f) => f.name)).toEqual(["kind.d.ts"]);
+
+      const reader = new RegistryV2Reader(folderReaderByUrl(storageUrl));
+      expect((await reader.readKindFile(ref, "params.d.ts"))?.toString()).toBe(expected);
+    });
+  });
+
+  test("a republish adds params.d.ts to a version without it and keeps one already there", async () => {
+    await withRegistry(async ({ storage, registry }) => {
+      const files = { "kind.d.ts": paramsKindDts };
+      await registry.publishKind(await kindManifestOf(files), readerOf(files));
+      // A version published before params declarations existed.
+      await storage.deleteFiles(paramsPath);
+
+      await registry.publishKind(await kindManifestOf(files), readerOf(files));
+      const made = (await storage.getFile(paramsPath))?.toString();
+      expect(made).toContain("export type { BlockParams };");
+
+      await storage.putFile(paramsPath, Buffer.from("// written by hand\n"));
+      await registry.publishKind(await kindManifestOf(files), readerOf(files));
+      expect((await storage.getFile(paramsPath))?.toString()).toBe("// written by hand\n");
+    });
+  });
+
+  test("a params.d.ts the kind build ships is published as built", async () => {
+    await withRegistry(async ({ storage, registry }) => {
+      const files = {
+        "kind.d.ts": paramsKindDts,
+        "params.d.ts": Buffer.from("export interface BlockParams { own: true }\n"),
+      };
+      await registry.publishKind(await kindManifestOf(files), readerOf(files));
+      expect((await storage.getFile(paramsPath))?.toString()).toBe(
+        "export interface BlockParams { own: true }\n",
+      );
+    });
+  });
+
+  test("a kind whose params are over the limit publishes no params.d.ts and warns", async () => {
+    await withRegistry(async ({ storage, registry, warnings }) => {
+      const fields = Array.from({ length: 600 }, (_, i) => `  field${i}?: "a long literal type";`);
+      const kindDts = Buffer.from(`
+type CompiledBlockKind<P> = { parse: (value: unknown) => P };
+type BlockParams = {
+${fields.join("\n")}
+};
+export declare const kind: CompiledBlockKind<BlockParams>;
+`);
+      // A params.d.ts left by an earlier publish of this version that did not finish.
+      await storage.putFile(paramsPath, Buffer.from("// stale\n"));
+      const files = { "kind.d.ts": kindDts };
+      await registry.publishKind(await kindManifestOf(files), readerOf(files));
+
+      expect(await storage.getFile(paramsPath)).toBeUndefined();
+      expect(warnings).toEqual([
+        expect.stringMatching(
+          new RegExp(
+            `^No params\\.d\\.ts is published for kind ${ref.replace(/\./g, "\\.")}: the ` +
+              "params declaration is too large: \\d+ bytes, over the limit of 16384\\. " +
+              "Readers cut the params out of kind\\.d\\.ts instead\\.$",
+          ),
+        ),
+      ]);
+      // The kind itself is published.
+      expect(
+        await storage.getFile(`${kindContentPrefix(kindTestKindNpmName, "1.0.0")}/manifest.json`),
+      ).toBeDefined();
+    });
+  });
 });
 
 test("readKindFile reports an unreadable registry as a read error", async () => {

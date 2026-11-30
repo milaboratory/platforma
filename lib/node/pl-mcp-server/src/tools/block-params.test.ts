@@ -73,6 +73,38 @@ describe("get_block_contract", () => {
     });
   });
 
+  test("a published params.d.ts gives the contract kind.d.ts gives", async () => {
+    // The file block-tools publishes beside kind.d.ts for the kind of the test above.
+    const paramsDts =
+      `// The init params of block kind ${kind}: \`BlockParams\` and the types it uses.\n` +
+      "// Generated from kind.d.ts by @platforma-sdk/block-tools at publish. SDK types are declared\n" +
+      "// in short form; doc comments are those written as /** */ in the kind's source.\n" +
+      "/** Reference to an output of another block of this project. Copy it from a tool result. */\n" +
+      "type PlRef = { __isRef: true; blockId: string; name: string; requireEnrichments?: true };\n" +
+      "/** Numbers to sum. */\n" +
+      "type BlockParams = { numbers?: number[]; source?: PlRef };\n" +
+      "export type { BlockParams };\n";
+    const contractOf = async (fileName: string, text: string) =>
+      JSON.parse(
+        resultOf(
+          await getBlockContract(
+            deps(async () => ({
+              kind,
+              modelAPIVersion: 2,
+              declaredKind: kind,
+              declaration: { fileName, text },
+            })).deps,
+            byKind,
+          ),
+        ).text,
+      );
+
+    const fromParams = await contractOf("params.d.ts", paramsDts);
+    const fromKind = await contractOf("kind.d.ts", kindDts);
+
+    expect(fromParams).toEqual({ ...fromKind, source: "params.d.ts" });
+  });
+
   test("a dev block whose kind package differs from its built model says so", async () => {
     const newer = "@platforma-open/org.numbers.kind@1.1.0" as BlockKindReference;
     const { deps: d, described } = deps(async () => ({

@@ -3374,9 +3374,6 @@ importers:
 
   lib/node/pl-mcp-server:
     dependencies:
-      '@babel/parser':
-        specifier: 'catalog:'
-        version: 7.29.11
       '@milaboratories/helpers':
         specifier: workspace:*
         version: link:../../util/helpers
@@ -4641,6 +4638,9 @@ importers:
       '@aws-sdk/client-ecr-public':
         specifier: 'catalog:'
         version: 3.1157.0
+      '@babel/parser':
+        specifier: 'catalog:'
+        version: 7.29.11
       '@inquirer/prompts':
         specifier: 'catalog:'
         version: 7.10.1(@types/node@24.19.2)

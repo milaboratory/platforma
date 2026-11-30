@@ -95,7 +95,7 @@ async function kindDeclaration(
  *   cannot be read; for `dev-v2`, when the kind package is declared but not built
  */
 export async function describeBlockPack(
-  preparer: BlockPackPreparer,
+  preparer: Pick<BlockPackPreparer, "getBlockConfigContainer">,
   registries: V2RegistryProvider,
   spec: BlockPackSpecAny,
 ): Promise<DescribedBlockPack> {

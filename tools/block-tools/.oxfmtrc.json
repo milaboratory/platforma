@@ -4,6 +4,7 @@
     "dist",
     "coverage",
     "CHANGELOG.md",
+    "fixtures",
     "src/structure/templates/static",
     "src/structure/templates/text"
   ]

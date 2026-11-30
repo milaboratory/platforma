@@ -17,6 +17,10 @@ import { parse } from "@babel/parser";
  *
  * Over `capBytes` the result is an outline: the top-level fields of the params type with their
  * types summarised, and the names of the declarations left out.
+ *
+ * The registry publisher writes the cut beside `kind.d.ts` as `params.d.ts`
+ * ({@link makeParamsDeclaration}); readers of kind versions published without it cut `kind.d.ts`
+ * with the same code, so both ways give the same declaration.
  */
 
 /** The size over which only an outline of the params type is returned. */
@@ -490,16 +494,8 @@ function paramsRoot(source: string, decls: Map<string, Decl[]>): { type: Node; d
   return sameText ? { type: argument, declared: blockParams } : { type: argument };
 }
 
-/**
- * Cuts the params declaration out of `dts`, a kind's `kind.d.ts` or a params declaration
- * published beside it.
- *
- * @throws when `dts` is not TypeScript or declares no params type.
- */
-export function extractParamsContract(
-  dts: string,
-  capBytes: number = PARAMS_CONTRACT_CAP_BYTES,
-): ParamsContract {
+/** The top-level declarations of `dts` by name. */
+function declarations(dts: string): Map<string, Decl[]> {
   const { program } = parse(dts, {
     sourceType: "module",
     plugins: [["typescript", { dts: true }]],
@@ -516,7 +512,20 @@ export function extractParamsContract(
       list.push(decl);
       decls.set(decl.name, list);
     }
+  return decls;
+}
 
+/**
+ * Cuts the params declaration out of `dts`, a kind's `kind.d.ts` or a params declaration
+ * published beside it.
+ *
+ * @throws when `dts` is not TypeScript or declares no params type.
+ */
+export function extractParamsContract(
+  dts: string,
+  capBytes: number = PARAMS_CONTRACT_CAP_BYTES,
+): ParamsContract {
+  const decls = declarations(dts);
   const cutter = new Cutter(decls);
   const root = paramsRoot(dts, decls);
   if (root.declared !== undefined) cutter.reference(root.declared.name, "type", new Set());
@@ -567,4 +576,95 @@ export function extractParamsContract(
     sdkTypes: outlineSdkTypes,
     omittedTypes: [...new Set([...named.named, ...named.omitted])].sort(),
   };
+}
+
+/** What {@link makeParamsDeclaration} makes of a kind's declarations. */
+export type ParamsDeclarationResult =
+  | {
+      /** Text of the params declaration file. */
+      text: string;
+      /** The cut the file is made of. */
+      contract: ParamsContract;
+    }
+  | {
+      text?: undefined;
+      /** Why no file is made, as a sentence fragment: "the params declaration is …". */
+      reason: string;
+    };
+
+function errorText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+/**
+ * Makes the params declaration of a kind: the file published beside its `kind.d.ts` as
+ * `params.d.ts`. It holds the cut of {@link extractParamsContract} as a self-contained
+ * declaration module that exports the params type as `BlockParams`.
+ *
+ * Readers cut this file as they cut `kind.d.ts`, so it is made only when the cut is whole and
+ * reads back the same way: within `capBytes`, with no type left out, and with the params type
+ * named `BlockParams` when read back. Otherwise the result says why, and readers keep cutting
+ * `kind.d.ts`, which gives them the same outline.
+ *
+ * Doc comments reach the file only when they reach `kind.d.ts`: JSDoc comments do, `//` comments
+ * do not.
+ *
+ * @param kindDts the kind's `kind.d.ts`
+ * @param opts.kind the kind, `{name}@{version}`, named in the file's header
+ */
+export function makeParamsDeclaration(
+  kindDts: string,
+  opts: { kind?: string; capBytes?: number } = {},
+): ParamsDeclarationResult {
+  const capBytes = opts.capBytes ?? PARAMS_CONTRACT_CAP_BYTES;
+  let contract: ParamsContract;
+  try {
+    contract = extractParamsContract(kindDts, capBytes);
+  } catch (e: unknown) {
+    return { reason: `the params type was not cut out of kind.d.ts: ${errorText(e)}` };
+  }
+  if (!contract.complete)
+    return {
+      reason:
+        `the params declaration is too large: ${contract.fullBytes} bytes, over the limit of ` +
+        `${capBytes}`,
+    };
+  if (contract.omittedTypes.length > 0)
+    return {
+      reason: `the params use types the cut leaves out: ${contract.omittedTypes.join(", ")}`,
+    };
+
+  let exported: string;
+  if (contract.typeName === "BlockParams") exported = "export type { BlockParams };";
+  else if (declarations(contract.declaration).has("BlockParams"))
+    return {
+      reason:
+        `the params type is ${contract.typeName}, and the type named BlockParams beside it is ` +
+        "another one",
+    };
+  else exported = `export type BlockParams = ${contract.typeName};`;
+
+  const text = [
+    `// The init params of ${opts.kind === undefined ? "a block kind" : `block kind ${opts.kind}`}: ` +
+      "`BlockParams` and the types it uses.",
+    "// Generated from kind.d.ts by @platforma-sdk/block-tools at publish. SDK types are declared",
+    "// in short form; doc comments are those written as /** */ in the kind's source.",
+    contract.declaration,
+    exported,
+    "",
+  ].join("\n");
+
+  let readBack: ParamsContract;
+  try {
+    readBack = extractParamsContract(text, capBytes);
+  } catch (e: unknown) {
+    return { reason: `the params declaration does not read back: ${errorText(e)}` };
+  }
+  if (!readBack.complete || readBack.typeName !== "BlockParams")
+    return {
+      reason:
+        `the params declaration does not read back whole: ${readBack.fullBytes} bytes, ` +
+        `params type ${readBack.typeName}`,
+    };
+  return { text, contract };
 }

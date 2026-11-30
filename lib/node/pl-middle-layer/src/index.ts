@@ -22,6 +22,14 @@ export * from "./mutator/template/template_cache";
 export * from "./mutator/template/render_template";
 export * from "./model/template_spec";
 
+// The params a block kind accepts, cut out of the declarations `MiddleLayer.describeBlockPack`
+// returns (used by pl-mcp-server). The same cut is published beside a kind as `params.d.ts`.
+export {
+  extractParamsContract,
+  PARAMS_CONTRACT_CAP_BYTES,
+  type ParamsContract,
+} from "@platforma-sdk/block-tools";
+
 // project duplication (used by pl-cli and other consumers)
 export { duplicateProject } from "./mutator/project";
 export { parseFinalPObjectCollection } from "./pool/p_object_collection";

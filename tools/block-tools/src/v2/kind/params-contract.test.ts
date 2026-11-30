@@ -2,7 +2,11 @@ import { parse } from "@babel/parser";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, test } from "vitest";
-import { extractParamsContract, PARAMS_CONTRACT_CAP_BYTES } from "./kind-contract";
+import {
+  extractParamsContract,
+  makeParamsDeclaration,
+  PARAMS_CONTRACT_CAP_BYTES,
+} from "./params-contract";
 
 /**
  * Trimmed copies of published `kind.d.ts` files: the kind envelope, a slice of the inlined zod
@@ -11,7 +15,15 @@ import { extractParamsContract, PARAMS_CONTRACT_CAP_BYTES } from "./kind-contrac
  */
 function fixture(name: string): string {
   return readFileSync(
-    path.resolve(import.meta.dirname, "..", "..", "fixtures", "kind-contract", `${name}.d.ts`),
+    path.resolve(
+      import.meta.dirname,
+      "..",
+      "..",
+      "..",
+      "fixtures",
+      "kind-contract",
+      `${name}.d.ts`,
+    ),
     "utf8",
   );
 }
@@ -180,37 +192,37 @@ declare const kind: CompiledBlockKind<BlockParams>;
   });
 });
 
-describe("over the cap", () => {
-  /**
-   * A params type over 16 KB: 5 section types of 30 documented fields each. Section0 refers to
-   * Section3 and Section4, which the params do not name themselves.
-   */
-  function oversized(): string {
-    const doc = "Words that make the declaration large. ".repeat(3);
-    const sections = Array.from({ length: 5 }, (_, i) => {
-      const fields = Array.from({ length: 30 }, (_, j) => `  /** ${doc} */\n  field${j}?: string;`);
-      if (i === 0) fields.push("  more: Section3;", "  evenMore: Section4;");
-      return `/** Section ${i}. */\ntype Section${i} = {\n${fields.join("\n")}\n};`;
-    });
-    const longUnion = Array.from({ length: 40 }, (_, i) => `"choice-${i}"`).join(" | ");
-    return `${ENVELOPE}
+/**
+ * A params type over 16 KB: 5 section types of 30 documented fields each. Section0 refers to
+ * Section3 and Section4, which the params do not name themselves.
+ */
+function oversized(): string {
+  const doc = "Words that make the declaration large. ".repeat(3);
+  const sections = Array.from({ length: 5 }, (_, i) => {
+    const fields = Array.from({ length: 30 }, (_, j) => `  /** ${doc} */\n  field${j}?: string;`);
+    if (i === 0) fields.push("  more: Section3;", "  evenMore: Section4;");
+    return `/** Section ${i}. */\ntype Section${i} = {\n${fields.join("\n")}\n};`;
+  });
+  const longUnion = Array.from({ length: 40 }, (_, i) => `"choice-${i}"`).join(" | ");
+  return `${ENVELOPE}
 ${sections.join("\n")}
 /** Settings of the whole graph. */
 type BlockParams = {
-  /**
-   * The first section.
-   * More text that the outline leaves out.
-   */
-  first: Section0;
-  all?: Array<Section1 | Section2>;
-  anchor?: PlRef;
-  choice: ${longUnion};
-  nested: { ${Array.from({ length: 39 }, (_, i) => `s${i}: string;`).join(" ")} };
+/**
+ * The first section.
+ * More text that the outline leaves out.
+ */
+first: Section0;
+all?: Array<Section1 | Section2>;
+anchor?: PlRef;
+choice: ${longUnion};
+nested: { ${Array.from({ length: 39 }, (_, i) => `s${i}: string;`).join(" ")} };
 };
 declare const kind: CompiledBlockKind<BlockParams>;
 `;
-  }
+}
 
+describe("over the cap", () => {
   test("an outline of the top-level fields comes back instead of the declaration", () => {
     const contract = extractParamsContract(oversized());
 
@@ -240,5 +252,76 @@ declare const kind: CompiledBlockKind<BlockParams>;
     expect(contract.complete).toBe(false);
     expect(contract.declaration).toContain("  datasetRef?: PlRef;");
     expect(contract.declaration).toContain("  numPoints?: string;");
+  });
+});
+
+describe("the params declaration published beside kind.d.ts", () => {
+  test.each(["named", "inline", "typeof-enum"])(
+    "%s: the file reads back as the cut of kind.d.ts",
+    (name) => {
+      const kindDts = fixture(name);
+      const made = makeParamsDeclaration(kindDts, { kind: "@platforma-open/org.blk.kind@1.2.0" });
+
+      expect(made.text).toBeDefined();
+      const text = made.text!;
+      expect(text).toMatch(
+        /^\/\/ The init params of block kind @platforma-open\/org\.blk\.kind@1\.2\.0: `BlockParams`/,
+      );
+      expect(text.endsWith("\nexport type { BlockParams };\n")).toBe(true);
+      expect(text).not.toContain("CompiledBlockKind");
+      expect(text).not.toMatch(/Zod/);
+      expectDeclarations(text);
+      // A reader of the file gets what a reader of kind.d.ts gets.
+      expect(extractParamsContract(text)).toEqual(extractParamsContract(kindDts));
+    },
+  );
+
+  test("a params type of another name is exported as BlockParams", () => {
+    const made = makeParamsDeclaration(`${ENVELOPE}
+/** Settings. */
+type Settings = { a: number; mode?: Mode };
+type Mode = "x" | "y";
+declare const kind: CompiledBlockKind<Settings>;
+`);
+    expect(made.text).toContain("/** Settings. */\ntype Settings = { a: number; mode?: Mode };");
+    expect(made.text?.endsWith("\nexport type BlockParams = Settings;\n")).toBe(true);
+    expectDeclarations(made.text!);
+    expect(extractParamsContract(made.text!)).toMatchObject({
+      typeName: "BlockParams",
+      complete: true,
+    });
+  });
+
+  test("a params type over the cap makes no file", () => {
+    const made = makeParamsDeclaration(oversized());
+    expect(made.text).toBeUndefined();
+    expect(made).toMatchObject({
+      reason: expect.stringMatching(
+        /^the params declaration is too large: \d+ bytes, over the limit of 16384$/,
+      ),
+    });
+  });
+
+  test("params that use types the cut leaves out make no file", () => {
+    const made = makeParamsDeclaration(`${ENVELOPE}
+declare class ZodString { _output: string }
+type BlockParams = { a: ZodString };
+declare const kind: CompiledBlockKind<BlockParams>;
+`);
+    expect(made).toEqual({ reason: "the params use types the cut leaves out: ZodString" });
+  });
+
+  test("a params type beside another one named BlockParams makes no file", () => {
+    const made = makeParamsDeclaration(`${ENVELOPE}
+type BlockParams = { a: number };
+declare const kind: CompiledBlockKind<Partial<BlockParams>>;
+`);
+    expect(made.text).toBeUndefined();
+    expect(made).toMatchObject({ reason: expect.stringContaining("KindParams") });
+  });
+
+  test("declarations with no params type make no file", () => {
+    const made = makeParamsDeclaration("type Something = { a: 1 };");
+    expect(made).toMatchObject({ reason: expect.stringMatching(/^the params type was not cut/) });
   });
 });

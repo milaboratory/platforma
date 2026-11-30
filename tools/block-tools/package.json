@@ -34,6 +34,7 @@
   },
   "dependencies": {
     "@aws-sdk/client-ecr-public": "catalog:",
+    "@babel/parser": "catalog:",
     "@inquirer/prompts": "catalog:",
     "@milaboratories/pl-http": "workspace:*",
     "@milaboratories/pl-model-backend": "workspace:*",

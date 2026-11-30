@@ -1,10 +1,16 @@
-import type { BlockPackSpecAny, DescribedBlockPack } from "@milaboratories/pl-middle-layer";
-import { BlockKindRef } from "@milaboratories/pl-middle-layer";
+import type {
+  BlockPackSpecAny,
+  DescribedBlockPack,
+  ParamsContract,
+} from "@milaboratories/pl-middle-layer";
+import {
+  BlockKindRef,
+  extractParamsContract,
+  PARAMS_CONTRACT_CAP_BYTES,
+} from "@milaboratories/pl-middle-layer";
 import { BLOCK_STORAGE_FACADE_VERSION, type BlockKindReference } from "@platforma-sdk/model";
 import { z } from "zod";
 import { blockSpecInput, centralBlockRegistryUrl } from "./blocks";
-import type { ParamsContract } from "./kind-contract";
-import { extractParamsContract, PARAMS_CONTRACT_CAP_BYTES } from "./kind-contract";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, textResult } from "./types";
 
