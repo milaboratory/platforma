@@ -2,6 +2,12 @@ import { isProjectInUseError } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, textResult } from "./types";
+import { page, pagingArgs } from "./paging";
+
+/** How many projects list_projects returns when the caller does not say. */
+export const LIST_PROJECTS_DEFAULT_LIMIT = 100;
+/** The most projects one list_projects call returns. */
+export const LIST_PROJECTS_MAX_LIMIT = 500;
 
 export function registerProjectTools(server: ToolRegistrar, ctx: ToolContext): void {
   server.registerTool(
@@ -9,19 +15,43 @@ export function registerProjectTools(server: ToolRegistrar, ctx: ToolContext): v
     {
       title: "List Projects",
       annotations: hints.read,
-      description: "List all projects with their IDs, labels, and creation and modification times",
+      description:
+        "List projects with their IDs, labels, and creation and modification times, " +
+        `${LIST_PROJECTS_DEFAULT_LIMIT} at a time. Result: \`{ projects, total, offset, hasMore }\`; ` +
+        "page with `offset` and `limit`, or narrow with `nameContains`.",
+      inputSchema: z.object({
+        ...pagingArgs("projects", LIST_PROJECTS_DEFAULT_LIMIT, LIST_PROJECTS_MAX_LIMIT),
+        nameContains: z
+          .string()
+          .optional()
+          .describe("Only projects whose label contains this text (case-insensitive)."),
+      }),
     },
-    async () => {
+    async ({ limit, offset, nameContains }) => {
       const ml = ctx.requireMl();
       await ml.projectList.refreshState();
       const projects = await ml.projectList.awaitStableValue();
+      const needle = nameContains?.toLowerCase();
+      const matching =
+        needle === undefined
+          ? projects
+          : projects.filter((p) => p.meta.label.toLowerCase().includes(needle));
+      const { items, ...paging } = page(matching, offset, limit ?? LIST_PROJECTS_DEFAULT_LIMIT);
       return textResult(
-        projects.map((p) => ({
-          projectId: p.id,
-          label: p.meta.label,
-          created: p.created.toISOString(),
-          lastModified: p.lastModified.toISOString(),
-        })),
+        {
+          projects: items.map((p) => ({
+            projectId: p.id,
+            label: p.meta.label,
+            created: p.created.toISOString(),
+            lastModified: p.lastModified.toISOString(),
+          })),
+          ...paging,
+        },
+        {
+          hint:
+            "Ask for fewer projects: a smaller `limit` with `offset` to page, or `nameContains` " +
+            "to narrow by label.",
+        },
       );
     },
   );

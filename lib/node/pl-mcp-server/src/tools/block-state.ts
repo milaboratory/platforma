@@ -23,10 +23,16 @@ import {
   type WaitContext,
 } from "./settle";
 import { safeEval } from "./sandbox";
+import { page, pagingArgs } from "./paging";
 import { errorResult, hints, textResult, transformFailedResult } from "./types";
 
 export { blockStatus, type BlockStatus } from "./readiness";
 import { isRecord } from "./value-outline";
+
+/** How many blocks get_project_overview returns when the caller does not say. */
+export const OVERVIEW_DEFAULT_LIMIT = 50;
+/** The most blocks one get_project_overview call returns. */
+export const OVERVIEW_MAX_LIMIT = 200;
 
 /** The most characters of an output or exports error the project overview carries per block. */
 const OVERVIEW_ERROR_CHARS = 300;
@@ -459,37 +465,67 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
         "stopped or ran again), up-to-date, ready (can run), blocked (cannot run: invalid " +
         "inputs, an invalid upstream or a missing reference; get_block_state says why). " +
         "`modelApiVersion` 1 marks a legacy block, which MCP reads but does not write. " +
-        "Built from stored state; no block model is run.",
+        "Built from stored state; no block model is run.\n\n" +
+        `Result: \`{ label, blocks, totalBlocks, offset, hasMore, notFound? }\`: at most ` +
+        `${OVERVIEW_DEFAULT_LIMIT} blocks unless \`limit\` says otherwise; page with \`offset\`, ` +
+        "or ask for some blocks by id with `blockIds`.",
       inputSchema: z.object({
         projectId: z.string().describe("Project ID"),
+        blockIds: z
+          .array(z.string())
+          .optional()
+          .describe(
+            "Only these blocks, in project order; `notFound` lists the ids the project lacks.",
+          ),
+        ...pagingArgs("blocks", OVERVIEW_DEFAULT_LIMIT, OVERVIEW_MAX_LIMIT),
       }),
     },
-    async ({ projectId }) => {
+    async ({ projectId, blockIds, limit, offset }) => {
       return await ctx.withProject(projectId, async (project) => {
         const overview = await project.overview.getValue();
         if (!overview) return errorResult("Project overview not available yet.");
-        return textResult({
-          label: overview.meta.label,
-          blocks: overview.blocks.map((b) => ({
-            id: b.id,
-            title: b.title ?? b.label,
-            subtitle: b.subtitle,
-            modelApiVersion: modelApiVersionOf(b),
-            status: blockStatus(b),
-            calculationStatus: b.calculationStatus,
-            canRun: b.canRun,
-            stale: b.stale,
-            inputsValid: b.inputsValid,
-            missingReference: b.missingReference,
-            outputErrors: b.outputErrors,
-            outputsError:
-              b.outputsError === undefined ? undefined : clip(b.outputsError, OVERVIEW_ERROR_CHARS),
-            exportsError:
-              b.exportsError === undefined ? undefined : clip(b.exportsError, OVERVIEW_ERROR_CHARS),
-            upstreams: b.upstreams,
-            downstreams: b.downstreams,
-          })),
-        });
+        const wanted = blockIds === undefined ? undefined : new Set(blockIds);
+        const selected =
+          wanted === undefined ? overview.blocks : overview.blocks.filter((b) => wanted.has(b.id));
+        const known = new Set(overview.blocks.map((b) => b.id));
+        const notFound = (blockIds ?? []).filter((id) => !known.has(id));
+        const { items, total, ...paging } = page(selected, offset, limit ?? OVERVIEW_DEFAULT_LIMIT);
+        return textResult(
+          {
+            label: overview.meta.label,
+            totalBlocks: total,
+            ...paging,
+            ...(notFound.length > 0 ? { notFound } : {}),
+            blocks: items.map((b) => ({
+              id: b.id,
+              title: b.title ?? b.label,
+              subtitle: b.subtitle,
+              modelApiVersion: modelApiVersionOf(b),
+              status: blockStatus(b),
+              calculationStatus: b.calculationStatus,
+              canRun: b.canRun,
+              stale: b.stale,
+              inputsValid: b.inputsValid,
+              missingReference: b.missingReference,
+              outputErrors: b.outputErrors,
+              outputsError:
+                b.outputsError === undefined
+                  ? undefined
+                  : clip(b.outputsError, OVERVIEW_ERROR_CHARS),
+              exportsError:
+                b.exportsError === undefined
+                  ? undefined
+                  : clip(b.exportsError, OVERVIEW_ERROR_CHARS),
+              upstreams: b.upstreams,
+              downstreams: b.downstreams,
+            })),
+          },
+          {
+            hint:
+              "Ask for fewer blocks: a smaller `limit` with `offset` to page, or `blockIds` for " +
+              "the blocks you need.",
+          },
+        );
       });
     },
   );

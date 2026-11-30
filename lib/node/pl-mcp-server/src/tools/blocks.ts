@@ -16,6 +16,12 @@ import {
 } from "./block-state";
 import { findBlock, unknownBlockResult } from "./readiness";
 import { clampWait } from "./settle";
+import { page, pagingArgs } from "./paging";
+
+/** How many blocks list_available_blocks returns when the caller does not say. */
+export const AVAILABLE_BLOCKS_DEFAULT_LIMIT = 100;
+/** The most blocks one list_available_blocks call returns. */
+export const AVAILABLE_BLOCKS_MAX_LIMIT = 500;
 
 /** Where a kind is resolved when the caller names no registry. */
 function centralBlockRegistryUrl(): string {
@@ -384,15 +390,18 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
       title: "List Available Blocks",
       annotations: hints.read,
       description:
-        "List available blocks from configured registries. Optional query to filter by name.",
+        "List available blocks from configured registries, " +
+        `${AVAILABLE_BLOCKS_DEFAULT_LIMIT} at a time. Optional query to filter by name. ` +
+        "Result: `{ blocks, total, offset, hasMore }`; page with `offset` and `limit`.",
       inputSchema: z.object({
         query: z
           .string()
           .optional()
           .describe("Filter blocks by name (case-insensitive substring match)"),
+        ...pagingArgs("blocks", AVAILABLE_BLOCKS_DEFAULT_LIMIT, AVAILABLE_BLOCKS_MAX_LIMIT),
       }),
     },
-    async ({ query }) => {
+    async ({ query, limit, offset }) => {
       if (!ctx.callbacks.listAvailableBlocks) {
         return errorResult(
           "Block registry is not available.",
@@ -400,7 +409,15 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
         );
       }
       const blocks = await ctx.callbacks.listAvailableBlocks(query);
-      return textResult(blocks);
+      const { items, ...paging } = page(blocks, offset, limit ?? AVAILABLE_BLOCKS_DEFAULT_LIMIT);
+      return textResult(
+        { blocks: items, ...paging },
+        {
+          hint:
+            "Ask for fewer blocks: a smaller `limit` with `offset` to page, or `query` to narrow " +
+            "by name.",
+        },
+      );
     },
   );
 
