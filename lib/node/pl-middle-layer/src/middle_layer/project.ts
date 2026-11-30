@@ -326,6 +326,24 @@ export class Project {
     }
   }
 
+  /**
+   * Brings the project tree up to a write that has just committed.
+   *
+   * The write is already on the backend when this runs, so a project destroyed meanwhile (closed
+   * by its last holder, or deleted) must not turn it into a failure: a caller told it failed would
+   * retry it and apply it twice. `destroy` marks the project destroyed before it terminates the
+   * tree, so a refresh failing on a terminated tree always finds the mark set.
+   */
+  private async refreshAfterWrite(): Promise<void> {
+    if (this.destroyed) return;
+    try {
+      await this.projectTree.refreshState();
+    } catch (e: unknown) {
+      if (this.destroyed) return;
+      throw e;
+    }
+  }
+
   private async refreshLoop(): Promise<void> {
     let retryState: InfiniteRetryState | undefined;
     while (!this.destroyed) {
@@ -512,7 +530,7 @@ export class Project {
       },
     );
 
-    await this.projectTree.refreshState();
+    await this.refreshAfterWrite();
 
     return blockId;
   }
@@ -543,7 +561,7 @@ export class Project {
       (mut) => mut.duplicateBlock(originalBlockId, newBlockId, before),
       { name: "duplicateBlock", lockId: this.projectLockId },
     );
-    await this.projectTree.refreshState();
+    await this.refreshAfterWrite();
 
     return newBlockId;
   }
@@ -586,7 +604,7 @@ export class Project {
       (mut) => mut.migrateBlockPack(blockId, cachedBp, resetState),
       { name: "updateBlockPack", lockId: this.projectLockId },
     );
-    await this.projectTree.refreshState();
+    await this.refreshAfterWrite();
   }
 
   /** Deletes a block with all associated data. */
@@ -600,7 +618,7 @@ export class Project {
       { name: "deleteBlock", lockId: this.projectLockId },
     );
     this.navigationStates.deleteBlock(blockId);
-    await this.projectTree.refreshState();
+    await this.refreshAfterWrite();
   }
 
   /**
@@ -640,7 +658,7 @@ export class Project {
       },
       { name: "reorderBlocks", lockId: this.projectLockId },
     );
-    await this.projectTree.refreshState();
+    await this.refreshAfterWrite();
   }
 
   /**
@@ -656,7 +674,7 @@ export class Project {
       (mut) => mut.renderProduction([blockId], true),
       { name: "runBlock", lockId: this.projectLockId },
     );
-    await this.projectTree.refreshState();
+    await this.refreshAfterWrite();
   }
 
   /**
@@ -672,7 +690,7 @@ export class Project {
       (mut) => mut.stopProduction(blockId),
       { name: "stopBlock", lockId: this.projectLockId },
     );
-    await this.projectTree.refreshState();
+    await this.refreshAfterWrite();
   }
 
   /**
@@ -694,7 +712,7 @@ export class Project {
       },
       { name: "setBlockArgs", lockId: this.projectLockId },
     );
-    await this.projectTree.refreshState();
+    await this.refreshAfterWrite();
   }
 
   /**
@@ -716,7 +734,7 @@ export class Project {
       },
       { name: "setUiState", lockId: this.projectLockId },
     );
-    await this.projectTree.refreshState();
+    await this.refreshAfterWrite();
   }
 
   /**
@@ -744,7 +762,7 @@ export class Project {
       },
       { name: "setBlockArgsAndUiState", lockId: this.projectLockId },
     );
-    await this.projectTree.refreshState();
+    await this.refreshAfterWrite();
   }
 
   /**
@@ -778,7 +796,7 @@ export class Project {
       (mut) => mut.setStates([{ modelAPIVersion: 2, blockId, payload }]),
       { name: "mutateBlockStorage", lockId: this.projectLockId },
     );
-    await this.projectTree.refreshState();
+    await this.refreshAfterWrite();
   }
 
   /**
@@ -815,7 +833,7 @@ export class Project {
       },
       { name: "setBlockSettings" },
     );
-    await this.projectTree.refreshState();
+    await this.refreshAfterWrite();
   }
 
   /**
@@ -836,7 +854,7 @@ export class Project {
       },
       { name: "setBlockStorageRaw" },
     );
-    await this.projectTree.refreshState();
+    await this.refreshAfterWrite();
   }
 
   /** Resets arguments and ui state of the block to initial state */
@@ -871,7 +889,7 @@ export class Project {
       );
       await tx.commit();
     });
-    await this.projectTree.refreshState();
+    await this.refreshAfterWrite();
   }
 
   private getBlockComputables(blockId: string): BlockStateComputables {
