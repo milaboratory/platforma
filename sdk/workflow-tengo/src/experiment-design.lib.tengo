@@ -86,6 +86,9 @@ designSpec := func(options) {
 /**
  * One design as a pool object: its spec and its data, ready for an exports entry.
  *
+ * Named `publish` rather than `export` because `export` is a tengo keyword and cannot be
+ * used as a selector.
+ *
  * @param options: map - see {@link designSpec}, plus `data`, the design as ExperimentDesignData
  * @return map - { spec, data }
  */
@@ -102,5 +105,5 @@ export ll.toStrict({
 	SAMPLE_AXIS_ANNOTATION: SAMPLE_AXIS_ANNOTATION,
 	SAMPLES_ANNOTATION: SAMPLES_ANNOTATION,
 	spec: designSpec,
-	`export`: exportDesign
+	publish: exportDesign
 })

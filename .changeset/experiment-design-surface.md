@@ -15,4 +15,4 @@ no edges, so nothing downstream has to learn the graph vocabulary.
   guard functions, and `designTensorIds` / `designTensorSamples` over the data.
 - `@platforma-sdk/model`: `experimentDesign(ref)`, `listExperimentDesigns()` and
   `deriveExperimentDesignOptions()` for a block model.
-- `workflow-tengo`: `experiment-design.export({ label, sampleAxis, samples, data })`.
+- `workflow-tengo`: `experiment-design.publish({ label, sampleAxis, samples, data })`.
