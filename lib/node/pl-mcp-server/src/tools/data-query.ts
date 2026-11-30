@@ -179,7 +179,11 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
           result[key] = await resolveHandlesInValue(output.value, driver, maxColumns, cache);
         }
 
-        return textResult(result);
+        return textResult(result, {
+          hint:
+            "Read one output at a time: get_block_state with `transform`, e.g. " +
+            "`outputs.<key>?.value`; or a smaller `maxColumns`.",
+        });
       });
     },
   );

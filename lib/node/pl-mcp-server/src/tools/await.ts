@@ -1,8 +1,7 @@
 import { isTimeoutError } from "@milaboratories/pl-middle-layer";
-import { deriveDataFromStorage } from "@platforma-sdk/model";
 import { z } from "zod";
 import type { ToolContext, ToolRegistrar } from "./types";
-import { summarizeOutputs } from "./tokens";
+import { blockView, isLegacy, modelApiVersionOf, readStorageView } from "./block-storage";
 import { safeEval } from "./sandbox";
 import { errorResult, hints, textResult, timedOutResult, transformFailedResult } from "./types";
 
@@ -14,7 +13,8 @@ export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): voi
       annotations: hints.read,
       description:
         "Wait for a block to finish computation and outputs to stabilize. " +
-        "Returns block status, data, and concise output summary with token estimates. " +
+        "Returns block status and the block view of get_block_state (data, plugins, output " +
+        "summary with status, error text and token estimates). " +
         "Use `transform` to extract specific data server-side on completion.",
       inputSchema: z.object({
         projectId: z.string().describe("Project ID"),
@@ -85,7 +85,6 @@ export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): voi
             }
 
             ctx.rememberHandles(projectId, state.outputs);
-            const data = deriveDataFromStorage(state.blockStorage);
 
             const blockInfo = {
               id: block.id,
@@ -97,11 +96,12 @@ export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): voi
             };
 
             if (transform) {
+              const legacy = isLegacy(modelApiVersionOf(block, state.blockStorage));
               try {
                 const result = await safeEval(
                   transform,
                   {
-                    data,
+                    data: legacy ? undefined : readStorageView(state.blockStorage).data,
                     outputs: state.outputs,
                     block: blockInfo,
                   },
@@ -119,8 +119,7 @@ export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): voi
             return textResult({
               status: "Done",
               block: blockInfo,
-              data,
-              outputs: summarizeOutputs(state.outputs as Record<string, unknown> | undefined),
+              ...blockView(block, state),
             });
           }
 
