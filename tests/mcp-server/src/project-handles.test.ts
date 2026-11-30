@@ -147,11 +147,15 @@ describe("project handles", () => {
           expect(await blockIds(client, projectId)).toEqual([blockId]);
 
           await withTabClosedAfterCommit(ml, projectId, "mutateBlockStorage", () =>
-            call(client, "set_block_data", { projectId, blockId, data: { numbers: [1, 2, 3] } }),
+            call(client, "set_block_data", {
+              projectId,
+              blockId,
+              update: "({ ...data, numbers: [1, 2, 3] })",
+            }),
           );
           expect(
             await call(client, "get_block_state", { projectId, blockId, transform: "data" }),
-          ).toEqual({ numbers: [1, 2, 3] });
+          ).toEqual({ numbers: [1, 2, 3], labels: [], description: "" });
 
           await withTabClosedAfterCommit(ml, projectId, "runBlock", () =>
             call(client, "run_block", { projectId, blockId }),

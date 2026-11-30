@@ -1,6 +1,6 @@
 import { test, expect } from "vitest";
 import { withMcpServer } from "./with-mcp";
-import { parseResult } from "./tool-call";
+import { expectToolError, parseResult } from "./tool-call";
 import path from "node:path";
 
 const enterNumbersBlockFolder = path.resolve(
@@ -59,27 +59,128 @@ test("set_block_data and get_block_state", { timeout: 30_000 }, async () => {
       }),
     ) as { blockId: string };
 
-    // Set data
+    // Read: the block view of a BlockModelV3 block.
+    const before = parseResult(
+      await client.callTool({ name: "get_block_state", arguments: { projectId, blockId } }),
+    ) as { modelApiVersion: number; dataVersion: string; data: Record<string, unknown> };
+    expect(before.modelApiVersion).toBe(2);
+    expect(before.dataVersion).toBe("v3");
+    expect(before.data).toEqual({ numbers: [], labels: [], description: "" });
+
+    // Mutate, write whole.
     const setResult = parseResult(
       await client.callTool({
         name: "set_block_data",
-        arguments: {
-          projectId,
-          blockId,
-          data: { numbers: [10, 20, 30] },
-        },
+        arguments: { projectId, blockId, data: { ...before.data, numbers: [10, 20, 30] } },
       }),
-    ) as { ok: boolean };
+    ) as { ok: boolean; changes: { path: string; op: string }[] };
     expect(setResult.ok).toBe(true);
+    expect(setResult.changes.map((c) => c.path)).toEqual([
+      "numbers[0]",
+      "numbers[1]",
+      "numbers[2]",
+    ]);
 
-    // Read data back
     const state = parseResult(
+      await client.callTool({ name: "get_block_state", arguments: { projectId, blockId } }),
+    ) as { data: unknown; outputs: { key: string; status: string }[] };
+    expect(state.data).toEqual({ numbers: [10, 20, 30], labels: [], description: "" });
+    expect(Array.isArray(state.outputs)).toBe(true);
+
+    // The same data again is not written.
+    const again = parseResult(
       await client.callTool({
-        name: "get_block_state",
-        arguments: { projectId, blockId },
+        name: "set_block_data",
+        arguments: { projectId, blockId, data: state.data },
       }),
-    ) as { data: unknown; outputs: unknown };
-    expect(state.data).toEqual({ numbers: [10, 20, 30] });
+    ) as { ok: boolean; unchanged?: boolean };
+    expect(again).toMatchObject({ ok: true, unchanged: true });
+
+    await client.callTool({ name: "delete_project", arguments: { projectId } });
+  });
+});
+
+test(
+  "set_block_data refuses a partial write unless removeKeys names the keys",
+  { timeout: 30_000 },
+  async () => {
+    await withMcpServer(async ({ client }) => {
+      const { projectId } = parseResult(
+        await client.callTool({ name: "create_project", arguments: { label: "Strict Test" } }),
+      ) as { projectId: string };
+
+      const { blockId } = parseResult(
+        await client.callTool({
+          name: "add_block",
+          arguments: {
+            projectId,
+            label: "Enter Numbers",
+            spec: { type: "dev-v2", folder: enterNumbersBlockFolder },
+          },
+        }),
+      ) as { blockId: string };
+
+      const refused = expectToolError(
+        await client.callTool({
+          name: "set_block_data",
+          arguments: { projectId, blockId, data: { numbers: [10, 20, 30] } },
+        }),
+      );
+      expect(refused).toContain("labels");
+      expect(refused).toContain("description");
+      expect(refused).toContain("Nothing was changed");
+
+      const unchanged = parseResult(
+        await client.callTool({ name: "get_block_state", arguments: { projectId, blockId } }),
+      ) as { data: unknown };
+      expect(unchanged.data).toEqual({ numbers: [], labels: [], description: "" });
+
+      // An update expression computes the whole value from the current one.
+      parseResult(
+        await client.callTool({
+          name: "set_block_data",
+          arguments: { projectId, blockId, update: "({ ...data, numbers: [1, 2] })" },
+        }),
+      );
+      const updated = parseResult(
+        await client.callTool({
+          name: "get_block_state",
+          arguments: { projectId, blockId, transform: "data" },
+        }),
+      );
+      expect(updated).toEqual({ numbers: [1, 2], labels: [], description: "" });
+
+      await client.callTool({ name: "delete_project", arguments: { projectId } });
+    });
+  },
+);
+
+test("get_project_overview carries status and model API version", { timeout: 30_000 }, async () => {
+  await withMcpServer(async ({ client }) => {
+    const { projectId } = parseResult(
+      await client.callTool({ name: "create_project", arguments: { label: "Overview Test" } }),
+    ) as { projectId: string };
+
+    await client.callTool({
+      name: "add_block",
+      arguments: {
+        projectId,
+        label: "Enter Numbers",
+        spec: { type: "dev-v2", folder: enterNumbersBlockFolder },
+      },
+    });
+
+    const overview = parseResult(
+      await client.callTool({ name: "get_project_overview", arguments: { projectId } }),
+    ) as {
+      blocks: { modelApiVersion: number; status: string; missingReference: boolean }[];
+    };
+    // No numbers yet: args() throws, so the block cannot run.
+    expect(overview.blocks[0]).toMatchObject({
+      modelApiVersion: 2,
+      status: "blocked",
+      missingReference: false,
+    });
 
     await client.callTool({ name: "delete_project", arguments: { projectId } });
   });

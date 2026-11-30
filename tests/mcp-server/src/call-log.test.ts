@@ -44,13 +44,13 @@ test("the server logs every call of a session", { timeout: 60_000 }, async () =>
     parseResult(
       await client.callTool({
         name: "set_block_data",
-        arguments: { projectId, blockId, data: { numbers: [4711, 4712, 4713] } },
+        arguments: { projectId, blockId, update: "({ ...data, numbers: [4711, 4712, 4713] })" },
       }),
     );
     const failure = expectToolError(
       await client.callTool({
-        name: "set_block_data",
-        arguments: { projectId, blockId: "no-such-block", data: { numbers: [4714] } },
+        name: "run_block",
+        arguments: { projectId, blockId: "no-such-block" },
       }),
     );
     // Two transforms that fail: one quotes a name from the expression, one throws the block data.
@@ -87,7 +87,7 @@ test("the server logs every call of a session", { timeout: 60_000 }, async () =>
       },
       {
         call: `${instance?.[0]}#4`,
-        tool: "set_block_data",
+        tool: "run_block",
         project: projectId,
         block: "no-such-block",
         outcome: "thrown",
@@ -126,14 +126,16 @@ test("the server logs every call of a session", { timeout: 60_000 }, async () =>
     expect(head?.startsWith("mcp-call-failed ")).toBe(true);
     expect(fields(head ?? "")).toEqual({
       call: `${instance?.[0]}#4`,
-      tool: "set_block_data",
+      tool: "run_block",
       project: projectId,
       block: "no-such-block",
       outcome: "thrown",
-      argKeys: "projectId,blockId,data",
+      argKeys: "projectId,blockId",
       error: failure,
     });
-    expect(details[0]).toBe(`Error: ${failure}`);
+    // The class of the thrown error, then the error the client saw.
+    expect(details[0]).toMatch(/^\w*Error: /);
+    expect(details[0]?.endsWith(`Error: ${failure}`)).toBe(true);
     expect(details.slice(1).join("\n")).toMatch(/^\s+at .*\n\s+at /);
 
     // Nothing else was worth a line, and neither block data nor the secret got into one. A call can

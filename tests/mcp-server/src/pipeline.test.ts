@@ -32,10 +32,12 @@ test("await_block_done waits for completion", { timeout: 60_000 }, async () => {
       }),
     ) as { blockId: string };
 
-    await client.callTool({
-      name: "set_block_data",
-      arguments: { projectId, blockId: enterId, data: { numbers: [10, 20, 30] } },
-    });
+    parseResult(
+      await client.callTool({
+        name: "set_block_data",
+        arguments: { projectId, blockId: enterId, update: "({ ...data, numbers: [10, 20, 30] })" },
+      }),
+    );
 
     // Run and await
     await client.callTool({ name: "run_block", arguments: { projectId, blockId: enterId } });
@@ -48,7 +50,7 @@ test("await_block_done waits for completion", { timeout: 60_000 }, async () => {
     ) as { status: string; data: unknown; outputs: unknown };
 
     expect(result.status).toBe("Done");
-    expect(result.data).toEqual({ numbers: [10, 20, 30] });
+    expect(result.data).toEqual({ numbers: [10, 20, 30], labels: [], description: "" });
 
     // Cleanup
     await client.callTool({ name: "delete_project", arguments: { projectId } });

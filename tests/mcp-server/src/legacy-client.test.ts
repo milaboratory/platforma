@@ -114,7 +114,7 @@ test(
         await call(legacy, "set_block_data", {
           projectId,
           blockId,
-          data: { numbers: [10, 20, 30] },
+          update: "({ ...data, numbers: [10, 20, 30] })",
         });
         await call(legacy, "run_block", { projectId, blockId });
 
@@ -124,7 +124,7 @@ test(
           timeout: 60_000,
         })) as { status: string; data: unknown };
         expect(done.status).toBe("Done");
-        expect(done.data).toEqual({ numbers: [10, 20, 30] });
+        expect(done.data).toEqual({ numbers: [10, 20, 30], labels: [], description: "" });
 
         const outputs = (await call(legacy, "get_block_outputs", { projectId, blockId })) as {
           numbers?: unknown;
@@ -149,7 +149,11 @@ test("writes of clients of both eras carry one author id", { timeout: 60_000 }, 
         spec: enterNumbersSpec,
       })) as { blockId: string };
 
-      await call(client, "set_block_data", { projectId, blockId, data: { numbers: [1] } });
+      await call(client, "set_block_data", {
+        projectId,
+        blockId,
+        update: "({ ...data, numbers: [1] })",
+      });
       const afterModern = await vi.waitFor(async () => {
         const author = await blockAuthor(ml, projectId, blockId);
         if (author === undefined) throw new Error("No author recorded yet");
@@ -157,7 +161,11 @@ test("writes of clients of both eras carry one author id", { timeout: 60_000 }, 
       }, waitForWrite);
       expect(afterModern.authorId).toMatch(/^mcp-[0-9a-f]{8}$/);
 
-      await call(legacy, "set_block_data", { projectId, blockId, data: { numbers: [2] } });
+      await call(legacy, "set_block_data", {
+        projectId,
+        blockId,
+        update: "({ ...data, numbers: [2] })",
+      });
       const afterLegacy = await vi.waitFor(async () => {
         const author = await blockAuthor(ml, projectId, blockId);
         if (
