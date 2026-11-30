@@ -195,3 +195,44 @@ test("state tools are listed", { timeout: 30_000 }, async () => {
     expect(names).toContain("set_block_data");
   });
 });
+
+test("ten concurrent `update` writes all land", { timeout: 60_000 }, async () => {
+  await withMcpServer(async ({ client }) => {
+    const { projectId } = parseResult(
+      await client.callTool({ name: "create_project", arguments: { label: "Concurrent" } }),
+    ) as { projectId: string };
+    const { blockId } = parseResult(
+      await client.callTool({
+        name: "add_block",
+        arguments: {
+          projectId,
+          label: "Enter Numbers",
+          spec: { type: "dev-v2", folder: enterNumbersBlockFolder },
+        },
+      }),
+    ) as { blockId: string };
+
+    // Each write appends the count of numbers so far: a lost write leaves a gap or a repeat.
+    const writes = await Promise.all(
+      Array.from({ length: 10 }, () =>
+        client.callTool({
+          name: "set_block_data",
+          arguments: {
+            projectId,
+            blockId,
+            update: "({ ...data, numbers: [...data.numbers, data.numbers.length] })",
+            wait: false,
+          },
+        }),
+      ),
+    );
+    for (const write of writes) expect(parseResult(write)).toMatchObject({ ok: true });
+
+    const after = parseResult(
+      await client.callTool({ name: "get_block_state", arguments: { projectId, blockId } }),
+    ) as { data: { numbers: number[] } };
+    expect(after.data.numbers).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+
+    await client.callTool({ name: "delete_project", arguments: { projectId } });
+  });
+});

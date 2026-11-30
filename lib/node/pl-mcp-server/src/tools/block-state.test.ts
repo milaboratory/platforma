@@ -1,7 +1,9 @@
 import { describe, expect, test, vi } from "vitest";
 import { ModelAPIVersionMismatchError } from "@milaboratories/pl-errors";
+import type { MutateBlockStorageOps } from "@milaboratories/pl-middle-layer";
+import { BlockStorageChangedError } from "@milaboratories/pl-middle-layer";
 import type { BlockDataProject, SetBlockDataInput } from "./block-state";
-import { blockStatus, setBlockData } from "./block-state";
+import { blockStatus, setBlockData, WRITE_RETRIES } from "./block-state";
 import { RESULT_CHAR_LIMIT, textResult } from "./types";
 
 type Payload = { operation: string; value: unknown; pluginId?: string };
@@ -25,7 +27,10 @@ function storage(data: unknown, plugins: Record<string, unknown> = {}) {
  */
 function stubProject(
   blockStorage: unknown,
-  options: { modelApiVersion?: number; mutate?: (payload: Payload) => void } = {},
+  options: {
+    modelApiVersion?: number;
+    mutate?: (payload: Payload, ops: MutateBlockStorageOps | undefined) => void;
+  } = {},
 ) {
   const writes: Payload[] = [];
   const setBlockArgs = vi.fn();
@@ -44,8 +49,8 @@ function stubProject(
       }),
     },
     getBlockState: () => ({ getValue: async () => ({ blockStorage }) }),
-    mutateBlockStorage: async (_blockId, payload) => {
-      options.mutate?.(payload);
+    mutateBlockStorage: async (_blockId, payload, _author, ops) => {
+      options.mutate?.(payload, ops);
       writes.push(payload);
     },
     setBlockArgs,
@@ -224,6 +229,93 @@ describe("set_block_data", () => {
     expect(text).toContain('no plugin "nope"');
     expect(text).toContain("counter");
     expect(writes).toEqual([]);
+  });
+
+  test("a write that finds the data changed is computed again on the new data", async () => {
+    // The read says {count: 0}; another write has stored {count: 5, extra: 1} meanwhile.
+    let stored = storage({ count: 5, extra: 1 });
+    const { project, writes } = stubProject(storage({ count: 0 }), {
+      mutate: (payload, ops) => {
+        if (ops?.precondition !== undefined && !ops.precondition(stored))
+          throw new BlockStorageChangedError("b1", stored);
+        stored = storage(payload.value);
+      },
+    });
+    const result = await setBlockData(
+      project,
+      author,
+      input({ update: "({ ...data, count: data.count + 1 })" }),
+    );
+    expect(json(result)).toEqual({
+      ok: true,
+      changes: [{ path: "count", op: "replace", from: 5, to: 6 }],
+    });
+    // The first try was refused by the precondition; only the second one is recorded as stored.
+    expect(stored.__data).toEqual({ count: 6, extra: 1 });
+    expect(writes.at(-1)).toEqual({
+      operation: "update-block-data",
+      value: { count: 6, extra: 1 },
+    });
+  });
+
+  test("the guards run again on the new data", async () => {
+    // A key added in between must not be dropped by a write computed from the earlier read.
+    const stored = storage({ a: 1, added: true });
+    const { project } = stubProject(storage({ a: 1 }), {
+      mutate: (_payload, ops) => {
+        if (ops?.precondition !== undefined && !ops.precondition(stored))
+          throw new BlockStorageChangedError("b1", stored);
+      },
+    });
+    const result = await setBlockData(project, author, input({ data: { a: 2 } }));
+    expect(errorText(result)).toContain("added");
+  });
+
+  test("a write whose data keeps changing is refused after the retries", async () => {
+    let tries = 0;
+    const { project } = stubProject(storage({ n: 0 }), {
+      mutate: () => {
+        tries++;
+        throw new BlockStorageChangedError("b1", storage({ n: tries }));
+      },
+    });
+    const result = await setBlockData(project, author, input({ update: "({ n: data.n + 1 })" }));
+    expect(errorText(result)).toContain("changed while writing");
+    expect(tries).toBe(WRITE_RETRIES + 1);
+  });
+
+  test("ten writes at once to one block all land", async () => {
+    // The read always shows the first value (a state that lags behind the writes); the stored
+    // storage is what the precondition sees.
+    let stored = storage({ count: 0 });
+    const { project } = stubProject(storage({ count: 0 }), {
+      mutate: (payload, ops) => {
+        if (ops?.precondition !== undefined && !ops.precondition(stored))
+          throw new BlockStorageChangedError("b1", stored);
+        stored = storage(payload.value);
+      },
+    });
+    const results = await Promise.all(
+      Array.from({ length: 10 }, () =>
+        setBlockData(project, author, input({ update: "({ count: data.count + 1 })" })),
+      ),
+    );
+    for (const result of results) expect(json(result)).toMatchObject({ ok: true });
+    expect(stored.__data).toEqual({ count: 10 });
+  });
+
+  test("the precondition compares the plugin's data for a plugin write", async () => {
+    let seen: MutateBlockStorageOps | undefined;
+    const { project } = stubProject(storage({ a: 1 }, { counter: { n: 1 } }), {
+      mutate: (_payload, ops) => {
+        seen = ops;
+      },
+    });
+    await setBlockData(project, author, input({ pluginId: "counter", data: { n: 2 } }));
+    const precondition = seen?.precondition;
+    expect(precondition?.(storage({ a: 99 }, { counter: { n: 1 } }))).toBe(true);
+    expect(precondition?.(storage({ a: 1 }, { counter: { n: 3 } }))).toBe(false);
+    expect(precondition?.(storage({ a: 1 }))).toBe(false);
   });
 
   test("an unknown block is refused", async () => {

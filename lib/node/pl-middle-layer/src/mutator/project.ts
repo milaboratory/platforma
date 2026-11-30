@@ -721,6 +721,12 @@ export class ProjectMutator {
     return info;
   }
 
+  /** The block's stored storage as this transaction sees it, parsed; undefined when it has none. */
+  public getBlockStorage(blockId: string): unknown {
+    const json = this.getBlockInfo(blockId).blockStorageJson;
+    return json === undefined ? undefined : JSON.parse(json);
+  }
+
   /** Create a plain JSON resource value from a JS object (no compression). */
   private createJsonFieldValue(obj: unknown): BlockFieldStateValue {
     const value = Buffer.from(JSON.stringify(obj));

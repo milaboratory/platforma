@@ -1,4 +1,5 @@
-import type { Project } from "@milaboratories/pl-middle-layer";
+import type { MutateBlockStorageOps, Project } from "@milaboratories/pl-middle-layer";
+import { BlockStorageChangedError } from "@milaboratories/pl-middle-layer";
 import { ModelAPIVersionMismatchError } from "@milaboratories/pl-errors";
 import { z } from "zod";
 import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
@@ -58,8 +59,15 @@ export type BlockDataProject = {
     blockId: string,
     payload: { operation: string; value: unknown },
     author?: AuthorMarker,
+    ops?: MutateBlockStorageOps,
   ): Promise<void>;
 };
+
+/**
+ * How many times a write is tried again when the block's data changed between the read its new
+ * value was computed from and the write (another write came in between).
+ */
+export const WRITE_RETRIES = 3;
 
 const setBlockDataInput = z.object({
   projectId: z.string().describe("Project ID"),
@@ -118,8 +126,11 @@ export type SetBlockDataInput = z.infer<typeof setBlockDataInput>;
 
 /** What {@link writeBlockData} did. */
 export type WriteOutcome =
-  | { kind: "refused"; result: ReturnType<typeof errorResult> }
+  | WriteRefused
   | { kind: "written"; unchanged: boolean; changes: ReturnType<typeof diffValues> };
+
+/** A write that was refused: nothing was written; `result` is the tool's error result. */
+type WriteRefused = { kind: "refused"; result: ReturnType<typeof errorResult> };
 
 /**
  * Writes a block's data, or one plugin's data, whole (D-004, D-007), and returns the result of
@@ -149,7 +160,13 @@ function writeSummary(outcome: Extract<WriteOutcome, { kind: "written" }>) {
  * 4. guards: a plain-object value stays a plain object; no top-level key of the current value is
  *    dropped unless it is named in `removeKeys`;
  * 5. a value equal to the current one is not written: `unchanged: true`;
- * 6. one `mutateBlockStorage`: `update-block-data`, or `update-plugin-data` with `pluginId`.
+ * 6. one `mutateBlockStorage`: `update-block-data`, or `update-plugin-data` with `pluginId`, on
+ *    the condition that the stored value is still the one read in step 2. When another write came
+ *    in between, steps 2–6 run again on the value that write left, up to {@link WRITE_RETRIES}
+ *    times; then the write is refused.
+ *
+ * Writes of this server to one block run one at a time; only writes from elsewhere can fail the
+ * condition of step 6.
  *
  * Returns whether the value was written and its changed paths, or the error result of a refusal
  * (nothing is written then).
@@ -159,11 +176,41 @@ export async function writeBlockData(
   author: AuthorMarker,
   input: Omit<SetBlockDataInput, "projectId" | "wait" | "timeout">,
 ): Promise<WriteOutcome> {
-  const refuse = (result: ReturnType<typeof errorResult>): WriteOutcome => ({
-    kind: "refused",
-    result,
-  });
-  const { blockId, pluginId, data, update, removeKeys, updateTimeout } = input;
+  return await oneAtATime(project, input.blockId, () => writeNow(project, author, input));
+}
+
+/**
+ * The writes of this server in progress, per project and block. Writes to one block from this
+ * server run one after another, so they do not fail each other's condition; the condition still
+ * guards against writes from elsewhere (the application, another server).
+ */
+const writeQueues = new WeakMap<object, Map<string, Promise<void>>>();
+
+async function oneAtATime<T>(project: object, blockId: string, fn: () => Promise<T>): Promise<T> {
+  let queues = writeQueues.get(project);
+  if (queues === undefined) {
+    queues = new Map();
+    writeQueues.set(project, queues);
+  }
+  const run = (queues.get(blockId) ?? Promise.resolve()).then(fn);
+  const tail = run.then(
+    () => {},
+    () => {},
+  );
+  queues.set(blockId, tail);
+  try {
+    return await run;
+  } finally {
+    if (queues.get(blockId) === tail) queues.delete(blockId);
+  }
+}
+
+async function writeNow(
+  project: BlockDataProject,
+  author: AuthorMarker,
+  input: Omit<SetBlockDataInput, "projectId" | "wait" | "timeout">,
+): Promise<WriteOutcome> {
+  const { blockId, pluginId, data, update } = input;
   if ((data === undefined) === (update === undefined))
     return refuse(
       errorResult(
@@ -188,7 +235,64 @@ export async function writeBlockData(
   const state = await project.getBlockState(blockId).getValue();
   if (isLegacy(modelApiVersionOf(block, state.blockStorage))) return refuse(legacyError(blockId));
 
-  const storage = readStorageView(state.blockStorage);
+  let rawStorage = state.blockStorage;
+  for (let attempt = 0; ; attempt++) {
+    const planned = await planWrite(rawStorage, input);
+    if (planned.kind !== "write") return planned;
+    const { current, next } = planned;
+    if (deepEqual(current, next))
+      return { kind: "written", unchanged: true, changes: { changes: [] } };
+
+    const payload =
+      pluginId !== undefined
+        ? { operation: "update-plugin-data", pluginId, value: next }
+        : { operation: "update-block-data", value: next };
+    try {
+      await project.mutateBlockStorage(blockId, payload, author, {
+        precondition: (stored) => deepEqual(selectValue(stored, pluginId), current),
+      });
+    } catch (e: unknown) {
+      if (e instanceof BlockStorageChangedError) {
+        if (attempt < WRITE_RETRIES) {
+          rawStorage = e.currentStorage;
+          continue;
+        }
+        return refuse(
+          errorResult(
+            `The block's data changed while writing (${WRITE_RETRIES + 1} tries); read it ` +
+              "again. Nothing was changed.",
+            "Other writes to this block are coming in at the same time. Read the data with " +
+              "get_block_state and write again.",
+          ),
+        );
+      }
+      if (e instanceof ModelAPIVersionMismatchError) return refuse(legacyError(blockId));
+      throw e;
+    }
+    return { kind: "written", unchanged: false, changes: diffValues(current, next) };
+  }
+}
+
+function refuse(result: ReturnType<typeof errorResult>): WriteRefused {
+  return { kind: "refused", result };
+}
+
+/** The value a write replaces: the block's data, or the data of the plugin `pluginId`. */
+function selectValue(rawStorage: unknown, pluginId: string | undefined): unknown {
+  const storage = readStorageView(rawStorage);
+  return pluginId === undefined ? storage.data : storage.plugins[pluginId]?.data;
+}
+
+/**
+ * Steps 2–4 of {@link writeBlockData} on one read of the block's storage: the current value, the
+ * new one and the guards between them.
+ */
+async function planWrite(
+  rawStorage: unknown,
+  input: Omit<SetBlockDataInput, "projectId" | "wait" | "timeout">,
+): Promise<WriteRefused | { kind: "write"; current: unknown; next: unknown }> {
+  const { blockId, pluginId, data, update, removeKeys, updateTimeout } = input;
+  const storage = readStorageView(rawStorage);
   let current: unknown;
   if (pluginId !== undefined) {
     const plugin = storage.plugins[pluginId];
@@ -252,20 +356,7 @@ export async function writeBlockData(
       ),
     );
 
-  if (deepEqual(current, next))
-    return { kind: "written", unchanged: true, changes: { changes: [] } };
-
-  const payload =
-    pluginId !== undefined
-      ? { operation: "update-plugin-data", pluginId, value: next }
-      : { operation: "update-block-data", value: next };
-  try {
-    await project.mutateBlockStorage(blockId, payload, author);
-  } catch (e: unknown) {
-    if (e instanceof ModelAPIVersionMismatchError) return refuse(legacyError(blockId));
-    throw e;
-  }
-  return { kind: "written", unchanged: false, changes: diffValues(current, next) };
+  return { kind: "write", current, next };
 }
 
 /**

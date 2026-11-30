@@ -18,3 +18,7 @@ Readiness and bounded waits for outputs to settle.
 - Breaking: `await_block_done` waits 50 s by default (at most 600000 ms), stops when the request is cancelled and sends progress notifications when the request carries a `progressToken`. A block that was never run, or is in limbo, is a result with a `note`, not an error; a wait that runs out is a `timedOut` result with `pendingOutputs`, `waitingOn` and `runningUpstreams`. Only the outputs of the block itself are waited for.
 - `get_block_outputs` gives each PFrame or PTable summary once; a later output holding the same handle shows `{sameAs: "<output key>"}`.
 - Every tool that takes a block id answers an unknown one with an error naming the block and pointing to `get_project_overview` (before, `run_block` threw a `TypeError`).
+
+Concurrent writes, large lists and progress of quiet waits.
+
+- `set_block_data` writes only if the block's data (or the plugin's) is still the value its new value was computed from. When another write came in between, the `update` expression and the guards run again on the new data, up to 3 more times; then the write is refused with "the block's data changed while writing; read it again". Writes of the server to one block run one after another, so concurrent `update` calls no longer lose each other's changes.
