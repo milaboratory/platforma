@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { ToolContext } from "./types";
 import { errorResult, hints, textResult } from "./types";
@@ -45,11 +45,11 @@ export function registerConnectionTools(server: McpServer, ctx: ToolContext): vo
       title: "Connect to Server",
       annotations: { ...hints.idempotent, openWorldHint: true },
       description: "Connect to a Platforma server. Use list_connections to see saved servers.",
-      inputSchema: {
+      inputSchema: z.object({
         addr: z.string().describe("Server address (e.g. https://platforma.example.com:6346)"),
         login: z.string().describe("Username"),
         password: z.string().optional().describe("Password (uses saved token if omitted)"),
-      },
+      }),
     },
     async ({ addr, login, password }) => {
       if (!ctx.callbacks.connectToServer) {

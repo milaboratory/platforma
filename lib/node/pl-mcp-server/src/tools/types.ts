@@ -14,8 +14,21 @@ export interface ToolContext {
   resolveProject: (projectId: string) => Promise<ProjectListEntry>;
   getOpenedProject: (projectId: string) => Promise<Project>;
   callbacks: PlMcpServerCallbacks;
-  /** Returns an AuthorMarker with auto-incrementing localVersion for this MCP session. */
+  /**
+   * Returns the marker for the next write made through MCP. All writes of one server instance carry
+   * the same `authorId`, whichever client asked for them, and a `localVersion` that grows with
+   * every call.
+   */
   getAuthorMarker: () => AuthorMarker;
+}
+
+/**
+ * Makes the author markers of one writer: every call returns a marker with `authorId` and the next
+ * `localVersion`, counted from 1.
+ */
+export function authorMarkerSource(authorId: string): () => AuthorMarker {
+  let localVersion = 0;
+  return () => ({ authorId, localVersion: ++localVersion });
 }
 
 /**

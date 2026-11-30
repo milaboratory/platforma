@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { isAnyLogHandle } from "@milaboratories/pl-model-common";
 import type { AnyLogHandle } from "@milaboratories/pl-model-common";
 import { z } from "zod";
@@ -13,7 +13,7 @@ export function registerLogTools(server: McpServer, ctx: ToolContext): void {
       annotations: hints.read,
       description:
         "Read execution logs for a block. Extracts log handles from block outputs and reads log content. Returns logs keyed by sample/run ID.",
-      inputSchema: {
+      inputSchema: z.object({
         projectId: z.string().describe("Project ID"),
         blockId: z.string().describe("Block ID"),
         lines: z.number().optional().default(100).describe("Number of lines per log (default 100)"),
@@ -21,7 +21,7 @@ export function registerLogTools(server: McpServer, ctx: ToolContext): void {
           .string()
           .optional()
           .describe("Specific sample/key to read logs for (reads all if omitted)"),
-      },
+      }),
     },
     async ({ projectId, blockId, lines, sampleId }) => {
       const project = await ctx.getOpenedProject(projectId);
@@ -82,10 +82,10 @@ export function registerLogTools(server: McpServer, ctx: ToolContext): void {
       title: "Get Application Log",
       annotations: hints.read,
       description: "Read recent lines from the application log. Useful for debugging errors.",
-      inputSchema: {
+      inputSchema: z.object({
         lines: z.number().optional().default(50).describe("Number of lines to return (default 50)"),
         search: z.string().optional().describe("Filter lines containing this substring"),
-      },
+      }),
     },
     async ({ lines, search }) => {
       if (!ctx.callbacks.readAppLog) {

@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { isTimeoutError } from "@milaboratories/pl-middle-layer";
 import { deriveDataFromStorage } from "@platforma-sdk/model";
 import { z } from "zod";
@@ -17,7 +17,7 @@ export function registerAwaitTools(server: McpServer, ctx: ToolContext): void {
         "Wait for a block to finish computation and outputs to stabilize. " +
         "Returns block status, data, and concise output summary with token estimates. " +
         "Use `transform` to extract specific data server-side on completion.",
-      inputSchema: {
+      inputSchema: z.object({
         projectId: z.string().describe("Project ID"),
         blockId: z.string().describe("Block ID to wait for"),
         timeout: z.number().optional().default(120000).describe("Timeout in ms (default 120000)"),
@@ -34,7 +34,7 @@ export function registerAwaitTools(server: McpServer, ctx: ToolContext): void {
           .optional()
           .default(5000)
           .describe("Timeout in ms for transform evaluation (default 5000)."),
-      },
+      }),
     },
     async ({ projectId, blockId, timeout, transform, transformTimeout }) => {
       const project = await ctx.getOpenedProject(projectId);

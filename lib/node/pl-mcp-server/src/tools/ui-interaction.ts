@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { ToolContext } from "./types";
 import { errorResult, hints, textResult } from "./types";
@@ -11,11 +11,11 @@ export function registerUIInteractionTools(server: McpServer, ctx: ToolContext):
       annotations: hints.unpredictable,
       description:
         "Click at coordinates (x, y) in the application window. Use capture_screenshot to find element positions.",
-      inputSchema: {
+      inputSchema: z.object({
         x: z.number().describe("X coordinate"),
         y: z.number().describe("Y coordinate"),
         doubleClick: z.boolean().optional().describe("Double click"),
-      },
+      }),
     },
     async ({ x, y, doubleClick }) => {
       if (!ctx.callbacks.sendInputEvent) {
@@ -44,9 +44,9 @@ export function registerUIInteractionTools(server: McpServer, ctx: ToolContext):
       annotations: hints.unpredictable,
       description:
         "Type text into the element that has focus in the application window. UI tool: not needed to configure blocks.",
-      inputSchema: {
+      inputSchema: z.object({
         text: z.string().describe("Text to type"),
-      },
+      }),
     },
     async ({ text }) => {
       if (!ctx.callbacks.sendInputEvent) {
@@ -70,7 +70,7 @@ export function registerUIInteractionTools(server: McpServer, ctx: ToolContext):
       title: "Press Key",
       annotations: hints.unpredictable,
       description: "Press a keyboard key (Enter, Tab, Escape, Backspace, ArrowDown, ArrowUp, etc.)",
-      inputSchema: {
+      inputSchema: z.object({
         key: z
           .string()
           .describe("Key name (e.g. 'Enter', 'Tab', 'Escape', 'Backspace', 'ArrowDown')"),
@@ -78,7 +78,7 @@ export function registerUIInteractionTools(server: McpServer, ctx: ToolContext):
           .array(z.enum(["shift", "control", "alt", "meta"]))
           .optional()
           .describe("Modifier keys to hold"),
-      },
+      }),
     },
     async ({ key, modifiers }) => {
       if (!ctx.callbacks.sendInputEvent) {
@@ -118,12 +118,12 @@ export function registerUIInteractionTools(server: McpServer, ctx: ToolContext):
       annotations: hints.additive,
       description:
         "Scroll the application window at a given position. UI tool: not needed to configure blocks.",
-      inputSchema: {
+      inputSchema: z.object({
         x: z.number().describe("X coordinate to scroll at"),
         y: z.number().describe("Y coordinate to scroll at"),
         deltaX: z.number().optional().default(0).describe("Horizontal scroll amount"),
         deltaY: z.number().describe("Vertical scroll amount (negative = up, positive = down)"),
-      },
+      }),
     },
     async ({ x, y, deltaX, deltaY }) => {
       if (!ctx.callbacks.sendInputEvent) {
@@ -150,7 +150,7 @@ export function registerUIInteractionTools(server: McpServer, ctx: ToolContext):
       annotations: { ...hints.unpredictable, openWorldHint: true },
       description:
         "Execute JavaScript in a renderer and return the result. By default runs in the topmost webContents (main app / topmost modal). Pass projectId + blockId to run inside that block's webview, where `window.platforma` is exposed and the driverKit (e.g. `window.platforma.lsDriver.getLocalFileHandle`) is callable. The block must already be open — call `select_block` first if needed.",
-      inputSchema: {
+      inputSchema: z.object({
         code: z.string().describe("JavaScript code to execute"),
         projectId: z
           .string()
@@ -162,7 +162,7 @@ export function registerUIInteractionTools(server: McpServer, ctx: ToolContext):
           .describe(
             "Target block ID. When provided with projectId, JS runs in that block's webview (where `window.platforma` is available).",
           ),
-      },
+      }),
     },
     async ({ code, projectId, blockId }) => {
       if (!ctx.callbacks.executeJavaScript) {

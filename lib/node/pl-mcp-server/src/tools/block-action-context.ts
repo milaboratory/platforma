@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import type { BlockActionContextNode } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
 import type { ToolContext } from "./types";
@@ -70,7 +70,7 @@ export function registerBlockActionContextTools(server: McpServer, ctx: ToolCont
         "The result is cut to maxDepth levels and the latest maxTransitions per node; a node with " +
         "childrenOmitted or transitionsOmitted has more. Pass its contextId to read below it. " +
         "Reads the current state; call again to refresh.",
-      inputSchema: {
+      inputSchema: z.object({
         projectId: z.string().describe("Project ID (must be opened)"),
         blockId: z.string().describe("Block ID"),
         mode: z
@@ -95,7 +95,7 @@ export function registerBlockActionContextTools(server: McpServer, ctx: ToolCont
           .optional()
           .default(20)
           .describe("Latest transitions to include per node (default 20)"),
-      },
+      }),
     },
     async ({ projectId, blockId, mode, contextId, maxDepth, maxTransitions }) => {
       const project = await ctx.getOpenedProject(projectId);

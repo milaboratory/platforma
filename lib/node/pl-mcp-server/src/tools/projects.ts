@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { ToolContext } from "./types";
 import { hints, textResult } from "./types";
@@ -34,7 +34,7 @@ export function registerProjectTools(server: McpServer, ctx: ToolContext): void 
       annotations: hints.additive,
       description:
         "Create a new, empty project and return its ID. Call open_project before adding blocks to it.",
-      inputSchema: { label: z.string().describe("Project name") },
+      inputSchema: z.object({ label: z.string().describe("Project name") }),
     },
     async ({ label }) => {
       const projectId = await ctx.requireMl().createProject({ label });
@@ -49,9 +49,9 @@ export function registerProjectTools(server: McpServer, ctx: ToolContext): void 
       title: "Open Project",
       annotations: hints.idempotent,
       description: "Open a project for editing. Required before working with blocks.",
-      inputSchema: {
+      inputSchema: z.object({
         projectId: z.string().describe("Project ID from list_projects or create_project"),
-      },
+      }),
     },
     async ({ projectId }) => {
       const entry = await ctx.resolveProject(projectId);
@@ -68,7 +68,7 @@ export function registerProjectTools(server: McpServer, ctx: ToolContext): void 
       annotations: hints.idempotent,
       description:
         "Close an opened project, releasing its resources in the application. Nothing is deleted.",
-      inputSchema: { projectId: z.string().describe("Project ID") },
+      inputSchema: z.object({ projectId: z.string().describe("Project ID") }),
     },
     async ({ projectId }) => {
       const entry = await ctx.resolveProject(projectId);
@@ -84,7 +84,7 @@ export function registerProjectTools(server: McpServer, ctx: ToolContext): void 
       title: "Delete Project",
       annotations: hints.destructive,
       description: "Delete a project permanently. The project must be closed first.",
-      inputSchema: { projectId: z.string().describe("Project ID") },
+      inputSchema: z.object({ projectId: z.string().describe("Project ID") }),
     },
     async ({ projectId }) => {
       const entry = await ctx.resolveProject(projectId);

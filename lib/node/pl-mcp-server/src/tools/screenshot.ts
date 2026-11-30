@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { ToolContext } from "./types";
 import { errorResult, hints } from "./types";
@@ -13,16 +13,16 @@ export function registerScreenshotTool(server: McpServer, ctx: ToolContext): voi
       annotations: hints.additive,
       description:
         "Capture a screenshot of the current application window. Optionally save to a file.",
-      inputSchema: {
+      inputSchema: z.object({
         savePath: z
           .string()
           .optional()
           .describe(
             "Absolute file path to save the screenshot as PNG. If omitted, returns the image inline only.",
           ),
-      },
+      }),
     },
-    async ({ savePath }: { savePath?: string }) => {
+    async ({ savePath }) => {
       if (!ctx.callbacks.captureScreenshot) {
         return errorResult(
           "Screenshot capture is not available.",
