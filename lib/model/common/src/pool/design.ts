@@ -1,0 +1,236 @@
+import type { AxisId } from "../drivers/pframe/spec/spec";
+import { CanonicalizedJson, canonicalizeJson, parseJson, parseJsonSafely } from "../json";
+import type { PObjectSpec } from "./spec";
+import { Branded } from "@milaboratories/helpers";
+
+/**
+ * An experiment design as a block publishes it: one pool object per design, holding the tensors
+ * derived from the design graph and the names meant for a reader. The object is not a column and
+ * has no axes; `positions` name samples on the axis the spec's `sampleAxis` annotation carries, so
+ * an analysis block finds the data that covers a design by matching that axis.
+ */
+
+/** Kind of the pool object one design is published as. */
+export const EXPERIMENT_DESIGN_KIND = "ExperimentDesign";
+
+/** Name of the pool object one design is published as. */
+export const EXPERIMENT_DESIGN_NAME = "pl7.app/design";
+
+/**
+ * The axis whose values are the sample ids used in positions, as a JSON-encoded `AxisId`.
+ * A consumer compares it with the first axis of a candidate abundance column.
+ */
+export const EXPERIMENT_DESIGN_SAMPLE_AXIS_ANNOTATION = "pl7.app/design/sampleAxis";
+
+/** Every sample the design names, as a JSON-encoded array, so a block can tell which data covers it. */
+export const EXPERIMENT_DESIGN_SAMPLES_ANNOTATION = "pl7.app/design/samples";
+
+/** The only {@link ExperimentDesignData.schemaVersion} readers understand. */
+export const EXPERIMENT_DESIGN_SCHEMA_VERSION = 1;
+
+/** Spec of the pool object. The sample axis and the sample list are annotations, not fields. */
+export interface ExperimentDesignSpec extends PObjectSpec {
+  readonly kind: typeof EXPERIMENT_DESIGN_KIND;
+  readonly name: typeof EXPERIMENT_DESIGN_NAME;
+}
+
+/** One position of a design: the samples that make up a single point of it. */
+export type DesignPosition = string[];
+
+/** A path through the design, from its root to one end. */
+export type DesignTrajectory = {
+  positions: DesignPosition[];
+  /** Per position, the id in `partitions` it is a piece of, where it is one. */
+  pieceOf: (string | null)[];
+};
+
+/** Material split into pieces that are read side by side. */
+export type DesignPartition = { positions: DesignPosition[] };
+
+/** One arm of a panel, naming the trajectories that pass through it. */
+export type DesignPanelArm = {
+  /** The material this arm was cut from, as `anchor.material` is. Its name is in the labels. */
+  material: string;
+  positions: DesignPosition[];
+  trajectories: string[];
+};
+
+/**
+ * Arms read against one anchor. A panel holds no samples of its own: its sample set is collected
+ * through the trajectories of its arms.
+ */
+export type DesignPanel = {
+  anchor: { material: string; reads: DesignPosition };
+  /** Sorted by the material each arm was cut from. */
+  arms: DesignPanelArm[];
+};
+
+/** Positions of one material revisited over the design. */
+export type DesignRecurrence = { positions: DesignPosition[] };
+
+/**
+ * One label column set: the metadata columns read together, one value tuple per group, null for
+ * a group with no reads.
+ */
+export type DesignLabelColumn = { cols: string[]; values: (string[] | null)[] };
+
+/** The name of one tensor. Its groups are the tensor's positions, or for a panel its arms. */
+export type DesignTensorLabel = {
+  /** The columns whose values differ across groups, which is what names each group. */
+  axes: DesignLabelColumn[];
+  /** The columns that differ within a group rather than across them. */
+  mixed: DesignLabelColumn[];
+  /** The columns read inside the tensor, by name. */
+  within: string[];
+  /** The columns holding one value over the whole tensor, as name and value. */
+  constant: [string, string][];
+  /** Trajectories only: the columns that name the last position, which the axes do not. */
+  end?: [string, string][];
+};
+
+/** Everything meant for a reader. Nothing here changes a number, so a rename stops at this section. */
+export type DesignLabels = {
+  /** Material id to the name the design gives it, where it has one. */
+  materials: Record<string, string>;
+  trajectories: Record<string, DesignTensorLabel>;
+  partitions: Record<string, DesignTensorLabel>;
+  panels: Record<string, DesignTensorLabel>;
+  recurrence?: DesignTensorLabel;
+};
+
+/** One experiment design, the whole of it, as it lives in the result pool. */
+export type ExperimentDesignData = {
+  schemaVersion: typeof EXPERIMENT_DESIGN_SCHEMA_VERSION;
+  trajectories: Record<string, DesignTrajectory>;
+  partitions: Record<string, DesignPartition>;
+  panels: Record<string, DesignPanel>;
+  recurrence: DesignRecurrence | null;
+  labels: DesignLabels;
+};
+
+/** Which section of a design a tensor belongs to. */
+export type DesignTensorType = "trajectory" | "partition" | "panel" | "recurrence";
+
+/**
+ * One tensor of one design, as a block stores a choice of it. The design is addressed by its
+ * object id, the tensor by the key it has inside that design; recurrence is a design's only one
+ * and so carries no tensor key. Tensor keys are opaque: they are never parsed.
+ */
+export type DesignTensorKey =
+  | {
+      readonly __isDesignTensor: true;
+      readonly design: string;
+      readonly type: Exclude<DesignTensorType, "recurrence">;
+      readonly tensor: string;
+    }
+  | {
+      readonly __isDesignTensor: true;
+      readonly design: string;
+      readonly type: "recurrence";
+    };
+
+/**
+ * Canonically serialized {@link DesignTensorKey}. Canonical form makes two ids of the same tensor
+ * equal as strings, so an id works as a map key and compares with `===`.
+ */
+export type DesignTensorId = Branded<CanonicalizedJson<DesignTensorKey>, "DesignTensorId">;
+
+export function isDesignTensorKey(obj: unknown): obj is DesignTensorKey {
+  if (typeof obj !== "object" || obj === null) return false;
+  if (!("__isDesignTensor" in obj) || obj.__isDesignTensor !== true) return false;
+  if (!("design" in obj) || typeof obj.design !== "string") return false;
+  if (!("type" in obj)) return false;
+  if (obj.type === "recurrence") return !("tensor" in obj);
+  if (obj.type !== "trajectory" && obj.type !== "partition" && obj.type !== "panel") return false;
+  return "tensor" in obj && typeof obj.tensor === "string";
+}
+
+export function isDesignTensorId(value: unknown): value is DesignTensorId {
+  if (typeof value !== "string") return false;
+  return isDesignTensorKey(parseJsonSafely(value));
+}
+
+/** The id of one tensor of one design. */
+export function designTensorId(key: DesignTensorKey): DesignTensorId {
+  return canonicalizeJson<DesignTensorKey>(key) as DesignTensorId;
+}
+
+/** The design and the tensor an id was made of. */
+export function parseDesignTensorId(id: DesignTensorId): DesignTensorKey {
+  return parseJson<DesignTensorKey>(id);
+}
+
+/** Whether a pool object is a published experiment design. */
+export function isExperimentDesignSpec(spec: PObjectSpec): spec is ExperimentDesignSpec {
+  return spec.kind === EXPERIMENT_DESIGN_KIND && spec.name === EXPERIMENT_DESIGN_NAME;
+}
+
+/**
+ * The axis whose values the design's positions name, or undefined when the annotation is
+ * missing or unreadable. A consumer compares it with the first axis of a candidate column.
+ */
+export function experimentDesignSampleAxis(spec: ExperimentDesignSpec): AxisId | undefined {
+  const raw = spec.annotations?.[EXPERIMENT_DESIGN_SAMPLE_AXIS_ANNOTATION];
+  return raw === undefined ? undefined : parseJsonSafely<AxisId, undefined>(raw);
+}
+
+/** Every sample the design names, read from the spec so no data has to be fetched. */
+export function experimentDesignSamples(spec: ExperimentDesignSpec): string[] | undefined {
+  const raw = spec.annotations?.[EXPERIMENT_DESIGN_SAMPLES_ANNOTATION];
+  return raw === undefined ? undefined : parseJsonSafely<string[], undefined>(raw);
+}
+
+/** Every tensor of a design, as the ids a block stores a choice of. In section order. */
+export function designTensorIds(design: string, data: ExperimentDesignData): DesignTensorId[] {
+  const of = (type: Exclude<DesignTensorType, "recurrence">, tensors: Record<string, unknown>) =>
+    Object.keys(tensors).map((tensor) =>
+      designTensorId({ __isDesignTensor: true, design, type, tensor }),
+    );
+  return [
+    ...of("trajectory", data.trajectories),
+    ...of("partition", data.partitions),
+    ...of("panel", data.panels),
+    ...(data.recurrence === null
+      ? []
+      : [designTensorId({ __isDesignTensor: true, design, type: "recurrence" })]),
+  ];
+}
+
+/**
+ * Every sample of one tensor, in the order the tensor gives them, each listed once.
+ *
+ * A panel holds no samples of its own beyond its anchor: each arm names only the material it
+ * starts from, so the arm's samples are collected through the trajectories that pass through
+ * it. Returns undefined when the id names a tensor this design does not have.
+ */
+export function designTensorSamples(
+  data: ExperimentDesignData,
+  id: DesignTensorId,
+): string[] | undefined {
+  const key = parseDesignTensorId(id);
+  const out = new Set<string>();
+  const add = (positions: DesignPosition[]) => {
+    for (const position of positions) for (const sample of position) out.add(sample);
+  };
+  if (key.type === "recurrence") {
+    if (data.recurrence === null) return undefined;
+    add(data.recurrence.positions);
+  } else if (key.type === "trajectory") {
+    const trajectory = data.trajectories[key.tensor];
+    if (trajectory === undefined) return undefined;
+    add(trajectory.positions);
+  } else if (key.type === "partition") {
+    const partition = data.partitions[key.tensor];
+    if (partition === undefined) return undefined;
+    add(partition.positions);
+  } else {
+    const panel = data.panels[key.tensor];
+    if (panel === undefined) return undefined;
+    add([panel.anchor.reads]);
+    for (const arm of panel.arms) {
+      add(arm.positions);
+      for (const through of arm.trajectories) add(data.trajectories[through]?.positions ?? []);
+    }
+  }
+  return [...out];
+}

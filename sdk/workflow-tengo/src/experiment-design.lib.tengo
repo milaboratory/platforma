@@ -1,0 +1,106 @@
+ll := import(":ll")
+smart := import(":smart")
+constants := import(":constants")
+validation := import(":validation")
+json := import("json")
+
+/**
+ * Publishing an experiment design to the result pool.
+ *
+ * A design is one object per design, not a column: it has no axes and no values, only the
+ * tensors derived from its graph and the names meant for a reader. An analysis block picks it
+ * the way it picks a dataset, then finds the data that covers it by the sample axis named in
+ * the annotations.
+ *
+ * The matching reader is `ExperimentDesign` in @platforma-sdk/model.
+ */
+
+KIND := "ExperimentDesign"
+NAME := "pl7.app/design"
+SAMPLE_AXIS_ANNOTATION := "pl7.app/design/sampleAxis"
+SAMPLES_ANNOTATION := "pl7.app/design/samples"
+
+/**
+ * What `spec` and `export` take. The axis is checked for the one field a reader needs; the
+ * rest of a spec's axis shape is the caller's business.
+ */
+optionsSchema := {
+	"label": "string",
+	"sampleAxis": {
+		"name": "string",
+		"type,?": "string",
+		"domain,?": "any"
+	},
+	"samples,?": ["string"],
+	"domain,?": "any",
+	"annotations,?": "any",
+	"data,?": "any"
+}
+
+/**
+ * The spec one design is published with.
+ *
+ * @param options: map
+ *   label: string - what a dropdown shows for this design
+ *   sampleAxis: map - the axis whose values the design's positions name
+ *   samples: []string - every sample the design names, so a reader needs no data to match it
+ *   domain: map[string]string - optional, added to the spec's domain
+ *   annotations: map[string]string - optional, added to the spec's annotations
+ * @return map - the spec
+ */
+designSpec := func(options) {
+	validation.assertType(options, optionsSchema, "invalid experiment design export options")
+
+	annotations := { "pl7.app/label": options.label }
+	// the axis the sample ids in `positions` belong to, so a block can find the data that
+	// covers this design without reading the design itself
+	annotations[SAMPLE_AXIS_ANNOTATION] = string(json.encode({
+		`type`: options.sampleAxis.type,
+		name: options.sampleAxis.name,
+		domain: options.sampleAxis.domain
+	}))
+	if options.samples != undefined {
+		annotations[SAMPLES_ANNOTATION] = string(json.encode(options.samples))
+	}
+	for k, v in (options.annotations != undefined ? options.annotations : {}) {
+		annotations[k] = v
+	}
+
+	domain := {}
+	for k, v in (options.domain != undefined ? options.domain : {}) {
+		domain[k] = v
+	}
+
+	return {
+		kind: KIND,
+		name: NAME,
+		domain: domain,
+		// A design has no axes, but the pool is walked as if everything in it were a PColumn:
+		// helpers read axesSpec off every spec they find, and an absent list throws before
+		// they ever look at the kind.
+		axesSpec: [],
+		annotations: annotations
+	}
+}
+
+/**
+ * One design as a pool object: its spec and its data, ready for an exports entry.
+ *
+ * @param options: map - see {@link designSpec}, plus `data`, the design as ExperimentDesignData
+ * @return map - { spec, data }
+ */
+exportDesign := func(options) {
+	return {
+		spec: designSpec(options),
+		data: smart.createValueResource(constants.RTYPE_JSON, json.encode(options.data))
+	}
+}
+
+export ll.toStrict({
+	KIND: KIND,
+	NAME: NAME,
+	SAMPLE_AXIS_ANNOTATION: SAMPLE_AXIS_ANNOTATION,
+	SAMPLES_ANNOTATION: SAMPLES_ANNOTATION,
+	spec: designSpec,
+	`export`: exportDesign
+})
