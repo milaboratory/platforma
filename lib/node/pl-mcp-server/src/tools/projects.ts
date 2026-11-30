@@ -1,3 +1,4 @@
+import { isProjectInUseError } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, textResult } from "./types";
@@ -52,14 +53,19 @@ export function registerProjectTools(server: ToolRegistrar, ctx: ToolContext): v
     },
     async ({ projectId }) => {
       const entry = await ctx.resolveProject(projectId);
-      const ml = ctx.requireMl();
-      if (ml.projectHolders(entry.id).some((holder) => holder !== ctx.projectHolder))
+      try {
+        // This server's own holds, kept or of calls still running, end with the delete: a deleted
+        // project is not snapshotted. Anyone else's hold, loading ones included, refuses it.
+        await ctx.requireMl().deleteProject(entry.id, {
+          refuseIfHeldBy: (holder) => holder !== ctx.projectHolder,
+        });
+      } catch (e: unknown) {
+        if (!isProjectInUseError(e)) throw e;
         return errorResult(
           `Project ${projectId} was not deleted: it is still in use by another agent or by the ` +
             "user in the application.",
         );
-      ctx.releaseProject(entry.id);
-      await ml.deleteProject(entry.id);
+      }
       await ctx.callbacks.onProjectDeleted?.(projectId);
       return textResult({ ok: true });
     },

@@ -141,12 +141,36 @@ describe("ProjectHolds", () => {
     expect(holds.keptProjects).toEqual([]);
   });
 
-  test("drop gives back the kept hold of one project", async () => {
-    await holds.use(source, P1, async () => {});
-    await holds.use(source, P2, async () => {});
-    holds.drop(P1);
+  test("a call running across releaseAll gives its hold back when it ends", async () => {
+    const gate = deferred();
+    const running = holds.use(source, P1, () => gate.promise);
+    await vi.waitFor(() => expect(source.holds(P1)).toBe(1));
+    holds.releaseAll();
+    expect(source.holds(P1)).toBe(1);
+
+    gate.resolve();
+    await running;
     expect(source.holds(P1)).toBe(0);
-    expect(source.holds(P2)).toBe(1);
+    expect(holds.keptProjects).toEqual([]);
+
+    // Calls after it keep their hold again.
+    await holds.use(source, P1, async () => {});
+    expect(holds.keptProjects).toEqual([P1]);
+  });
+
+  test("a call whose acquire was in flight at releaseAll keeps nothing", async () => {
+    const slow = deferred();
+    const acquire = source.acquireProject.bind(source);
+    source.acquireProject = async (id, holder) => {
+      await slow.promise;
+      return await acquire(id, holder);
+    };
+    const running = holds.use(source, P1, async () => {});
+    holds.releaseAll();
+    slow.resolve();
+    await running;
+    expect(source.live.size).toBe(0);
+    expect(holds.keptProjects).toEqual([]);
   });
 
   test("a kept hold the middle layer ends is forgotten", async () => {

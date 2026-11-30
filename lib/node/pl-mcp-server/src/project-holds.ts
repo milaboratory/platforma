@@ -38,27 +38,30 @@ type Kept<P> = { source: HoldSource<P>; hold: Hold<P>; timer: NodeJS.Timeout };
  */
 export class ProjectHolds<P> {
   private readonly kept = new Map<ProjectId, Kept<P>>();
+  /** Counts {@link releaseAll}: a call that started before the last one keeps nothing. */
+  private generation = 0;
 
   constructor(private readonly options: ProjectHoldsOptions) {}
 
   /** Runs `fn` on the project while holding it. */
   async use<T>(source: HoldSource<P>, id: ProjectId, fn: (project: P) => Promise<T>): Promise<T> {
+    const generation = this.generation;
     const hold = await source.acquireProject(id, this.options.holder);
     try {
       return await fn(hold.project);
     } finally {
-      this.keep(source, id, hold);
+      if (generation === this.generation) this.keep(source, id, hold);
+      else void hold.release();
     }
   }
 
-  /** Gives back every kept hold. Holds of calls still running stay until those calls end. */
+  /**
+   * Gives back every kept hold. Holds of calls still running are given back when those calls end,
+   * not kept.
+   */
   releaseAll(): void {
+    this.generation++;
     for (const id of this.kept.keys()) this.release(id, "release-all");
-  }
-
-  /** Gives back the kept hold on one project, if there is one. */
-  drop(id: ProjectId): void {
-    this.release(id, "dropped");
   }
 
   /** The projects held between calls. */

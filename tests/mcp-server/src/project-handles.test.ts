@@ -1,6 +1,10 @@
-import type { Client } from "@modelcontextprotocol/client";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { MiddleLayer, ProjectId } from "@milaboratories/pl-middle-layer";
+import { Project } from "@milaboratories/pl-middle-layer";
+import { PlMcpServer } from "@milaboratories/pl-mcp-server";
+import type { McpSecret } from "@milaboratories/pl-mcp-server";
 import { describe, expect, test, vi } from "vitest";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { withMcpServer } from "./with-mcp";
@@ -59,8 +63,24 @@ function mcpHolders(ml: MiddleLayer, id: ProjectId): string[] {
 }
 
 /**
+ * A short idle time, for the tests that need the server to hold nothing between calls: the hold a
+ * call keeps would otherwise hide whether the next call takes one of its own.
+ */
+const SHORT_IDLE_MS = 1_000;
+
+/** Waits until the server holds nothing on the project: the hold it kept after its last call is gone. */
+async function untilServerLetsGo(ml: MiddleLayer, id: ProjectId): Promise<void> {
+  await vi.waitFor(() => expect(mcpHolders(ml, id)).toEqual([]), {
+    timeout: SHORT_IDLE_MS * 10,
+    interval: 100,
+  });
+}
+
+/**
  * Runs `tool` while a stand-in for the application's tab holds the project, and lets the tab go
  * right after the transaction `txName` commits: what the desktop does when the user closes the tab.
+ * The server holds nothing on the project when `tool` starts, so what keeps the project loaded
+ * after the tab goes is the hold of the call itself.
  */
 async function withTabClosedAfterCommit<T>(
   ml: MiddleLayer,
@@ -69,11 +89,17 @@ async function withTabClosedAfterCommit<T>(
   tool: () => Promise<T>,
 ): Promise<T> {
   const tab = await ml.acquireProject(id, "desktop");
-  const hook = onceAfterWriteTx(ml.pl, `ProjectAction: ${txName}`, () => tab.release());
+  await untilServerLetsGo(ml, id);
+  let heldByCall: string[] = [];
+  const hook = onceAfterWriteTx(ml.pl, `ProjectAction: ${txName}`, async () => {
+    await tab.release();
+    heldByCall = mcpHolders(ml, id);
+  });
   try {
     const result = await tool();
     expect(hook.fired()).toBe(true);
     expect(tab.ended).toBe(true);
+    expect(heldByCall).toHaveLength(1);
     return result;
   } finally {
     hook.restore();
@@ -111,29 +137,32 @@ describe("project handles", () => {
     "T-M1 (probe 1): writes answer ok when the application lets go of the project after the commit",
     { timeout: 120_000 },
     async () => {
-      await withMcpServer(async ({ client, ml }) => {
-        const projectId = await newProject(client, "Tab closed under writes");
+      await withMcpServer(
+        async ({ client, ml }) => {
+          const projectId = await newProject(client, "Tab closed under writes");
 
-        const blockId = await withTabClosedAfterCommit(ml, projectId, "addBlock", () =>
-          addBlock(client, projectId, enterNumbers),
-        );
-        expect(await blockIds(client, projectId)).toEqual([blockId]);
+          const blockId = await withTabClosedAfterCommit(ml, projectId, "addBlock", () =>
+            addBlock(client, projectId, enterNumbers),
+          );
+          expect(await blockIds(client, projectId)).toEqual([blockId]);
 
-        await withTabClosedAfterCommit(ml, projectId, "mutateBlockStorage", () =>
-          call(client, "set_block_data", { projectId, blockId, data: { numbers: [1, 2, 3] } }),
-        );
-        expect(
-          await call(client, "get_block_state", { projectId, blockId, transform: "data" }),
-        ).toEqual({ numbers: [1, 2, 3] });
+          await withTabClosedAfterCommit(ml, projectId, "mutateBlockStorage", () =>
+            call(client, "set_block_data", { projectId, blockId, data: { numbers: [1, 2, 3] } }),
+          );
+          expect(
+            await call(client, "get_block_state", { projectId, blockId, transform: "data" }),
+          ).toEqual({ numbers: [1, 2, 3] });
 
-        await withTabClosedAfterCommit(ml, projectId, "runBlock", () =>
-          call(client, "run_block", { projectId, blockId }),
-        );
-        await withTabClosedAfterCommit(ml, projectId, "deleteBlock", () =>
-          call(client, "remove_block", { projectId, blockId }),
-        );
-        expect(await blockIds(client, projectId)).toEqual([]);
-      });
+          await withTabClosedAfterCommit(ml, projectId, "runBlock", () =>
+            call(client, "run_block", { projectId, blockId }),
+          );
+          await withTabClosedAfterCommit(ml, projectId, "deleteBlock", () =>
+            call(client, "remove_block", { projectId, blockId }),
+          );
+          expect(await blockIds(client, projectId)).toEqual([]);
+        },
+        { projectIdleReleaseMs: SHORT_IDLE_MS },
+      );
     },
   );
 
@@ -216,19 +245,36 @@ describe("project handles", () => {
     "T-M5 (probe 13): await_block_done is not disturbed by the application letting go",
     { timeout: 120_000 },
     async () => {
-      await withMcpServer(async ({ client, ml }) => {
-        const projectId = await newProject(client, "Await while the tab closes");
-        const blockId = await addBlock(client, projectId, enterNumbers);
-        await call(client, "set_block_data", { projectId, blockId, data: { numbers: [5, 6] } });
+      await withMcpServer(
+        async ({ client, ml }) => {
+          const projectId = await newProject(client, "Await while the tab closes");
+          const blockId = await addBlock(client, projectId, tableTest);
 
-        const tab = await ml.acquireProject(projectId, "desktop");
-        await call(client, "run_block", { projectId, blockId });
-        const waiting = call(client, "await_block_done", { projectId, blockId, timeout: 60_000 });
-        await sleep(200);
-        await tab.release();
+          // The application runs the block; the server holds nothing when the wait starts.
+          const tab = await ml.acquireProject(projectId, "desktop");
+          await untilServerLetsGo(ml, projectId);
+          await tab.project.runBlock(blockId);
+          let settled = false;
+          const waiting = call(client, "await_block_done", {
+            projectId,
+            blockId,
+            timeout: 120_000,
+          }).finally(() => {
+            settled = true;
+          });
+          await vi.waitFor(() => expect(mcpHolders(ml, projectId)).toHaveLength(1), {
+            timeout: 10_000,
+            interval: 20,
+          });
+          await tab.release();
+          // Only the hold of the running wait keeps the project loaded.
+          expect(settled).toBe(false);
+          expect(ml.isProjectOpened(projectId)).toBe(true);
 
-        expect(await waiting).toMatchObject({ status: "Done", data: { numbers: [5, 6] } });
-      });
+          expect(await waiting).toMatchObject({ status: "Done" });
+        },
+        { projectIdleReleaseMs: SHORT_IDLE_MS },
+      );
     },
   );
 
@@ -312,6 +358,7 @@ describe("project handles", () => {
     "T-M8: an idle project is let go, and the next call loads it again",
     { timeout: 180_000 },
     async () => {
+      const IDLE_MS = 5_000;
       await withMcpServer(
         async ({ client, ml, log }) => {
           const projectId = await newProject(client, "Idle");
@@ -320,11 +367,17 @@ describe("project handles", () => {
           await call(client, "await_block_done", { projectId, blockId, timeout: 120_000 });
           const table = firstTable(await call(client, "get_block_outputs", { projectId, blockId }));
           if (table === undefined) throw new Error("get_block_outputs resolved no table");
+
+          // A table read counts as a call on the project: it restarts the idle time.
+          await sleep(IDLE_MS * 0.6);
           expect(await rowCountOf(client, table)).toBe(table.rows);
+          await sleep(IDLE_MS * 0.6);
           expect(ml.isProjectOpened(projectId)).toBe(true);
 
-          await sleep(1_500);
-          expect(ml.isProjectOpened(projectId)).toBe(false);
+          await vi.waitFor(() => expect(ml.isProjectOpened(projectId)).toBe(false), {
+            timeout: IDLE_MS * 2,
+            interval: 100,
+          });
           expect(log.map((line) => line.text)).toContainEqual(
             expect.stringMatching(
               new RegExp(`^mcp-project-release .*project=${projectId} reason=idle$`),
@@ -340,14 +393,134 @@ describe("project handles", () => {
           );
           expect(stale).toContain("get_block_outputs");
 
+          // So does a handle no call returned.
+          const unknown = expectToolError(
+            await client.callTool({
+              name: "query_table",
+              arguments: { pTableHandle: "f".repeat(64) },
+            }),
+          );
+          expect(unknown).toContain(`PTable handle ${"f".repeat(64)} is not valid`);
+
           expect(await blockIds(client, projectId)).toEqual([blockId]);
           expect(ml.isProjectOpened(projectId)).toBe(true);
           const fresh = firstTable(await call(client, "get_block_outputs", { projectId, blockId }));
           if (fresh === undefined) throw new Error("get_block_outputs resolved no table");
           expect(await rowCountOf(client, fresh)).toBe(table.rows);
         },
-        { projectIdleReleaseMs: 500 },
+        { projectIdleReleaseMs: IDLE_MS },
       );
+    },
+  );
+
+  test(
+    "T-M9: delete_project is refused while another MCP server holds the project",
+    { timeout: 60_000 },
+    async () => {
+      await withMcpServer(async ({ client, ml }) => {
+        const projectId = await newProject(client, "Held by another agent");
+        await call(client, "get_project_overview", { projectId });
+
+        const other = new PlMcpServer({
+          middleLayer: ml,
+          port: 0,
+          secret: randomUUID().replace(/-/g, "") as McpSecret,
+        });
+        await other.start();
+        const otherClient = new Client({ name: "other-agent", version: "1.0.0" });
+        try {
+          await otherClient.connect(new StreamableHTTPClientTransport(new URL(other.url)));
+          await call(otherClient, "get_project_overview", { projectId });
+          expect(mcpHolders(ml, projectId)).toHaveLength(2);
+
+          const refusal = expectToolError(
+            await client.callTool({ name: "delete_project", arguments: { projectId } }),
+          );
+          expect(refusal).toBe(
+            `Project ${projectId} was not deleted: it is still in use by another agent or by the ` +
+              "user in the application.",
+          );
+          expect(mcpHolders(ml, projectId)).toHaveLength(2);
+        } finally {
+          await otherClient.close();
+          await other.stop();
+        }
+        // The other server let go when it stopped.
+        expect(await call(client, "delete_project", { projectId })).toEqual({ ok: true });
+      });
+    },
+  );
+
+  test(
+    "T-M10: delete_project writes no snapshot of the project it deletes",
+    { timeout: 60_000 },
+    async () => {
+      await withMcpServer(async ({ client, ml }) => {
+        const projectId = await newProject(client, "Deleted while kept");
+        await addBlock(client, projectId, enterNumbers);
+        expect(mcpHolders(ml, projectId)).toHaveLength(1);
+
+        const snapshots = vi.spyOn(Project.prototype, "snapshotOnClose");
+        try {
+          expect(await call(client, "delete_project", { projectId })).toEqual({ ok: true });
+          expect(ml.isProjectOpened(projectId)).toBe(false);
+          expect(snapshots).not.toHaveBeenCalled();
+        } finally {
+          snapshots.mockRestore();
+        }
+      });
+    },
+  );
+
+  test(
+    "T-M11: a call running when the server changes middle layer keeps no hold",
+    { timeout: 60_000 },
+    async () => {
+      await withMcpServer(async ({ client, ml, server }) => {
+        const projectId = await newProject(client, "Middle layer changed during a call");
+        const swap = onceAfterWriteTx(ml.pl, "ProjectAction: addBlock", async () => {
+          server.setMiddleLayer(undefined);
+          server.setMiddleLayer(ml);
+        });
+        try {
+          await addBlock(client, projectId, enterNumbers);
+        } finally {
+          swap.restore();
+        }
+        expect(swap.fired()).toBe(true);
+        expect(mcpHolders(ml, projectId)).toEqual([]);
+        expect(ml.isProjectOpened(projectId)).toBe(false);
+      });
+    },
+  );
+
+  test(
+    "T-M12: a call running when the server stops keeps no hold",
+    { timeout: 60_000 },
+    async () => {
+      await withMcpServer(async ({ client, ml, server }) => {
+        const projectId = await newProject(client, "Server stopped during a call");
+        const stop = onceAfterWriteTx(ml.pl, "ProjectAction: addBlock", async () => {
+          void server.stop();
+        });
+        try {
+          // The connection is closed under the call, and the client never hears back: the call is
+          // not awaited. Its hold must be given back when it ends, not kept.
+          const lost = client.callTool({
+            name: "add_block",
+            arguments: { projectId, label: "Block", spec: enterNumbers },
+          });
+          lost.catch(() => {});
+          await vi.waitFor(() => expect(stop.fired()).toBe(true), { timeout: 10_000 });
+          await vi.waitFor(() => expect(ml.isProjectOpened(projectId)).toBe(false), {
+            timeout: 10_000,
+            interval: 100,
+          });
+        } finally {
+          stop.restore();
+        }
+        expect(mcpHolders(ml, projectId)).toEqual([]);
+      });
     },
   );
 });

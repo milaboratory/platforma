@@ -16,6 +16,8 @@ export interface McpTestContext {
   /** A client of the {@link PROTOCOL_VERSION} revision, connected to the server. */
   client: Client;
   ml: MiddleLayer;
+  /** The server under test; stopped by the harness at the end, also when the test stopped it. */
+  server: PlMcpServer;
   serverUrl: string;
   /** What the server has written to its logger so far, in order. */
   log: LoggedLine[];
@@ -75,7 +77,7 @@ export async function withMcpServer(
           `Expected the test client to speak ${PROTOCOL_VERSION}, ` +
             `got ${client.getNegotiatedProtocolVersion()}`,
         );
-      await cb({ client, ml, serverUrl: mcpServer.url, log });
+      await cb({ client, ml, server: mcpServer, serverUrl: mcpServer.url, log });
     } finally {
       await client.close();
       await mcpServer.stop();
