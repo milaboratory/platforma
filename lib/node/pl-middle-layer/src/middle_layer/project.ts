@@ -197,6 +197,9 @@ export class Project {
     /** Whether this tree was seeded from a snapshot. When it was, the file on disk already
      * holds generation 0, so an idle warm reopen writes nothing at all. */
     restoredFromSnapshot: boolean = false,
+    /** Called once, from the maintenance loop, when the loop finds the project was deleted
+     * elsewhere. The loop has stopped by then; the owner is expected to destroy the project. */
+    private readonly onGone?: (project: Project) => void,
   ) {
     this.snapshotGeneration = restoredFromSnapshot ? 0 : -1;
     this.overview = projectOverview(
@@ -346,6 +349,7 @@ export class Project {
 
   private async refreshLoop(): Promise<void> {
     let retryState: InfiniteRetryState | undefined;
+    let gone = false;
     while (!this.destroyed) {
       try {
         await withProject(
@@ -388,6 +392,7 @@ export class Project {
           this.env.logger.warn(
             "project refresh routine terminated, because project was externally deleted",
           );
+          gone = true;
           break;
         } else if (isTimeoutOrCancelError(error)) {
           // Timeout during normal operation, continue the loop
@@ -417,6 +422,7 @@ export class Project {
         }
       }
     }
+    if (gone) this.onGone?.(this);
   }
 
   /**
@@ -1148,6 +1154,7 @@ export class Project {
     env: MiddleLayerEnvironment,
     id: ProjectId,
     rid: SignedResourceId,
+    onGone?: (project: Project) => void,
   ): Promise<Project> {
     // Applying migrations to the project resource, if needed
     await applyProjectMigrations(env.pl, rid);
@@ -1166,7 +1173,7 @@ export class Project {
       await fs.writeFile(`${resourceIdToString(rid)}.stats.json`, stringifyForDump(stats));
     }
 
-    return new Project(env, id, rid, projectTree, restored);
+    return new Project(env, id, rid, projectTree, restored, onGone);
   }
 }
 

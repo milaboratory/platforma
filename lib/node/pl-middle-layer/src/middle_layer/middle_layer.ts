@@ -134,6 +134,8 @@ import { HmacSha256Signer } from "@milaboratories/ts-helpers";
 import type { Computable, ComputableStableDefined } from "@milaboratories/computable";
 import { WatchableValue } from "@milaboratories/computable";
 import { Project } from "./project";
+import type { ProjectHandle } from "./project_holds";
+import { ProjectSlots } from "./project_holds";
 import type { MiddleLayerOps, MiddleLayerOpsConstructor } from "./ops";
 import { DefaultMiddleLayerOpsPaths, DefaultMiddleLayerOpsSettings } from "./ops";
 import { randomUUID } from "node:crypto";
@@ -542,7 +544,9 @@ export class MiddleLayer {
       // resource nothing holds any more.
       for (const id of outcome.removal.projects) this.projectIdCache.delete(id);
       for (const id of outcome.removal.templates) this.templateIdCache.delete(id);
+      // The removed projects are taken from whoever holds them.
       await Promise.all([
+        ...outcome.removal.projects.map((id) => this.projectSlots.evict(id, "deleted")),
         this.foldersTree.refreshState(),
         this.projectListTree.refreshState(),
         this.templateListTree.refreshState(),
@@ -1149,7 +1153,10 @@ export class MiddleLayer {
   }
 
   /** Permanently deletes project from the project list, this will result in
-   * destruction of all attached objects, like files, analysis results etc. */
+   * destruction of all attached objects, like files, analysis results etc.
+   *
+   * A loaded project is taken from every holder: each {@link ProjectHandle} ends with `deleted`
+   * and the project is destroyed. Holds never prevent the delete. */
   public async deleteProject(id: ProjectId): Promise<void> {
     await this.pl.withWriteTx("MLRemoveProject", async (tx) => {
       const entry = (await listedById(tx, this.projectListResourceId)).get(id);
@@ -1158,7 +1165,10 @@ export class MiddleLayer {
       await tx.commit();
     });
     this.projectIdCache.delete(id);
-    await this.projectListTree.refreshState();
+    await Promise.all([
+      this.projectSlots.evict(id, "deleted"),
+      this.projectListTree.refreshState(),
+    ]);
   }
 
   /**
@@ -1773,9 +1783,22 @@ export class MiddleLayer {
   // Projects
   //
 
-  private readonly openedProjects = new Map<ProjectId, Project>();
+  /** The loaded projects and who holds them. */
+  private readonly projectSlots = new ProjectSlots<Project>({
+    load: async (id, onGone) =>
+      await Project.init(this.env, id, await this.resolveProjectId(id), onGone),
+    trackSnapshotWrite: (write) => this.trackSnapshotWrite(write),
+    publish: (open) => this.openedProjectsList.setValue(open),
+    logger: {
+      info: (msg) => this.env.logger.info(msg),
+      warn: (msg) => this.env.logger.warn(msg),
+    },
+  });
 
-  /** Snapshot writes started by {@link closeProject} and not yet finished. Held only so
+  /** The holds taken by {@link openProject}, one per project, released by {@link closeProject}. */
+  private readonly legacyHolds = new Map<ProjectId, ProjectHandle>();
+
+  /** Snapshot writes started by a project close and not yet finished. Held only so
    *  {@link close} can give them a bounded chance to land. */
   private readonly pendingSnapshotWrites = new Set<Promise<void>>();
 
@@ -1805,43 +1828,76 @@ export class MiddleLayer {
     }
   }
 
-  /** Opens a project, and starts corresponding project maintenance loop. */
+  /**
+   * Takes a hold on a project, loading it when nobody holds it yet. The project stays loaded until
+   * every hold is released, and is taken from all holders when it is deleted or the middle layer
+   * closes; the handle's `signal` says when and why.
+   *
+   * Concurrent acquires share one load. An acquire while the project is being destroyed waits for
+   * the destroy and loads the project anew, so there is never more than one {@link Project} per id.
+   *
+   * @param holder label for logs and {@link projectHolders}, e.g. `desktop` or `mcp:<instance>`
+   * @throws when the project is not in the project list, its load fails, or the middle layer is
+   *   closed
+   */
+  public async acquireProject(id: ProjectId, holder: string): Promise<ProjectHandle> {
+    return await this.projectSlots.acquire(id, holder);
+  }
+
+  /** Labels of the live holds on a loaded project; empty when it is not loaded. */
+  public projectHolders(id: ProjectId): string[] {
+    return this.projectSlots.holders(id);
+  }
+
+  /**
+   * Opens a project, and starts corresponding project maintenance loop: takes a hold labelled
+   * `legacy`, which {@link closeProject} releases. Opening a project this API already holds does
+   * nothing.
+   *
+   * @deprecated use {@link acquireProject}, and release the handle
+   */
   public async openProject(id: ProjectId): Promise<void> {
-    if (this.openedProjects.has(id)) throw new Error(`Project ${id} already opened`);
-    const rid = await this.resolveProjectId(id);
-    this.openedProjects.set(id, await Project.init(this.env, id, rid));
-    this.openedProjectsList.setValue([...this.openedProjects.keys()]);
+    if (this.legacyHolds.get(id)?.ended === false) return;
+    const handle = await this.projectSlots.acquire(id, "legacy");
+    // A concurrent open got there first.
+    if (this.legacyHolds.get(id)?.ended === false) {
+      await handle.release();
+      return;
+    }
+    this.legacyHolds.set(id, handle);
   }
 
-  /** Closes the project, and deallocate all corresponding resources. */
+  /**
+   * Releases the hold {@link openProject} took. The project is destroyed only when nobody else
+   * holds it. Closing a project this API does not hold does nothing.
+   *
+   * @deprecated use {@link ProjectHandle.release}
+   */
   public async closeProject(id: ProjectId): Promise<void> {
-    const prj = this.openedProjects.get(id);
-    if (prj === undefined) throw new Error(`Project ${id} not found among opened projects`);
-    this.openedProjects.delete(id);
-
-    // Snapshot before destroy, and here rather than inside destroy(): destroy() is also what
-    // application shutdown runs, and quitting should perform no snapshot work. Terminating the
-    // tree invalidates it, so the state has to be taken first either way.
-    //
-    // Started, not awaited. The capture happens synchronously inside, which is the part that
-    // needs the tree alive; the encode and write are up to ten megabytes of work that closing a
-    // project should not sit behind. Kept so shutdown can drain it.
-    this.trackSnapshotWrite(prj.snapshotOnClose());
-
-    await prj.destroy();
-    this.openedProjectsList.setValue([...this.openedProjects.keys()]);
+    const handle = this.legacyHolds.get(id);
+    this.legacyHolds.delete(id);
+    if (handle === undefined || handle.ended) {
+      this.env.logger.info(`closeProject: project ${id} is not held by openProject`);
+      return;
+    }
+    await handle.release();
   }
 
-  /** Returns a project access object for an opened project. */
+  /**
+   * Returns a project access object for a loaded project, whoever holds it.
+   *
+   * A caller holding no {@link ProjectHandle} must not keep the result across awaits: the project
+   * can be destroyed meanwhile.
+   */
   public getOpenedProject(id: ProjectId): Project {
-    const prj = this.openedProjects.get(id);
+    const prj = this.projectSlots.get(id);
     if (prj === undefined) throw new Error(`Project ${id} not found among opened projects`);
     return prj;
   }
 
-  /** Returns true if project with given id is currently opened. */
+  /** Returns true if the project is currently loaded, whoever holds it. */
   public isProjectOpened(id: ProjectId): boolean {
-    return this.openedProjects.has(id);
+    return this.projectSlots.get(id) !== undefined;
   }
 
   /** Counters for the persisted project tree mirrors, or undefined when they are switched off.
@@ -1872,7 +1928,7 @@ export class MiddleLayer {
   public async close() {
     if (this.envelopeCleanupTimer !== undefined) clearInterval(this.envelopeCleanupTimer);
     await this.instanceStatsWatch?.terminate();
-    await Promise.all([...this.openedProjects.values()].map((prj) => prj.destroy()));
+    await this.projectSlots.closeAll();
     // this.env.quickJs;
     await Promise.all([
       this.projectListTree.terminate(),
