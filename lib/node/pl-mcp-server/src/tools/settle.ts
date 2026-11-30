@@ -42,7 +42,10 @@ export type SettleOptions = {
    * calculated or is in limbo ends the wait (`stoppedBy`).
    */
   waitForRun: boolean;
-  /** Called on every look at the block, for progress notifications. */
+  /**
+   * Called on every look at the block, for progress notifications: at least every
+   * {@link WAKE_INTERVAL_MS}, also while the block does not change.
+   */
   onProgress?: (elapsedMs: number, timeoutMs: number) => void;
 };
 
@@ -81,6 +84,12 @@ export type SettleResult<S extends SettleBlockState> = {
 const MIN_ITERATION_MS = 100;
 
 /**
+ * The longest one look at the block waits for a change before looking again: a wait on a block
+ * that does not change still wakes on schedule, so its progress notifications go out.
+ */
+export const WAKE_INTERVAL_MS = 5000;
+
+/**
  * Waits until every output of a block is either computed (stable) or failed. Only the outputs of
  * this block count: the block state's own `stable` flag also waits for the titles of every other
  * block of the project.
@@ -97,8 +106,25 @@ export async function awaitBlockSettled<S extends SettleBlockState>(
   options: SettleOptions,
 ): Promise<SettleResult<S>> {
   const start = Date.now();
-  const timeout = AbortSignal.timeout(Math.max(0, options.timeoutMs));
-  const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+  const deadline = new AbortController();
+  const deadlineTimer = setTimeout(() => deadline.abort(), Math.max(0, options.timeoutMs));
+  const signal = options.signal
+    ? AbortSignal.any([options.signal, deadline.signal])
+    : deadline.signal;
+  try {
+    return await settleLoop(project, blockId, options, start, signal);
+  } finally {
+    clearTimeout(deadlineTimer);
+  }
+}
+
+async function settleLoop<S extends SettleBlockState>(
+  project: SettleProject<S>,
+  blockId: string,
+  options: SettleOptions,
+  start: number,
+  signal: AbortSignal,
+): Promise<SettleResult<S>> {
   const computable = project.getBlockState(blockId);
   let expectAuthor = options.expectAuthor;
   let superseded = false;
@@ -168,10 +194,14 @@ export async function awaitBlockSettled<S extends SettleBlockState>(
     if (signal.aborted) return result(false, options.signal?.aborted ? "aborted" : "timeout");
     options.onProgress?.(Date.now() - start, options.timeoutMs);
 
+    const wake = new AbortController();
+    const wakeTimer = setTimeout(() => wake.abort(), WAKE_INTERVAL_MS);
     try {
-      await computable.awaitChange(signal, full.uTag);
+      await computable.awaitChange(AbortSignal.any([signal, wake.signal]), full.uTag);
     } catch {
-      // the signal fired; the next look returns
+      // the wait ended or the wake-up came; the next look decides
+    } finally {
+      clearTimeout(wakeTimer);
     }
     const spent = Date.now() - iterationStart;
     if (spent < MIN_ITERATION_MS && !signal.aborted) await sleep(MIN_ITERATION_MS - spent, signal);

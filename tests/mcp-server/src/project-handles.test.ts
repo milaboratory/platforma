@@ -233,7 +233,9 @@ describe("project handles", () => {
             `Project ${inUse} was not deleted: it is still in use by another agent or by the ` +
               "user in the application.",
           );
-          const listed = (await call(client, "list_projects", {})) as { projectId: string }[];
+          const { projects: listed } = (await call(client, "list_projects", {})) as {
+            projects: { projectId: string }[];
+          };
           expect(listed.map((p) => p.projectId)).toContain(inUse);
           // The refusal took nothing from the application.
           expect(tab.ended).toBe(false);
@@ -328,10 +330,9 @@ describe("project handles", () => {
         expect(ml.isProjectOpened(projectId)).toBe(false);
 
         const lastModified = async () => {
-          const listed = (await call(client, "list_projects", {})) as {
-            projectId: string;
-            lastModified: string;
-          }[];
+          const { projects: listed } = (await call(client, "list_projects", {})) as {
+            projects: { projectId: string; lastModified: string }[];
+          };
           return listed.find((p) => p.projectId === projectId)?.lastModified;
         };
         // The list follows the backend with a delay; it has to show the last write first.
