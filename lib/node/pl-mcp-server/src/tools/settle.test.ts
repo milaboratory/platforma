@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import type { AuthorMarker } from "./types";
 import type { SettleBlockState, SettleOverviewBlock, SettleProject } from "./settle";
 import {
@@ -256,6 +256,32 @@ describe("awaitBlockSettled", () => {
       onProgress: (elapsed) => calls.push(elapsed),
     });
     expect(calls.length).toBeGreaterThan(0);
+  });
+});
+
+describe("progress of a quiet wait", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test("a 50 s wait on a block that does not change sends progress every 5 s", async () => {
+    vi.useFakeTimers();
+    const { project } = fakeProject({ state: { outputs: { a: pending() } } });
+    const notify = vi.fn(async () => {});
+    const ctx: WaitContext = {
+      mcpReq: { signal: new AbortController().signal, _meta: { progressToken: "t" }, notify },
+    };
+    const waiting = awaitBlockSettled(project, "b", {
+      timeoutMs: 50_000,
+      waitForRun: false,
+      onProgress: progressReporter(ctx, "Waiting"),
+    });
+    await vi.advanceTimersByTimeAsync(50_000);
+    const result = await waiting;
+    expect(result).toMatchObject({ settled: false, stoppedBy: "timeout" });
+    // At 5, 10, ..., 45 s; the look at 50 s is the end of the wait.
+    expect(notify.mock.calls.length).toBeGreaterThanOrEqual(9);
+    expect(notify.mock.calls.length).toBeLessThanOrEqual(10);
   });
 });
 
