@@ -1,5 +1,13 @@
 # @milaboratories/uikit
 
+## 2.17.14
+
+### Patch Changes
+
+- Updated dependencies [de76be5]
+- Updated dependencies [067b04b]
+  - @platforma-sdk/model@1.92.0
+
 ## 2.17.13
 
 ### Patch Changes

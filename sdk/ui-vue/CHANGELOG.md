@@ -1,5 +1,21 @@
 # @platforma-sdk/ui-vue
 
+## 1.92.0
+
+### Minor Changes
+
+- 067b04b: A dataset's enrichment is named by its column id. `DatasetOption.enrichments` and `DatasetSelection.enrichments` hold `{ id, label }` entries (`DatasetEnrichment`), where `id` is the id of the discovered column. `tableBuilder.addColumn` / `addColumns` take a column id — a block output or a discovered column — and `{ id, label }` entries. `EnrichmentRef`, `EnrichmentStep`, `LabeledEnrichmentRef`, `createEnrichmentRef` and `isEnrichmentRef` are removed; `tableBuilder` no longer takes `{ __isEnrichment: "v1" }` maps. A dataset selection saved with enrichments in the old format has to be picked again.
+
+### Patch Changes
+
+- Updated dependencies [de76be5]
+- Updated dependencies [067b04b]
+  - @platforma-sdk/model@1.92.0
+  - @milaboratories/pl-model-common@1.57.0
+  - @milaboratories/uikit@2.17.14
+  - @milaboratories/columns-collection-driver@0.3.1
+  - @milaboratories/pf-spec-driver@1.6.3
+
 ## 1.91.0
 
 ### Minor Changes

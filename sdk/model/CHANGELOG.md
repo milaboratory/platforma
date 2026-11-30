@@ -1,5 +1,19 @@
 # @platforma-sdk/model
 
+## 1.92.0
+
+### Minor Changes
+
+- de76be5: `buildDatasetOptions` finds datasets, filters and enrichments through `ColumnsCollection` instead of the deprecated `ctx.resultPool`. A `primary` selector is now matched by the host. Result pool columns with the same name, domain and axes are offered once. `filterMatchesToOptions` derives each filter's ref from the column id, so `FilterMatchOptions.refsByObjectId` and `buildRefMap` are removed.
+- 067b04b: A dataset's enrichment is named by its column id. `DatasetOption.enrichments` and `DatasetSelection.enrichments` hold `{ id, label }` entries (`DatasetEnrichment`), where `id` is the id of the discovered column. `tableBuilder.addColumn` / `addColumns` take a column id — a block output or a discovered column — and `{ id, label }` entries. `EnrichmentRef`, `EnrichmentStep`, `LabeledEnrichmentRef`, `createEnrichmentRef` and `isEnrichmentRef` are removed; `tableBuilder` no longer takes `{ __isEnrichment: "v1" }` maps. A dataset selection saved with enrichments in the old format has to be picked again.
+
+### Patch Changes
+
+- Updated dependencies [067b04b]
+  - @milaboratories/pl-model-common@1.57.0
+  - @milaboratories/pl-model-middle-layer@1.41.1
+  - @milaboratories/ptabler-expression-js@1.2.51
+
 ## 1.91.0
 
 ### Minor Changes
