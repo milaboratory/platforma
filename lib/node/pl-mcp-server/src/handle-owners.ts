@@ -1,0 +1,94 @@
+/** A PFrame or PTable handle: 64 lowercase hex digits. */
+const HANDLE = /^[0-9a-f]{64}$/;
+
+/**
+ * The strings in `value` that look like PFrame or PTable handles, found in arrays and objects at
+ * any depth.
+ */
+export function handlesIn(value: unknown): Set<string> {
+  const found = new Set<string>();
+  const visit = (v: unknown): void => {
+    if (typeof v === "string") {
+      if (HANDLE.test(v)) found.add(v);
+      return;
+    }
+    if (typeof v !== "object" || v === null || ArrayBuffer.isView(v)) return;
+    for (const nested of Array.isArray(v) ? v : Object.values(v)) visit(nested);
+  };
+  visit(value);
+  return found;
+}
+
+/**
+ * The projects whose block outputs carried each PFrame or PTable handle.
+ *
+ * A handle is a hash of what the table holds, so two projects can return the same one: a handle
+ * keeps every project that returned it. At most `maxHandles` handles are kept; the one used least
+ * recently is forgotten first, and recording or looking a handle up counts as using it.
+ */
+export class HandleOwners {
+  /** Handle to its owners, most recent last. The map's order is the order of use, oldest first. */
+  private readonly owners = new Map<string, string[]>();
+
+  constructor(private readonly maxHandles: number) {}
+
+  /** How many handles are kept. */
+  get size(): number {
+    return this.owners.size;
+  }
+
+  /** Records `projectId` as the most recent owner of every handle in `handles`. */
+  record(projectId: string, handles: Iterable<string>): void {
+    for (const handle of handles) {
+      const owners = (this.owners.get(handle) ?? []).filter((id) => id !== projectId);
+      owners.push(projectId);
+      this.touch(handle, owners);
+    }
+    for (const handle of this.owners.keys()) {
+      if (this.owners.size <= this.maxHandles) break;
+      this.owners.delete(handle);
+    }
+  }
+
+  /**
+   * The project to hold for a read of `handle`, among the ids `listed` returns (the projects that
+   * exist): an owner `isLoaded` says is loaded, else the most recent owner. Owners not listed are
+   * forgotten. `undefined` for a handle not kept, or one with no owner left.
+   */
+  async ownerToRead<Id extends string>(
+    handle: string,
+    listed: () => Promise<readonly Id[]>,
+    isLoaded: (projectId: Id) => boolean,
+  ): Promise<Id | undefined> {
+    const owners = this.owners.get(handle);
+    if (owners === undefined) return undefined;
+    this.touch(handle, owners);
+    const projects = await listed();
+    const alive: Id[] = [];
+    for (const owner of owners.toReversed()) {
+      const project = projects.find((id) => id === owner);
+      if (project === undefined) this.forget(handle, owner);
+      else alive.push(project);
+    }
+    return alive.find(isLoaded) ?? alive[0];
+  }
+
+  /** Removes `projectId` from the owners of `handle`; a handle left with none is forgotten. */
+  forget(handle: string, projectId: string): void {
+    const owners = this.owners.get(handle);
+    if (owners === undefined) return;
+    const left = owners.filter((id) => id !== projectId);
+    if (left.length === 0) this.owners.delete(handle);
+    else this.owners.set(handle, left);
+  }
+
+  clear(): void {
+    this.owners.clear();
+  }
+
+  /** Moves the handle to the most recently used end. */
+  private touch(handle: string, owners: string[]): void {
+    this.owners.delete(handle);
+    this.owners.set(handle, owners);
+  }
+}

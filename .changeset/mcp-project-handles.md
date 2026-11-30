@@ -19,7 +19,7 @@ MCP server:
 - `open_project` and `close_project` are removed. Every tool that takes a `projectId` loads the project when needed and holds it while it runs, and for `projectIdleReleaseMs` (new option, default 3 minutes) after the last call on it.
 - `list_projects` no longer returns `opened`.
 - `delete_project` is refused while another agent (another MCP server included) or the application holds the project, also while it is still loading it. The server's own hold ends with the delete; no snapshot of the deleted project is written.
-- `query_table` and `list_columns` hold the project the handle came from and restart its idle time. A handle no call of the server returned is reported as not valid; driver errors other than an unknown handle are reported as they are.
+- `query_table` and `list_columns` hold a project the handle came from and restart its idle time. The server records a handle's projects from the block outputs `get_block_outputs`, `get_block_state` and `await_block_done` read; two projects can return the same handle, and the read holds one the middle layer has loaded, else the one that returned it last, skipping deleted ones. A handle with no project known (never returned, or one of the 4096 least recently used forgotten) is read with no project held. Only the driver's unknown-handle error reports a handle as not valid; other driver errors are reported as they are.
 - A call running when the server stops or gets another middle layer gives its hold back when it ends instead of keeping it.
 - Requires `@milaboratories/pl-middle-layer` 2.9.0 or newer. The `onProjectOpened` and `onProjectClosed` callbacks are deprecated and never called.
 

@@ -27,10 +27,17 @@ export interface ToolContext {
    */
   withProject: <T>(projectId: string, fn: (project: Project) => Promise<T>) => Promise<T>;
   /**
-   * The project of a PFrame or PTable handle: the one whose call returned it through
-   * {@link withProject}. `undefined` for a handle no call returned.
+   * Records the project as an owner of every PFrame or PTable handle in `outputs`, the outputs of
+   * one of its blocks. Tools that return block outputs call it, so a later read of a handle can
+   * hold a project it came from.
    */
-  projectOfHandle: (handle: string) => string | undefined;
+  rememberHandles: (projectId: string, outputs: unknown) => void;
+  /**
+   * Runs `fn`, a read of a PFrame or PTable handle, holding a project the handle was recorded for
+   * by {@link rememberHandles}: a loaded one first, else the most recent. With no owner known `fn`
+   * runs holding nothing, and the driver alone decides whether the handle still works.
+   */
+  withHandleProject: <T>(handle: string, fn: () => Promise<T>) => Promise<T>;
   /** The label of this server's holds, as the middle layer's `projectHolders` lists them. */
   projectHolder: string;
   callbacks: PlMcpServerCallbacks;

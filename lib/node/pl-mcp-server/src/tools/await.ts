@@ -84,6 +84,7 @@ export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): voi
               );
             }
 
+            ctx.rememberHandles(projectId, state.outputs);
             const data = deriveDataFromStorage(state.blockStorage);
 
             const blockInfo = {

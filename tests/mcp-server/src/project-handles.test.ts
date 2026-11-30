@@ -393,7 +393,7 @@ describe("project handles", () => {
           );
           expect(stale).toContain("get_block_outputs");
 
-          // So does a handle no call returned.
+          // So does a handle no call returned: the driver does not know it either.
           const unknown = expectToolError(
             await client.callTool({
               name: "query_table",
@@ -410,6 +410,66 @@ describe("project handles", () => {
         },
         { projectIdleReleaseMs: IDLE_MS },
       );
+    },
+  );
+
+  test(
+    "T-M13: a table two projects return stays readable when one of them is deleted",
+    { timeout: 240_000 },
+    async () => {
+      await withMcpServer(async ({ client }) => {
+        /** Builds and runs a table-test project; its table as `get_block_outputs` returns it. */
+        const tableOf = async (label: string) => {
+          const projectId = await newProject(client, label);
+          const blockId = await addBlock(client, projectId, tableTest);
+          await call(client, "run_block", { projectId, blockId });
+          expect(
+            await call(client, "await_block_done", { projectId, blockId, timeout: 120_000 }),
+          ).toMatchObject({ status: "Done" });
+          const table = firstTable(await call(client, "get_block_outputs", { projectId, blockId }));
+          if (table === undefined) throw new Error("get_block_outputs resolved no table");
+          return { projectId, table };
+        };
+        const kept = await tableOf("Keeps the table");
+        const deleted = await tableOf("Deleted with the same table");
+        // Handles name what a table holds: the same block with the same data, the same handle.
+        expect(deleted.table.handle).toBe(kept.table.handle);
+
+        expect(await call(client, "delete_project", { projectId: deleted.projectId })).toEqual({
+          ok: true,
+        });
+        expect(await rowCountOf(client, kept.table)).toBe(kept.table.rows);
+      });
+    },
+  );
+
+  test(
+    "T-M14: a handle the server forgot is read while its project stays loaded",
+    { timeout: 180_000 },
+    async () => {
+      await withMcpServer(async ({ client, ml, server }) => {
+        const projectId = await newProject(client, "Forgotten handle");
+        const blockId = await addBlock(client, projectId, tableTest);
+        await call(client, "run_block", { projectId, blockId });
+        await call(client, "await_block_done", { projectId, blockId, timeout: 120_000 });
+        const table = firstTable(await call(client, "get_block_outputs", { projectId, blockId }));
+        if (table === undefined) throw new Error("get_block_outputs resolved no table");
+
+        const tab = await ml.acquireProject(projectId, "desktop");
+        try {
+          // A new middle layer forgets every handle and gives back every hold; the tab keeps the
+          // project, and with it the table, loaded.
+          server.setMiddleLayer(undefined);
+          server.setMiddleLayer(ml);
+          await untilServerLetsGo(ml, projectId);
+
+          expect(await rowCountOf(client, table)).toBe(table.rows);
+          // With no owner known the read held nothing: the driver alone answered.
+          expect(mcpHolders(ml, projectId)).toEqual([]);
+        } finally {
+          await tab.release();
+        }
+      });
     },
   );
 

@@ -6,6 +6,7 @@ import type { MiLogger } from "@milaboratories/helpers";
 import type { MiddleLayer, Project } from "@milaboratories/pl-middle-layer";
 import type { Branded } from "@milaboratories/pl-model-common";
 import { version } from "../package.json";
+import { HandleOwners, handlesIn } from "./handle-owners";
 import { SERVER_INSTRUCTIONS } from "./instructions";
 import { ProjectHolds } from "./project-holds";
 import type { TxCounters } from "./server-log";
@@ -132,10 +133,10 @@ export class PlMcpServer {
   /** The server's holds on the projects its tools work on. */
   private readonly holds: ProjectHolds<Project>;
   /**
-   * The project each PFrame or PTable handle a tool returned came from, most recent last. A table
-   * read holds that project, as any other call on it does.
+   * The projects whose block outputs carried each PFrame or PTable handle. A table read holds one
+   * of them, as any other call on it does.
    */
-  private readonly handleProjects = new Map<string, string>();
+  private readonly handleOwners = new HandleOwners(MAX_REMEMBERED_HANDLES);
 
   constructor(options: PlMcpServerOptions) {
     this.ml = options.middleLayer ?? null;
@@ -166,7 +167,9 @@ export class PlMcpServer {
       requireMl: () => this.requireMl(),
       resolveProject: (id) => this.resolveProject(id),
       withProject: (id, fn) => this.withProject(id, fn),
-      projectOfHandle: (handle) => this.handleProjects.get(handle),
+      rememberHandles: (projectId, outputs) =>
+        this.handleOwners.record(projectId, handlesIn(outputs)),
+      withHandleProject: (handle, fn) => this.withHandleProject(handle, fn),
       projectHolder,
       callbacks: this.callbacks,
       getAuthorMarker: authorMarkerSource(instanceId),
@@ -182,7 +185,7 @@ export class PlMcpServer {
     if (next !== this.ml) {
       this.holds.releaseAll();
       // Handles belong to the driver of the middle layer that made them.
-      this.handleProjects.clear();
+      this.handleOwners.clear();
     }
     this.ml = next;
   }
@@ -333,11 +336,15 @@ export class PlMcpServer {
     return this.ml;
   }
 
+  /** The projects that exist, as the backend lists them now. */
+  private async listProjects(ml: MiddleLayer) {
+    await ml.projectList.refreshState();
+    return await ml.projectList.awaitStableValue();
+  }
+
   /** Resolves a project from the list by its projectId. */
   private async resolveProject(projectId: string) {
-    const ml = this.requireMl();
-    await ml.projectList.refreshState();
-    const projects = await ml.projectList.awaitStableValue();
+    const projects = await this.listProjects(this.requireMl());
     const entry = projects.find((p) => p.id === projectId);
     if (!entry) throw new Error(`Project ${projectId} not found`);
     return entry;
@@ -346,9 +353,6 @@ export class PlMcpServer {
   /**
    * Runs `fn` on the project, loading it when nobody holds it. The project is held while `fn`
    * runs, so nothing else can destroy it under the call, and for the idle time after.
-   *
-   * Every PFrame or PTable handle in the tool result `fn` returns is remembered as the project's,
-   * for {@link ToolContext.projectOfHandle}.
    */
   private async withProject<T>(
     projectId: string,
@@ -356,37 +360,28 @@ export class PlMcpServer {
   ): Promise<T> {
     const ml = this.requireMl();
     const entry = await this.resolveProject(projectId);
-    const result = await this.holds.use(ml, entry.id, fn);
-    this.rememberHandles(entry.id, result);
-    return result;
+    return await this.holds.use(ml, entry.id, fn);
   }
 
-  /** Remembers the handles in the text of a tool result as belonging to `projectId`. */
-  private rememberHandles(projectId: string, result: unknown): void {
-    if (typeof result !== "object" || result === null || !("content" in result)) return;
-    const { content } = result;
-    if (!Array.isArray(content)) return;
-    for (const item of content as unknown[]) {
-      if (typeof item !== "object" || item === null || !("text" in item)) continue;
-      const { text } = item;
-      if (typeof text !== "string") continue;
-      for (const [handle] of text.matchAll(HANDLE_IN_TEXT)) {
-        // Most recent last, so the oldest is the first to go.
-        this.handleProjects.delete(handle);
-        this.handleProjects.set(handle, projectId);
-      }
-    }
-    for (const handle of this.handleProjects.keys()) {
-      if (this.handleProjects.size <= MAX_REMEMBERED_HANDLES) break;
-      this.handleProjects.delete(handle);
-    }
+  /**
+   * Runs `fn`, a read of a PFrame or PTable handle, holding a project whose block outputs carried
+   * the handle: one the middle layer has loaded, else the most recent one. Owners that no longer
+   * exist are forgotten. A handle with no owner known is read with no project held: whether it
+   * still works is for the driver to say.
+   */
+  private async withHandleProject<T>(handle: string, fn: () => Promise<T>): Promise<T> {
+    const ml = this.requireMl();
+    const owner = await this.handleOwners.ownerToRead(
+      handle,
+      async () => (await this.listProjects(ml)).map((p) => p.id),
+      (id) => ml.isProjectOpened(id) || ml.projectHolders(id).length > 0,
+    );
+    if (owner === undefined) return await fn();
+    return await this.holds.use(ml, owner, () => fn());
   }
 }
 
-/** A PFrame or PTable handle inside a text: 64 lowercase hex digits standing alone. */
-const HANDLE_IN_TEXT = /(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])/g;
-
-/** How many handles {@link PlMcpServer} remembers the project of; the oldest are forgotten first. */
+/** How many handles {@link PlMcpServer} remembers the owners of; the least recently used go first. */
 const MAX_REMEMBERED_HANDLES = 4096;
 
 /** Registers every tool of the server with `tools`. */

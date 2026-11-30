@@ -19,13 +19,13 @@ import { errorResult, hints, textResult, transformFailedResult } from "./types";
 const HEX_HASH_RE = /^[a-f0-9]{64}$/;
 
 /**
- * The error of a tool given a handle that does not work: one no call of this server returned, or
- * one the driver no longer knows. A handle lives as long as the project it came from stays loaded,
- * and the server lets a project go some time after the last call on it.
+ * The error of a tool given a handle the driver does not know (any more). A handle lives as long as
+ * a project it came from stays loaded, and the server lets a project go some time after the last
+ * call on it.
  */
-function staleHandleResult(kind: "PFrame" | "PTable", handle: string, err?: Error) {
+function staleHandleResult(kind: "PFrame" | "PTable", handle: string, err: Error) {
   return errorResult(
-    `${kind} handle ${handle} is not valid` + (err === undefined ? "" : `: ${err.message}`),
+    `${kind} handle ${handle} is not valid: ${err.message}`,
     "Handles stop working some time after the last call on their project. " +
       "Call get_block_outputs again for a fresh handle.",
   );
@@ -164,6 +164,7 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
             "Block has no outputs yet.",
             "The block may not have been run. Use get_project_overview to check its calculationStatus, then run_block if needed.",
           );
+        ctx.rememberHandles(projectId, state.outputs);
 
         const outputs = state.outputs as Record<string, { ok?: boolean; value?: unknown }>;
         const driver = ctx.requireMl().internalDriverKit.pFrameDriver;
@@ -197,10 +198,8 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
       }),
     },
     async ({ pFrameHandle }) => {
-      const projectId = ctx.projectOfHandle(pFrameHandle);
-      if (projectId === undefined) return staleHandleResult("PFrame", pFrameHandle);
-      // The handle lives as long as its project stays loaded: the read holds it.
-      return await ctx.withProject(projectId, async () => {
+      // The handle lives as long as a project it came from stays loaded: the read holds one.
+      return await ctx.withHandleProject(pFrameHandle, async () => {
         const pFrameDriver = ctx.requireMl().internalDriverKit.pFrameDriver;
         let columns;
         try {
@@ -268,10 +267,8 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
       }),
     },
     async ({ pTableHandle, columns, offset, limit, maxLimit, transform, transformTimeout }) => {
-      const projectId = ctx.projectOfHandle(pTableHandle);
-      if (projectId === undefined) return staleHandleResult("PTable", pTableHandle);
-      // The handle lives as long as its project stays loaded: the read holds it.
-      return await ctx.withProject(projectId, async () => {
+      // The handle lives as long as a project it came from stays loaded: the read holds one.
+      return await ctx.withHandleProject(pTableHandle, async () => {
         const pFrameDriver = ctx.requireMl().internalDriverKit.pFrameDriver;
         const handle = pTableHandle as PTableHandle;
 
