@@ -159,6 +159,7 @@ describe.each(eras)("to a $era client", (era) => {
         "press_key",
         "remove_block",
         "reorder_blocks",
+        "run_block",
         "set_block_data",
         "stop_block",
         "type_text",

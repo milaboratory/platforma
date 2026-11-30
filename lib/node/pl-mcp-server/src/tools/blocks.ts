@@ -250,8 +250,10 @@ export function registerBlockTools(server: McpServer, ctx: ToolContext): void {
     "run_block",
     {
       title: "Run Block",
-      annotations: hints.additive,
-      description: "Run a block. Stale upstream blocks are started automatically.",
+      // Starts work like an additive tool, but replaces results and stops blocks computing below.
+      annotations: { ...hints.additive, destructiveHint: true },
+      description:
+        "Run a block. Stale upstream blocks are started automatically. A run replaces the previous results of each block it starts; downstream blocks that are still computing are stopped and their unfinished work is lost.",
       inputSchema: z.object({
         projectId: z.string().describe("Project ID"),
         blockId: z.string().describe("Block ID to run"),
