@@ -1,6 +1,9 @@
 import { expect, test } from "vitest";
-import { RegistryV2Reader } from "./registry_reader";
-import { folderReaderByUrl } from "../../io";
+import { RegistryReadError, RegistryV2Reader } from "./registry_reader";
+import type { FolderReader } from "../../io";
+import { FileNotFoundError, folderReaderByUrl } from "../../io";
+import { KindResolutionError } from "./kind_resolver";
+import type { BlockKindReference } from "@milaboratories/pl-model-common";
 import { request } from "undici";
 import { AnyChannel } from "@milaboratories/pl-model-middle-layer";
 
@@ -31,3 +34,58 @@ test("test getting components from global registry", async () => {
     (await (await request(components.workflow.main.url)).body.arrayBuffer()).byteLength,
   ).toBeGreaterThan(100);
 }, 20000);
+
+test("test reading kind files from global registry", async () => {
+  const registryReader = new RegistryV2Reader(folderReaderByUrl("https://blocks.pl-open.science"));
+  const ref = "@platforma-open/milaboratories.rarefaction.kind@1.2.0" as BlockKindReference;
+  const dts = await registryReader.readKindFile(ref, "kind.d.ts");
+  expect(dts?.toString()).toContain("export declare const kind: CompiledBlockKind<BlockParams>;");
+  // HTTP 404: the version was published without the file.
+  expect(await registryReader.readKindFile(ref, "no-such-file.d.ts")).toBeUndefined();
+}, 20000);
+
+/** A registry whose every read fails with `error`, and that counts the reads. */
+function failingRegistry(error: () => Error): { folder: FolderReader; reads: () => number } {
+  let reads = 0;
+  const folder: FolderReader = {
+    rootUrl: new URL("https://registry.invalid/"),
+    relativeReader: () => folder,
+    readFile: async () => {
+      reads++;
+      throw error();
+    },
+    getContentReader: () => async () => {
+      throw error();
+    },
+  };
+  return { folder, reads: () => reads };
+}
+
+const kindName = "@platforma-open/kindorg.kindpkg.kind";
+
+test("a missing kind overview reads as no such kind, at once", async () => {
+  const { folder, reads } = failingRegistry(() => new FileNotFoundError("HTTP 404"));
+  const reader = new RegistryV2Reader(folder);
+
+  expect(await reader.getKindOverview(kindName)).toBeUndefined();
+  expect(reads()).toBe(1);
+  await expect(
+    reader.resolveKind(`${kindName}@1.0.0` as BlockKindReference, { allowUnstable: false }),
+  ).rejects.toBeInstanceOf(KindResolutionError);
+});
+
+test("a failed read of a kind overview is a registry error with its text", async () => {
+  const { folder, reads } = failingRegistry(() => new Error("HTTP 503"));
+  const reader = new RegistryV2Reader(folder);
+
+  const read = reader.getKindOverview(kindName);
+  await expect(read).rejects.toBeInstanceOf(RegistryReadError);
+  await expect(read).rejects.toThrow(
+    `Reading the overview of kind ${kindName} from the registry failed: HTTP 503`,
+  );
+  // Retried like any other registry read.
+  expect(reads()).toBe(2);
+  await expect(
+    reader.resolveKind(`${kindName}@1.0.0` as BlockKindReference, { allowUnstable: false }),
+  ).rejects.toBeInstanceOf(RegistryReadError);
+});

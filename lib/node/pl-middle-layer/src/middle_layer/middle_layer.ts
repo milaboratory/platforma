@@ -128,6 +128,9 @@ import {
   createSharingStateTree,
 } from "./sharing_list";
 import { BlockPackPreparer } from "../mutator/block-pack/block_pack";
+import type { DescribedBlockPack } from "./block_pack_description";
+import { describeBlockPack } from "./block_pack_description";
+import type { BlockPackSpecAny } from "../model";
 import type { MiLogger, Signer } from "@milaboratories/ts-helpers";
 import { BlockEventDispatcher } from "@milaboratories/ts-helpers";
 import { HmacSha256Signer } from "@milaboratories/ts-helpers";
@@ -1862,6 +1865,16 @@ export class MiddleLayer {
    */
   public async acquireProject(id: ProjectId, holder: string): Promise<ProjectHandle> {
     return await this.projectSlots.acquire(id, holder);
+  }
+
+  /**
+   * Reads what a block pack is without adding it to a project: the kind of its model, its block
+   * API version, and the TypeScript declarations of its kind when they can be found.
+   *
+   * @throws when the block pack or a kind file that is there cannot be read
+   */
+  public async describeBlockPack(spec: BlockPackSpecAny): Promise<DescribedBlockPack> {
+    return await describeBlockPack(this.env.bpPreparer, this.blockRegistryProvider, spec);
   }
 
   /**

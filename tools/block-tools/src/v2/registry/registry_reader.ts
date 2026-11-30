@@ -16,6 +16,7 @@ import {
 import type { BlockKindReference } from "@milaboratories/pl-model-common";
 import { parseKindRef } from "@milaboratories/pl-model-common";
 import type { FolderReader } from "../../io";
+import { isFileNotFound } from "../../io";
 import canonicalize from "canonicalize";
 import {
   GlobalOverviewFileName,
@@ -67,6 +68,21 @@ export function inferUpdateSuggestions(currentVersion: string, availableVersions
 
   return suggestions;
 }
+
+/**
+ * A registry file could not be read for a reason other than its absence: the network, the
+ * server, or content that does not parse. The message carries the cause's text.
+ */
+export class RegistryReadError extends Error {
+  name = "RegistryReadError";
+}
+
+function errorText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+/** Bytes of a kind file, or `undefined` when the kind version has no such file. */
+type KindFileEntry = { bytes: Buffer | undefined };
 
 export class RegistryV2Reader {
   private readonly v2RootFolderReader: FolderReader;
@@ -276,6 +292,9 @@ export class RegistryV2Reader {
    *
    * Client-side selector→version resolution is left to the §6 resolution
    * concern; this method only fetches and parses.
+   *
+   * @throws RegistryReadError when the overview is there but cannot be read or parsed, so an
+   * outage is not reported as a missing kind.
    */
   public async getKindOverview(
     kindNpmName: string,
@@ -284,16 +303,72 @@ export class RegistryV2Reader {
     const { org, name } = npmNameToKindPath(kindNpmName);
     const relPath = `${org}/${name}/${KindOverviewFileName}`;
     try {
-      return await retry(async () => {
-        const bytes = await this.kindsRootFolderReader.readFile(relPath, {
-          signal: options?.signal,
-        });
-        return KindOverview.parse(JSON.parse(Buffer.from(bytes).toString()));
-      }, Retry2TimesWithDelay);
-    } catch {
-      // Absent overview (or unreadable) → treat as "no such kind projection".
-      return undefined;
+      return await retry(
+        async () => {
+          const bytes = await this.kindsRootFolderReader.readFile(relPath, {
+            signal: options?.signal,
+          });
+          return KindOverview.parse(JSON.parse(Buffer.from(bytes).toString()));
+        },
+        Retry2TimesWithDelay,
+        (e) => !isFileNotFound(e),
+      );
+    } catch (e: unknown) {
+      if (isFileNotFound(e)) return undefined;
+      throw new RegistryReadError(
+        `Reading the overview of kind ${kindNpmName} from the registry failed: ${errorText(e)}`,
+        { cause: e },
+      );
     }
+  }
+
+  /** Kind files by `{name}@{version}/{file}`; versions are immutable, absence included. */
+  private readonly kindFileCache = new LRUCache<string, KindFileEntry, { path: string }>({
+    max: 200,
+    maxSize: 32 * 1024 * 1024,
+    sizeCalculation: (entry) => Math.max(1, entry.bytes?.length ?? 0),
+    fetchMethod: async (_key, _stale, { context: { path }, signal }) => {
+      try {
+        return {
+          bytes: await retry(
+            async () => await this.kindsRootFolderReader.readFile(path, { signal }),
+            Retry2TimesWithDelay,
+            (e) => !isFileNotFound(e),
+          ),
+        };
+      } catch (e: unknown) {
+        if (isFileNotFound(e)) return { bytes: undefined };
+        throw new RegistryReadError(`Reading ${path} from the registry failed: ${errorText(e)}`, {
+          cause: e,
+        });
+      }
+    },
+  });
+
+  /**
+   * Reads one file of a published kind version, `kinds/{org}/{name}/{version}/{fileName}`, such
+   * as `kind.d.ts`. Returns `undefined` when the version has no such file.
+   *
+   * @param ref an exact kind reference, `{name}@{version}`
+   * @throws RegistryReadError when the file cannot be read for another reason
+   */
+  public async readKindFile(
+    ref: BlockKindReference,
+    fileName: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<Buffer | undefined> {
+    if (fileName.length === 0 || fileName.includes("/") || fileName.startsWith("."))
+      throw new Error(`Not a kind file name: ${fileName}`);
+    const { name, version } = parseKindRef(ref);
+    if (semver.valid(version) === null)
+      throw new Error(`A kind file is read for an exact version, got ${ref}`);
+    const { org, name: kindName } = npmNameToKindPath(name);
+    const path = `${org}/${kindName}/${version}/${fileName}`;
+    const entry = await this.kindFileCache.forceFetch(path, {
+      context: { path },
+      signal: options?.signal,
+    });
+    return entry.bytes;
   }
 
   /**

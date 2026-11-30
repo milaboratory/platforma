@@ -15,6 +15,14 @@ export const KindsPrefix = "kinds/";
 
 export const KindOverviewFileName = "overview.json";
 export const KindManifestFileName = "manifest.json";
+/** The TypeScript declarations of a kind version, with every dependency inlined. */
+export const KindDeclarationFileName = "kind.d.ts";
+/**
+ * The declaration of a kind's init params alone, published beside {@link KindDeclarationFileName}
+ * by kind builds that make one: `BlockParams` and the types it references. Readers prefer it and
+ * fall back to cutting the params out of `kind.d.ts` for versions published without it.
+ */
+export const KindParamsDeclarationFileName = "params.d.ts";
 
 /** Location of a kind inside the `kinds/` tree, split into path segments. */
 export interface KindPathLocation {

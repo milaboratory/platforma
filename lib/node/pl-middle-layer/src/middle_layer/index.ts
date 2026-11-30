@@ -1,6 +1,7 @@
 export { MiddleLayer } from "./middle_layer";
 export { Project } from "./project";
 export type { AddBlockOps } from "./project";
+export type { DescribedBlockPack, KindDeclaration } from "./block_pack_description";
 export type { ProjectHandle, ProjectHandleEnd } from "./project_holds";
 export { isProjectInUseError, ProjectInUseError } from "./project_holds";
 export * from "./driver_kit";
