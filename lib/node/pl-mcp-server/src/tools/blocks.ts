@@ -8,6 +8,20 @@ import { BLOCK_STORAGE_FACADE_VERSION, type BlockKindReference } from "@platform
 import { z } from "zod";
 import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, textResult } from "./types";
+import {
+  settleAfterChange,
+  WRITE_WAIT_DEFAULT_MS,
+  WRITE_WAIT_MAX_MS,
+  WRITE_WAIT_MIN_MS,
+} from "./block-state";
+import { findBlock, unknownBlockResult } from "./readiness";
+import { clampWait } from "./settle";
+import { page, pagingArgs } from "./paging";
+
+/** How many blocks list_available_blocks returns when the caller does not say. */
+export const AVAILABLE_BLOCKS_DEFAULT_LIMIT = 100;
+/** The most blocks one list_available_blocks call returns. */
+export const AVAILABLE_BLOCKS_MAX_LIMIT = 500;
 
 /** Where a kind is resolved when the caller names no registry. */
 export function centralBlockRegistryUrl(): string {
@@ -73,6 +87,17 @@ const addBlockInput = z.object({
     .string()
     .optional()
     .describe("ID of the block to insert the new block before (default: add at the end)"),
+  wait: z
+    .boolean()
+    .optional()
+    .describe("Wait for the new block's outputs to settle before answering (default false)."),
+  timeout: z
+    .number()
+    .optional()
+    .describe(
+      `The longest wait in ms with \`wait\` (default ${WRITE_WAIT_DEFAULT_MS}, at most ` +
+        `${WRITE_WAIT_MAX_MS}).`,
+    ),
 });
 
 /** Input of the `add_block` tool. */
@@ -91,11 +116,24 @@ export type AddBlockDeps = {
 };
 
 /**
+ * Adds the block the input describes, started from its params when it carries them, and returns
+ * the result of the tool without waiting for the block: {@link addNewBlock}.
+ */
+export async function addBlock(deps: AddBlockDeps, input: Omit<AddBlockInput, "wait" | "timeout">) {
+  const added = await addNewBlock(deps, input);
+  return "result" in added ? added.result : textResult({ blockId: added.blockId });
+}
+
+/**
  * Adds the block the input describes, started from its params when it carries them. Every way the
  * block can be refused comes back as an error result saying nothing was created.
  */
-export async function addBlock(deps: AddBlockDeps, input: AddBlockInput) {
+export async function addNewBlock(
+  deps: AddBlockDeps,
+  input: Omit<AddBlockInput, "wait" | "timeout">,
+): Promise<{ blockId: string } | { result: ReturnType<typeof errorResult> }> {
   const { label, spec, params, blockIds, before } = input;
+  const refuse = (message: string, hint: string) => ({ result: errorResult(message, hint) });
 
   let blockPackSpec: BlockPackSpecAny;
   if (spec.type === "kind") {
@@ -106,7 +144,7 @@ export async function addBlock(deps: AddBlockDeps, input: AddBlockInput) {
         spec.allowUnstable ?? false,
       );
     } catch (e: unknown) {
-      return errorResult(
+      return refuse(
         `Kind "${spec.kind}" was not resolved to a block: ${errorMessage(e)}. Nothing was created.`,
         "Check the kind name and version. Pass allowUnstable: true if the block is not " +
           "published to the stable channel, or registryUrl if it lives in another registry.",
@@ -128,16 +166,16 @@ export async function addBlock(deps: AddBlockDeps, input: AddBlockInput) {
         requireModelAPIVersion: BLOCK_STORAGE_FACADE_VERSION,
       },
     );
-    return textResult({ blockId });
+    return { blockId };
   } catch (e: unknown) {
     if (e instanceof ModelAPIVersionMismatchError)
-      return errorResult(
+      return refuse(
         "This block is built on the legacy block API, which MCP does not support. " +
           "Nothing was created.",
         "Use a newer version of the block.",
       );
     if (e instanceof BlockInitParamsRejectedError)
-      return errorResult(
+      return refuse(
         `The block did not accept the params: ${e.reason}. Nothing was created.`,
         "Fix the params and call add_block again. get_block_params on a configured block " +
           "of the same kind shows the expected shape.",
@@ -164,26 +202,50 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
         "References to other blocks inside `params` must hold real block ids of this project, " +
         "copied from tool results. Params copied from another project or a template hold other " +
         "ids: map each of them to a block of this project with `blockIds`.\n\n" +
-        "Only blocks on the current block API can be added. On any error nothing is created.",
+        "Only blocks on the current block API can be added. On any error nothing is created.\n\n" +
+        "Result: `{ blockId, readiness, settled, waitedMs, outputs, ... }`; `readiness` as " +
+        "get_block_state gives it: whether the block can run and, if not, the block's own " +
+        "messages on why. With `wait: true` the call waits for the outputs to settle; the first " +
+        "settle of a new block can take one refresh cycle (about 2 s).",
       inputSchema: addBlockInput,
     },
-    async (input) => {
+    async ({ wait, timeout, ...input }, call) => {
       const ml = ctx.requireMl();
-      return await ctx.withProject(
-        input.projectId,
-        async (project) =>
-          await addBlock(
-            {
-              project,
-              resolveKind: (kind, registryUrl, allowUnstable) =>
-                ml.blockRegistryProvider
-                  .getRegistry(registryUrl ?? centralBlockRegistryUrl())
-                  .resolveKind(kind, { allowUnstable }),
-              author: ctx.getAuthorMarker(),
-            },
-            input,
-          ),
-      );
+      return await ctx.withProject(input.projectId, async (project) => {
+        if (input.before !== undefined) {
+          const { error } = await findBlock(project, input.projectId, input.before, {
+            nothingChanged: true,
+          });
+          if (error) return error;
+        }
+        const added = await addNewBlock(
+          {
+            project,
+            resolveKind: (kind, registryUrl, allowUnstable) =>
+              ml.blockRegistryProvider
+                .getRegistry(registryUrl ?? centralBlockRegistryUrl())
+                .resolveKind(kind, { allowUnstable }),
+            author: ctx.getAuthorMarker(),
+          },
+          input,
+        );
+        if ("result" in added) return added.result;
+        return textResult({
+          blockId: added.blockId,
+          // No marker to wait for: the block's storage was created, not written by a call.
+          ...(await settleAfterChange(project, added.blockId, {
+            wait: wait ?? false,
+            timeoutMs: clampWait(
+              timeout,
+              WRITE_WAIT_DEFAULT_MS,
+              WRITE_WAIT_MIN_MS,
+              WRITE_WAIT_MAX_MS,
+            ),
+            call,
+            notePrerun: false,
+          })),
+        });
+      });
     },
   );
 
@@ -222,6 +284,8 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
     },
     async ({ projectId, blockId, spec, resetArgs }) => {
       return await ctx.withProject(projectId, async (project) => {
+        const { error } = await findBlock(project, projectId, blockId, { nothingChanged: true });
+        if (error) return error;
         await project.updateBlockPack(
           blockId,
           spec as BlockPackSpecAny,
@@ -247,6 +311,8 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
     },
     async ({ projectId, blockId }) => {
       return await ctx.withProject(projectId, async (project) => {
+        const { error } = await findBlock(project, projectId, blockId, { nothingChanged: true });
+        if (error) return error;
         await project.deleteBlock(blockId, ctx.getAuthorMarker());
         return textResult({ ok: true });
       });
@@ -268,6 +334,8 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
     },
     async ({ projectId, blockId }) => {
       return await ctx.withProject(projectId, async (project) => {
+        const { error } = await findBlock(project, projectId, blockId, { nothingChanged: true });
+        if (error) return error;
         await project.runBlock(blockId);
         return textResult({ ok: true });
       });
@@ -287,6 +355,8 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
     },
     async ({ projectId, blockId }) => {
       return await ctx.withProject(projectId, async (project) => {
+        const { error } = await findBlock(project, projectId, blockId, { nothingChanged: true });
+        if (error) return error;
         await project.stopBlock(blockId);
         return textResult({ ok: true });
       });
@@ -306,6 +376,10 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
     },
     async ({ projectId, blockIds }) => {
       return await ctx.withProject(projectId, async (project) => {
+        const overview = await project.overview.getValue();
+        const known = new Set(overview?.blocks.map((b) => b.id));
+        const unknown = blockIds.find((id) => !known.has(id));
+        if (unknown !== undefined) return unknownBlockResult(projectId, unknown, true);
         await project.reorderBlocks(blockIds);
         return textResult({ ok: true });
       });
@@ -318,15 +392,18 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
       title: "List Available Blocks",
       annotations: hints.read,
       description:
-        "List available blocks from configured registries. Optional query to filter by name.",
+        "List available blocks from configured registries, " +
+        `${AVAILABLE_BLOCKS_DEFAULT_LIMIT} at a time. Optional query to filter by name. ` +
+        "Result: `{ blocks, total, offset, hasMore }`; page with `offset` and `limit`.",
       inputSchema: z.object({
         query: z
           .string()
           .optional()
           .describe("Filter blocks by name (case-insensitive substring match)"),
+        ...pagingArgs("blocks", AVAILABLE_BLOCKS_DEFAULT_LIMIT, AVAILABLE_BLOCKS_MAX_LIMIT),
       }),
     },
-    async ({ query }) => {
+    async ({ query, limit, offset }) => {
       if (!ctx.callbacks.listAvailableBlocks) {
         return errorResult(
           "Block registry is not available.",
@@ -334,7 +411,15 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
         );
       }
       const blocks = await ctx.callbacks.listAvailableBlocks(query);
-      return textResult(blocks);
+      const { items, ...paging } = page(blocks, offset, limit ?? AVAILABLE_BLOCKS_DEFAULT_LIMIT);
+      return textResult(
+        { blocks: items, ...paging },
+        {
+          hint:
+            "Ask for fewer blocks: a smaller `limit` with `offset` to page, or `query` to narrow " +
+            "by name.",
+        },
+      );
     },
   );
 
@@ -383,6 +468,11 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
           "Failed to show the block: this server is not running inside the desktop application.",
         );
       }
+      const found = await ctx.withProject(
+        projectId,
+        async (project) => await findBlock(project, projectId, blockId),
+      );
+      if (found.error) return found.error;
       await ctx.callbacks.selectBlock(projectId, blockId);
       return textResult({ ok: true });
     },

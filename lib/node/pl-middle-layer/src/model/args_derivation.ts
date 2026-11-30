@@ -7,15 +7,71 @@ import { BLOCK_STORAGE_FACADE_VERSION } from "@platforma-sdk/model";
 /**
  * What the args derivation of a block with model API version 2 made of the block's storage.
  *
- * - `runnable`: the block has args and may run with them.
+ * - `runnable`: the block has args and may run with them. `issues` holds the warnings its
+ *   `argsIssues()` found, if any.
  * - `blocked`: the block has args, but its `argsIssues()` found errors in them, so it must not run.
- *   `errors` is never empty.
+ *   `errors` is never empty; `issues` holds every issue found, warnings included.
  * - `absent`: the block has no args, because `args()` threw or returned nothing.
  */
 export type DerivedArgs =
-  | { readonly type: "runnable"; readonly args: unknown }
-  | { readonly type: "blocked"; readonly args: unknown; readonly errors: readonly ArgsIssue[] }
+  | { readonly type: "runnable"; readonly args: unknown; readonly issues: readonly ArgsIssue[] }
+  | {
+      readonly type: "blocked";
+      readonly args: unknown;
+      readonly errors: readonly ArgsIssue[];
+      readonly issues: readonly ArgsIssue[];
+    }
   | { readonly type: "absent"; readonly error: Error };
+
+/**
+ * What the prerun args derivation of a block with model API version 2 made of the block's storage.
+ *
+ * - `staged`: the block has prerun args and is staged with them. `issues` holds the warnings.
+ * - `skipped`: its `prerunArgs()` returned nothing, so the block is not staged.
+ * - `blocked`: the issues found in the prerun args (or, for a block without its own
+ *   `prerunArgs()`, in its args) include errors, so the block is not staged. `error` joins the
+ *   error messages; `issues` holds every issue found.
+ * - `failed`: the lambda that builds the prerun args threw, or the derivation itself failed.
+ *
+ * Whenever the block is not staged, its staging keeps what an earlier derivation rendered.
+ */
+export type DerivedPrerunArgs =
+  | { readonly type: "staged"; readonly args: unknown; readonly issues: readonly ArgsIssue[] }
+  | { readonly type: "skipped"; readonly issues: readonly ArgsIssue[] }
+  | { readonly type: "blocked"; readonly error: string; readonly issues: readonly ArgsIssue[] }
+  | { readonly type: "failed"; readonly error: string };
+
+/** A reference in a block's args to a block it cannot read from. */
+export type MissingBlockReference = {
+  /** The block the reference names. */
+  readonly blockId: string;
+  /**
+   * `unknown-block`: the project has no such block; `not-above`: the block is the referring block
+   * itself or below it.
+   */
+  readonly reason: "unknown-block" | "not-above";
+};
+
+/**
+ * What keeps a block with model API version 2 from running or from being staged, found by running
+ * its args and prerun args derivations on its current storage. Nothing is written.
+ */
+export type BlockReadiness = {
+  /** What `args()` and `argsIssues()` make of the current storage. */
+  readonly args:
+    | { readonly type: "runnable" | "blocked"; readonly issues: readonly ArgsIssue[] }
+    | { readonly type: "absent"; readonly error: string };
+  /** What the block's prerun args derivation makes of the current storage. */
+  readonly prerun: DerivedPrerunArgsSummary;
+  /** References in the derived args to blocks the block cannot read from. */
+  readonly missingReferences: readonly MissingBlockReference[];
+};
+
+/** {@link DerivedPrerunArgs} without the args. */
+export type DerivedPrerunArgsSummary =
+  | { readonly type: "staged" | "skipped"; readonly issues: readonly ArgsIssue[] }
+  | { readonly type: "blocked"; readonly error: string; readonly issues: readonly ArgsIssue[] }
+  | { readonly type: "failed"; readonly error: string };
 
 /**
  * What a block's `inputsValid` field holds: the errors found in the block's current args, and the
@@ -55,17 +111,46 @@ export function parseArgsDeriveResult(value: unknown): DerivedArgs {
   }
 
   const error = "error" in value ? value.error : undefined;
+  const issues = "issues" in value ? value.issues : undefined;
   if (error !== undefined) {
     if (!isString(error)) throw new Error(`Args derivation error is ${typeof error}, not a string`);
     const args = "args" in value ? value.args : undefined;
     if (args === undefined) return { type: "absent", error: new Error(error) };
-    const issues = "issues" in value ? value.issues : undefined;
-    return { type: "blocked", args, errors: argsErrorsOf(issues, error) };
+    const errors = argsErrorsOf(issues, error);
+    return { type: "blocked", args, errors, issues: issuesWithErrors(issues, errors) };
   }
 
   const args = "value" in value ? value.value : undefined;
   if (args === undefined) return { type: "absent", error: new Error("args() returned no args") };
-  return { type: "runnable", args };
+  return { type: "runnable", args, issues: readableIssues(issues) };
+}
+
+/**
+ * Reads the result of the model's `__pl_prerunArgs_derive` callback.
+ *
+ * A model built before args issues returns `{ value }` for prerun args and `{ error }` for none.
+ * A newer model adds the issues, and returns `{ error, issues }` when they include errors. An
+ * `{ error }` without issues is a lambda that threw.
+ *
+ * @throws when `value` is not an object, or carries an `error` that is not a string
+ */
+export function parsePrerunArgsDeriveResult(value: unknown): DerivedPrerunArgs {
+  if (typeof value !== "object" || value === null) {
+    throw new Error(`Prerun args derivation returned ${value === null ? "null" : typeof value}`);
+  }
+
+  const error = "error" in value ? value.error : undefined;
+  const issues = "issues" in value ? value.issues : undefined;
+  if (error !== undefined) {
+    if (!isString(error))
+      throw new Error(`Prerun args derivation error is ${typeof error}, not a string`);
+    if (issues === undefined) return { type: "failed", error };
+    return { type: "blocked", error, issues: readableIssues(issues) };
+  }
+
+  const args = "value" in value ? value.value : undefined;
+  if (args === undefined) return { type: "skipped", issues: readableIssues(issues) };
+  return { type: "staged", args, issues: readableIssues(issues) };
 }
 
 /** The args an args derivation produced; `undefined` when it produced none. */
@@ -191,4 +276,23 @@ function parseArgsErrorsRecord(value: unknown): ArgsErrorsRecord {
 
 function isError(issue: ArgsIssue): boolean {
   return issue.severity === "error";
+}
+
+/** The issues of a derivation result; none when they cannot be read. */
+function readableIssues(issues: unknown): readonly ArgsIssue[] {
+  if (issues === undefined) return [];
+  try {
+    return parseArgsIssues(issues);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Every issue of a derivation whose `argsIssues()` found errors: the readable issues when they
+ * hold the errors, otherwise the errors that stood in for them.
+ */
+function issuesWithErrors(issues: unknown, errors: readonly ArgsIssue[]): readonly ArgsIssue[] {
+  const readable = readableIssues(issues);
+  return readable.some(isError) ? readable : [...errors, ...readable];
 }

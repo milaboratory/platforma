@@ -894,3 +894,21 @@ describe("fields", () => {
     ).toBe('call=mcp-1a2b3c4d#57 project=NG:0x35B1EB ms=0 error="not \\"found\\"\\there" keys=""');
   });
 });
+
+describe("projects the server holds", () => {
+  test("a hold kept past the idle time and a hold given back write their lines", () => {
+    const { log, at } = logOnManualClock();
+    log.projectKept("p-1", "imports", 3);
+    log.projectReleased("p-1", "idle");
+    const [kept, released] = at("info");
+    expect(kept.split(" ", 1)[0]).toBe("mcp-project-keep");
+    expect(parse(kept)).toEqual({
+      id: instanceId,
+      project: "p-1",
+      reason: "imports",
+      pending: "3",
+    });
+    expect(released.split(" ", 1)[0]).toBe("mcp-project-release");
+    expect(parse(released)).toEqual({ id: instanceId, project: "p-1", reason: "idle" });
+  });
+});

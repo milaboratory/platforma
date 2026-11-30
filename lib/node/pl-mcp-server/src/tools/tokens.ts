@@ -70,15 +70,70 @@ export function estimateTokens(value: unknown, nodeLimit = NODE_LIMIT): number |
   return overflow ? `>${tokens} (truncated at ${nodeLimit} nodes)` : tokens;
 }
 
-/** Summarize block outputs as concise key/ok/hasValue/tokensEstimate entries. */
-export function summarizeOutputs(
-  outputs: Record<string, unknown> | undefined,
-): { key: string; ok: boolean; hasValue: boolean; tokensEstimate?: number | string }[] {
+/** The most characters of error text one output summary carries. */
+export const OUTPUT_ERROR_CHARS = 400;
+
+/** The most outputs of one call whose summary carries error text; the rest carry the status only. */
+export const OUTPUT_ERROR_TEXTS = 10;
+
+/** One block output, summed up without its value. */
+export type OutputSummary = {
+  key: string;
+  /**
+   * `error`: the output failed; `pending`: it has no final value yet (the model marks it not
+   * stable); `ok`: it is computed.
+   */
+  status: "ok" | "pending" | "error";
+  /** @deprecated Kept for one release: `status !== "error"`. */
+  ok: boolean;
+  hasValue: boolean;
+  tokensEstimate?: number | string;
+  /** The output's error text, cut at {@link OUTPUT_ERROR_CHARS}; on the first errors of a call only. */
+  error?: string;
+};
+
+/** Cuts `text` to `max` characters, marking the cut. */
+export function clip(text: string, max: number): string {
+  return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+}
+
+/** The text of an output's errors: their messages, one per line. */
+function errorText(errors: unknown): string | undefined {
+  if (!Array.isArray(errors) || errors.length === 0) return undefined;
+  const messages = errors.map((e: unknown) =>
+    typeof e === "object" && e !== null && "message" in e && typeof e.message === "string"
+      ? e.message
+      : String(e),
+  );
+  return messages.join("\n");
+}
+
+/**
+ * Sums up block outputs: per output its status, whether it has a value and the estimated tokens of
+ * that value, and for failed outputs the error text (the first {@link OUTPUT_ERROR_TEXTS} only).
+ */
+export function summarizeOutputs(outputs: Record<string, unknown> | undefined): OutputSummary[] {
   if (!outputs) return [];
-  return Object.entries(outputs).map(([key, out]) => {
-    const o = out as { ok?: boolean; value?: unknown } | undefined;
-    const hasValue = o?.value != null;
-    const tokensEstimate = hasValue ? estimateTokens(o!.value) : undefined;
-    return { key, ok: o?.ok ?? false, hasValue, tokensEstimate };
+  let errorTexts = 0;
+  return Object.entries(outputs).map(([key, out]): OutputSummary => {
+    const o = typeof out === "object" && out !== null ? out : {};
+    const ok = "ok" in o && o.ok === true;
+    const value = "value" in o ? o.value : undefined;
+    const hasValue = ok && value != null;
+    const summary: OutputSummary = {
+      key,
+      status: !ok ? "error" : "stable" in o && o.stable === false ? "pending" : "ok",
+      ok,
+      hasValue,
+    };
+    if (hasValue) summary.tokensEstimate = estimateTokens(value);
+    if (!ok && errorTexts < OUTPUT_ERROR_TEXTS) {
+      const text = errorText("errors" in o ? o.errors : undefined);
+      if (text !== undefined) {
+        summary.error = clip(text, OUTPUT_ERROR_CHARS);
+        errorTexts++;
+      }
+    }
+    return summary;
   });
 }

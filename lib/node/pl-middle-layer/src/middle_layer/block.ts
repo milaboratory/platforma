@@ -6,14 +6,19 @@ import type {
 } from "@milaboratories/computable";
 import { Computable } from "@milaboratories/computable";
 import { constructBlockContext, constructBlockContextArgsOnly } from "./block_ctx";
-import { blockArgsAuthorKey } from "../model/project_model";
+import type { ProjectStructure } from "../model/project_model";
+import { blockArgsAuthorKey, ProjectStructureKey } from "../model/project_model";
+import { allBlocks } from "../model/project_model_util";
+import { missingBlockReferences } from "../model/args";
+import type { BlockReadiness, DerivedArgs, DerivedPrerunArgs } from "../model/args_derivation";
+import { BLOCK_STORAGE_FACADE_VERSION } from "@platforma-sdk/model";
 import { ifNotUndef } from "../cfg_render/util";
 import type { MiddleLayerEnvironment } from "./middle_layer";
 import { getBlockPackInfo } from "./util";
 import type { AuthorMarker, BlockStateInternalV3 } from "@milaboratories/pl-model-middle-layer";
 import { computableFromCfgOrRF } from "./render";
 import { resourceIdToString } from "@milaboratories/pl-client";
-import { deepFreeze } from "@milaboratories/ts-helpers";
+import { deepFreeze, notEmpty } from "@milaboratories/ts-helpers";
 import { extractCodeWithInfo } from "@platforma-sdk/model";
 import { getDebugFlags } from "../debug";
 
@@ -89,4 +94,57 @@ export function blockOutputs(
     },
     { key },
   ).withStableType();
+}
+
+/**
+ * What keeps a block from running or from being staged, as its model sees its current storage:
+ * runs the block's args and prerun args derivations again (nothing is written) and lists the
+ * references in the derived args to blocks it cannot read from. `undefined` for a block whose
+ * model is not on model API version 2, and while the block pack or storage is not loaded.
+ *
+ * The computable is lazy: the model runs only when the value is asked for, and again only after
+ * the project changed.
+ */
+export function blockReadiness(
+  projectEntry: PlTreeEntry,
+  blockId: string,
+  env: MiddleLayerEnvironment,
+): Computable<BlockReadiness | undefined> {
+  return Computable.make(
+    (c) => {
+      const prj = c.accessor(projectEntry).node();
+      const bp = getBlockPackInfo(prj, blockId);
+      if (bp === undefined || bp.cfg.modelAPIVersion !== BLOCK_STORAGE_FACADE_VERSION)
+        return undefined;
+      const storageJson = constructBlockContextArgsOnly(projectEntry, blockId).blockStorage(c);
+      if (storageJson === undefined) return undefined;
+
+      const structure = notEmpty(prj.getKeyValueAsJson<ProjectStructure>(ProjectStructureKey));
+      const blockIds = [...allBlocks(structure)].map((b) => b.id);
+      const args = env.projectHelper.deriveArgsFromStorage(bp.cfg, storageJson);
+      const prerun = env.projectHelper.derivePrerunArgsDetailedFromStorage(bp.cfg, storageJson);
+      return {
+        args: argsReadiness(args),
+        prerun: prerunReadiness(prerun),
+        missingReferences:
+          args.type === "absent" ? [] : missingBlockReferences(args.args, blockId, blockIds),
+      } satisfies BlockReadiness;
+    },
+    { key: `readiness#${resourceIdToString(projectEntry.rid)}#${blockId}` },
+  );
+}
+
+function argsReadiness(derived: DerivedArgs): BlockReadiness["args"] {
+  if (derived.type !== "absent") return { type: derived.type, issues: derived.issues };
+  const cause = derived.error.cause;
+  return {
+    type: "absent",
+    error:
+      cause instanceof Error ? `${derived.error.message}: ${cause.message}` : derived.error.message,
+  };
+}
+
+function prerunReadiness(derived: DerivedPrerunArgs): BlockReadiness["prerun"] {
+  if (derived.type === "staged") return { type: "staged", issues: derived.issues };
+  return derived;
 }

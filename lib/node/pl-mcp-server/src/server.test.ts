@@ -150,14 +150,18 @@ describe.each(eras)("to a $era client", (era) => {
         "get_block_outputs",
         "get_block_params",
         "get_block_state",
+        "get_column_values",
         "get_connection_status",
+        "get_file_handles",
         "get_project_overview",
         "list_available_blocks",
         "list_columns",
         "list_connections",
+        "list_files",
         "list_projects",
         "ping",
         "query_table",
+        "read_file",
       ]);
     });
 
@@ -206,15 +210,19 @@ describe.each(eras)("to a $era client", (era) => {
       "get_block_outputs",
       "get_block_params",
       "get_block_state",
+      "get_column_values",
       "get_connection_status",
+      "get_file_handles",
       "get_project_overview",
       "list_available_blocks",
       "list_columns",
       "list_connections",
+      "list_files",
       "list_projects",
       "ping",
       "press_key",
       "query_table",
+      "read_file",
       "remove_block",
       "reorder_blocks",
       "run_block",
@@ -250,7 +258,7 @@ describe.each(eras)("to a $era client", (era) => {
     test("a default is advertised", () => {
       expect(inputSchemaOf("await_block_done").properties?.timeout).toMatchObject({
         type: "number",
-        default: 120000,
+        default: 50000,
       });
     });
 

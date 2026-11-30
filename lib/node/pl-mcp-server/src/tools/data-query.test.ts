@@ -1,0 +1,354 @@
+import {
+  PFrameDriverError,
+  type PColumnIdAndSpec,
+  type PColumnSpec,
+  type PObjectId,
+  type PTableColumnSpec,
+  type PTableVector,
+  type TableRange,
+  type UniqueValuesRequest,
+} from "@milaboratories/pl-model-common";
+import { describe, expect, test } from "vitest";
+import {
+  blockOutputsResult,
+  columnValuesResult,
+  type DataQueryDriver,
+  listColumnsResult,
+  QUERY_MAX_ROWS,
+  queryTableResult,
+} from "./data-query";
+
+/** The JSON of a tool result, or its error text prefixed with `ERROR: `. */
+function out(result: { content: { text: string }[]; isError?: boolean }): any {
+  const text = result.content[0].text;
+  return result.isError ? `ERROR: ${text}` : JSON.parse(text);
+}
+
+const FRAME = "f".repeat(64);
+const TABLE = "a".repeat(64);
+
+function column(
+  id: string,
+  name: string,
+  valueType: PColumnSpec["valueType"],
+  annotations: Record<string, string> = {},
+): PColumnIdAndSpec {
+  return {
+    columnId: id as PObjectId,
+    spec: {
+      kind: "PColumn",
+      name,
+      valueType,
+      annotations,
+      axesSpec: [
+        { name: "sampleId", type: "String", annotations: { "pl7.app/label": "Sample" } },
+        { name: "chain", type: "String" },
+      ],
+    },
+  };
+}
+
+const COLUMNS: PColumnIdAndSpec[] = [
+  column("c1", "pl7.app/vdj/sequence", "String", { "pl7.app/label": "CDR3 aa" }),
+  column("c2", "pl7.app/vdj/readCount", "Long", { "pl7.app/label": "Reads" }),
+  column("c3", "pl7.app/vdj/geneHit", "String", {
+    "pl7.app/label": "V gene",
+    "pl7.app/isAnchor": "true",
+  }),
+  ...Array.from({ length: 150 }, (_, i) => column(`x${i}`, `extra${i}`, "Double")),
+];
+
+/** A string vector; `null` items are NA. */
+function strings(values: (string | null)[]): PTableVector {
+  const isNA = new Uint8Array(Math.ceil(values.length / 8));
+  values.forEach((v, i) => {
+    if (v === null) isNA[Math.floor(i / 8)] |= 1 << (7 - (i % 8));
+  });
+  return { type: "String", data: values.map((v) => v ?? ""), isNA };
+}
+
+const TABLE_SPEC: PTableColumnSpec[] = [
+  { type: "axis", id: { name: "row", type: "Int" }, spec: { name: "row", type: "Int" } },
+  {
+    type: "column",
+    id: "c1" as PObjectId,
+    spec: COLUMNS[0].spec,
+  },
+];
+
+/** A fake PFrame driver over {@link COLUMNS} and a table of `rows` rows. */
+function fakeDriver(options: { rows?: number; failGetData?: boolean } = {}) {
+  const rows = options.rows ?? 25_000;
+  const calls = {
+    unique: [] as { request: UniqueValuesRequest; signal?: AbortSignal }[],
+    getData: [] as { columns: number[]; range: TableRange | undefined }[],
+  };
+  const unknownHandle = () => new PFrameDriverError("Invalid PFrame handle");
+  const driver: DataQueryDriver = {
+    listColumns: async (h) => {
+      if (h !== FRAME) throw unknownHandle();
+      return COLUMNS;
+    },
+    getColumnSpec: async (h, id) => {
+      if (h !== FRAME) throw unknownHandle();
+      return COLUMNS.find((c) => c.columnId === id)?.spec ?? null;
+    },
+    getUniqueValues: async (_h, request, signal) => {
+      calls.unique.push({ request, signal });
+      return { values: strings(["IGHV1", null, "IGHV3"]), overflow: true };
+    },
+    getSpec: async (h) => {
+      if (h !== TABLE) throw new PFrameDriverError("Invalid PTable handle");
+      return TABLE_SPEC;
+    },
+    getShape: async () => ({ columns: 2, rows }),
+    getData: async (_h, columns, range) => {
+      calls.getData.push({ columns, range });
+      if (options.failGetData) throw new Error("engine exploded");
+      const length = range?.length ?? rows;
+      return columns.map((): PTableVector => ({
+        type: "Int",
+        data: Int32Array.from({ length }, (_, i) => (range?.offset ?? 0) + i),
+      }));
+    },
+  };
+  return { driver, calls };
+}
+
+describe("list_columns", () => {
+  test("pages: 100 by default, with the next offset", async () => {
+    const { driver } = fakeDriver();
+    const page = out(await listColumnsResult(driver, FRAME, {}));
+    expect(page).toMatchObject({ total: 153, offset: 0, hasMore: true, nextOffset: 100 });
+    expect(page.columns).toHaveLength(100);
+    const last = out(await listColumnsResult(driver, FRAME, { offset: 150, limit: 10 }));
+    expect(last.columns.map((c: { columnId: string }) => c.columnId)).toEqual([
+      "x147",
+      "x148",
+      "x149",
+    ]);
+    expect(last.hasMore).toBe(false);
+  });
+
+  test("brief by default; full adds specs", async () => {
+    const { driver } = fakeDriver();
+    const brief = out(await listColumnsResult(driver, FRAME, { limit: 1 }));
+    expect(brief.columns[0]).toEqual({
+      columnId: "c1",
+      name: "pl7.app/vdj/sequence",
+      valueType: "String",
+      label: "CDR3 aa",
+      axes: ["sampleId", "chain"],
+    });
+    const full = out(await listColumnsResult(driver, FRAME, { limit: 1, detail: "full" }));
+    expect(full.columns[0].annotations).toEqual({ "pl7.app/label": "CDR3 aa" });
+    expect(full.columns[0].axes[0]).toEqual({ name: "sampleId", type: "String", label: "Sample" });
+  });
+
+  test("filters by name or label, value type and annotations, in the server", async () => {
+    const { driver } = fakeDriver();
+    const byLabel = out(await listColumnsResult(driver, FRAME, { name: "v GENE" }));
+    expect(byLabel).toMatchObject({ total: 1, inFrame: 153 });
+    expect(byLabel.columns[0].columnId).toBe("c3");
+    const strings = out(await listColumnsResult(driver, FRAME, { valueType: "String" }));
+    expect(strings.total).toBe(2);
+    const anchors = out(
+      await listColumnsResult(driver, FRAME, { annotations: { "pl7.app/isAnchor": "true" } }),
+    );
+    expect(anchors.columns.map((c: { columnId: string }) => c.columnId)).toEqual(["c3"]);
+  });
+
+  test("an unknown handle says how to get a fresh one", async () => {
+    const { driver } = fakeDriver();
+    expect(out(await listColumnsResult(driver, "0".repeat(64), {}))).toMatch(/get_block_outputs/);
+  });
+});
+
+describe("get_column_values", () => {
+  test("values of a column, NA dropped, overflow reported, default limit 100, signal passed", async () => {
+    const { driver, calls } = fakeDriver();
+    const signal = new AbortController().signal;
+    const r = out(
+      await columnValuesResult(driver, { pFrameHandle: FRAME, columnId: "c3" }, signal),
+    );
+    expect(r).toEqual({
+      columnId: "c3",
+      valueType: "String",
+      count: 2,
+      overflow: true,
+      naDropped: 1,
+      values: ["IGHV1", "IGHV3"],
+    });
+    expect(calls.unique[0].request).toEqual({ columnId: "c3", filters: [], limit: 100 });
+    expect(calls.unique[0].signal).toBe(signal);
+  });
+
+  test("an axis by name, with search as a case-insensitive filter on it; limit clamped", async () => {
+    const { driver, calls } = fakeDriver();
+    const r = out(
+      await columnValuesResult(driver, {
+        pFrameHandle: FRAME,
+        columnId: "c1",
+        axis: "sampleId",
+        search: "s1",
+        limit: 50_000,
+      }),
+    );
+    expect(r.axis).toBe("sampleId");
+    expect(calls.unique[0].request).toEqual({
+      columnId: "c1",
+      axis: { name: "sampleId", type: "String" },
+      filters: [
+        {
+          type: "bySingleColumnV2",
+          column: { type: "axis", id: { name: "sampleId", type: "String" } },
+          predicate: { operator: "StringIContains", substring: "s1" },
+        },
+      ],
+      limit: 10_000,
+    });
+  });
+
+  test("an axis by index; a search on a column filters the column", async () => {
+    const { driver, calls } = fakeDriver();
+    await columnValuesResult(driver, { pFrameHandle: FRAME, columnId: "c3", axis: 1 });
+    expect(calls.unique[0].request.axis).toEqual({ name: "chain", type: "String" });
+    await columnValuesResult(driver, { pFrameHandle: FRAME, columnId: "c3", search: "V3" });
+    expect(calls.unique[1].request.filters[0].column).toEqual({ type: "column", id: "c3" });
+  });
+
+  test("errors: unknown column, unknown axis, search on numbers, stale handle", async () => {
+    const { driver, calls } = fakeDriver();
+    expect(
+      out(await columnValuesResult(driver, { pFrameHandle: FRAME, columnId: "nope" })),
+    ).toMatch(/not in PFrame.*list_columns/s);
+    expect(
+      out(await columnValuesResult(driver, { pFrameHandle: FRAME, columnId: "c1", axis: "x" })),
+    ).toMatch(/no axis "x".*0: sampleId, 1: chain/s);
+    expect(
+      out(await columnValuesResult(driver, { pFrameHandle: FRAME, columnId: "c2", search: "1" })),
+    ).toMatch(/string values; these are Long/);
+    expect(
+      out(await columnValuesResult(driver, { pFrameHandle: "0".repeat(64), columnId: "c1" })),
+    ).toMatch(/get_block_outputs/);
+    expect(calls.unique).toHaveLength(0);
+  });
+});
+
+describe("query_table", () => {
+  const base = {
+    pTableHandle: TABLE,
+    offset: 0,
+    limit: 50,
+    maxLimit: 1000,
+    transformTimeout: 5000,
+  };
+
+  test("total rows, hasMore and the next offset", async () => {
+    const { driver } = fakeDriver({ rows: 120 });
+    const r = out(await queryTableResult(driver, { ...base, offset: 100 }));
+    expect(r).toMatchObject({ offset: 100, rowCount: 20, totalRows: 120, hasMore: false });
+    const first = out(await queryTableResult(driver, base));
+    expect(first).toMatchObject({ rowCount: 50, totalRows: 120, hasMore: true, nextOffset: 50 });
+  });
+
+  test("the row cap is 10000 whatever maxLimit says", async () => {
+    const { driver, calls } = fakeDriver();
+    const r = out(
+      await queryTableResult(driver, { ...base, columns: [0], limit: 50_000, maxLimit: 50_000 }),
+    );
+    expect(calls.getData[0].range).toEqual({ offset: 0, length: QUERY_MAX_ROWS });
+    // 10000 rows are over the result size limit: the answer is their outline.
+    expect(r.resultTooLarge).toBe(true);
+    const counted = out(
+      await queryTableResult(driver, {
+        ...base,
+        columns: [0],
+        limit: 50_000,
+        maxLimit: 50_000,
+        transform: "({ rowCount, totalRows })",
+      }),
+    );
+    expect(counted).toEqual({ rowCount: QUERY_MAX_ROWS, totalRows: 25_000 });
+  });
+
+  test("an offset past the end reads nothing", async () => {
+    const { driver, calls } = fakeDriver({ rows: 10 });
+    const r = out(await queryTableResult(driver, { ...base, offset: 50 }));
+    expect(r).toMatchObject({ rowCount: 0, totalRows: 10, hasMore: false, rows: [] });
+    expect(calls.getData).toHaveLength(0);
+  });
+
+  test("a failed read is an error result with a next step", async () => {
+    const { driver } = fakeDriver({ failGetData: true });
+    const r = out(await queryTableResult(driver, base));
+    expect(r).toMatch(/^ERROR: Reading rows 0 to 50 of columns \[0, 1\] failed: engine exploded/);
+    expect(r).toContain("Hint:");
+  });
+
+  test("column indices out of range are refused before reading", async () => {
+    const { driver, calls } = fakeDriver();
+    expect(out(await queryTableResult(driver, { ...base, columns: [0, 5] }))).toMatch(
+      /No columns 5: the table has columns 0 to 1/,
+    );
+    expect(calls.getData).toHaveLength(0);
+  });
+
+  test("transform sees totalRows", async () => {
+    const { driver } = fakeDriver({ rows: 7 });
+    expect(
+      out(await queryTableResult(driver, { ...base, transform: "totalRows - rowCount" })),
+    ).toBe(0);
+  });
+});
+
+describe("get_block_outputs", () => {
+  const outputs = {
+    frame: { ok: true, value: FRAME },
+    table: { ok: true, value: { a: TABLE, b: TABLE } },
+    broken: { ok: false, errors: [{ message: "upstream failed" }] },
+    empty: { ok: true, value: undefined },
+  };
+
+  test("summaries carry column ids; failed and empty outputs carry their status", async () => {
+    const { driver } = fakeDriver();
+    const r = out(
+      await blockOutputsResult(outputs, driver, { maxColumns: 2, resolveHandles: "full" }),
+    );
+    expect(r.frame.columns[0]).toMatchObject({ columnId: "c1", name: "pl7.app/vdj/sequence" });
+    expect(r.table.a.columns[1]).toMatchObject({ columnId: "c1", index: 1 });
+    expect(r.table.b).toEqual({ sameAs: "table" });
+    expect(r.broken).toEqual({ ok: false, status: "error", error: "upstream failed" });
+    expect(r.empty).toEqual({ ok: true, status: "ok" });
+  });
+
+  test("`keys` picks outputs; unknown keys are an error naming the outputs", async () => {
+    const { driver } = fakeDriver();
+    const r = out(
+      await blockOutputsResult(outputs, driver, {
+        keys: ["broken"],
+        maxColumns: 2,
+        resolveHandles: "full",
+      }),
+    );
+    expect(Object.keys(r)).toEqual(["broken"]);
+    expect(
+      out(
+        await blockOutputsResult(outputs, driver, {
+          keys: ["nope"],
+          maxColumns: 2,
+          resolveHandles: "full",
+        }),
+      ),
+    ).toMatch(/no outputs nope.*frame, table, broken, empty/s);
+  });
+
+  test("`resolveHandles: none` leaves handles as they are", async () => {
+    const { driver } = fakeDriver();
+    const r = out(
+      await blockOutputsResult(outputs, driver, { maxColumns: 2, resolveHandles: "none" }),
+    );
+    expect(r.frame).toBe(FRAME);
+    expect(r.table).toEqual({ a: TABLE, b: TABLE });
+  });
+});

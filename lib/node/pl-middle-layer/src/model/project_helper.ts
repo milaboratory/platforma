@@ -13,7 +13,12 @@ import { executeSingleLambda } from "../js_render";
 import type { SignedResourceId } from "@milaboratories/pl-client";
 import { ConsoleLoggerAdapter, type MiLogger } from "@milaboratories/ts-helpers";
 import { getDebugFlags } from "../debug";
-import { parseArgsDeriveResult, type DerivedArgs } from "./args_derivation";
+import {
+  parseArgsDeriveResult,
+  parsePrerunArgsDeriveResult,
+  type DerivedArgs,
+  type DerivedPrerunArgs,
+} from "./args_derivation";
 
 type EnrichmentTargetsRequest = {
   blockConfig: () => BlockConfig;
@@ -37,8 +42,7 @@ export type MigrationResult =
 
 /**
  * Result of a derivation from storage that either produced a value or failed.
- * Returned by the __pl_prerunArgs_derive and __pl_initializationParams_derive VM callbacks; a
- * newer model adds the issues found in the prerun args, which are not read here.
+ * Returned by the __pl_initializationParams_derive VM callback.
  */
 type DeriveResult = { error: string } | { error?: undefined; value: unknown };
 
@@ -135,23 +139,44 @@ export class ProjectHelper {
     if (blockConfig.modelAPIVersion !== BLOCK_STORAGE_FACADE_VERSION) {
       throw new Error("derivePrerunArgsFromStorage is only supported for model API version 2");
     }
+    const derived = this.derivePrerunArgsDetailedFromStorage(blockConfig, storageJson);
+    // Anything but staged args skips the block in staging.
+    return derived.type === "staged" ? derived.args : undefined;
+  }
+
+  /**
+   * {@link derivePrerunArgsFromStorage} with the reason when there are no prerun args to stage:
+   * the issues found in them, the error of a lambda that threw, or a `prerunArgs()` that returned
+   * nothing. Never throws; a failure of the derivation itself is `failed`.
+   *
+   * @param blockConfig The block configuration (provides the model code)
+   * @param storageJson Storage as JSON string
+   */
+  public derivePrerunArgsDetailedFromStorage(
+    blockConfig: BlockConfig,
+    storageJson: string,
+  ): DerivedPrerunArgs {
+    if (blockConfig.modelAPIVersion !== BLOCK_STORAGE_FACADE_VERSION) {
+      return {
+        type: "failed",
+        error: "Prerun args derivation from storage is only supported for model API version 2",
+      };
+    }
 
     try {
-      const result = executeSingleLambda(
-        this.quickJs,
-        blockConfig.blockLifecycleCallbacks[BlockStorageFacadeCallbacks.PrerunArgsDerive],
-        extractCodeWithInfo(blockConfig),
-        storageJson,
-      ) as DeriveResult;
-
-      if (result.error !== undefined) {
-        // Return undefined if derivation fails (skip block in staging)
-        return undefined;
-      }
-      return result.value;
-    } catch {
-      // Return undefined if derivation fails (skip block in staging)
-      return undefined;
+      return parsePrerunArgsDeriveResult(
+        executeSingleLambda(
+          this.quickJs,
+          blockConfig.blockLifecycleCallbacks[BlockStorageFacadeCallbacks.PrerunArgsDerive],
+          extractCodeWithInfo(blockConfig),
+          storageJson,
+        ),
+      );
+    } catch (e) {
+      return {
+        type: "failed",
+        error: `Prerun args derivation from storage failed: ${ensureError(e).message}`,
+      };
     }
   }
 

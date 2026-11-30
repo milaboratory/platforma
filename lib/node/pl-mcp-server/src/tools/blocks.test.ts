@@ -41,7 +41,7 @@ function depsRecording(outcome: () => string, resolved: BlockPackSpecAny = resol
   return { deps, calls, kinds };
 }
 
-function input(overrides: Partial<AddBlockInput> = {}): AddBlockInput {
+function input(overrides: Partial<AddBlockInput> = {}): Omit<AddBlockInput, "wait" | "timeout"> {
   return { projectId: "project", label: "Block", spec: devSpec, ...overrides };
 }
 

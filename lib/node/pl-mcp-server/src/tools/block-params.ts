@@ -7,6 +7,7 @@ import type { ParamsContract } from "./kind-contract";
 import { extractParamsContract, PARAMS_CONTRACT_CAP_BYTES } from "./kind-contract";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, textResult } from "./types";
+import { findBlock } from "./readiness";
 
 const getBlockContractInput = z.object({
   spec: blockSpecInput.describe("The block, named as for add_block"),
@@ -143,6 +144,8 @@ export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext
     },
     async ({ projectId, blockId }) => {
       return await ctx.withProject(projectId, async (project) => {
+        const { error } = await findBlock(project, projectId, blockId);
+        if (error) return error;
         return textResult(await project.getBlockInitializationParams(blockId));
       });
     },
