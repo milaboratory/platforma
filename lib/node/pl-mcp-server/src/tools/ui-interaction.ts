@@ -1,12 +1,14 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { ToolContext } from "./types";
-import { errorResult, textResult } from "./types";
+import { errorResult, hints, textResult } from "./types";
 
 export function registerUIInteractionTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     "click",
     {
+      title: "Click in the Application Window",
+      annotations: hints.unpredictable,
       description:
         "Click at coordinates (x, y) in the application window. Use capture_screenshot to find element positions.",
       inputSchema: {
@@ -38,7 +40,10 @@ export function registerUIInteractionTools(server: McpServer, ctx: ToolContext):
   server.registerTool(
     "type_text",
     {
-      description: "Type text into the currently focused element",
+      title: "Type Text",
+      annotations: hints.unpredictable,
+      description:
+        "Type text into the element that has focus in the application window. UI tool: not needed to configure blocks.",
       inputSchema: {
         text: z.string().describe("Text to type"),
       },
@@ -62,6 +67,8 @@ export function registerUIInteractionTools(server: McpServer, ctx: ToolContext):
   server.registerTool(
     "press_key",
     {
+      title: "Press Key",
+      annotations: hints.unpredictable,
       description: "Press a keyboard key (Enter, Tab, Escape, Backspace, ArrowDown, ArrowUp, etc.)",
       inputSchema: {
         key: z
@@ -107,7 +114,10 @@ export function registerUIInteractionTools(server: McpServer, ctx: ToolContext):
   server.registerTool(
     "scroll",
     {
-      description: "Scroll the page at a given position",
+      title: "Scroll",
+      annotations: hints.additive,
+      description:
+        "Scroll the application window at a given position. UI tool: not needed to configure blocks.",
       inputSchema: {
         x: z.number().describe("X coordinate to scroll at"),
         y: z.number().describe("Y coordinate to scroll at"),
@@ -136,6 +146,8 @@ export function registerUIInteractionTools(server: McpServer, ctx: ToolContext):
   server.registerTool(
     "execute_js",
     {
+      title: "Execute JavaScript",
+      annotations: { ...hints.unpredictable, openWorldHint: true },
       description:
         "Execute JavaScript in a renderer and return the result. By default runs in the topmost webContents (main app / topmost modal). Pass projectId + blockId to run inside that block's webview, where `window.platforma` is exposed and the driverKit (e.g. `window.platforma.lsDriver.getLocalFileHandle`) is callable. The block must already be open — call `select_block` first if needed.",
       inputSchema: {

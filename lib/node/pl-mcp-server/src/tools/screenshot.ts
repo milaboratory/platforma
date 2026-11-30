@@ -3,12 +3,14 @@ import { resolve } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { ToolContext } from "./types";
-import { errorResult } from "./types";
+import { errorResult, hints } from "./types";
 
 export function registerScreenshotTool(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     "capture_screenshot",
     {
+      title: "Capture Screenshot",
+      annotations: hints.additive,
       description:
         "Capture a screenshot of the current application window. Optionally save to a file.",
       inputSchema: {

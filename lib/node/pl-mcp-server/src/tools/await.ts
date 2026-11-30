@@ -5,12 +5,14 @@ import { z } from "zod";
 import type { ToolContext } from "./types";
 import { summarizeOutputs } from "./tokens";
 import { safeEval } from "./sandbox";
-import { errorResult, textResult } from "./types";
+import { errorResult, hints, textResult } from "./types";
 
 export function registerAwaitTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     "await_block_done",
     {
+      title: "Wait for Block",
+      annotations: hints.read,
       description:
         "Wait for a block to finish computation and outputs to stabilize. " +
         "Returns block status, data, and concise output summary with token estimates. " +

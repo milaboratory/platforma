@@ -3,12 +3,14 @@ import { isAnyLogHandle } from "@milaboratories/pl-model-common";
 import type { AnyLogHandle } from "@milaboratories/pl-model-common";
 import { z } from "zod";
 import type { ToolContext } from "./types";
-import { errorResult, textResult } from "./types";
+import { errorResult, hints, textResult } from "./types";
 
 export function registerLogTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     "get_block_logs",
     {
+      title: "Get Block Logs",
+      annotations: hints.read,
       description:
         "Read execution logs for a block. Extracts log handles from block outputs and reads log content. Returns logs keyed by sample/run ID.",
       inputSchema: {
@@ -77,6 +79,8 @@ export function registerLogTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     "get_app_log",
     {
+      title: "Get Application Log",
+      annotations: hints.read,
       description: "Read recent lines from the application log. Useful for debugging errors.",
       inputSchema: {
         lines: z.number().optional().default(50).describe("Number of lines to return (default 50)"),

@@ -1,12 +1,17 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { ToolContext } from "./types";
-import { errorResult, textResult } from "./types";
+import { errorResult, hints, textResult } from "./types";
 
 export function registerConnectionTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     "get_connection_status",
-    { description: "Get current server connection status" },
+    {
+      title: "Get Connection Status",
+      annotations: hints.read,
+      description:
+        "Get the connection status of the application: whether it is connected to a backend server, and to which address and user.",
+    },
     async () => {
       if (!ctx.callbacks.getConnectionStatus) {
         return textResult({ connected: !!ctx.getMl() });
@@ -17,7 +22,12 @@ export function registerConnectionTools(server: McpServer, ctx: ToolContext): vo
 
   server.registerTool(
     "list_connections",
-    { description: "List saved server connections" },
+    {
+      title: "List Saved Connections",
+      annotations: hints.read,
+      description:
+        "List the server connections saved in the application. Use one of them with connect_to_server.",
+    },
     async () => {
       if (!ctx.callbacks.listConnections) {
         return errorResult(
@@ -32,9 +42,11 @@ export function registerConnectionTools(server: McpServer, ctx: ToolContext): vo
   server.registerTool(
     "connect_to_server",
     {
+      title: "Connect to Server",
+      annotations: { ...hints.idempotent, openWorldHint: true },
       description: "Connect to a Platforma server. Use list_connections to see saved servers.",
       inputSchema: {
-        addr: z.string().describe("Server address (e.g. https://pl6.demo2.platforma.bio:6346)"),
+        addr: z.string().describe("Server address (e.g. https://platforma.example.com:6346)"),
         login: z.string().describe("Username"),
         password: z.string().optional().describe("Password (uses saved token if omitted)"),
       },
@@ -50,14 +62,23 @@ export function registerConnectionTools(server: McpServer, ctx: ToolContext): vo
     },
   );
 
-  server.registerTool("disconnect", { description: "Disconnect from current server" }, async () => {
-    if (!ctx.callbacks.disconnect) {
-      return errorResult(
-        "Failed to disconnect.",
-        "More likely it's because connection is already closed. Could check it with 'get_connection_status' tool.",
-      );
-    }
-    await ctx.callbacks.disconnect();
-    return textResult({ ok: true });
-  });
+  server.registerTool(
+    "disconnect",
+    {
+      title: "Disconnect",
+      annotations: hints.idempotent,
+      description:
+        "Disconnect the application from the current backend server. Nothing on the server is deleted.",
+    },
+    async () => {
+      if (!ctx.callbacks.disconnect) {
+        return errorResult(
+          "Failed to disconnect.",
+          "More likely it's because connection is already closed. Could check it with 'get_connection_status' tool.",
+        );
+      }
+      await ctx.callbacks.disconnect();
+      return textResult({ ok: true });
+    },
+  );
 }

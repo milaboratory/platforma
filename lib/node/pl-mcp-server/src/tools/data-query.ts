@@ -14,7 +14,7 @@ import {
 import { z } from "zod";
 import type { ToolContext } from "./types";
 import { safeEval } from "./sandbox";
-import { errorResult, textResult } from "./types";
+import { errorResult, hints, textResult } from "./types";
 
 const HEX_HASH_RE = /^[a-f0-9]{64}$/;
 
@@ -122,6 +122,8 @@ export function registerDataQueryTools(server: McpServer, ctx: ToolContext): voi
   server.registerTool(
     "get_block_outputs",
     {
+      title: "Get Block Outputs",
+      annotations: hints.read,
       description:
         "Get block output values as a JSON map. " +
         "PFrame/PTable handles are resolved inline to summaries with column specs and row counts. " +
@@ -165,6 +167,8 @@ export function registerDataQueryTools(server: McpServer, ctx: ToolContext): voi
   server.registerTool(
     "list_columns",
     {
+      title: "List Columns",
+      annotations: hints.read,
       description:
         "List all columns in a PFrame with their specs. Use get_block_outputs first to find the PFrame handle.",
       inputSchema: {
@@ -196,6 +200,8 @@ export function registerDataQueryTools(server: McpServer, ctx: ToolContext): voi
   server.registerTool(
     "query_table",
     {
+      title: "Query Table",
+      annotations: hints.read,
       description:
         "Query data from a PTable. Returns rows as arrays of values. Use get_block_outputs first to find the PTable handle. " +
         "Use `transform` to process results server-side and return only what you need.",

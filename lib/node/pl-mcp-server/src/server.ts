@@ -4,6 +4,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { randomUUID } from "node:crypto";
 import type { MiddleLayer } from "@milaboratories/pl-middle-layer";
 import type { Branded } from "@milaboratories/pl-model-common";
+import { version } from "../package.json";
+import { SERVER_INSTRUCTIONS } from "./instructions";
 import type { ToolContext } from "./tools/types";
 import { registerPingTool } from "./tools/ping";
 import { registerConnectionTools } from "./tools/connection";
@@ -227,7 +229,10 @@ export class PlMcpServer {
 
   private createMcpServer(): McpServer {
     const sessionId = randomUUID().slice(0, 8);
-    const server = new McpServer({ name: "pl", version: "0.1.0" }, { capabilities: { tools: {} } });
+    const server = new McpServer(
+      { name: "pl", title: "Platforma", version },
+      { capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS },
+    );
     this.registerTools(server, sessionId);
     return server;
   }

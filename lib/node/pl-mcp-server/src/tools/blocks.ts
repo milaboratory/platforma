@@ -2,12 +2,14 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { BlockPackSpecAny } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
 import type { ToolContext } from "./types";
-import { errorResult, textResult } from "./types";
+import { errorResult, hints, textResult } from "./types";
 
 export function registerBlockTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     "add_block",
     {
+      title: "Add Block",
+      annotations: hints.additive,
       description:
         "Add a block to an opened project. Spec can be from-registry-v2 (for published blocks) or dev-v2 (for local dev blocks).",
       inputSchema: {
@@ -47,6 +49,8 @@ export function registerBlockTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     "update_block",
     {
+      title: "Update Block",
+      annotations: hints.destructive,
       description:
         "Update an existing block's pack (reload from registry or dev folder). Use after rebuilding a dev block to pick up changes without removing/re-adding it.",
       inputSchema: {
@@ -90,7 +94,10 @@ export function registerBlockTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     "remove_block",
     {
-      description: "Remove a block from an opened project",
+      title: "Remove Block",
+      annotations: hints.destructive,
+      description:
+        "Remove a block from an opened project, with its configuration and results. Blocks below that refer to it are left with a missing reference.",
       inputSchema: {
         projectId: z.string().describe("Project ID"),
         blockId: z.string().describe("Block ID to remove"),
@@ -106,6 +113,8 @@ export function registerBlockTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     "run_block",
     {
+      title: "Run Block",
+      annotations: hints.additive,
       description: "Run a block. Stale upstream blocks are started automatically.",
       inputSchema: {
         projectId: z.string().describe("Project ID"),
@@ -122,7 +131,9 @@ export function registerBlockTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     "stop_block",
     {
-      description: "Stop a running block",
+      title: "Stop Block",
+      annotations: hints.destructive,
+      description: "Stop the computation of a running block. Use run_block to start it again.",
       inputSchema: {
         projectId: z.string().describe("Project ID"),
         blockId: z.string().describe("Block ID to stop"),
@@ -138,6 +149,8 @@ export function registerBlockTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     "reorder_blocks",
     {
+      title: "Reorder Blocks",
+      annotations: hints.destructive,
       description: "Reorder blocks in a project. Must provide ALL block IDs in the desired order.",
       inputSchema: {
         projectId: z.string().describe("Project ID"),
@@ -154,6 +167,8 @@ export function registerBlockTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     "list_available_blocks",
     {
+      title: "List Available Blocks",
+      annotations: hints.read,
       description:
         "List available blocks from configured registries. Optional query to filter by name.",
       inputSchema: {
@@ -178,6 +193,8 @@ export function registerBlockTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     "get_block_info",
     {
+      title: "Get Block Info",
+      annotations: hints.read,
       description:
         "Get detailed info about a specific block package from the registry. Use list_available_blocks first to find the block.",
       inputSchema: {
@@ -202,6 +219,8 @@ export function registerBlockTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     "select_block",
     {
+      title: "Show Block in the Application",
+      annotations: hints.idempotent,
       description: "Navigate the desktop UI to show a specific block's interface",
       inputSchema: {
         projectId: z.string().describe("Project ID"),

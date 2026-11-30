@@ -5,12 +5,14 @@ import { z } from "zod";
 import type { ToolContext } from "./types";
 import { summarizeOutputs } from "./tokens";
 import { safeEval } from "./sandbox";
-import { errorResult, textResult } from "./types";
+import { errorResult, hints, textResult } from "./types";
 
 export function registerBlockStateTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     "get_project_overview",
     {
+      title: "Get Project Overview",
+      annotations: hints.read,
       description:
         "Get project overview with all blocks and their statuses (calculationStatus, canRun, stale, errors, upstreams/downstreams)",
       inputSchema: {
@@ -41,6 +43,8 @@ export function registerBlockStateTools(server: McpServer, ctx: ToolContext): vo
   server.registerTool(
     "get_block_state",
     {
+      title: "Get Block State",
+      annotations: hints.read,
       description:
         "Get block state. Returns block args (data) and a concise output summary with token estimates by default. " +
         "Use `transform` to extract specific data server-side without loading full outputs into context.\n\n" +
@@ -96,6 +100,8 @@ export function registerBlockStateTools(server: McpServer, ctx: ToolContext): vo
   server.registerTool(
     "set_block_data",
     {
+      title: "Set Block Data",
+      annotations: hints.destructive,
       description: "Set the user-facing data of a block (triggers args derivation and staging)",
       inputSchema: {
         projectId: z.string().describe("Project ID"),

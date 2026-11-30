@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { BlockActionContextNode } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
 import type { ToolContext } from "./types";
-import { errorResult, textResult } from "./types";
+import { errorResult, hints, textResult } from "./types";
 
 /** An action context tree node as the tool returns it: cut to the requested depth and history. */
 export type LimitedBlockActionContextNode = Omit<BlockActionContextNode, "children"> & {
@@ -60,6 +60,8 @@ export function registerBlockActionContextTools(server: McpServer, ctx: ToolCont
   server.registerTool(
     "get_block_action_context",
     {
+      title: "Get Block Action Context",
+      annotations: hints.read,
       description:
         "Get the block action context tree of a block run: one node per template render, each with its baggage " +
         "(name, block-pack, block-id, run-id), the render it belongs to (resource), its action transition in time order " +
