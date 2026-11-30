@@ -27,6 +27,20 @@ const json = (tx: Pl.PlTransaction, v: unknown) => tx.createValue(Pl.JsonObject,
 
 type Helper = Parameters<Parameters<typeof tplTest>[1]>[0]["helper"];
 
+/** The directory of a workdir location. A backend keeps its work storage in the folder of its
+ * instance under the work root (`<work root>/<instance id>`), an older one in the work root itself. */
+function workdirPath(location: string): string {
+  const root = path.resolve(WORK_ROOT!);
+  const instanceRoots = fs
+    .readdirSync(root, { withFileTypes: true })
+    .filter((e) => e.isDirectory())
+    .map((e) => path.join(root, e.name));
+  const found = [root, ...instanceRoots]
+    .map((r) => path.resolve(r, location))
+    .find((d) => fs.existsSync(d));
+  return found ?? path.resolve(root, location);
+}
+
 /** The first render: a command whose post-run working directory is returned, then deleted or kept. */
 async function firstRender(helper: Helper, deleteWorkdir: boolean | "file") {
   const first = await helper.renderTemplate(
@@ -45,7 +59,7 @@ async function firstRender(helper: Helper, deleteWorkdir: boolean | "file") {
       return { id: a.id, location: (JSON.parse(storage) as { Location: string }).Location };
     })
     .awaitStableValue();
-  const dir = path.resolve(WORK_ROOT!, wd!.location);
+  const dir = workdirPath(wd!.location);
   // the location comes from the backend: never delete outside the work storage
   expect(dir.startsWith(path.resolve(WORK_ROOT!) + path.sep)).toBe(true);
   expect(fs.existsSync(dir)).toBe(true);
