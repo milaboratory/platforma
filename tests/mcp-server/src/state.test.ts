@@ -19,7 +19,6 @@ test("get_project_overview returns block info", { timeout: 30_000 }, async () =>
     const { projectId } = parseResult(
       await client.callTool({ name: "create_project", arguments: { label: "State Test" } }),
     ) as { projectId: string };
-    await client.callTool({ name: "open_project", arguments: { projectId } });
 
     await client.callTool({
       name: "add_block",
@@ -39,7 +38,6 @@ test("get_project_overview returns block info", { timeout: 30_000 }, async () =>
     expect(overview.blocks[0].title).toBeDefined();
     expect(overview.blocks[0].calculationStatus).toBeDefined();
 
-    await client.callTool({ name: "close_project", arguments: { projectId } });
     await client.callTool({ name: "delete_project", arguments: { projectId } });
   });
 });
@@ -49,7 +47,6 @@ test("set_block_data and get_block_state", { timeout: 30_000 }, async () => {
     const { projectId } = parseResult(
       await client.callTool({ name: "create_project", arguments: { label: "Data Test" } }),
     ) as { projectId: string };
-    await client.callTool({ name: "open_project", arguments: { projectId } });
 
     const { blockId } = parseResult(
       await client.callTool({
@@ -84,7 +81,6 @@ test("set_block_data and get_block_state", { timeout: 30_000 }, async () => {
     ) as { data: unknown; outputs: unknown };
     expect(state.data).toEqual({ numbers: [10, 20, 30] });
 
-    await client.callTool({ name: "close_project", arguments: { projectId } });
     await client.callTool({ name: "delete_project", arguments: { projectId } });
   });
 });

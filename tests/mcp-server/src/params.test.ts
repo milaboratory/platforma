@@ -18,9 +18,8 @@ async function call(client: Client, name: string, args: Record<string, unknown>)
   return parseResult(await client.callTool({ name, arguments: args }));
 }
 
-async function openNewProject(client: Client, label: string): Promise<string> {
+async function newProject(client: Client, label: string): Promise<string> {
   const { projectId } = (await call(client, "create_project", { label })) as { projectId: string };
-  await call(client, "open_project", { projectId });
   return projectId;
 }
 
@@ -37,7 +36,7 @@ async function blockIdsOf(client: Client, projectId: string): Promise<string[]> 
 
 test("add_block with params starts the block from them", { timeout: 60_000 }, async () => {
   await withMcpServer(async ({ client }) => {
-    const projectId = await openNewProject(client, "Params: init");
+    const projectId = await newProject(client, "Params: init");
 
     const { blockId } = (await call(client, "add_block", {
       projectId,
@@ -59,7 +58,7 @@ test("add_block with params starts the block from them", { timeout: 60_000 }, as
 
 test("add_block without params keeps the default state", { timeout: 60_000 }, async () => {
   await withMcpServer(async ({ client }) => {
-    const projectId = await openNewProject(client, "Params: default");
+    const projectId = await newProject(client, "Params: default");
 
     const { blockId } = (await call(client, "add_block", {
       projectId,
@@ -73,7 +72,7 @@ test("add_block without params keeps the default state", { timeout: 60_000 }, as
 
 test("params reference an upstream block by its real id", { timeout: 60_000 }, async () => {
   await withMcpServer(async ({ client }) => {
-    const projectId = await openNewProject(client, "Params: real id");
+    const projectId = await newProject(client, "Params: real id");
 
     const { blockId: numbersId } = (await call(client, "add_block", {
       projectId,
@@ -96,7 +95,7 @@ test("params reference an upstream block by its real id", { timeout: 60_000 }, a
 
 test("blockIds points copied params at blocks of this project", { timeout: 60_000 }, async () => {
   await withMcpServer(async ({ client }) => {
-    const projectId = await openNewProject(client, "Params: block ids");
+    const projectId = await newProject(client, "Params: block ids");
 
     const { blockId: numbersId } = (await call(client, "add_block", {
       projectId,
@@ -121,7 +120,7 @@ test("blockIds points copied params at blocks of this project", { timeout: 60_00
 
 test("params read from one block recreate it in another", { timeout: 60_000 }, async () => {
   await withMcpServer(async ({ client }) => {
-    const projectId = await openNewProject(client, "Params: round trip");
+    const projectId = await newProject(client, "Params: round trip");
 
     const { blockId: sourceId } = (await call(client, "add_block", {
       projectId,
@@ -152,7 +151,7 @@ test("params read from one block recreate it in another", { timeout: 60_000 }, a
 
 test("params the kind rejects create nothing", { timeout: 60_000 }, async () => {
   await withMcpServer(async ({ client }) => {
-    const projectId = await openNewProject(client, "Params: rejected");
+    const projectId = await newProject(client, "Params: rejected");
 
     const error = expectToolError(
       await client.callTool({
@@ -174,7 +173,7 @@ test("params the kind rejects create nothing", { timeout: 60_000 }, async () => 
 
 test("before places the new block ahead of an existing one", { timeout: 60_000 }, async () => {
   await withMcpServer(async ({ client }) => {
-    const projectId = await openNewProject(client, "Params: before");
+    const projectId = await newProject(client, "Params: before");
 
     const { blockId: firstId } = (await call(client, "add_block", {
       projectId,

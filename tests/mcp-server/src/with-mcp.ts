@@ -21,7 +21,16 @@ export interface McpTestContext {
   log: LoggedLine[];
 }
 
-export async function withMcpServer(cb: (ctx: McpTestContext) => Promise<void>): Promise<void> {
+/** How the server under test is set up. */
+export interface McpTestOptions {
+  /** Passed to the server; its default (minutes) otherwise. */
+  projectIdleReleaseMs?: number;
+}
+
+export async function withMcpServer(
+  cb: (ctx: McpTestContext) => Promise<void>,
+  options: McpTestOptions = {},
+): Promise<void> {
   const workFolder = path.resolve(import.meta.dirname, "..", "work", randomUUID());
   const secret = randomUUID().replace(/-/g, "") as McpSecret;
 
@@ -48,6 +57,7 @@ export async function withMcpServer(cb: (ctx: McpTestContext) => Promise<void>):
       port: 0,
       secret,
       logger: { info: record("info"), warn: record("warn"), error: record("error") },
+      projectIdleReleaseMs: options.projectIdleReleaseMs,
     });
     await mcpServer.start();
 
