@@ -8,6 +8,7 @@ import {
   type PObjectSpec,
 } from "@milaboratories/pl-model-common";
 import { DataColumnImpl } from "./data_column";
+import { hasReachableData } from "./utils";
 import { _ctxProvidersCache } from "./column_providers";
 import { installStubRegistry, type StubDataField } from "./__test_helpers__/stub_registry";
 import { TreeNodeAccessor } from "../render/accessor";
@@ -236,6 +237,19 @@ describe("DataColumnImpl data of a leaf", () => {
       expect(leaf.getDataStatus()).toBe("present");
     },
   );
+
+  test("a spec override over a leaf reports the data error of the leaf", () => {
+    const overridden = leafWithData("errored").withSpecs({
+      annotations: { a: "1" },
+      domain: {},
+      contextDomain: {},
+      axesSpec: {},
+    });
+    if (!hasReachableData(overridden)) throw new Error("the override lost the leaf's data");
+
+    expect(overridden.getData()).toBeUndefined();
+    expect(overridden.hasDataError()).toBe(true);
+  });
 
   test("a materialised column has no data error", () => {
     const leaf = lazyOf(baseLeaf);

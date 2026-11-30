@@ -70,6 +70,11 @@ export function installStubRegistry(
   _ctxProvidersCache.set(ctx, [buildStubProvider(map, isFinal)]);
 }
 
+/** A leaf over a stub accessor, for code that takes the leaf itself and needs no registry. */
+export function stubLeafEntry(id: PObjectId, leaf: StubLeafInput): LeafEntry<TreeNodeAccessor> {
+  return { accessor: stubAccessorFor(id, normalizeLeafInput(leaf)), name: id, id };
+}
+
 function buildStubProvider(
   leaves: ReadonlyMap<PObjectId, StubLeafInput>,
   isFinal: boolean,

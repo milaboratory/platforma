@@ -49,8 +49,20 @@ export type { ColumnFieldStatus, ColumnResolutionStatus } from "./column_recipes
 export interface DataColumnRecipe<
   ID extends ColumnRecipeId = ColumnRecipeId,
 > extends ColumnRecipe<ID> {
-  /** Column data, consistent with {@link ColumnRecipe.getSpec}. */
+  /**
+   * Column data, consistent with {@link ColumnRecipe.getSpec}. `undefined`
+   * while the data is not there yet, and when it failed; {@link hasDataError}
+   * tells the two apart.
+   */
   getData(): ColumnData;
+
+  /**
+   * Whether the column's data failed: its `.data` field holds an error, and
+   * {@link getData} gives `undefined`. Reads the field, as {@link getData}
+   * does, so it is asked only where the data is read anyway;
+   * {@link ColumnRecipe.getDataStatus} does not read it.
+   */
+  hasDataError(): boolean;
 }
 
 /**
@@ -106,12 +118,6 @@ export class DataColumnImpl implements DataColumnRecipe<PObjectId> {
     return this.dataStatusCache.value;
   }
 
-  /**
-   * Whether the column's data failed: its `.data` field holds an error, and
-   * {@link getData} gives `undefined`. Reads the field, as {@link getData}
-   * does, so it is asked only where the data is read anyway;
-   * {@link getDataStatus} does not read it.
-   */
   hasDataError(): boolean {
     return this.options.hasDataError();
   }

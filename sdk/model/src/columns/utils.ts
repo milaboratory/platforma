@@ -136,7 +136,7 @@ export function getColumnDataState(
     const leaf = DataColumnImpl.fromId(id, opts);
     if (leaf === undefined) return "pending";
     if (leaf.getDataStatus() !== "present") return "pending";
-    if (leaf instanceof DataColumnImpl && leaf.hasDataError()) return "errored";
+    if (leaf.hasDataError()) return "errored";
     if (!isLeafDataPresent(leaf.getData())) return "pending";
   }
   return "ready";
