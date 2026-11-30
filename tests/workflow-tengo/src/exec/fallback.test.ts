@@ -283,6 +283,8 @@ tplTest.concurrent(
       "named\n",
     );
   },
+  // two execs: on Kubernetes each one is a pod to schedule
+  120_000,
 );
 
 // Review 2 M1, review 3 T1/T2: a saved file the software never wrote. It is that file's error,
@@ -370,6 +372,7 @@ tplTest.concurrent(
     expect(set?.workdir).toMatch(/^Blob/);
     expect(set?.other).toMatch(/^Blob/);
   },
+  120_000,
 );
 
 // Review 3, T6: nested handlers succeeding two levels deep. Plan keys are per policy, so entries
