@@ -640,7 +640,10 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
         "[{ kind, message, blockId? }], warnings, prerun, prerunReason? }`, why the block can or " +
         "cannot run, in the words of the block's own model (kind args), or a missing reference " +
         "or a block above that cannot run; `prerun` says whether the pre-run outputs follow the " +
-        "current data (staged) or still show an earlier one. Data over about 6000 tokens comes as " +
+        "current data (staged) or still show an earlier one. The options a block offers for " +
+        "results of blocks above appear only once those results exist, and some blocks publish " +
+        "results only from their run: if an option is missing and the block above has not run, " +
+        "run it first (run_block, await_block_done). Data over about 6000 tokens comes as " +
         "`dataOutline` (keys, types, sizes); read parts of it with `transform`. Binary data " +
         "shows as `{bytes: N}`; set_block_data refuses to write that stub back in its place.\n\n" +
         "Transform examples:\n" +

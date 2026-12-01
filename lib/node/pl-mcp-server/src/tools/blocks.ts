@@ -270,7 +270,10 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
         "params of an existing block. Without params, configure the block afterwards: read its " +
         "options outputs (get_block_outputs; references to results of blocks above come from " +
         "there), then write its data with set_block_data. Params and data can name the same " +
-        "thing differently: read the data with get_block_state first.\n\n" +
+        "thing differently: read the data with get_block_state first. A block offers results " +
+        "of blocks above only once they exist, and some blocks publish results only from their " +
+        "run: if an option is missing and the block above has not run, run it first (run_block, " +
+        "await_block_done).\n\n" +
         "References to other blocks inside `params` must hold real block ids of this project, " +
         "copied from tool results. Params copied from another project or a template hold other " +
         "ids: map each of them to a block of this project with `blockIds`.\n\n" +
