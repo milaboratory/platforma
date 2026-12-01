@@ -14,17 +14,24 @@ import { parse } from "@babel/parser";
  * - Value declarations are followed only where a type reads a value: `typeof X` and computed keys
  *   such as `[Domain.Alphabet]` (the const enums of the SDK).
  * - Namespaces and declarations named `Zod*` are never followed; they are listed as omitted.
+ * - A name the file does not declare (an imported one, a global of `@types/node`) is listed as
+ *   omitted too, unless it is a global of the TypeScript library ({@link LIB_GLOBALS}).
+ * - A statement that declares several names is taken once.
  *
  * Over `capBytes` the result is an outline: the top-level fields of the params type with their
  * types summarised (optional and readonly as `Partial`, `Required` and `Readonly` make them,
  * inherited ones from the local interfaces it extends, type arguments in place of the type
  * parameters of a generic), and the names of the declarations left out. A base interface that is
- * not local is named as not expanded. The outline keeps to `capBytes` too: docs are cut
- * to their first line, then dropped, then the last fields are left out and named.
+ * not local is named as not expanded. A long member that is not a field (a method, a call
+ * signature, an index signature with a long key) is named in a comment, never cut in the middle.
+ * The outline keeps to `capBytes` too: docs are cut to their first line, then dropped, then the
+ * last fields are left out and named. {@link extractTypeDeclarations} cuts the types an outline
+ * omits the same way, so a large params type is read a step at a time.
  *
  * The registry publisher writes the cut beside `kind.d.ts` as `params.d.ts`
- * ({@link makeParamsDeclaration}); readers of kind versions published without it cut `kind.d.ts`
- * with the same code, so both ways give the same declaration.
+ * ({@link makeParamsDeclaration}), stamped with {@link PARAMS_DECLARATION_GENERATOR_VERSION};
+ * readers of kind versions published without it, or with one an older generator made, cut
+ * `kind.d.ts` with the same code, so both ways give the same declaration.
  */
 
 /** The size over which only an outline of the params type is returned. */
@@ -72,6 +79,102 @@ const SDK_TYPES: Record<string, string> = {
     "/** JSON text of a value of type T, in canonical form. */\n" +
     "type CanonicalizedJson<T = unknown> = string;",
 };
+
+/**
+ * Globals of the TypeScript library a declaration may name without declaring them. A referenced
+ * name that is neither declared in the file, an SDK type, nor one of these (an imported name, a
+ * global of `@types/node` or the DOM) is an omitted type: the cut cannot declare it.
+ */
+const LIB_GLOBALS = new Set([
+  // Utility types.
+  "Awaited",
+  "Partial",
+  "Required",
+  "Readonly",
+  "Pick",
+  "Omit",
+  "Record",
+  "Exclude",
+  "Extract",
+  "NonNullable",
+  "Parameters",
+  "ConstructorParameters",
+  "ReturnType",
+  "InstanceType",
+  "ThisParameterType",
+  "OmitThisParameter",
+  "ThisType",
+  "NoInfer",
+  "Uppercase",
+  "Lowercase",
+  "Capitalize",
+  "Uncapitalize",
+  "PropertyKey",
+  "PropertyDescriptor",
+  "TemplateStringsArray",
+  // Built-in objects, as types and as values.
+  "Array",
+  "ReadonlyArray",
+  "ArrayLike",
+  "ConcatArray",
+  "Map",
+  "ReadonlyMap",
+  "Set",
+  "ReadonlySet",
+  "WeakMap",
+  "WeakSet",
+  "WeakRef",
+  "Promise",
+  "PromiseLike",
+  "Iterable",
+  "IterableIterator",
+  "Iterator",
+  "IteratorResult",
+  "AsyncIterable",
+  "AsyncIterableIterator",
+  "AsyncIterator",
+  "Generator",
+  "AsyncGenerator",
+  "Object",
+  "Function",
+  "CallableFunction",
+  "NewableFunction",
+  "String",
+  "Number",
+  "Boolean",
+  "Symbol",
+  "BigInt",
+  "Date",
+  "RegExp",
+  "Error",
+  "TypeError",
+  "RangeError",
+  "SyntaxError",
+  "JSON",
+  "Math",
+  "Reflect",
+  "Intl",
+  "ArrayBuffer",
+  "SharedArrayBuffer",
+  "ArrayBufferLike",
+  "ArrayBufferView",
+  "DataView",
+  "Int8Array",
+  "Uint8Array",
+  "Uint8ClampedArray",
+  "Int16Array",
+  "Uint16Array",
+  "Int32Array",
+  "Uint32Array",
+  "Float32Array",
+  "Float64Array",
+  "BigInt64Array",
+  "BigUint64Array",
+  "globalThis",
+  "undefined",
+  "NaN",
+  "Infinity",
+]);
 
 /** Field types longer than this are summarised in an outline. */
 const OUTLINE_TYPE_CHARS = 100;
@@ -261,6 +364,9 @@ class Cutter {
       case "TSTypeQuery":
         this.reference(rootName(child(node, "exprName")), "value", inner);
         break;
+      case "ClassDeclaration":
+        this.reference(rootName(child(node, "superClass")), "value", inner);
+        break;
       case "TSConditionalType": {
         const extendsType = child(node, "extendsType");
         const infers = new Set(inner);
@@ -286,7 +392,11 @@ class Cutter {
       return;
     }
     const all = this.decls.get(name);
-    if (all === undefined) return; // A global of the TypeScript library, such as Record.
+    if (all === undefined) {
+      // Imported, or a global of another library: nothing here declares it.
+      if (!LIB_GLOBALS.has(name)) this.omitted.add(name);
+      return;
+    }
     if (name.startsWith("Zod")) {
       this.omitted.add(name);
       return;
@@ -321,8 +431,8 @@ function docComment(statement: Node): string | undefined {
     : undefined;
 }
 
-function declarationText(source: string, decl: Decl): string {
-  const doc = docComment(decl.statement);
+function declarationText(source: string, decl: Decl, withDoc = true): string {
+  const doc = withDoc ? docComment(decl.statement) : undefined;
   let text = source.slice(decl.node.start, decl.node.end);
   if (decl.kind === "value" && !text.startsWith("declare ")) text = `declare ${text}`;
   return doc === undefined ? text : `${doc}\n${text}`;
@@ -538,10 +648,9 @@ function objectMembers(
   if (depth > 20) return undefined;
   const next = (n: Node | undefined, e: Env = env) =>
     n === undefined ? undefined : objectMembers(source, decls, n, e, depth + 1);
-  const own = (nodes: Node[], e: Env): Member[] => nodes.map((m) => ({ node: m, env: e }));
   switch (node.type) {
     case "TSTypeLiteral":
-      return own(children(node, "members"), env);
+      return children(node, "members").map((m): Member => ({ node: m, env }));
     case "TSParenthesizedType":
       return next(child(node, "typeAnnotation"));
     case "TSIntersectionType": {
@@ -578,21 +687,70 @@ function objectMembers(
         return next(child(alias.node, "typeAnnotation"), bindTypeParameters(alias.node, args, env));
       const interfaces = types.filter((d) => d.node.type === "TSInterfaceDeclaration");
       if (interfaces.length === 0) return undefined;
-      const inherited: Member[] = [];
-      const declared: Member[] = [];
-      for (const { node: decl } of interfaces) {
-        const declEnv = bindTypeParameters(decl, args, env);
-        for (const heritage of children(decl, "extends"))
-          inherited.push(
-            ...(next(heritage, declEnv) ?? [{ node: heritage, env: declEnv, unexpanded: true }]),
-          );
-        declared.push(...own(children(child(decl, "body")!, "body"), declEnv));
-      }
-      return [...overridden(source, inherited, declared), ...declared];
+      return interfaceMembers(
+        source,
+        decls,
+        interfaces.map((d) => d.node),
+        (decl) => bindTypeParameters(decl, args, env),
+        depth,
+      );
     }
     default:
       return undefined;
   }
+}
+
+/**
+ * The members of an interface (the declarations of one name, merged): those of the local bases it
+ * extends, less the ones it declares itself, then its own. `envOf` gives what the type parameters
+ * of each declaration stand for.
+ */
+function interfaceMembers(
+  source: string,
+  decls: Map<string, Decl[]>,
+  interfaces: Node[],
+  envOf: (decl: Node) => Env,
+  depth: number,
+): Member[] {
+  const inherited: Member[] = [];
+  const declared: Member[] = [];
+  for (const decl of interfaces) {
+    const declEnv = envOf(decl);
+    for (const heritage of children(decl, "extends"))
+      inherited.push(
+        ...(objectMembers(source, decls, heritage, declEnv, depth + 1) ?? [
+          { node: heritage, env: declEnv, unexpanded: true },
+        ]),
+      );
+    declared.push(
+      ...children(child(decl, "body")!, "body").map((m): Member => ({ node: m, env: declEnv })),
+    );
+  }
+  return [...overridden(source, inherited, declared), ...declared];
+}
+
+/**
+ * The members of a declared type alias or interface, its own type parameters left as they are
+ * written. `undefined` when it does not come down to an object type.
+ */
+function declaredMembers(
+  source: string,
+  decls: Map<string, Decl[]>,
+  decl: Decl,
+): Member[] | undefined {
+  if (decl.node.type === "TSTypeAliasDeclaration")
+    return objectMembers(source, decls, child(decl.node, "typeAnnotation")!);
+  if (decl.node.type !== "TSInterfaceDeclaration") return undefined;
+  const interfaces = (decls.get(decl.name) ?? [])
+    .filter((d) => d.node.type === "TSInterfaceDeclaration")
+    .map((d) => d.node);
+  return interfaceMembers(source, decls, interfaces, () => NO_ENV, 0);
+}
+
+/** The type parameters of a declaration as written, `<T, U = T[]>`, or `""`. */
+function typeParametersText(source: string, decl: Decl | undefined): string {
+  const params = decl === undefined ? undefined : child(decl.node, "typeParameters");
+  return params === undefined ? "" : squash(source.slice(params.start, params.end));
 }
 
 /**
@@ -614,13 +772,22 @@ function overridden(source: string, inherited: Member[], declared: Member[]): Me
   });
 }
 
-/** Walks `node` with the type parameters of `env` in scope, and the arguments they stand for. */
-function walkExpanded(cutter: Cutter, node: Node, env: Env, seen = new Set<Binding>()): void {
-  cutter.walk(node, new Set(env.keys()));
+/**
+ * Walks `node` with the type parameters of `env` in scope, and the arguments they stand for.
+ * `scope` adds the type parameters of the outlined declaration, which stay as written.
+ */
+function walkExpanded(
+  cutter: Cutter,
+  node: Node,
+  env: Env,
+  scope: ReadonlySet<string> = new Set(),
+  seen = new Set<Binding>(),
+): void {
+  cutter.walk(node, new Set([...scope, ...env.keys()]));
   for (const binding of env.values()) {
     if (binding.node === undefined || seen.has(binding)) continue;
     seen.add(binding);
-    walkExpanded(cutter, binding.node, binding.env, seen);
+    walkExpanded(cutter, binding.node, binding.env, scope, seen);
   }
 }
 
@@ -662,92 +829,152 @@ function leftOutEntry(fields: OutlineField[]): string {
   );
 }
 
+/** A member of an outline that is not a field: its label, as the outline names it. */
+function signatureLabel(source: string, member: Node): string {
+  switch (member.type) {
+    case "TSMethodSignature":
+      return `${memberKey(source, member)}(…)`;
+    case "TSCallSignatureDeclaration":
+      return "(…) call signature";
+    case "TSConstructSignatureDeclaration":
+      return "new (…) construct signature";
+    case "TSIndexSignature":
+      return "[…] index signature";
+    default:
+      return member.type;
+  }
+}
+
 /**
- * The outline of a params type over the cap: its top-level fields with their types summarised,
- * after the SDK declarations it uses and the params' doc comment. The outline itself keeps to
- * `capBytes`: over it, the params' doc comes down to its first line, then the fields lose their
- * docs, then the last fields are left out and named in a "fields left out" entry.
+ * A member that is not a property, in an outline: as written when short; an index signature with
+ * a short key with its value type summarised; else a comment naming it, so the outline never
+ * holds a member cut in the middle.
+ */
+function signatureField(source: string, m: Member, doc: string): OutlineField {
+  const member = m.node;
+  const whole = squash(render(source, member, m.env));
+  if (whole.length <= OUTLINE_TYPE_CHARS)
+    return { name: squash(whole.slice(0, 40)), doc, text: `  ${whole}` };
+  if (member.type === "TSIndexSignature") {
+    const [param] = children(member, "parameters");
+    const keyType =
+      param === undefined
+        ? undefined
+        : child(child(param, "typeAnnotation") ?? param, "typeAnnotation");
+    const valueType = child(child(member, "typeAnnotation") ?? member, "typeAnnotation");
+    const keyName = text(param, "name");
+    if (keyType !== undefined && valueType !== undefined && keyName !== undefined) {
+      const key = `[${keyName}: ${squash(render(source, keyType, m.env))}]`;
+      const readonly = (m.readonly ?? member.readonly === true) ? "readonly " : "";
+      if (key.length <= OUTLINE_TYPE_CHARS)
+        return {
+          name: key,
+          doc,
+          text: `  ${readonly}${key}: ${summarizeType(source, valueType, m.env)};`,
+        };
+    }
+  }
+  const label = signatureLabel(source, member);
+  return { name: label, doc, text: `  // ${label} — not shown: its declaration is too long` };
+}
+
+/** One member of an outline, its type summarised. */
+function outlineField(source: string, m: Member): OutlineField {
+  const member = m.node;
+  if (m.unexpanded === true) {
+    const base = squash(render(source, member, m.env));
+    return {
+      name: `extends ${base}`,
+      doc: "",
+      text: `  // extends ${base} — not expanded: its fields are not shown`,
+    };
+  }
+  const docLine = firstDocLine(docComment(member));
+  const shownDoc = docLine === undefined ? "" : `  ${docLine}`;
+  if (member.type !== "TSPropertySignature") return signatureField(source, m, shownDoc);
+  const type = child(child(member, "typeAnnotation") ?? member, "typeAnnotation");
+  const key = squash(source.slice(child(member, "key")!.start, child(member, "key")!.end));
+  const shownKey = member.computed === true ? `[${key}]` : key;
+  const optional = (m.optional ?? member.optional === true) ? "?" : "";
+  const readonly = (m.readonly ?? member.readonly === true) ? "readonly " : "";
+  const shownType = type === undefined ? "unknown" : summarizeType(source, type, m.env);
+  return {
+    name: shownKey,
+    doc: shownDoc,
+    text: `  ${readonly}${shownKey}${optional}: ${shownType};`,
+  };
+}
+
+/** A type an outline shows. */
+interface OutlineRoot {
+  /** Its name in the outline. */
+  typeName: string;
+  /** Its type parameters as declared, `<T>`, or `""`. */
+  typeParameters: string;
+  /** Its doc comment. */
+  doc?: string;
+  /** The type, summarised when it is not an object type. */
+  type: Node;
+  /** The fields of the object type it comes down to; `undefined` when it is not one. */
+  members?: Member[];
+  /** A declaration shown as written: an enum or a class, which an outline does not summarise. */
+  verbatim?: string;
+}
+
+/**
+ * The outline of types over the cap: the top-level fields of each with their types summarised,
+ * after the SDK declarations they use, each after its doc comment. The outline itself keeps to
+ * `capBytes`: over it, the docs of the types come down to their first line, then the fields lose
+ * their docs, then the last fields are left out and named in a "fields left out" entry of their
+ * type.
  */
 function outline(
   source: string,
   sdkDeclarations: string[],
-  doc: string | undefined,
-  typeName: string,
-  root: Node,
-  members: Member[] | undefined,
+  roots: OutlineRoot[],
   fullBytes: number,
   capBytes: number,
 ): string {
   const header =
     `// Outline: the full declaration is ${fullBytes} bytes, over the limit of ${capBytes}. ` +
     "Field types are summarised; the types they name are listed in omittedTypes.";
-  const assemble = (rootDoc: string | undefined, body: string[]) =>
-    [...sdkDeclarations, ...(rootDoc === undefined ? [] : [rootDoc]), header, ...body].join("\n");
-  if (members === undefined)
-    return assemble(doc, [`type ${typeName} = ${summarizeType(source, root)};`]);
+  const fieldsOf = roots.map((r) => r.members?.map((m) => outlineField(source, m)));
+  const total = fieldsOf.reduce((n, fields) => n + (fields?.length ?? 0), 0);
 
-  const fields = members.map((m): OutlineField => {
-    const member = m.node;
-    if (m.unexpanded === true) {
-      const base = squash(render(source, member, m.env));
-      return {
-        name: `extends ${base}`,
-        doc: "",
-        text: `  // extends ${base} — not expanded: its fields are not shown`,
-      };
-    }
-    const docLine = firstDocLine(docComment(member));
-    const shownDoc = docLine === undefined ? "" : `  ${docLine}`;
-    if (member.type !== "TSPropertySignature") {
-      const shown = squash(render(source, member, m.env)).slice(0, OUTLINE_TYPE_CHARS);
-      return { name: shown.slice(0, 40), doc: shownDoc, text: `  ${shown}` };
-    }
-    const type = child(child(member, "typeAnnotation") ?? member, "typeAnnotation");
-    const key = squash(source.slice(child(member, "key")!.start, child(member, "key")!.end));
-    const shownKey = member.computed === true ? `[${key}]` : key;
-    const optional = (m.optional ?? member.optional === true) ? "?" : "";
-    const readonly = (m.readonly ?? member.readonly === true) ? "readonly " : "";
-    const shownType = type === undefined ? "unknown" : summarizeType(source, type, m.env);
-    return {
-      name: shownKey,
-      doc: shownDoc,
-      text: `  ${readonly}${shownKey}${optional}: ${shownType};`,
-    };
-  });
-  const withDocs = (f: OutlineField) => (f.doc === "" ? [f.text] : [f.doc, f.text]);
-  const body = (kept: string[], leftOut: OutlineField[]) => [
-    `type ${typeName} = {`,
-    ...kept,
-    ...(leftOut.length === 0 ? [] : [leftOutEntry(leftOut)]),
-    "};",
-  ];
+  /** The outline with the types' docs `full` or cut, the fields' docs or not, `kept` fields. */
+  const assemble = (fullDocs: boolean, fieldDocs: boolean, kept: number): string => {
+    const lines = [...sdkDeclarations];
+    let left = kept;
+    roots.forEach((root, i) => {
+      const doc = fullDocs ? root.doc : firstDocLine(root.doc);
+      if (doc !== undefined) lines.push(doc);
+      if (i === 0) lines.push(header);
+      const fields = fieldsOf[i];
+      const head = `type ${root.typeName}${root.typeParameters} =`;
+      if (root.verbatim !== undefined) lines.push(root.verbatim);
+      else if (fields === undefined) lines.push(`${head} ${summarizeType(source, root.type)};`);
+      else {
+        const shown = fields.slice(0, Math.max(0, left));
+        left -= shown.length;
+        const leftOut = fields.slice(shown.length);
+        lines.push(
+          `${head} {`,
+          ...shown.flatMap((f) => (fieldDocs && f.doc !== "" ? [f.doc, f.text] : [f.text])),
+          ...(leftOut.length === 0 ? [] : [leftOutEntry(leftOut)]),
+          "};",
+        );
+      }
+    });
+    return lines.join("\n");
+  };
   const fits = (text: string) => Buffer.byteLength(text, "utf8") <= capBytes;
 
-  const shortDoc = firstDocLine(doc);
-  const attempts = [
-    assemble(doc, body(fields.flatMap(withDocs), [])),
-    assemble(shortDoc, body(fields.flatMap(withDocs), [])),
-    assemble(
-      shortDoc,
-      body(
-        fields.map((f) => f.text),
-        [],
-      ),
-    ),
-  ];
-  const fitting = attempts.find(fits);
+  let text = assemble(false, false, total);
+  const fitting = [assemble(true, true, total), assemble(false, true, total), text].find(fits);
   if (fitting !== undefined) return fitting;
-  // The most leading fields that fit with the entry naming the rest.
-  let kept = fields.length - 1;
-  let text = "";
-  for (; kept >= 0; kept--) {
-    text = assemble(
-      shortDoc,
-      body(
-        fields.slice(0, kept).map((f) => f.text),
-        fields.slice(kept),
-      ),
-    );
+  // The most leading fields that fit with the entries naming the rest.
+  for (let kept = total - 1; kept >= 0; kept--) {
+    text = assemble(false, false, kept);
     if (fits(text)) break;
   }
   return text;
@@ -761,15 +988,6 @@ function outline(
  */
 function paramsRoot(source: string, decls: Map<string, Decl[]>): { type: Node; declared?: Decl } {
   const blockParams = decls.get("BlockParams")?.find((d) => d.kind === "type");
-  const aliasType = (decl: Decl): Node =>
-    decl.node.type === "TSTypeAliasDeclaration"
-      ? child(decl.node, "typeAnnotation")!
-      : {
-          type: "TSTypeReference",
-          start: decl.node.start,
-          end: decl.node.end,
-          typeName: child(decl.node, "id"),
-        };
 
   const argument = kindTypeArgument(decls);
   if (argument === undefined) {
@@ -794,6 +1012,38 @@ function paramsRoot(source: string, decls: Map<string, Decl[]>): { type: Node; d
   return sameText ? { type: argument, declared: blockParams } : { type: argument };
 }
 
+/** The type a declared alias stands for; for an interface, a reference to it. */
+function aliasType(decl: Decl): Node {
+  return decl.node.type === "TSTypeAliasDeclaration"
+    ? child(decl.node, "typeAnnotation")!
+    : {
+        type: "TSTypeReference",
+        start: decl.node.start,
+        end: decl.node.end,
+        typeName: child(decl.node, "id"),
+      };
+}
+
+/** The outline entry of a declared type: its fields, or the declaration itself for an enum or a class. */
+function declaredRoot(source: string, decls: Map<string, Decl[]>, decl: Decl): OutlineRoot {
+  const doc = docComment(decl.statement);
+  if (decl.node.type !== "TSTypeAliasDeclaration" && decl.node.type !== "TSInterfaceDeclaration")
+    return {
+      typeName: decl.name,
+      typeParameters: "",
+      type: decl.node,
+      doc,
+      verbatim: declarationText(source, decl, false),
+    };
+  return {
+    typeName: decl.name,
+    typeParameters: typeParametersText(source, decl),
+    type: aliasType(decl),
+    doc,
+    members: declaredMembers(source, decls, decl),
+  };
+}
+
 /** The top-level declarations of `dts` by name. */
 function declarations(dts: string): Map<string, Decl[]> {
   const { program } = parse(dts, {
@@ -816,6 +1066,65 @@ function declarations(dts: string): Map<string, Decl[]> {
 }
 
 /**
+ * The declarations a cutter took, in the order of the file, each statement once (a statement
+ * declares several names, such as `declare const A: 1, B: 2;`), after the short declarations of
+ * the SDK types it met.
+ */
+function cutText(source: string, cutter: Cutter, sdkTypes: string[]): string[] {
+  const seen = new Set<Node>();
+  return [
+    ...sdkTypes.map((name) => SDK_TYPES[name]),
+    ...[...cutter.included]
+      .sort((a, b) => a.node.start - b.node.start)
+      .filter((decl) => {
+        if (seen.has(decl.node)) return false;
+        seen.add(decl.node);
+        return true;
+      })
+      .map((decl) => declarationText(source, decl)),
+  ];
+}
+
+/** What an outline of `roots` declares and names. */
+function outlineCut(
+  source: string,
+  decls: Map<string, Decl[]>,
+  roots: (OutlineRoot & { declared?: Decl })[],
+  extraSdkTypes: string[],
+  fullBytes: number,
+  capBytes: number,
+): Pick<ParamsContract, "declaration" | "sdkTypes" | "omittedTypes"> {
+  // The outline names types it does not declare: those are the omitted ones worth listing. The
+  // whole closure can run to hundreds of names, most of them far from the outlined types.
+  const named = new Cutter(decls, false);
+  for (const name of extraSdkTypes) named.reference(name, "type", new Set());
+  for (const root of roots) {
+    const scope = new Set(
+      root.declared === undefined ? [] : typeParameterNames(root.declared.node),
+    );
+    if (root.verbatim !== undefined) named.walk(root.type, new Set());
+    else
+      for (const m of root.members ?? [{ node: root.type, env: NO_ENV }])
+        walkExpanded(named, m.node, m.env, scope);
+  }
+  const sdkTypes = [...named.sdkTypes].sort();
+  const shown = new Set(roots.map((r) => r.typeName));
+  return {
+    declaration: outline(
+      source,
+      sdkTypes.map((name) => SDK_TYPES[name]),
+      roots,
+      fullBytes,
+      capBytes,
+    ),
+    sdkTypes,
+    omittedTypes: [...new Set([...named.named, ...named.omitted])]
+      .filter((name) => !shown.has(name))
+      .sort(),
+  };
+}
+
+/**
  * Cuts the params declaration out of `dts`, a kind's `kind.d.ts` or a params declaration
  * published beside it.
  *
@@ -835,12 +1144,8 @@ export function extractParamsContract(
     ([...cutter.included].some((d) => d.name === "BlockParams") ? "KindParams" : "BlockParams");
 
   const sdkTypes = [...cutter.sdkTypes].sort();
-  const sdkDeclarations = sdkTypes.map((name) => SDK_TYPES[name]);
   const full = [
-    ...sdkDeclarations,
-    ...[...cutter.included]
-      .sort((a, b) => a.node.start - b.node.start)
-      .map((decl) => declarationText(dts, decl)),
+    ...cutText(dts, cutter, sdkTypes),
     ...(root.declared === undefined
       ? [`type ${typeName} = ${dts.slice(root.type.start, root.type.end)};`]
       : []),
@@ -857,30 +1162,141 @@ export function extractParamsContract(
       omittedTypes: [...cutter.omitted].sort(),
     };
 
-  // The outline names types it does not declare: those are the omitted ones worth listing. The
-  // whole closure can run to hundreds of names, most of them far from the params.
-  const members = objectMembers(dts, decls, root.type);
-  const named = new Cutter(decls, false);
-  for (const m of members ?? [{ node: root.type, env: NO_ENV }]) walkExpanded(named, m.node, m.env);
-  const outlineSdkTypes = [...named.sdkTypes].sort();
-  const doc = root.declared === undefined ? undefined : docComment(root.declared.statement);
+  const outlineRoot: OutlineRoot & { declared?: Decl } = {
+    typeName,
+    typeParameters: typeParametersText(dts, root.declared),
+    doc: root.declared === undefined ? undefined : docComment(root.declared.statement),
+    type: root.type,
+    members:
+      root.declared === undefined
+        ? objectMembers(dts, decls, root.type)
+        : declaredMembers(dts, decls, root.declared),
+    declared: root.declared,
+  };
   return {
     typeName,
-    declaration: outline(
-      dts,
-      outlineSdkTypes.map((name) => SDK_TYPES[name]),
-      doc,
-      typeName,
-      root.type,
-      members,
-      fullBytes,
-      capBytes,
-    ),
     complete: false,
     fullBytes,
-    sdkTypes: outlineSdkTypes,
-    omittedTypes: [...new Set([...named.named, ...named.omitted])].sort(),
+    ...outlineCut(dts, decls, [outlineRoot], [], fullBytes, capBytes),
   };
+}
+
+/** The declarations of named types, cut out of a kind's declarations: see {@link extractTypeDeclarations}. */
+export interface TypeDeclarations {
+  /** The names asked for that {@link declaration} declares, in the order asked. */
+  types: string[];
+  /**
+   * The names asked for that the source has no type of: names it does not declare, values, and
+   * zod and namespace types, which a cut never declares.
+   */
+  notFound: string[];
+  /** TypeScript declarations: the types asked for and everything they reference. */
+  declaration: string;
+  /** `false` when the full declaration was over the cap and {@link declaration} is an outline. */
+  complete: boolean;
+  /** Size of the full declaration in bytes, also when only the outline is returned. */
+  fullBytes: number;
+  /** SDK types used, declared in short form at the top of {@link declaration}. */
+  sdkTypes: string[];
+  /** Types named but not declared in {@link declaration}. */
+  omittedTypes: string[];
+}
+
+/**
+ * Cuts the declarations of the types named `names` out of `dts`, as {@link extractParamsContract}
+ * cuts the params type: with the types they reference, transitively, when that fits in
+ * `capBytes`; else an outline of each, its fields' types summarised and the types they name
+ * listed in `omittedTypes`. This is how a params type over the cap is read a step at a time:
+ * ask for the types its outline omits, then for those theirs omit.
+ *
+ * @throws when `dts` is not TypeScript.
+ */
+export function extractTypeDeclarations(
+  dts: string,
+  names: readonly string[],
+  capBytes: number = PARAMS_CONTRACT_CAP_BYTES,
+): TypeDeclarations {
+  const decls = declarations(dts);
+  const cutter = new Cutter(decls);
+  const types: string[] = [];
+  const notFound: string[] = [];
+  const sdkAsked: string[] = [];
+  const roots: (OutlineRoot & { declared?: Decl })[] = [];
+  for (const name of new Set(names)) {
+    if (name in SDK_TYPES) {
+      cutter.reference(name, "type", new Set());
+      sdkAsked.push(name);
+      types.push(name);
+      continue;
+    }
+    const decl = name.startsWith("Zod")
+      ? undefined
+      : decls.get(name)?.find((d) => d.kind === "type" || d.kind === "both");
+    if (decl === undefined) {
+      notFound.push(name);
+      continue;
+    }
+    cutter.reference(name, "type", new Set());
+    types.push(name);
+    roots.push({ ...declaredRoot(dts, decls, decl), declared: decl });
+  }
+
+  const sdkTypes = [...cutter.sdkTypes].sort();
+  const full = cutText(dts, cutter, sdkTypes).join("\n");
+  const fullBytes = Buffer.byteLength(full, "utf8");
+  const asked = new Set(types);
+  if (fullBytes <= capBytes)
+    return {
+      types,
+      notFound,
+      declaration: full,
+      complete: true,
+      fullBytes,
+      sdkTypes,
+      omittedTypes: [...cutter.omitted].filter((name) => !asked.has(name)).sort(),
+    };
+  return {
+    types,
+    notFound,
+    complete: false,
+    fullBytes,
+    ...outlineCut(dts, decls, roots, sdkAsked, fullBytes, capBytes),
+  };
+}
+
+/**
+ * Version of the cut {@link makeParamsDeclaration} writes, stamped in the first line of the file.
+ * Bumped whenever the cutter changes what it writes, so a publish replaces a `params.d.ts` an
+ * older one made and readers cut `kind.d.ts` instead of reading it.
+ */
+export const PARAMS_DECLARATION_GENERATOR_VERSION = 1;
+
+const GENERATOR_STAMP = "// Generated by @platforma-sdk/block-tools params-contract v";
+
+/** The first line of the files made before the stamp: generator version 0. */
+const UNVERSIONED_GENERATOR_LINE =
+  /^\/\/ The init params of .*\n\/\/ Generated from kind\.d\.ts by @platforma-sdk\/block-tools at publish\./;
+
+/**
+ * The generator version stamped in a params declaration: `0` for a file block-tools made before
+ * files were stamped, `undefined` for a file it did not make (one a kind build ships).
+ */
+export function paramsDeclarationGeneratorVersion(text: string): number | undefined {
+  if (text.startsWith(GENERATOR_STAMP)) {
+    const version = /^\d+/.exec(text.slice(GENERATOR_STAMP.length));
+    if (version !== null) return Number(version[0]);
+  }
+  return UNVERSIONED_GENERATOR_LINE.test(text) ? 0 : undefined;
+}
+
+/**
+ * Whether a params declaration was made by an older generator than this one: readers cut
+ * `kind.d.ts` instead, and a publish replaces it. A file block-tools did not make is never
+ * outdated.
+ */
+export function isOutdatedParamsDeclaration(text: string): boolean {
+  const version = paramsDeclarationGeneratorVersion(text);
+  return version !== undefined && version < PARAMS_DECLARATION_GENERATOR_VERSION;
 }
 
 /** What {@link makeParamsDeclaration} makes of a kind's declarations. */
@@ -910,6 +1326,8 @@ function errorText(e: unknown): string {
  * reads back the same way: within `capBytes`, with no type left out, and with the params type
  * named `BlockParams` when read back. Otherwise the result says why, and readers keep cutting
  * `kind.d.ts`, which gives them the same outline.
+ *
+ * The first line stamps the generator version ({@link paramsDeclarationGeneratorVersion}).
  *
  * Doc comments reach the file only when they reach `kind.d.ts`: JSDoc comments do, `//` comments
  * do not.
@@ -950,10 +1368,11 @@ export function makeParamsDeclaration(
   else exported = `export type BlockParams = ${contract.typeName};`;
 
   const text = [
+    `${GENERATOR_STAMP}${PARAMS_DECLARATION_GENERATOR_VERSION}: cut out of kind.d.ts at publish.`,
     `// The init params of ${opts.kind === undefined ? "a block kind" : `block kind ${opts.kind}`}: ` +
       "`BlockParams` and the types it uses.",
-    "// Generated from kind.d.ts by @platforma-sdk/block-tools at publish. SDK types are declared",
-    "// in short form; doc comments are those written as /** */ in the kind's source.",
+    "// SDK types are declared in short form; doc comments are those written as /** */ in the",
+    "// kind's source.",
     contract.declaration,
     exported,
     "",

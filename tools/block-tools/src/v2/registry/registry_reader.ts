@@ -40,11 +40,18 @@ export type RegistryV2ReaderOps = {
   cacheBlockListFor: number;
   /** Number of milliseconds to keep cached retrieved block list for, if new requests returns error */
   keepStaleBlockListFor: number;
+  /**
+   * Number of milliseconds a kind file found absent is taken as absent. A file present is cached
+   * for as long as the cache keeps it (kind versions are immutable), but an absent one can be
+   * added later: a republish writes a missing `params.d.ts`.
+   */
+  cacheAbsentKindFileFor: number;
 };
 
 const DefaultRegistryV2ReaderOps: RegistryV2ReaderOps = {
   cacheBlockListFor: 45e3, // 45 seconds
   keepStaleBlockListFor: 300e3, // 5 minutes
+  cacheAbsentKindFileFor: 600e3, // 10 minutes
 };
 
 /** @param availableVersions must be reverse sorted (from highest version to lowest) */
@@ -79,6 +86,37 @@ export class RegistryReadError extends Error {
 
 function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
+}
+
+function isAbortError(e: unknown): boolean {
+  return e instanceof Error && (e.name === "AbortError" || e.name === "TimeoutError");
+}
+
+/** Whether a failed registry read is worth another try: not an absent file, not an abort. */
+function isRetriableRead(e: unknown, signal: AbortSignal | undefined): boolean {
+  return !isFileNotFound(e) && !isAbortError(e) && signal?.aborted !== true;
+}
+
+/**
+ * Waits for `work` until `signal` aborts; then rejects with the signal's reason. `work` itself
+ * goes on: it may be shared with other callers.
+ */
+async function untilAborted<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (signal === undefined) return await work;
+  signal.throwIfAborted();
+  let rejectWait: (reason: unknown) => void = () => {};
+  const aborted = new Promise<never>((_, reject) => {
+    rejectWait = reject;
+  });
+  const onAbort = () => rejectWait(signal.reason);
+  signal.addEventListener("abort", onAbort, { once: true });
+  // The caller may stop waiting; a failure of the shared work is then nobody's to handle here.
+  work.catch(() => {});
+  try {
+    return await Promise.race([work, aborted]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
 }
 
 /** Bytes of a kind file, or `undefined` when the kind version has no such file. */
@@ -302,19 +340,18 @@ export class RegistryV2Reader {
   ): Promise<KindOverview | undefined> {
     const { org, name } = npmNameToKindPath(kindNpmName);
     const relPath = `${org}/${name}/${KindOverviewFileName}`;
+    const signal = options?.signal;
     try {
-      return await retry(
-        async () => {
-          const bytes = await this.kindsRootFolderReader.readFile(relPath, {
-            signal: options?.signal,
-          });
-          return KindOverview.parse(JSON.parse(Buffer.from(bytes).toString()));
-        },
+      // Only the read is retried: content that does not parse would not parse again.
+      const bytes = await retry(
+        async () => await this.kindsRootFolderReader.readFile(relPath, { signal }),
         Retry2TimesWithDelay,
-        (e) => !isFileNotFound(e),
+        (e) => isRetriableRead(e, signal),
       );
+      return KindOverview.parse(JSON.parse(Buffer.from(bytes).toString()));
     } catch (e: unknown) {
       if (isFileNotFound(e)) return undefined;
+      if (isAbortError(e) || signal?.aborted === true) throw e;
       throw new RegistryReadError(
         `Reading the overview of kind ${kindNpmName} from the registry failed: ${errorText(e)}`,
         { cause: e },
@@ -322,22 +359,30 @@ export class RegistryV2Reader {
     }
   }
 
-  /** Kind files by `{name}@{version}/{file}`; versions are immutable, absence included. */
+  /**
+   * Kind files by `{name}@{version}/{file}`. Versions are immutable, so a file read is kept; its
+   * absence is kept for {@link RegistryV2ReaderOps.cacheAbsentKindFileFor} only, since a
+   * republish can add a file. A fetch is shared by every caller waiting for it, so it takes no
+   * caller's signal: each caller stops waiting on its own ({@link readKindFile}).
+   */
   private readonly kindFileCache = new LRUCache<string, KindFileEntry, { path: string }>({
     max: 200,
     maxSize: 32 * 1024 * 1024,
     sizeCalculation: (entry) => Math.max(1, entry.bytes?.length ?? 0),
-    fetchMethod: async (_key, _stale, { context: { path }, signal }) => {
+    fetchMethod: async (_key, _stale, { context: { path }, signal, options }) => {
       try {
         return {
           bytes: await retry(
             async () => await this.kindsRootFolderReader.readFile(path, { signal }),
             Retry2TimesWithDelay,
-            (e) => !isFileNotFound(e),
+            (e) => isRetriableRead(e, signal),
           ),
         };
       } catch (e: unknown) {
-        if (isFileNotFound(e)) return { bytes: undefined };
+        if (isFileNotFound(e)) {
+          options.ttl = this.ops.cacheAbsentKindFileFor;
+          return { bytes: undefined };
+        }
         throw new RegistryReadError(`Reading ${path} from the registry failed: ${errorText(e)}`, {
           cause: e,
         });
@@ -348,6 +393,8 @@ export class RegistryV2Reader {
   /**
    * Reads one file of a published kind version, `kinds/{org}/{name}/{version}/{fileName}`, such
    * as `kind.d.ts`. Returns `undefined` when the version has no such file.
+   *
+   * `options.signal` stops this caller's wait, not the read, which other callers may share.
    *
    * @param ref an exact kind reference, `{name}@{version}`
    * @throws RegistryReadError when the file cannot be read for another reason
@@ -364,10 +411,11 @@ export class RegistryV2Reader {
       throw new Error(`A kind file is read for an exact version, got ${ref}`);
     const { org, name: kindName } = npmNameToKindPath(name);
     const path = `${org}/${kindName}/${version}/${fileName}`;
-    const entry = await this.kindFileCache.forceFetch(path, {
-      context: { path },
-      signal: options?.signal,
-    });
+    options?.signal?.throwIfAborted();
+    const entry = await untilAborted(
+      this.kindFileCache.forceFetch(path, { context: { path } }),
+      options?.signal,
+    );
     return entry.bytes;
   }
 

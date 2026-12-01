@@ -55,7 +55,11 @@ import type { RelativeContentReader } from "../model";
 import { addRelativePathPrefix } from "../model";
 import { randomUUID } from "node:crypto";
 import { calculateSha256 } from "../../util";
-import { makeParamsDeclaration } from "../kind/params-contract";
+import {
+  makeParamsDeclaration,
+  PARAMS_DECLARATION_GENERATOR_VERSION,
+  paramsDeclarationGeneratorVersion,
+} from "../kind/params-contract";
 
 export interface BlockRegistrySettings {
   skipSnapshotCreation?: boolean;
@@ -671,8 +675,10 @@ export class BlockRegistryV2 {
    * Beside the build's files it writes the params declaration `params.d.ts`, cut
    * out of `kind.d.ts`, unless the build ships one (see
    * {@link publishKindParamsDeclaration}). A republish of a version already
-   * published adds it when absent, so kinds published before get it without a
-   * version bump.
+   * published adds it when absent, and makes it anew when an older generator
+   * made it (its first line carries the generator version) or block-tools did
+   * not make it, so kinds published before get the current cut without a
+   * version bump. A `params.d.ts` the build ships is never replaced.
    *
    * The path is derived from the manifest's full npm package name
    * (`kind.name`) via `npmNameToKindPath` (inside `kindContentPrefix`) — the
@@ -695,17 +701,22 @@ export class BlockRegistryV2 {
         this.logger.info(
           `Kind ${npmName}@${version} already published with identical source — no-op`,
         );
-        // Versions published before params declarations existed get one; one already there
-        // stays as it is.
-        if (
-          !prev.files.some((f) => f.name === KindParamsDeclarationFileName) &&
-          (await this.storage.getFile(`${prefix}/${KindParamsDeclarationFileName}`)) === undefined
-        )
-          await this.publishKindParamsDeclaration(
-            prev,
-            await this.storage.getFile(`${prefix}/${KindDeclarationFileName}`),
-            { stale: false },
-          );
+        // Versions published before params declarations existed get one, and one an older
+        // generator made (or one block-tools did not make) is made anew. One the kind build
+        // ships, listed in the manifest, stays as it is.
+        if (!prev.files.some((f) => f.name === KindParamsDeclarationFileName)) {
+          const current = await this.storage.getFile(`${prefix}/${KindParamsDeclarationFileName}`);
+          const version =
+            current === undefined
+              ? undefined
+              : paramsDeclarationGeneratorVersion(current.toString("utf8"));
+          if (version === undefined || version < PARAMS_DECLARATION_GENERATOR_VERSION)
+            await this.publishKindParamsDeclaration(
+              prev,
+              await this.storage.getFile(`${prefix}/${KindDeclarationFileName}`),
+              { stale: current !== undefined },
+            );
+        }
         return; // idempotent
       }
       throw new Error(
@@ -762,7 +773,8 @@ export class BlockRegistryV2 {
    * cover it.
    *
    * @param stale a `params.d.ts` already there may be left by an earlier publish of this version
-   *   that did not finish; it is removed when no new one is written
+   *   that did not finish, or made by an older generator; it is removed when no new one is
+   *   written
    */
   private async publishKindParamsDeclaration(
     kindManifest: KindManifest,

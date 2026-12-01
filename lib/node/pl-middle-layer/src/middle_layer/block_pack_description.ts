@@ -1,8 +1,9 @@
 import type { BlockKindReference } from "@milaboratories/pl-model-common";
 import { extractConfig } from "@platforma-sdk/model";
-import type { RelativeContentReader } from "@platforma-sdk/block-tools";
+import type { RegistryV2Reader, RelativeContentReader } from "@platforma-sdk/block-tools";
 import {
   isFileNotFound,
+  isOutdatedParamsDeclaration,
   KindDeclarationFileName,
   KindParamsDeclarationFileName,
   readFacadeKindDependency,
@@ -10,11 +11,18 @@ import {
 } from "@platforma-sdk/block-tools";
 import type { BlockPackSpecAny } from "../model";
 import type { BlockPackPreparer } from "../mutator/block-pack/block_pack";
-import type { V2RegistryProvider } from "../block_registry/registry-v2-provider";
+
+/** What {@link describeBlockPack} reads kind files with: a `V2RegistryProvider`. */
+export interface KindFileRegistries {
+  getRegistry(url: string): Pick<RegistryV2Reader, "readKindFile">;
+}
 
 /** A TypeScript declaration file of a block kind. */
 export interface KindDeclaration {
-  /** `params.d.ts` (the params alone) when the kind publishes one, else `kind.d.ts`. */
+  /**
+   * `params.d.ts` (the params alone) when the kind publishes one that can be read and the current
+   * generator (or the kind build) made, else `kind.d.ts`.
+   */
   fileName: string;
   text: string;
 }
@@ -36,17 +44,30 @@ export interface DescribedBlockPack {
   declaration?: KindDeclaration;
 }
 
-/** Declaration files, the preferred one first. */
-const DECLARATION_FILES = [KindParamsDeclarationFileName, KindDeclarationFileName];
-
+/**
+ * The kind's `params.d.ts` when it can be read and an older generator did not make it, else its
+ * `kind.d.ts`. `params.d.ts` is an optional shortcut: any failure to read it (a registry that
+ * answers 403 for a missing file, an outage) falls back to `kind.d.ts`, whose failure alone is an
+ * error.
+ */
 async function firstDeclaration(
   read: (fileName: string) => Promise<Buffer | undefined>,
 ): Promise<KindDeclaration | undefined> {
-  for (const fileName of DECLARATION_FILES) {
-    const bytes = await read(fileName);
-    if (bytes !== undefined) return { fileName, text: bytes.toString("utf8") };
+  let params: Buffer | undefined;
+  try {
+    params = await read(KindParamsDeclarationFileName);
+  } catch {
+    params = undefined;
   }
-  return undefined;
+  if (params !== undefined) {
+    const text = params.toString("utf8");
+    if (!isOutdatedParamsDeclaration(text))
+      return { fileName: KindParamsDeclarationFileName, text };
+  }
+  const kindDts = await read(KindDeclarationFileName);
+  return kindDts === undefined
+    ? undefined
+    : { fileName: KindDeclarationFileName, text: kindDts.toString("utf8") };
 }
 
 function absentWhenNotFound(reader: RelativeContentReader) {
@@ -61,7 +82,7 @@ function absentWhenNotFound(reader: RelativeContentReader) {
 }
 
 async function kindDeclaration(
-  registries: V2RegistryProvider,
+  registries: KindFileRegistries,
   spec: BlockPackSpecAny,
   kind: BlockKindReference | undefined,
 ): Promise<Pick<DescribedBlockPack, "declaredKind" | "declaration">> {
@@ -91,12 +112,13 @@ async function kindDeclaration(
  * its kind from the registry (`from-registry-v2`) or the kind package of the block folder
  * (`dev-v2`).
  *
- * @throws when the model cannot be read; `RegistryReadError` when a kind file is there but
- *   cannot be read; for `dev-v2`, when the kind package is declared but not built
+ * @throws when the model cannot be read; `RegistryReadError` when `kind.d.ts` is there but
+ *   cannot be read (a `params.d.ts` that cannot be read falls back to `kind.d.ts`); for `dev-v2`,
+ *   when the kind package is declared but not built
  */
 export async function describeBlockPack(
   preparer: Pick<BlockPackPreparer, "getBlockConfigContainer">,
-  registries: V2RegistryProvider,
+  registries: KindFileRegistries,
   spec: BlockPackSpecAny,
 ): Promise<DescribedBlockPack> {
   const container = await preparer.getBlockConfigContainer(spec);

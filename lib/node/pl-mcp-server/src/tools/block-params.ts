@@ -2,10 +2,12 @@ import type {
   BlockPackSpecAny,
   DescribedBlockPack,
   ParamsContract,
+  TypeDeclarations,
 } from "@milaboratories/pl-middle-layer";
 import {
   BlockKindRef,
   extractParamsContract,
+  extractTypeDeclarations,
   PARAMS_CONTRACT_CAP_BYTES,
 } from "@milaboratories/pl-middle-layer";
 import { BLOCK_STORAGE_FACADE_VERSION, type BlockKindReference } from "@platforma-sdk/model";
@@ -15,8 +17,21 @@ import type { ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, textResult } from "./types";
 import { findBlock } from "./readiness";
 
+/** The most type names one `get_block_contract` call takes. */
+const MAX_TYPES = 50;
+
 const getBlockContractInput = z.object({
   spec: blockSpecInput.describe("The block, named as for add_block"),
+  types: z
+    .array(z.string().min(1).max(200))
+    .min(1)
+    .max(MAX_TYPES)
+    .optional()
+    .describe(
+      "Names of types to declare instead of the params type: names from `omittedTypes` of an " +
+        "earlier answer. Each answer keeps to the same size limit, so a large kind is read a " +
+        "step at a time.",
+    ),
 });
 
 /** Input of the `get_block_contract` tool. */
@@ -50,7 +65,7 @@ const REGISTRY_HINT =
  * add_block accepts for it.
  */
 export async function getBlockContract(deps: GetBlockContractDeps, input: GetBlockContractInput) {
-  const { spec } = input;
+  const { spec, types } = input;
 
   let blockPackSpec: BlockPackSpecAny;
   if (spec.type === "kind") {
@@ -102,25 +117,60 @@ export async function getBlockContract(deps: GetBlockContractDeps, input: GetBlo
       ],
     });
 
-  let contract: ParamsContract;
-  try {
-    contract = extractParamsContract(described.declaration.text);
-  } catch (e: unknown) {
-    return errorResult(
-      `The ${described.declaration.fileName} of kind ${described.declaredKind} was not ` +
+  const { declaration } = described;
+  const notUnderstood = (e: unknown) =>
+    errorResult(
+      `The ${declaration.fileName} of kind ${described.declaredKind} was not ` +
         `understood: ${errorMessage(e)}`,
     );
+  const outlineNote = (fullBytes: number) =>
+    `The full declaration is ${fullBytes} bytes, over the limit of ` +
+    `${PARAMS_CONTRACT_CAP_BYTES}: this is an outline of the top-level fields. Call again with ` +
+    "`types` set to names from omittedTypes to read their declarations.";
+
+  if (types !== undefined) {
+    let declared: TypeDeclarations;
+    try {
+      declared = extractTypeDeclarations(declaration.text, types);
+    } catch (e: unknown) {
+      return notUnderstood(e);
+    }
+    if (declared.types.length === 0)
+      return errorResult(
+        `Kind ${described.declaredKind} declares no type named ${types.join(", ")}.`,
+        "Pass names listed in omittedTypes of an earlier get_block_contract answer.",
+      );
+    if (declared.notFound.length > 0)
+      notes.push(`No type of these names is declared: ${declared.notFound.join(", ")}.`);
+    if (!declared.complete) notes.push(outlineNote(declared.fullBytes));
+    return textResult({
+      kind: described.kind,
+      ...(described.declaredKind !== described.kind
+        ? { declaredKind: described.declaredKind }
+        : {}),
+      source: declaration.fileName,
+      types: declared.types,
+      complete: declared.complete,
+      ...(notes.length > 0 ? { notes } : {}),
+      declaration: declared.declaration,
+      sdkTypes: declared.sdkTypes,
+      omittedTypes: declared.omittedTypes,
+      ...(declared.notFound.length > 0 ? { notFound: declared.notFound } : {}),
+    });
   }
-  if (!contract.complete)
-    notes.push(
-      `The full declaration is ${contract.fullBytes} bytes, over the limit of ` +
-        `${PARAMS_CONTRACT_CAP_BYTES}: this is an outline of the top-level fields.`,
-    );
+
+  let contract: ParamsContract;
+  try {
+    contract = extractParamsContract(declaration.text);
+  } catch (e: unknown) {
+    return notUnderstood(e);
+  }
+  if (!contract.complete) notes.push(outlineNote(contract.fullBytes));
 
   return textResult({
     kind: described.kind,
     ...(described.declaredKind !== described.kind ? { declaredKind: described.declaredKind } : {}),
-    source: described.declaration.fileName,
+    source: declaration.fileName,
     typeName: contract.typeName,
     complete: contract.complete,
     ...(notes.length > 0 ? { notes } : {}),
@@ -170,8 +220,12 @@ export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext
         "Returns `{ kind, typeName, declaration, complete, sdkTypes, omittedTypes, notes? }`. " +
         "`declaration` declares `typeName` and the types it uses. SDK types (`sdkTypes`, such as " +
         "PlRef) are declared in short form at the top; their values are copied from tool " +
-        "results. When the declaration is too large, `complete` is false and `declaration` is " +
-        "an outline of the top-level fields; `omittedTypes` names the types it leaves out.",
+        "results. `omittedTypes` names the types `declaration` uses but does not declare. " +
+        "When the declaration is too large, `complete` is false and `declaration` is an " +
+        "outline of the top-level fields; call again with `types` set to names from " +
+        "`omittedTypes` to get the declarations of those types (`{ kind, types, declaration, " +
+        "complete, sdkTypes, omittedTypes, notFound? }`, outlined again when they are too " +
+        "large too), and so on until you have what you need.",
       inputSchema: getBlockContractInput,
     },
     async (input) => {
