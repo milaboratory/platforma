@@ -102,18 +102,35 @@ async function stoppedAnswer(
   blockId: BlockId,
   status: "NotCalculated" | "Limbo",
   waitedMs: number,
+  upstreamHalt?: { waitingOn: BlockId; waitingOnStatus: string | undefined; running: boolean },
 ) {
   const { block, error } = await findBlock(project, projectId, blockId);
   if (error) return error;
   const state = await project.getBlockState(blockId).getValue();
+  const pendingOutputs = pendingOutputKeys(state.outputs);
+  const notes = [status === "Limbo" ? LIMBO_NOTE : NOT_CALCULATED_NOTE];
+  if (upstreamHalt !== undefined && pendingOutputs.length > 0)
+    notes.push(
+      `Some outputs wait for block ${upstreamHalt.waitingOn} above, which ` +
+        (upstreamHalt.running
+          ? "is running: await_block_done on it, then on this block."
+          : "has not run: run_block on this block runs it with the stale blocks above."),
+    );
   return textResult({
     status,
-    note: status === "Limbo" ? LIMBO_NOTE : NOT_CALCULATED_NOTE,
+    note: notes.join(" "),
     block: blockInfo(block),
     waitedMs,
     readiness: await readinessOf(project, blockId),
     ...blockView(state),
-    outputsSettled: pendingOutputKeys(state.outputs).length === 0,
+    outputsSettled: pendingOutputs.length === 0,
+    ...(upstreamHalt !== undefined && pendingOutputs.length > 0
+      ? {
+          pendingOutputs,
+          waitingOn: upstreamHalt.waitingOn,
+          waitingOnStatus: upstreamHalt.waitingOnStatus,
+        }
+      : {}),
   });
 }
 
@@ -122,7 +139,10 @@ async function stoppedAnswer(
  * files to upload; returns the result of `await_block_done`. One clock and one progress reporter
  * run across both waits, so the progress a client sees only grows. A block that was never run or
  * is in limbo has no run to wait for, but its imports are still waited for when asked: its
- * pre-run may be uploading files. `onOutputs` is told about every block state's outputs read.
+ * pre-run may be uploading files. Its outputs are waited for first, within the same deadline: an
+ * output still computing may be the one that names the files, so no imports count as done only
+ * once the outputs settled (or wait for a block above that is running or has not run).
+ * `onOutputs` is told about every block state's outputs read.
  */
 export async function awaitBlockDone(
   project: AwaitProject,
@@ -166,12 +186,48 @@ export async function awaitBlockDone(
   };
 
   const stopped = async (status: "NotCalculated" | "Limbo") => {
-    if (waitForImports === true) {
-      const left = await importsLeft(status);
-      if (left.result !== undefined) return left.result;
-    }
-    return await stoppedAnswer(project, projectId, blockId, status, Date.now() - start);
+    if (waitForImports !== true)
+      return await stoppedAnswer(project, projectId, blockId, status, Date.now() - start);
+
+    // The pre-run outputs first: until they settle, an empty progress map may only mean the
+    // output that names the files has not computed yet.
+    const outputs = await awaitBlockSettled(project, blockId, {
+      timeoutMs: Math.max(0, timeoutMs - (Date.now() - start)),
+      signal,
+      waitForRun: false,
+      onProgress: progress("Waiting for the block's outputs to settle"),
+    });
+    options.onOutputs?.(outputs.state.outputs);
+    if (outputs.stoppedBy === "block-gone") return blockGone();
+    if (outputs.stoppedBy === "timeout" || outputs.stoppedBy === "aborted")
+      return timedOutResult({
+        status,
+        settled: false,
+        waitedMs: Date.now() - start,
+        pendingOutputs: outputs.pendingOutputs,
+        hint:
+          "The block has not run; some of its outputs are still computing, and they may name " +
+          "files to upload. Call await_block_done with waitForImports again.",
+      });
+
+    const left = await importsLeft(status);
+    if (left.result !== undefined) return left.result;
+    const halt =
+      outputs.waitingOn === undefined
+        ? undefined
+        : {
+            waitingOn: outputs.waitingOn,
+            waitingOnStatus: outputs.waitingOnStatus,
+            running: outputs.stoppedBy === "upstream-running",
+          };
+    return await stoppedAnswer(project, projectId, blockId, status, Date.now() - start, halt);
   };
+
+  const blockGone = () =>
+    errorResult(
+      `Block ${blockId} was removed from project ${projectId} while waiting.`,
+      "Use get_project_overview to list the block ids of the project.",
+    );
 
   const initial = found.block.calculationStatus;
   if (initial === "NotCalculated" || initial === "Limbo") return await stopped(initial);
@@ -184,11 +240,7 @@ export async function awaitBlockDone(
   });
   options.onOutputs?.(settle.state.outputs);
 
-  if (settle.stoppedBy === "block-gone")
-    return errorResult(
-      `Block ${blockId} was removed from project ${projectId} while waiting.`,
-      "Use get_project_overview to list the block ids of the project.",
-    );
+  if (settle.stoppedBy === "block-gone") return blockGone();
   if (settle.stoppedBy === "not-calculated") return await stopped("NotCalculated");
   if (settle.stoppedBy === "limbo") return await stopped("Limbo");
 
@@ -270,7 +322,8 @@ export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): voi
         "block whose results are from an earlier configuration (its data, or the data of a " +
         "block above, changed after the run) is Done with `stale: true` and a `note`. " +
         "`waitForImports` also waits for the files the block imports (its `imports` summary), " +
-        "for a block that has not run too: its pre-run uploads the files its data names.",
+        "for a block that has not run too, once its pre-run outputs settle: its pre-run " +
+        "uploads the files its data names.",
       inputSchema: z.object({
         projectId: projectIdInput.describe("Project ID"),
         blockId: blockIdInput.describe("Block ID to wait for"),
