@@ -12,6 +12,7 @@ import * as path from "node:path";
 import { z } from "zod";
 import { isImportHandle } from "./imports";
 import { safeEval, SandboxError, TIMEOUT } from "./sandbox";
+import type { BlobHandle } from "../handle-owners";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, RESULT_CHAR_LIMIT, textResult, transformFailedResult } from "./types";
 import { isRecord } from "./value-outline";
@@ -785,15 +786,29 @@ export function readSignal(callSignal: AbortSignal | undefined): AbortSignal {
   return callSignal === undefined ? timeout : AbortSignal.any([callSignal, timeout]);
 }
 
-/** A bounded read of a file (`read_file`). */
+/**
+ * Runs `read`, a read of a blob handle, holding a project whose block outputs carried it (the
+ * server's `withHandleProject`).
+ */
+export type BlobOwnerHold = <T>(handle: BlobHandle, read: () => Promise<T>) => Promise<T>;
+
+/**
+ * A bounded read of a file (`read_file`). A blob handle is read inside `holdOwner`: while the
+ * project that gave the handle is held, it is not unloaded, so the block's downloaded file keeps
+ * its owner and is not deleted from the cache between two pages of a read.
+ */
 export async function readFileResult(
   ls: FileLsDriver,
   blob: FileBlobDriver,
   input: ReadFileInput,
   signal: AbortSignal,
-) {
+  holdOwner?: BlobOwnerHold,
+): Promise<ReturnType<typeof textResult> | ReturnType<typeof errorResult>> {
   if ((input.path === undefined) === (input.handle === undefined))
     return errorResult("Give either `path` or `handle`.");
+  const blobHandle = input.handle === undefined ? undefined : parseBlobHandle(input.handle)?.handle;
+  if (blobHandle !== undefined && holdOwner !== undefined)
+    return await holdOwner(blobHandle, () => readFileResult(ls, blob, input, signal));
 
   let source: ReadSource | ReturnType<typeof errorResult>;
   try {
@@ -1001,6 +1016,12 @@ export function registerFileTools(server: ToolRegistrar, ctx: ToolContext): void
       }),
     },
     async (input, call) =>
-      readFileResult(drivers().ls, drivers().blob, input, readSignal(call?.mcpReq.signal)),
+      readFileResult(
+        drivers().ls,
+        drivers().blob,
+        input,
+        readSignal(call?.mcpReq.signal),
+        (handle, read) => ctx.withHandleProject(handle, read),
+      ),
   );
 }
