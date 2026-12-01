@@ -62,14 +62,13 @@ const addBlockInput = z.object({
     .optional()
     .describe("Initialization params of the block's kind. Omit for the default state."),
   blockIds: z
-    .record(z.string(), z.string())
+    .record(z.string(), blockIdInput)
     .optional()
     .describe(
       "Ids used inside `params` in place of block ids, each mapped to a block id of this " +
         "project. Needed only when `params` do not already hold ids of this project.",
     ),
-  before: z
-    .string()
+  before: blockIdInput
     .optional()
     .describe("ID of the block to insert the new block before (default: add at the end)"),
 });

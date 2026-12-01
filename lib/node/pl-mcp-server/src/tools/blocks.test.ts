@@ -7,6 +7,7 @@ import {
 } from "@milaboratories/pl-errors";
 import type { AddBlockDeps, AddBlockInput } from "./blocks";
 import { addBlock } from "./blocks";
+import { asBlockId } from "./ids";
 import { UNSUPPORTED_BLOCK_API_TEXT } from "./block-api";
 
 const devSpec: AddBlockInput["spec"] = { type: "dev-v2", folder: "/blocks/enter-numbers" };
@@ -73,7 +74,11 @@ describe("add_block", () => {
 
     await addBlock(
       deps,
-      input({ params: { numbers: [1] }, blockIds: { alias: "real" }, before: "other" }),
+      input({
+        params: { numbers: [1] },
+        blockIds: { alias: asBlockId("real") },
+        before: asBlockId("other"),
+      }),
     );
 
     expect(calls[0].before).toBe("other");
