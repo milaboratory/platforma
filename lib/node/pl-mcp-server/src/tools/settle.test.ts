@@ -1,3 +1,4 @@
+import { asBlockId } from "@milaboratories/pl-model-common";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { AuthorMarker } from "./types";
 import type { SettleBlockState, SettleOverviewBlock, SettleProject } from "./settle";
@@ -10,7 +11,6 @@ import {
   upstreamOfMarker,
 } from "./settle";
 import type { WaitContext } from "./settle";
-import { asBlockId } from "./ids";
 
 type Outputs = Record<
   string,

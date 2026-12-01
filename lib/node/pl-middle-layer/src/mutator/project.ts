@@ -722,7 +722,7 @@ export class ProjectMutator {
   }
 
   /** The block's stored storage as this transaction sees it, parsed; undefined when it has none. */
-  public getBlockStorage(blockId: string): unknown {
+  public getBlockStorage(blockId: BlockId): unknown {
     const json = this.getBlockInfo(blockId).blockStorageJson;
     return json === undefined ? undefined : JSON.parse(json);
   }
