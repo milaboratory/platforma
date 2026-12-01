@@ -1,14 +1,12 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { BlockPackSpecAny, Project } from "@milaboratories/pl-middle-layer";
 import { BlockKindRef, CentralBlockRegistry } from "@milaboratories/pl-middle-layer";
-import {
-  BlockInitParamsRejectedError,
-  ModelAPIVersionMismatchError,
-} from "@milaboratories/pl-errors";
-import { BLOCK_STORAGE_FACADE_VERSION, type BlockKindReference } from "@platforma-sdk/model";
+import { BlockInitParamsRejectedError } from "@milaboratories/pl-errors";
+import type { BlockKindReference } from "@platforma-sdk/model";
 import { z } from "zod";
 import type { AuthorMarker, ToolContext } from "./types";
 import { errorResult, hints, textResult } from "./types";
+import { SUPPORTED_BLOCK_API, unsupportedBlockApiResult } from "./block-api";
 
 /** Where a kind is resolved when the caller names no registry. */
 function centralBlockRegistryUrl(): string {
@@ -125,17 +123,13 @@ export async function addBlock(deps: AddBlockDeps, input: AddBlockInput) {
       undefined,
       {
         init: params === undefined ? undefined : { params, blockIds },
-        requireModelAPIVersion: BLOCK_STORAGE_FACADE_VERSION,
+        requireModelAPIVersion: SUPPORTED_BLOCK_API,
       },
     );
     return textResult({ blockId });
   } catch (e: unknown) {
-    if (e instanceof ModelAPIVersionMismatchError)
-      return errorResult(
-        "This block is built on the legacy block API, which MCP does not support. " +
-          "Nothing was created.",
-        "Use a newer version of the block.",
-      );
+    const unsupported = unsupportedBlockApiResult(e);
+    if (unsupported) return unsupported;
     if (e instanceof BlockInitParamsRejectedError)
       return errorResult(
         `The block did not accept the params: ${e.reason}. Nothing was created.`,
