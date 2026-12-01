@@ -13,7 +13,8 @@ no edges, so nothing downstream has to learn the graph vocabulary.
 
 - `pl-model-common`: the spec and data types, `DesignTensorId` with its create, parse and
   guard functions, `designTensorIds` / `designTensorSamples` over the data, and
-  `designAnalyses`, which groups the tensors an analysis block runs in one pass.
+  `designAnalyses`, which groups the tensors an analysis block runs in one pass, with
+  `designFactors` for the columns that tell one group's members apart.
 - `@platforma-sdk/model`: `experimentDesign(ref)`, `listExperimentDesigns()` and
   `deriveExperimentDesignOptions()` for a block model.
 - `workflow-tengo`: `experiment-design.publish({ label, sampleAxis, samples, data })`.

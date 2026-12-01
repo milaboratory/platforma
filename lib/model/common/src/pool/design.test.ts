@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
   designAnalyses,
+  designFactors,
   designTensorId,
   designTensorIds,
   designTensorSamples,
@@ -204,5 +205,71 @@ describe("designAnalyses", () => {
     expect(designAnalyses(design, fork).every((analysis) => analysis.panel === undefined)).toBe(
       true,
     );
+  });
+});
+
+describe("designFactors", () => {
+  /** A label as STEP 3 writes it, with only the parts a factor is read from. */
+  const label = (
+    constant: [string, string][],
+    extra: {
+      mixed?: { cols: string[]; values: (string[] | null)[] }[];
+      end?: [string, string][];
+    } = {},
+  ) => ({ axes: [], mixed: extra.mixed ?? [], within: [], constant, end: extra.end });
+
+  const panelOf = (labels: Record<string, ReturnType<typeof label>>): ExperimentDesignData => ({
+    ...data,
+    labels: { ...data.labels, trajectories: labels },
+  });
+
+  const factors = (design_: ExperimentDesignData) =>
+    designFactors(design_, designAnalyses(design, design_)[0]!);
+
+  test("names the column the members disagree on", () => {
+    expect(
+      factors(
+        panelOf({
+          "trajectory:R2": label([
+            ["Antigen", "PSMA"],
+            ["Species", "alpaca"],
+          ]),
+          "trajectory:NEG": label([
+            ["Antigen", "none"],
+            ["Species", "alpaca"],
+          ]),
+        }),
+      ),
+    ).toEqual(["Antigen"]);
+  });
+
+  test("a column every member shares names nothing, so it is no factor", () => {
+    const shared: [string, string][] = [["Species", "alpaca"]];
+    expect(
+      factors(panelOf({ "trajectory:R2": label(shared), "trajectory:NEG": label(shared) })),
+    ).toEqual([]);
+  });
+
+  test("a column one member has and another does not tells them apart", () => {
+    expect(
+      factors(panelOf({ "trajectory:R2": label([["Gate", "high"]]), "trajectory:NEG": label([]) })),
+    ).toEqual(["Gate"]);
+  });
+
+  test("where a member ends beats what it passed through", () => {
+    expect(
+      factors(
+        panelOf({
+          "trajectory:R2": label([["Elution", "acid"]], { end: [["Elution", "neutral"]] }),
+          "trajectory:NEG": label([["Elution", "acid"]], { end: [["Elution", "acid"]] }),
+        }),
+      ),
+    ).toEqual(["Elution"]);
+  });
+
+  test("an analysis of one member has nothing to tell apart", () => {
+    const alone = designAnalyses(design, { ...data, panels: {}, trajectories: {} });
+    expect(alone).toEqual([]);
+    expect(designFactors(data, { tensors: [] })).toEqual([]);
   });
 });

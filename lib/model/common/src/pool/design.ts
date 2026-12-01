@@ -296,3 +296,47 @@ export function designAnalyses(design: string, data: ExperimentDesignData): Desi
   }
   return out;
 }
+
+/** One value per label column for one tensor: what it holds throughout, mixes, and ends on. */
+function labelTags(label: DesignTensorLabel): Map<string, string> {
+  const tags = new Map<string, string>();
+  for (const [column, value] of label.constant) tags.set(column, value);
+  for (const column of label.mixed) {
+    const values = new Set(
+      column.values.flatMap((cells) => cells ?? []).filter((cell) => cell !== ""),
+    );
+    tags.set(column.cols.join("+"), [...values].join(" · "));
+  }
+  // where a tensor ends beats what it passed through, since that is what names it
+  for (const [column, value] of label.end ?? []) tags.set(column, value);
+  return tags;
+}
+
+/** The label of one tensor, or undefined when the design does not name it. */
+function tensorLabel(
+  data: ExperimentDesignData,
+  key: DesignTensorKey,
+): DesignTensorLabel | undefined {
+  if (key.type === "recurrence") return data.labels.recurrence;
+  if (key.type === "trajectory") return data.labels.trajectories[key.tensor];
+  if (key.type === "partition") return data.labels.partitions[key.tensor];
+  return data.labels.panels[key.tensor];
+}
+
+/**
+ * The columns that tell the members of one analysis apart: the ones they do not all agree on.
+ *
+ * A column is a factor only against a group, never on its own. One the whole analysis shares
+ * says nothing about which member you are reading, so it is left out, and the same column is a
+ * factor in a design that varies it. An analysis of one member has nothing to tell apart.
+ */
+export function designFactors(data: ExperimentDesignData, analysis: DesignAnalysis): string[] {
+  const tags = analysis.tensors
+    .map((id) => tensorLabel(data, parseDesignTensorId(id)))
+    .filter((label): label is DesignTensorLabel => label !== undefined)
+    .map(labelTags);
+  const first = tags[0];
+  if (first === undefined || tags.length < 2) return [];
+  const columns = new Set(tags.flatMap((one) => [...one.keys()]));
+  return [...columns].filter((column) => tags.some((one) => one.get(column) !== first.get(column)));
+}
