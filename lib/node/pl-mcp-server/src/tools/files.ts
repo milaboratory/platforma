@@ -614,7 +614,7 @@ export async function invalidNewImportHandles(
 ): Promise<InvalidHandle[]> {
   const stored = new Set(importHandlesIn(current).map((h) => h.handle));
   const fresh = importHandlesIn(next).filter((h) => !stored.has(h.handle));
-  const checked = new Map<string, Promise<string | undefined>>();
+  const checked = new Map<ImportFileHandle, Promise<string | undefined>>();
   const check = (handle: ImportFileHandle): Promise<string | undefined> => {
     const upload = asUploadHandle(handle);
     if (upload === undefined) return Promise.resolve(indexHandleProblem(handle));
@@ -644,7 +644,7 @@ export async function invalidNewImportHandles(
   return invalid;
 }
 
-function indexHandleProblem(handle: string): string | undefined {
+function indexHandleProblem(handle: ImportFileHandle): string | undefined {
   try {
     const data: unknown = JSON.parse(decodeURIComponent(handle.slice("index://index/".length)));
     if (isRecord(data) && typeof data.storageId === "string" && typeof data.path === "string")
