@@ -383,6 +383,58 @@ function isUtf8Continuation(b: number): boolean {
   return (b & 0xc0) === 0x80;
 }
 
+/** Bytes of the UTF-8 character `b` starts: 1 to 4, or 0 when `b` cannot start one. */
+function utf8Length(b: number): number {
+  if (b < 0x80) return 1;
+  if (b >= 0xc2 && b <= 0xdf) return 2;
+  if (b >= 0xe0 && b <= 0xef) return 3;
+  if (b >= 0xf0 && b <= 0xf4) return 4;
+  return 0;
+}
+
+function isUtf8(bytes: Uint8Array): boolean {
+  try {
+    new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Bytes at the start of `bytes` that end a character begun in `before` (the bytes just before
+ * them): 0 unless `before` ends in the first bytes of a valid character that `bytes` finishes.
+ */
+function tailOfCharBefore(before: Uint8Array, bytes: Uint8Array): number {
+  if (bytes.length === 0 || !isUtf8Continuation(bytes[0])) return 0;
+  for (let back = 1; back <= Math.min(UTF8_MAX_TAIL, before.length); back++) {
+    const lead = before[before.length - back];
+    if (isUtf8Continuation(lead)) continue;
+    const tail = utf8Length(lead) - back;
+    if (tail < 1 || tail > bytes.length) return 0;
+    const char = new Uint8Array(back + tail);
+    char.set(before.subarray(before.length - back));
+    char.set(bytes.subarray(0, tail), back);
+    return isUtf8(char) ? tail : 0;
+  }
+  return 0;
+}
+
+/**
+ * Where `bytes[start, end)` ends when a valid character it cuts at `end` runs to its own end
+ * (as far as `bytes` goes); `end` itself otherwise.
+ */
+function endOfCutChar(bytes: Uint8Array, start: number, end: number): number {
+  for (let back = 1; back <= UTF8_MAX_TAIL && end - back >= start; back++) {
+    const at = end - back;
+    if (isUtf8Continuation(bytes[at])) continue;
+    const charEnd = at + utf8Length(bytes[at]);
+    if (charEnd <= end || charEnd > bytes.length) return end;
+    return isUtf8(bytes.subarray(at, charEnd)) ? charEnd : end;
+  }
+  return end;
+}
+
 /** Decoded content: text when it is UTF-8 without NUL bytes, otherwise binary. */
 export type Decoded =
   | { encoding: "utf-8"; text: string; skippedBytes: number; usedBytes: number }
@@ -391,18 +443,22 @@ export type Decoded =
 /**
  * Decodes the first `wanted` bytes of `bytes`; `bytes` may run on past them (by up to
  * {@link UTF8_READ_SLACK}) so that text keeps whole characters and always advances:
- * - a range that starts inside a character skips its tail (`skippedBytes`, at most 3);
- * - a range that ends inside a character runs to its end, and holds at least one character.
+ * - a range that starts inside a character skips its tail (`skippedBytes`, at most 3), but only
+ *   when `before`, the bytes just before the range (up to 3), begin that character; with no
+ *   `before` (the start of the file, or a read that must not skip) nothing is skipped;
+ * - a range that ends inside a valid character runs to its end, and holds at least one
+ *   character.
  *
- * Binary content is the `wanted` bytes as they are.
+ * Content that is not UTF-8 as it is, is binary: the `wanted` bytes, none skipped.
  */
-export function decodeContent(bytes: Uint8Array, wanted: number = bytes.length): Decoded {
+export function decodeContent(
+  bytes: Uint8Array,
+  wanted: number = bytes.length,
+  before: Uint8Array = new Uint8Array(0),
+): Decoded {
   const binary: Decoded = { encoding: "binary", usedBytes: Math.min(wanted, bytes.length) };
-  let start = 0;
-  while (start < UTF8_MAX_TAIL && start < bytes.length && isUtf8Continuation(bytes[start])) start++;
-  let end = Math.min(bytes.length, Math.max(wanted, start + 1));
-  for (let k = 0; k < UTF8_MAX_TAIL && end < bytes.length && isUtf8Continuation(bytes[end]); k++)
-    end++;
+  const start = tailOfCharBefore(before, bytes);
+  const end = endOfCutChar(bytes, start, Math.min(bytes.length, Math.max(wanted, start + 1)));
   const part = bytes.subarray(start, end);
   if (part.includes(0)) return binary;
   try {
@@ -759,15 +815,20 @@ export async function readFileResult(
   // A few bytes past the range let text start and end on whole characters (decodeContent).
   const readTo = Math.min(source.size, range.to + UTF8_READ_SLACK);
   let bytes: Uint8Array;
+  // The bytes just before a range that starts on a continuation byte: whether it starts inside a
+  // character. Only text reads look; base64 reads return the bytes from `offset` as they are.
+  let before: Uint8Array | undefined;
   try {
     bytes =
       range.to > range.from
         ? await source.read({ from: range.from, to: readTo })
         : new Uint8Array(0);
+    if (input.base64 !== true && range.from > 0 && bytes.length > 0 && isUtf8Continuation(bytes[0]))
+      before = await source.read({ from: Math.max(0, range.from - UTF8_MAX_TAIL), to: range.from });
   } catch (e: unknown) {
     return errorResult(`Read failed: ${errorText(e)}`);
   }
-  let decoded = decodeContent(bytes, range.to - range.from);
+  let decoded = decodeContent(bytes, range.to - range.from, before);
   if (input.transform === undefined) decoded = fitToResult(decoded, input.base64 === true);
   const skipped = decoded.encoding === "utf-8" ? decoded.skippedBytes : 0;
   const used = decoded.usedBytes;
@@ -903,6 +964,7 @@ export function registerFileTools(server: ToolRegistrar, ctx: ToolContext): void
         "bytes are UTF-8, otherwise only their count (base64 with `base64: true`). Text keeps " +
         "whole characters: a range that starts inside one starts after it (`offset` says where) " +
         "and one that ends inside one runs to its end, so `nextOffset` always moves on. With " +
+        "`base64: true` no byte is skipped: a range that starts inside a character is binary. With " +
         "`transform` the server reads up to 4 MiB and returns only the expression's value. " +
         "index:// handles (files of a data library) cannot be read here: read the block's " +
         "output blob instead.",
