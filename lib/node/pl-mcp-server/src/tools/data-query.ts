@@ -23,7 +23,7 @@ import {
 } from "@milaboratories/pl-model-common";
 import { z } from "zod";
 import type { ToolContext, ToolRegistrar } from "./types";
-import { safeEval } from "./sandbox";
+import { expressionTimeoutText, safeEval } from "./sandbox";
 import { errorResult, hints, textResult, transformFailedResult } from "./types";
 import { findBlock } from "./readiness";
 import { summarizeOutputs } from "./tokens";
@@ -777,7 +777,7 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
           .number()
           .optional()
           .default(5000)
-          .describe("Timeout in ms for transform evaluation (default 5000)."),
+          .describe(expressionTimeoutText("transform evaluation", 5000)),
       }),
     },
     async (input, call) => {

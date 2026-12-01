@@ -5,7 +5,7 @@ import { blockView, isLegacy, modelApiVersionOf, readStorageView } from "./block
 import { readinessOf } from "./block-state";
 import { awaitImportsDone } from "./imports";
 import { findBlock } from "./readiness";
-import { safeEval } from "./sandbox";
+import { expressionTimeoutText, safeEval } from "./sandbox";
 import { awaitBlockSettled, clampWait, pendingOutputKeys, progressReporter } from "./settle";
 import { errorResult, hints, textResult, timedOutResult, transformFailedResult } from "./types";
 
@@ -103,7 +103,7 @@ export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): voi
           .number()
           .optional()
           .default(5000)
-          .describe("Timeout in ms for transform evaluation (default 5000)."),
+          .describe(expressionTimeoutText("transform evaluation", 5000)),
         waitForImports: z
           .boolean()
           .optional()
@@ -195,6 +195,7 @@ export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): voi
                 block: info,
               },
               transformTimeout,
+              { narrow: ["outputs"] },
             );
             return textResult({ status: "Done", block: info, result });
           } catch (e: unknown) {

@@ -11,7 +11,7 @@ import * as fsp from "node:fs/promises";
 import * as path from "node:path";
 import { z } from "zod";
 import { isImportHandle } from "./imports";
-import { safeEval, SandboxError, TIMEOUT } from "./sandbox";
+import { expressionTimeoutText, safeEval, SandboxError, TIMEOUT } from "./sandbox";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, RESULT_CHAR_LIMIT, textResult, transformFailedResult } from "./types";
 import { isRecord } from "./value-outline";
@@ -997,7 +997,7 @@ export function registerFileTools(server: ToolRegistrar, ctx: ToolContext): void
         transformTimeout: z
           .number()
           .optional()
-          .describe(`Timeout in ms for the transform (default ${DEFAULT_TRANSFORM_TIMEOUT}).`),
+          .describe(expressionTimeoutText("the transform", DEFAULT_TRANSFORM_TIMEOUT)),
       }),
     },
     async (input, call) =>

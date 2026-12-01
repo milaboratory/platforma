@@ -24,7 +24,7 @@ import {
   type WaitContext,
 } from "./settle";
 import { importsOf } from "./imports";
-import { safeEval } from "./sandbox";
+import { expressionTimeoutText, safeEval } from "./sandbox";
 import { invalidHandlesResult, invalidNewImportHandles, type FileLsDriver } from "./files";
 import { page, pagingArgs } from "./paging";
 import { errorResult, hints, textResult, transformFailedResult } from "./types";
@@ -113,9 +113,7 @@ const setBlockDataInput = z.object({
   updateTimeout: z
     .number()
     .optional()
-    .describe(
-      `Timeout in ms for the \`update\` expression (default ${DEFAULT_EXPRESSION_TIMEOUT}).`,
-    ),
+    .describe(expressionTimeoutText("the `update` expression", DEFAULT_EXPRESSION_TIMEOUT)),
   wait: z
     .boolean()
     .optional()
@@ -608,9 +606,7 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
           .number()
           .optional()
           .default(DEFAULT_EXPRESSION_TIMEOUT)
-          .describe(
-            `Timeout in ms for transform evaluation (default ${DEFAULT_EXPRESSION_TIMEOUT}).`,
-          ),
+          .describe(expressionTimeoutText("transform evaluation", DEFAULT_EXPRESSION_TIMEOUT)),
       }),
     },
     async ({ projectId, blockId, transform, transformTimeout }) => {
@@ -635,6 +631,7 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
                 outputs: state.outputs,
               },
               transformTimeout,
+              { narrow: ["outputs", "plugins"] },
             );
             return textResult(result);
           } catch (e: unknown) {

@@ -1,5 +1,8 @@
 import { getQuickJS, type QuickJSHandle, type QuickJSRuntime } from "quickjs-emscripten";
 
+/** The size of the sandbox's memory, in bytes. */
+const MEMORY_LIMIT = 1024 * 1024 * 16;
+
 /** Lazily initialized QuickJS runtime shared across evaluations. */
 let sharedRuntime: QuickJSRuntime | undefined;
 
@@ -7,7 +10,7 @@ async function getRuntime(): Promise<QuickJSRuntime> {
   if (!sharedRuntime) {
     const quickjs = await getQuickJS();
     sharedRuntime = quickjs.newRuntime();
-    sharedRuntime.setMemoryLimit(1024 * 1024 * 16); // 16 MB
+    sharedRuntime.setMemoryLimit(MEMORY_LIMIT);
     sharedRuntime.setMaxStackSize(1024 * 320);
   }
   return sharedRuntime;
@@ -105,31 +108,132 @@ function parseThrown(dumped: unknown): Thrown {
   return { text: `${THROWN_VALUE}: ${String(dumped)}`, errorClass };
 }
 
+/** The longest an expression may run, in milliseconds, whatever the caller asks for. */
+export const MAX_EXPRESSION_TIMEOUT_MS = 10_000;
+
+/**
+ * The timeout an evaluation runs under: `requested`, at most {@link MAX_EXPRESSION_TIMEOUT_MS}.
+ * The sandbox runs on the server's thread, so a long evaluation holds every other call up.
+ */
+export function clampExpressionTimeout(requested: number): number {
+  if (Number.isNaN(requested)) return MAX_EXPRESSION_TIMEOUT_MS;
+  return Math.min(requested, MAX_EXPRESSION_TIMEOUT_MS);
+}
+
+/** The words a timeout argument is described with, for every tool that takes one. */
+export function expressionTimeoutText(subject: string, defaultMs: number): string {
+  return `Timeout in ms for ${subject} (default ${defaultMs}, at most ${MAX_EXPRESSION_TIMEOUT_MS}).`;
+}
+
+const OUT_OF_MEMORY_HINT =
+  "The values the expression reads do not fit in the sandbox's 16 MB. Read less: name the " +
+  "parts you need, e.g. `outputs.<key>?.value` or `data.<key>`, instead of whole values.";
+
+/** A character that can be part of a JavaScript identifier, as far as the names here go. */
+const IDENTIFIER_CHAR = /[\w$]/;
+
+/** Where `name` occurs in `expression` as a whole word. */
+function occurrences(expression: string, name: string): number[] {
+  const found: number[] = [];
+  for (let i = expression.indexOf(name); i !== -1; i = expression.indexOf(name, i + 1)) {
+    const before = i > 0 ? expression[i - 1] : "";
+    const after = expression[i + name.length] ?? "";
+    if (!IDENTIFIER_CHAR.test(before) && !IDENTIFIER_CHAR.test(after)) found.push(i);
+  }
+  return found;
+}
+
+/** `.key`, `?.key`, `["key"]` or `?.["key"]` (with single quotes too), right after a name. */
+const STATIC_MEMBER =
+  /^\s*(?:\?\.\s*([A-Za-z_$][\w$]*)|\.\s*([A-Za-z_$][\w$]*)|(?:\?\.)?\s*\[\s*(?:"([^"\\]*)"|'([^'\\]*)')\s*\])/;
+
+/**
+ * The keys of `name` the expression reads, when every place it uses `name` reads one key given
+ * as it is (`name.key`, `name?.key`, `name["key"]`); `undefined` when any place uses it otherwise
+ * (`name`, `name[k]`, `{...name}`, `Object.keys(name)`). A `.name` that is the property of
+ * something else is not a use of the variable.
+ */
+export function staticKeysOf(expression: string, name: string): Set<string> | undefined {
+  const keys = new Set<string>();
+  for (const at of occurrences(expression, name)) {
+    // `x.name` is a property of x; `...name` is a spread of the variable.
+    if (expression[at - 1] === "." && expression[at - 2] !== ".") continue;
+    const member = STATIC_MEMBER.exec(expression.slice(at + name.length));
+    if (member === null) return undefined;
+    keys.add(member[1] ?? member[2] ?? member[3] ?? member[4]);
+  }
+  return keys;
+}
+
+/**
+ * What of `context` an evaluation of `expression` needs: the variables whose names occur in it,
+ * found by their text, and of the record variables named in `narrow`, only the keys the expression
+ * reads when it reads them by name (see {@link staticKeysOf}). A name that occurs only in a string
+ * or a comment is still given; it costs memory, not correctness.
+ */
+export function contextFor(
+  expression: string,
+  context: Record<string, unknown>,
+  narrow: readonly string[] = [],
+): Record<string, unknown> {
+  const needed: Record<string, unknown> = {};
+  for (const [name, value] of Object.entries(context)) {
+    if (occurrences(expression, name).length === 0) continue;
+    const keys =
+      narrow.includes(name) && isPlainRecord(value) ? staticKeysOf(expression, name) : undefined;
+    needed[name] =
+      keys === undefined || !isPlainRecord(value)
+        ? value
+        : Object.fromEntries(
+            [...keys].filter((k) => Object.hasOwn(value, k)).map((k) => [k, value[k]]),
+          );
+  }
+  return needed;
+}
+
+function isPlainRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+/** Options of {@link safeEval}. */
+export type SafeEvalOptions = {
+  /**
+   * Record variables of the context the expression may get only some keys of: those it reads by
+   * name, when it reads them only that way (`outputs.qc?.value`). See {@link contextFor}.
+   */
+  narrow?: readonly string[];
+};
+
 /**
  * Evaluate a JS expression in a QuickJS sandbox.
- * Variables from `context` are injected as globals.
+ * Variables from `context` are injected as globals: only those the expression names (see
+ * {@link contextFor}), so a large variable it does not read costs nothing.
  * Data is marshaled via JSON — no access to Node APIs, filesystem, or process.
  *
  * A failed evaluation throws a {@link SandboxError} whose message is the error as QuickJS reports it (`Name: message`),
- * with a hint on writing several statements when the expression does not parse. An evaluation that runs longer than
- * `timeout` milliseconds throws a {@link SandboxError} saying that it timed out.
+ * with a hint on writing several statements when the expression does not parse, and one on reading less when the
+ * sandbox runs out of memory. An evaluation that runs longer than `timeout` milliseconds (at most
+ * {@link MAX_EXPRESSION_TIMEOUT_MS}) throws a {@link SandboxError} saying that it timed out. An expression whose value
+ * is `undefined` (or anything else JSON has no form for, such as a function) gives `null`.
  */
 export async function safeEval(
   expression: string,
   context: Record<string, unknown>,
   timeout: number,
+  options: SafeEvalOptions = {},
 ): Promise<unknown> {
   const runtime = await getRuntime();
+  const limit = clampExpressionTimeout(timeout);
 
   // Set interrupt handler for timeout. QuickJS reports an interrupted evaluation as `InternalError: interrupted`,
   // so the flag is what tells a timeout from an error of the code itself.
-  const deadline = Date.now() + timeout;
+  const deadline = Date.now() + limit;
   let timedOut = false;
   runtime.setInterruptHandler(() => {
     if (Date.now() > deadline) timedOut = true;
     return timedOut;
   });
-  const timeoutMessage = `Evaluation timed out after ${timeout} ms`;
+  const timeoutMessage = `Evaluation timed out after ${limit} ms`;
 
   const vm = runtime.newContext();
 
@@ -143,36 +247,47 @@ export async function safeEval(
 
   try {
     // Inject context variables via JSON
-    const contextJson = JSON.stringify(context);
+    const needed = contextFor(expression, context, options.narrow);
+    const contextJson = JSON.stringify(needed);
     const setup = `const __ctx = JSON.parse(${JSON.stringify(contextJson)});
-${Object.keys(context)
+${Object.keys(needed)
   .map((k) => `const ${k} = __ctx[${JSON.stringify(k)}];`)
   .join("\n")}`;
     const setupResult = vm.evalCode(setup, "setup.js", { type: "global" });
     if (setupResult.error) {
       const thrown = takeThrown(setupResult.error);
       if (!thrown) throw new SandboxError(timeoutMessage, TIMEOUT);
-      throw new SandboxError(`Context setup failed: ${thrown.text}`, thrown.errorClass);
+      throw new SandboxError(
+        `Context setup failed: ${thrown.text}${isOutOfMemory(thrown) ? `. ${OUT_OF_MEMORY_HINT}` : ""}`,
+        thrown.errorClass,
+      );
     }
     setupResult.value.dispose();
 
-    // Evaluate the expression
-    const result = vm.evalCode(`JSON.stringify((${expression}))`, EXPRESSION_FILE);
+    // Evaluate the expression. The line break lets it end in a `//` comment.
+    const result = vm.evalCode(`JSON.stringify((${expression}\n))`, EXPRESSION_FILE);
     if (result.error) {
       const thrown = takeThrown(result.error);
       if (!thrown) throw new SandboxError(timeoutMessage, TIMEOUT);
       throw new SandboxError(
         thrown.syntaxErrorFile === EXPRESSION_FILE
           ? `${thrown.text}. ${SINGLE_EXPRESSION_HINT}`
-          : thrown.text,
+          : isOutOfMemory(thrown)
+            ? `${thrown.text}. ${OUT_OF_MEMORY_HINT}`
+            : thrown.text,
         thrown.errorClass,
       );
     }
-    const json = vm.getString(result.value);
+    // `JSON.stringify` gives `undefined` for a value JSON has no form for.
+    const json = vm.typeof(result.value) === "string" ? vm.getString(result.value) : "null";
     result.value.dispose();
     return JSON.parse(json);
   } finally {
     runtime.setInterruptHandler(() => false);
     vm.dispose();
   }
+}
+
+function isOutOfMemory(thrown: Thrown): boolean {
+  return /out of memory/i.test(thrown.text);
 }

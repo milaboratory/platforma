@@ -1,5 +1,11 @@
-import { describe, expect, it } from "vitest";
-import { safeEval, SandboxError } from "./sandbox";
+import { describe, expect, it, vi } from "vitest";
+import {
+  contextFor,
+  MAX_EXPRESSION_TIMEOUT_MS,
+  safeEval,
+  SandboxError,
+  staticKeysOf,
+} from "./sandbox";
 
 const TIMEOUT = 5000;
 
@@ -113,7 +119,7 @@ describe("safeEval", () => {
   });
 
   it("reports a failed context setup with the real error", async () => {
-    const message = await failureMessage("1", { "not-an-identifier": 1 });
+    const message = await failureMessage('"not-an-identifier"', { "not-an-identifier": 1 });
     expect(message).toMatch(/^Context setup failed: SyntaxError: /);
     expect(message).not.toContain("single expression");
   });
@@ -152,7 +158,9 @@ describe("safeEval", () => {
       "Error",
     );
     expect(await failureClass(ENDLESS_LOOP, {}, 50)).toBe("timeout");
-    expect(await failureClass("1", { "not-an-identifier": 1 })).toBe("SyntaxError");
+    expect(await failureClass('"not-an-identifier"', { "not-an-identifier": 1 })).toBe(
+      "SyntaxError",
+    );
   });
 
   it.each([
@@ -165,7 +173,7 @@ describe("safeEval", () => {
     ["thrown function", "(() => { throw function f() {}; })()", {}, TIMEOUT],
     ["value JSON cannot hold", "10n", {}, TIMEOUT],
     ["endless loop", ENDLESS_LOOP, {}, 50],
-    ["context setup", "1", { "not-an-identifier": 1 }, TIMEOUT],
+    ["context setup", '"not-an-identifier"', { "not-an-identifier": 1 }, TIMEOUT],
     [
       "error without name or message",
       '(() => { const e = new Error(""); e.name = ""; throw e; })()',
@@ -178,6 +186,101 @@ describe("safeEval", () => {
       const message = await failureMessage(expression, context, timeout);
       expect(message).not.toBe("");
       expect(message).not.toContain("[object Object]");
+    },
+  );
+
+  it("clamps a timeout over the limit to it", async () => {
+    // Every look at the clock is a second later, so the loop runs out of time at once.
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 1000));
+    try {
+      expect(await failureMessage(ENDLESS_LOOP, {}, 600_000)).toBe(
+        `Evaluation timed out after ${MAX_EXPRESSION_TIMEOUT_MS} ms`,
+      );
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("gives null for an expression whose value is undefined, not a host error", async () => {
+    expect(await safeEval("outputs.missing?.value", { outputs: {} }, TIMEOUT)).toBeNull();
+    expect(await safeEval("undefined", {}, TIMEOUT)).toBeNull();
+    expect(await safeEval("() => 1", {}, TIMEOUT)).toBeNull();
+  });
+
+  it("takes an expression that ends in a line comment", async () => {
+    expect(await safeEval("rows.length // how many", ROWS, TIMEOUT)).toBe(2);
+  });
+
+  it("gives the expression only the variables it names", async () => {
+    // `big` would not fit in the sandbox; an expression that does not name it never pays for it.
+    const big = "x".repeat(20 * 1024 * 1024);
+    expect(await safeEval("rows.length", { ...ROWS, big }, TIMEOUT)).toBe(2);
+    expect(await failureMessage("missing", { rows: [] })).toMatch(/ReferenceError/);
+  });
+
+  it("gives only the outputs the expression reads by name", async () => {
+    const big = "x".repeat(20 * 1024 * 1024);
+    const outputs = { qc: { ok: true, value: 7 }, table: { ok: true, value: big } };
+    expect(await safeEval("outputs.qc?.value", { outputs }, TIMEOUT, { narrow: ["outputs"] })).toBe(
+      7,
+    );
+    expect(
+      await safeEval('outputs["qc"].value + 1', { outputs }, TIMEOUT, { narrow: ["outputs"] }),
+    ).toBe(8);
+  });
+
+  it("says how to read less when the values do not fit in the sandbox", async () => {
+    const big = "x".repeat(20 * 1024 * 1024);
+    const outputs = { qc: { ok: true, value: 7 }, table: { ok: true, value: big } };
+    const message = await failureMessage("Object.keys(outputs)", { outputs });
+    expect(message).toMatch(/^Context setup failed: .*out of memory/i);
+    expect(message).toContain("outputs.<key>?.value");
+  });
+});
+
+describe("contextFor", () => {
+  const context = { data: { a: 1 }, plugins: { p: 1 }, outputs: { x: 1, y: 2 } };
+
+  it("keeps the variables the expression names", () => {
+    expect(contextFor("data.a", context)).toEqual({ data: { a: 1 } });
+    expect(contextFor("({ d: data, o: outputs })", context)).toEqual({
+      data: { a: 1 },
+      outputs: { x: 1, y: 2 },
+    });
+    // A longer name that contains a variable's name is not that variable.
+    expect(contextFor("metadata", context)).toEqual({});
+  });
+
+  it("narrows a record to the keys read by name, only when every use reads one", () => {
+    expect(contextFor("outputs.x", context, ["outputs"])).toEqual({ outputs: { x: 1 } });
+    expect(contextFor("outputs?.x ?? outputs['y']", context, ["outputs"])).toEqual({
+      outputs: { x: 1, y: 2 },
+    });
+    expect(contextFor("Object.keys(outputs)", context, ["outputs"])).toEqual({
+      outputs: { x: 1, y: 2 },
+    });
+    expect(contextFor("outputs.x", context)).toEqual({ outputs: { x: 1, y: 2 } });
+  });
+});
+
+describe("staticKeysOf", () => {
+  it.each([
+    ["outputs.a", ["a"]],
+    ["outputs?.a?.value", ["a"]],
+    ['outputs["b c"]', ["b c"]],
+    ["outputs?.['a']", ["a"]],
+    ["outputs.a.value + outputs.b.value", ["a", "b"]],
+    // `.outputs` of another value is not the variable.
+    ["block.outputs.length + outputs.a", ["a"]],
+  ])("%s reads %j", (expression, keys) => {
+    expect([...(staticKeysOf(expression, "outputs") ?? [])].toSorted()).toEqual(keys);
+  });
+
+  it.each(["outputs", "outputs[k]", "({ ...outputs })", "Object.keys(outputs)", "f(outputs).a"])(
+    "%s reads it whole",
+    (expression) => {
+      expect(staticKeysOf(expression, "outputs")).toBeUndefined();
     },
   );
 });
