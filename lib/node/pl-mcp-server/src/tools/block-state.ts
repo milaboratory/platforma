@@ -1,6 +1,4 @@
 import type { BlockReadiness, MutateBlockStorageOps } from "@milaboratories/pl-middle-layer";
-import { BlockStorageChangedError } from "@milaboratories/pl-middle-layer";
-import { ModelAPIVersionMismatchError } from "@milaboratories/pl-errors";
 import { z } from "zod";
 import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
 import {
@@ -36,6 +34,7 @@ import { expressionTimeoutText, safeEval } from "./sandbox";
 import { invalidHandlesResult, invalidNewImportHandles, type FileLsDriver } from "./files";
 import { page, pagingArgs } from "./paging";
 import { writeQueueOf } from "./write-queue";
+import { isBlockStorageChangedError, isModelApiVersionMismatchError } from "./errors";
 import { errorResult, hints, textResult, transformFailedResult } from "./types";
 
 export { blockStatus, type BlockStatus } from "./readiness";
@@ -102,7 +101,10 @@ const setBlockDataInput = z.object({
     .optional()
     .describe(
       "The whole new data (the block's, or the plugin's with `pluginId`): the value " +
-        "get_block_state returned, changed. Not a patch. Give `data` or `update`, not both.",
+        "get_block_state returned, changed. Not a patch: it replaces the stored value whole, " +
+        "so a change made in between by someone else (the user in the application) is " +
+        "overwritten. To change some fields of the current value, send `update` instead. " +
+        "Give `data` or `update`, not both.",
     ),
   update: z
     .string()
@@ -286,7 +288,7 @@ async function writeNow(
         precondition: (stored) => deepEqual(selectValue(stored, pluginId), current),
       });
     } catch (e: unknown) {
-      if (e instanceof BlockStorageChangedError) {
+      if (isBlockStorageChangedError(e)) {
         if (attempt < WRITE_RETRIES) {
           rawStorage = e.currentStorage;
           continue;
@@ -300,7 +302,7 @@ async function writeNow(
           ),
         );
       }
-      if (e instanceof ModelAPIVersionMismatchError) return refuse(legacyError(blockId));
+      if (isModelApiVersionMismatchError(e)) return refuse(legacyError(blockId));
       throw e;
     }
     return { kind: "written", unchanged: false, changes: diffValues(current, next) };
@@ -715,8 +717,9 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
       description:
         "Write the whole data of a block (its configuration), or of one of its plugins with " +
         "`pluginId`. Read the data with get_block_state, change it, and send the whole object " +
-        "back as `data`; or send `update`, an expression the server evaluates against the " +
-        "current data. Not a patch: a write that leaves out a top-level key of the current data " +
+        "back as `data` (it replaces the stored value, edits made since your read included); " +
+        "or send `update`, an expression the server evaluates against the current data, " +
+        "which is the way to edit some fields. Not a patch: a write that leaves out a top-level key of the current data " +
         "is refused unless the key is named in `removeKeys`. A write equal to the current data " +
         "is skipped (`unchanged: true`). Binary data reads as `{bytes: N}`; a write that puts " +
         "that stub where the current data holds binary data is refused: use `update`, which " +

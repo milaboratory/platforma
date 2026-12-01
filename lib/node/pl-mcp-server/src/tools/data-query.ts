@@ -7,6 +7,8 @@ import type {
 import {
   Annotation,
   getAxisId,
+  isValueNA,
+  ValueType,
   isPFrameDriverError,
   pTableValue,
   readAnnotation,
@@ -49,22 +51,28 @@ function isUnknownHandleError(err: unknown): err is Error {
   return isPFrameDriverError(err) && /^Invalid P(Frame|Table) handle/.test(err.message);
 }
 
+/** What summing up the handles of block outputs uses of the PFrame driver. */
+export type OutputsDriver = Pick<PFrameDriver, "getSpec" | "listColumns"> & {
+  getShape(handle: PTableHandle, signal?: AbortSignal): Promise<PTableShape>;
+};
+
 /**
  * Try to resolve a 64-char hex handle as PTable, then PFrame.
  * Returns a summary object or the original string if neither works.
  */
 async function resolveHandle(
   handle: string,
-  driver: Pick<PFrameDriver, "getSpec" | "getShape" | "listColumns">,
+  driver: OutputsDriver,
   maxColumns: number,
   cache: Map<string, unknown>,
+  signal: AbortSignal | undefined,
 ): Promise<unknown> {
   if (cache.has(handle)) return cache.get(handle);
 
   // Try PTable first (has rows — more useful info)
   try {
     const spec = await driver.getSpec(handle as PTableHandle);
-    const shape = await driver.getShape(handle as PTableHandle);
+    const shape = await driver.getShape(handle as PTableHandle, signal);
     const summary: Record<string, unknown> = {
       _type: "PTable",
       handle,
@@ -123,21 +131,26 @@ async function resolveHandle(
  */
 async function resolveHandlesInValue(
   value: unknown,
-  driver: Parameters<typeof resolveHandle>[1],
+  driver: OutputsDriver,
   maxColumns: number,
   cache: Map<string, unknown>,
+  signal: AbortSignal | undefined,
 ): Promise<unknown> {
   if (value === null || value === undefined) return value;
   if (typeof value === "string") {
-    return HEX_HASH_RE.test(value) ? resolveHandle(value, driver, maxColumns, cache) : value;
+    return HEX_HASH_RE.test(value)
+      ? resolveHandle(value, driver, maxColumns, cache, signal)
+      : value;
   }
   if (typeof value !== "object") return value;
   if (Array.isArray(value)) {
-    return Promise.all(value.map((v) => resolveHandlesInValue(v, driver, maxColumns, cache)));
+    return Promise.all(
+      value.map((v) => resolveHandlesInValue(v, driver, maxColumns, cache, signal)),
+    );
   }
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    out[k] = await resolveHandlesInValue(v, driver, maxColumns, cache);
+    out[k] = await resolveHandlesInValue(v, driver, maxColumns, cache, signal);
   }
   return out;
 }
@@ -166,11 +179,19 @@ export function dedupeHandleSummaries(outputs: Record<string, unknown>): Record<
   return Object.fromEntries(Object.entries(outputs).map(([key, v]) => [key, walk(v, key)]));
 }
 
-/** Converts a PTableVector column to a JSON-serializable array using the SDK helper. */
-function vectorToJson(vector: PTableVector, rows: number): (string | number | null)[] {
-  const result: (string | number | null)[] = [];
+/**
+ * Converts a PTableVector column to a JSON-serializable array using the SDK helper. Binary values,
+ * which the helper does not read, are given by their size, `{bytes: N}`; NA as `null`.
+ */
+function vectorToJson(vector: PTableVector, rows: number): unknown[] {
+  const result: unknown[] = [];
   for (let i = 0; i < rows; i++) {
-    result.push(pTableValue(vector, i));
+    if (vector.type === ValueType.Bytes) {
+      const value: unknown = vector.data[i];
+      result.push(
+        isValueNA(vector, i) || !(value instanceof Uint8Array) ? null : { bytes: value.length },
+      );
+    } else result.push(pTableValue(vector, i));
   }
   return result;
 }
@@ -443,6 +464,11 @@ export async function queryTableResult(
     throw err;
   }
 
+  if (columns !== undefined && columns.length === 0)
+    return errorResult(
+      "`columns` is empty: there is nothing to read.",
+      "Leave `columns` out to read every column, or name the indices of the ones you need.",
+    );
   const columnIndices = columns ?? spec.map((_: PTableColumnSpec, i: number) => i);
   const outOfRange = columnIndices.filter((i) => !Number.isInteger(i) || i < 0 || i >= spec.length);
   if (outOfRange.length > 0)
@@ -488,6 +514,15 @@ export async function queryTableResult(
       label: readAnnotation(s.spec, Annotation.Label),
     };
   });
+  const bytesColumns = columnIndices.filter((_, i) => vectors[i]?.type === ValueType.Bytes);
+  const bytesNote =
+    bytesColumns.length > 0
+      ? {
+          note:
+            `Columns ${bytesColumns.join(", ")} hold binary values; they are given by their ` +
+            "size, `{bytes: N}`.",
+        }
+      : {};
   const hasMore = offset + actualRows < totalRows;
 
   if (transform) {
@@ -514,6 +549,7 @@ export async function queryTableResult(
       totalRows,
       hasMore,
       ...(hasMore ? { nextOffset: offset + actualRows } : {}),
+      ...bytesNote,
       columns: columnHeaders,
       rows,
     },
@@ -539,8 +575,9 @@ export type BlockOutputsOptions = {
  */
 export async function blockOutputsResult(
   outputs: Record<string, unknown>,
-  driver: Pick<PFrameDriver, "getSpec" | "getShape" | "listColumns">,
+  driver: OutputsDriver,
   options: BlockOutputsOptions,
+  signal?: AbortSignal,
 ) {
   const all = Object.keys(outputs);
   if (options.keys !== undefined) {
@@ -571,7 +608,7 @@ export async function blockOutputsResult(
     }
     result[key] =
       options.resolveHandles === "full"
-        ? await resolveHandlesInValue(value, driver, options.maxColumns, cache)
+        ? await resolveHandlesInValue(value, driver, options.maxColumns, cache, signal)
         : value;
   }
 
@@ -638,7 +675,7 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
           ),
       }),
     },
-    async ({ projectId, blockId, keys, maxColumns, resolveHandles }) => {
+    async ({ projectId, blockId, keys, maxColumns, resolveHandles }, call) => {
       return await ctx.withProject(projectId, async (project) => {
         const { block, error } = await findBlock(project, projectId, blockId);
         if (error) return error;
@@ -649,12 +686,12 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
             "The block may not have been run. Use get_project_overview to check its calculationStatus, then run_block if needed.",
           );
         ctx.rememberHandles(projectId, state.outputs);
-        return await blockOutputsResult(state.outputs, driver(), {
-          block,
-          keys,
-          maxColumns,
-          resolveHandles: resolveHandles ?? "full",
-        });
+        return await blockOutputsResult(
+          state.outputs,
+          driver(),
+          { block, keys, maxColumns, resolveHandles: resolveHandles ?? "full" },
+          querySignal(call?.mcpReq.signal),
+        );
       });
     },
   );
@@ -767,7 +804,8 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
           .array(z.number())
           .optional()
           .describe(
-            "Column indices to retrieve (default: all). Use get_block_outputs to see column indices.",
+            "Column indices to retrieve (default: all; not empty). Use get_block_outputs to see " +
+              "column indices. Binary columns give each value's size, `{bytes: N}`.",
           ),
         offset: z.number().optional().default(0).describe("Row offset (default 0)"),
         limit: z.number().optional().default(50).describe("Number of rows to return (default 50)."),

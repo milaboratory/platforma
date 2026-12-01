@@ -312,6 +312,33 @@ describe("query_table", () => {
     expect(calls.getData).toHaveLength(0);
   });
 
+  test("a binary column gives each value's size, with a note, instead of failing the call", async () => {
+    const { driver } = fakeDriver({ rows: 3 });
+    const bytes: PTableVector = {
+      type: "Bytes",
+      data: [new Uint8Array(4), null, new Uint8Array(10)],
+    };
+    driver.getData = async (_h, columns) =>
+      columns.map((c): PTableVector =>
+        c === 1 ? bytes : { type: "Int", data: Int32Array.of(0, 1, 2) },
+      );
+    const r = out(await queryTableResult(driver, base));
+    expect(r.rows).toEqual([
+      [0, { bytes: 4 }],
+      [1, null],
+      [2, { bytes: 10 }],
+    ]);
+    expect(r.note).toContain("Columns 1 hold binary values");
+  });
+
+  test("an empty `columns` is refused: there would be no next page to read", async () => {
+    const { driver, calls } = fakeDriver();
+    expect(out(await queryTableResult(driver, { ...base, columns: [] }))).toMatch(
+      /^ERROR: `columns` is empty/,
+    );
+    expect(calls.getData).toHaveLength(0);
+  });
+
   test("transform sees totalRows", async () => {
     const { driver } = fakeDriver({ rows: 7 });
     expect(
@@ -362,6 +389,25 @@ describe("get_block_outputs", () => {
         }),
       ),
     ).toMatch(/no outputs nope.*frame, table, broken, empty/s);
+  });
+
+  test("the table's size is read with the request's signal", async () => {
+    const { driver } = fakeDriver();
+    const signals: (AbortSignal | undefined)[] = [];
+    const getShape = driver.getShape;
+    driver.getShape = async (h, signal) => {
+      signals.push(signal);
+      return await getShape(h, signal);
+    };
+    const signal = new AbortController().signal;
+    await blockOutputsResult(
+      outputs,
+      driver,
+      { block, maxColumns: 2, resolveHandles: "full" },
+      signal,
+    );
+    expect(signals.length).toBeGreaterThan(0);
+    expect(signals.every((s) => s === signal)).toBe(true);
   });
 
   test("`resolveHandles: none` leaves handles as they are", async () => {

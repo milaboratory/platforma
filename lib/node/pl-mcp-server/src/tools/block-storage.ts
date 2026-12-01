@@ -1,4 +1,8 @@
-import { BLOCK_STORAGE_FACADE_VERSION, isBlockStorage } from "@platforma-sdk/model";
+import {
+  BLOCK_STORAGE_FACADE_VERSION,
+  isBlockStorage,
+  normalizeBlockStorage,
+} from "@platforma-sdk/model";
 import { importsOf, type ImportsSummary } from "./imports";
 import { estimateTokens, summarizeOutputs, type OutputSummary } from "./tokens";
 import { errorResult } from "./types";
@@ -61,49 +65,68 @@ export function legacyError(blockId: string) {
   );
 }
 
+/**
+ * The error of an `add_block` or `update_block` given a block pack on the legacy block API
+ * (D-003): nothing was `created` or `changed`.
+ */
+export function legacyPackError(nothing: "created" | "changed") {
+  return errorResult(
+    `This block is built on the legacy block API, which MCP does not support. Nothing was ` +
+      `${nothing}.`,
+    "Use a newer version of the block.",
+  );
+}
+
+/**
+ * The version of a block's or a plugin's data model, as stored: a string; a number in storage
+ * written by early SDK releases, shown as it is (the SDK's `normalizeBlockStorage` replaces it
+ * with its legacy marker, which says less).
+ */
+export type DataVersion = string | number | undefined;
+
+/** The stored `__dataVersion` of `entry`. */
+function dataVersionOf(entry: unknown): DataVersion {
+  if (!isRecord(entry)) return undefined;
+  const version = entry.__dataVersion;
+  return typeof version === "string" || typeof version === "number" ? version : undefined;
+}
+
 /** The data of one plugin of a block. */
 export type PluginStorage = {
   /** The plugin type (its globally unique name). */
   name: string;
-  dataVersion: string | undefined;
+  dataVersion: DataVersion;
   data: unknown;
 };
 
 /** What a block keeps in its storage, read without running its model. */
 export type StorageView = {
-  dataVersion: string | undefined;
+  dataVersion: DataVersion;
   data: unknown;
   /** Plugin handle → its data; plugins the block registers, nothing else. */
   plugins: Record<string, PluginStorage>;
 };
 
 /**
- * Reads a block's raw storage (`blockStorage` of the block state). Storage in another format (a
- * block that has not written any yet) is read as the data itself, as the SDK's
- * `normalizeBlockStorage` does.
+ * Reads a block's raw storage (`blockStorage` of the block state) through the SDK's
+ * `normalizeBlockStorage`: the data, and the data of every plugin the block registers. Storage in
+ * another format (a block that has not written any yet) is read as the data itself, as the SDK
+ * does, with no version. Data versions are read as stored ({@link DataVersion}).
  */
 export function readStorageView(rawStorage: unknown): StorageView {
   if (!isBlockStorage(rawStorage)) return { dataVersion: undefined, data: rawStorage, plugins: {} };
+  const storage = normalizeBlockStorage(rawStorage);
+  const stored = new Map<string, unknown>(Object.entries(storage.__plugins ?? {}));
   const plugins: Record<string, PluginStorage> = {};
-  const registry: Record<string, unknown> = rawStorage.__pluginRegistry ?? {};
-  const stored: Record<string, unknown> = rawStorage.__plugins ?? {};
-  for (const [handle, name] of Object.entries(registry)) {
-    const entry = stored[handle];
+  for (const [handle, name] of Object.entries(storage.__pluginRegistry ?? {})) {
+    const entry = stored.get(handle);
     plugins[handle] = {
       name: String(name),
-      dataVersion:
-        isRecord(entry) && typeof entry.__dataVersion === "string"
-          ? entry.__dataVersion
-          : undefined,
+      dataVersion: dataVersionOf(entry),
       data: isRecord(entry) ? entry.__data : undefined,
     };
   }
-  const version = rawStorage.__dataVersion;
-  return {
-    dataVersion: typeof version === "string" ? version : undefined,
-    data: rawStorage.__data,
-    plugins,
-  };
+  return { dataVersion: dataVersionOf(rawStorage), data: storage.__data, plugins };
 }
 
 /** A data value as a block view gives it: the value itself, or its outline when it is large. */
@@ -123,8 +146,8 @@ export function boundData(data: unknown, hint: string): BoundedData {
 export type BlockView =
   | ({
       modelApiVersion: number | undefined;
-      dataVersion: string | undefined;
-      plugins?: Record<string, { name: string; dataVersion: string | undefined } & BoundedData>;
+      dataVersion: DataVersion;
+      plugins?: Record<string, { name: string; dataVersion: DataVersion } & BoundedData>;
       outputs: OutputSummary[];
       /** The files the block imports, when its outputs carry import progress. */
       imports?: ImportsSummary;

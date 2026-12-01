@@ -5,8 +5,8 @@ import {
   ModelAPIVersionMismatchError,
 } from "@milaboratories/pl-errors";
 import type { BlockReadiness } from "@milaboratories/pl-middle-layer";
-import type { AddBlockDeps, AddBlockInput, RunProject } from "./blocks";
-import { addBlock, runBlockResult } from "./blocks";
+import type { AddBlockDeps, AddBlockInput, RunProject, UpdateProject } from "./blocks";
+import { addBlock, runBlockResult, updateBlockResult } from "./blocks";
 import type { ReadinessOverviewBlock } from "./readiness";
 
 const devSpec: AddBlockInput["spec"] = { type: "dev-v2", folder: "/blocks/enter-numbers" };
@@ -237,5 +237,38 @@ describe("run_block", () => {
     const result: Result = await runBlockResult(project, "p", "nope");
     expect(result.isError).toBe(true);
     expect(runs).toEqual([]);
+  });
+});
+
+describe("update_block", () => {
+  function updateProject(outcome: () => void) {
+    const calls: { blockId: string; resetArgs: boolean | undefined; required?: number }[] = [];
+    const project: UpdateProject = {
+      overview: { getValue: async () => ({ blocks: [{ id: "b" }] }) },
+      updateBlockPack: async (blockId, _spec, resetArgs, _author, ops) => {
+        calls.push({ blockId, resetArgs, required: ops?.requireModelAPIVersion });
+        outcome();
+      },
+    };
+    return { project, calls };
+  }
+  const update = { projectId: "p", blockId: "b", spec: resolvedSpec };
+  const author = { authorId: "test", localVersion: 1 };
+
+  test("asks for a pack on the current block API", async () => {
+    const { project, calls } = updateProject(() => {});
+    const result: Result = await updateBlockResult(project, update, author);
+    expect(JSON.parse(result.content[0].text)).toEqual({ ok: true });
+    expect(calls).toEqual([{ blockId: "b", resetArgs: false, required: 2 }]);
+  });
+
+  test("refuses a pack on the legacy block API, saying nothing was changed", async () => {
+    const { project } = updateProject(() => {
+      throw new ModelAPIVersionMismatchError("b", 2, 1);
+    });
+    const result: Result = await updateBlockResult(project, update, author);
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("legacy block API");
+    expect(result.content[0].text).toContain("Nothing was changed");
   });
 });

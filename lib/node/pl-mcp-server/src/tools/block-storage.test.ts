@@ -51,6 +51,29 @@ describe("readStorageView", () => {
     });
   });
 
+  test("a numeric data version of early storage is kept as it is", () => {
+    const view = readStorageView({
+      __pl_a7f3e2b9__: "v1",
+      __dataVersion: 1,
+      __data: { a: 1 },
+      __pluginRegistry: { counter: "counterPlugin" },
+      __plugins: { counter: { __dataVersion: 2, __data: { count: 1 } } },
+    });
+    expect(view.dataVersion).toBe(1);
+    expect(view.data).toEqual({ a: 1 });
+    expect(view.plugins.counter).toEqual({
+      name: "counterPlugin",
+      dataVersion: 2,
+      data: { count: 1 },
+    });
+  });
+
+  test("storage without plugin fields has no plugins", () => {
+    expect(
+      readStorageView({ __pl_a7f3e2b9__: "v1", __dataVersion: "v1", __data: 5 }).plugins,
+    ).toEqual({});
+  });
+
   test("storage in another format is the data itself", () => {
     expect(readStorageView({ x: 1 })).toEqual({
       dataVersion: undefined,

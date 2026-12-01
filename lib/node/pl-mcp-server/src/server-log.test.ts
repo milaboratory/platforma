@@ -271,6 +271,30 @@ describe("a slow call", () => {
 
     expect(lines.map((line) => line.level)).toEqual(["info"]);
   });
+
+  test("of a write asked to wait for the block is not reported; one that was not is", async () => {
+    const { log, lines, returning } = logOnManualClock();
+
+    // set_block_data waits by default; add_block only with `wait: true`.
+    await log.run("set_block_data", { projectId: "p-1" }, returning(textResult(1), 30_000));
+    await log.run("add_block", { projectId: "p-1", wait: true }, returning(textResult(1), 30_000));
+    expect(lines.map((line) => line.level)).toEqual(["info", "info"]);
+
+    await log.run(
+      "set_block_data",
+      { projectId: "p-1", wait: false },
+      returning(textResult(1), 30_000),
+    );
+    await log.run("add_block", { projectId: "p-1" }, returning(textResult(1), 30_000));
+    expect(lines.map((line) => line.level)).toEqual([
+      "info",
+      "info",
+      "info",
+      "warn",
+      "info",
+      "warn",
+    ]);
+  });
 });
 
 describe("a wait that ran out of time", () => {
@@ -431,9 +455,11 @@ describe("argument values", () => {
     const { log, lines, everything, returning, throwing } = logOnManualClock({ slowCallMs: 1 });
 
     await log.run("connect_to_server", args, returning(textResult({ status: "connected" }), 5));
-    await log.run("set_block_data", args, returning(errorResult("Block is not ready."), 5));
+    // Without `wait: false`, a long set_block_data is a wait, not a slow call.
+    const write = { ...args, wait: false };
+    await log.run("set_block_data", write, returning(errorResult("Block is not ready."), 5));
     await expect(
-      log.run("set_block_data", args, throwing(new Error("Not connected to a server."), 5)),
+      log.run("set_block_data", write, throwing(new Error("Not connected to a server."), 5)),
     ).rejects.toThrow("Not connected");
     await log.run("await_block_done", args, returning(timedOutResult({ status: "Running" }), 5));
 
@@ -449,7 +475,7 @@ describe("argument values", () => {
     // What is written about the arguments: the two ids, the size and the top-level names.
     expect(written).toContain("project=p-1 block=b-1");
     expect(written).toContain(`argsBytes=${Buffer.byteLength(JSON.stringify(args))}`);
-    expect(written).toContain("argKeys=projectId,blockId,addr,login,password,data,code");
+    expect(written).toContain("argKeys=projectId,blockId,addr,login,password,data,code,wait");
   });
 
   test("an id that is not a plain token is quoted and cut, so the line stays one line", async () => {

@@ -1,9 +1,5 @@
 import type { BlockPackSpecAny, Project } from "@milaboratories/pl-middle-layer";
 import { BlockKindRef, CentralBlockRegistry } from "@milaboratories/pl-middle-layer";
-import {
-  BlockInitParamsRejectedError,
-  ModelAPIVersionMismatchError,
-} from "@milaboratories/pl-errors";
 import { BLOCK_STORAGE_FACADE_VERSION, type BlockKindReference } from "@platforma-sdk/model";
 import { z } from "zod";
 import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
@@ -16,10 +12,12 @@ import {
   WRITE_WAIT_MAX_MS,
   WRITE_WAIT_MIN_MS,
 } from "./block-state";
-import { blockStatus, findBlock, unknownBlockResult } from "./readiness";
+import { blockStatus, type BlockLookupProject, findBlock, unknownBlockResult } from "./readiness";
 import { clampWait } from "./settle";
 import { page, pagingArgs } from "./paging";
 import { writeQueueOf } from "./write-queue";
+import { isBlockInitParamsRejectedError, isModelApiVersionMismatchError } from "./errors";
+import { legacyPackError } from "./block-storage";
 
 /** How many blocks list_available_blocks returns when the caller does not say. */
 export const AVAILABLE_BLOCKS_DEFAULT_LIMIT = 100;
@@ -171,17 +169,12 @@ export async function addNewBlock(
     );
     return { blockId };
   } catch (e: unknown) {
-    if (e instanceof ModelAPIVersionMismatchError)
-      return refuse(
-        "This block is built on the legacy block API, which MCP does not support. " +
-          "Nothing was created.",
-        "Use a newer version of the block.",
-      );
-    if (e instanceof BlockInitParamsRejectedError)
+    if (isModelApiVersionMismatchError(e)) return { result: legacyPackError("created") };
+    if (isBlockInitParamsRejectedError(e))
       return refuse(
         `The block did not accept the params: ${e.reason}. Nothing was created.`,
-        "Fix the params and call add_block again. get_block_params on a configured block " +
-          "of the same kind shows the expected shape.",
+        "Fix the params and call add_block again. get_block_contract on the kind shows the " +
+          "params it accepts.",
       );
     throw e;
   }
@@ -229,6 +222,34 @@ export async function runBlockResult(project: RunProject, projectId: string, blo
   return textResult(Array.isArray(started) ? { ok: true, started } : { ok: true, started: true });
 }
 
+/** What `update_block` needs of a project; a middle-layer `Project` has it. */
+export type UpdateProject = BlockLookupProject<{ id: string }> & Pick<Project, "updateBlockPack">;
+
+/**
+ * Moves a block to another block pack (D-003: one on the current block API only). Nothing is
+ * changed when the block is not in the project or the pack is on the legacy block API.
+ */
+export async function updateBlockResult(
+  project: UpdateProject,
+  input: { projectId: string; blockId: string; spec: BlockPackSpecAny; resetArgs?: boolean },
+  author: AuthorMarker,
+) {
+  const { projectId, blockId } = input;
+  const { error } = await findBlock(project, projectId, blockId, { nothingChanged: true });
+  if (error) return error;
+  try {
+    await writeQueueOf(project).run({ blockId }, () =>
+      project.updateBlockPack(blockId, input.spec, input.resetArgs ?? false, author, {
+        requireModelAPIVersion: BLOCK_STORAGE_FACADE_VERSION,
+      }),
+    );
+  } catch (e: unknown) {
+    if (isModelApiVersionMismatchError(e)) return legacyPackError("changed");
+    throw e;
+  }
+  return textResult({ ok: true });
+}
+
 export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): void {
   server.registerTool(
     "add_block",
@@ -243,7 +264,10 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
         "`params` are the initialization params of the block's kind: the block's own model checks " +
         "them and builds its initial state from them. Without `params` the block starts in its " +
         "default state. get_block_contract shows the params a kind accepts, get_block_params the " +
-        "params of an existing block.\n\n" +
+        "params of an existing block. Without params, configure the block afterwards: read its " +
+        "options outputs (get_block_outputs; references to results of blocks above come from " +
+        "there), then write its data with set_block_data. Params and data can name the same " +
+        "thing differently: read the data with get_block_state first.\n\n" +
         "References to other blocks inside `params` must hold real block ids of this project, " +
         "copied from tool results. Params copied from another project or a template hold other " +
         "ids: map each of them to a block of this project with `blockIds`.\n\n" +
@@ -305,7 +329,9 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
       title: "Update Block",
       annotations: hints.destructive,
       description:
-        "Update an existing block's pack (reload from registry or dev folder). Use after rebuilding a dev block to pick up changes without removing/re-adding it.",
+        "Update an existing block's pack (reload from registry or dev folder). Use after " +
+        "rebuilding a dev block to pick up changes without removing/re-adding it. Only block " +
+        "packs on the current block API are taken; on any error nothing is changed.",
       inputSchema: z.object({
         projectId: z.string().describe("Project ID"),
         blockId: z.string().describe("Block ID to update"),
@@ -329,23 +355,20 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
         resetArgs: z
           .boolean()
           .optional()
-          .describe("Reset block arguments to initial values (default: false)"),
+          .describe(
+            "Start the block over from its initial state: its data and the data of its plugins " +
+              "are discarded (default: false, the data is kept and migrated).",
+          ),
       }),
     },
     async ({ projectId, blockId, spec, resetArgs }) => {
-      return await ctx.withProject(projectId, async (project) => {
-        const { error } = await findBlock(project, projectId, blockId, { nothingChanged: true });
-        if (error) return error;
-        await writeQueueOf(project).run({ blockId }, () =>
-          project.updateBlockPack(
-            blockId,
-            spec as BlockPackSpecAny,
-            resetArgs ?? false,
-            ctx.getAuthorMarker(),
-          ),
-        );
-        return textResult({ ok: true });
-      });
+      return await ctx.withProject(projectId, (project) =>
+        updateBlockResult(
+          project,
+          { projectId, blockId, spec: spec as BlockPackSpecAny, resetArgs },
+          ctx.getAuthorMarker(),
+        ),
+      );
     },
   );
 
@@ -510,7 +533,9 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
       if (!ctx.callbacks.getBlockInfo) {
         return errorResult(
           "Block info is not available in this environment.",
-          'Maybe the name of the block was written incerrectly. Use list_available_blocks to browse blocks instead. Or ask user to check "Additional Registries" in Settings panel',
+          "Block info comes from the registries of the desktop application, and this server " +
+            "is not running inside it. add_block with a `kind` spec, and get_block_contract, " +
+            "resolve blocks without it.",
         );
       }
       const registry = registryId ?? registryUrl;

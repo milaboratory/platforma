@@ -154,6 +154,12 @@ export type AddBlockOps = {
   requireModelAPIVersion?: number;
 };
 
+/** Options of {@link Project.updateBlockPack}. */
+export type UpdateBlockPackOps = {
+  /** Refuse a block pack whose model API version differs from this one. */
+  requireModelAPIVersion?: number;
+};
+
 /** Options of {@link Project.mutateBlockStorage}. */
 export type MutateBlockStorageOps = {
   /**
@@ -605,15 +611,29 @@ export class Project {
   /**
    * Update block to new block pack, optionally resetting args and ui state to
    * initial values
+   *
+   * @throws ModelAPIVersionMismatchError when `ops.requireModelAPIVersion` differs from the
+   *   model API version of the new block pack; nothing is changed
    * */
   public async updateBlockPack(
     blockId: string,
     blockPackSpec: BlockPackSpecAny,
     resetArgs: boolean = false,
     author?: AuthorMarker,
+    ops: UpdateBlockPackOps = {},
   ): Promise<void> {
     const preparedBp = await this.env.bpPreparer.prepare(blockPackSpec);
     const blockCfg = extractConfig(preparedBp.config);
+
+    if (
+      ops.requireModelAPIVersion !== undefined &&
+      blockCfg.modelAPIVersion !== ops.requireModelAPIVersion
+    )
+      throw new ModelAPIVersionMismatchError(
+        blockId,
+        ops.requireModelAPIVersion,
+        blockCfg.modelAPIVersion,
+      );
 
     this.env.runtimeCapabilities.throwIfIncompatible(blockCfg.featureFlags);
     throwIfMissingServerCapabilities(this.env.pl, preparedBp.requiredCapabilities);

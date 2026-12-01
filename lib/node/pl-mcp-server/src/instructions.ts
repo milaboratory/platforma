@@ -11,15 +11,16 @@ export const SERVER_INSTRUCTIONS = `Platforma Desktop: build and run data analys
 Order of work:
 1. Connection: get_connection_status. If not connected: list_connections, then connect_to_server.
 2. Project: list_projects finds a project, create_project makes a new one. Every tool that works on a project takes its projectId.
-3. Add blocks: list_available_blocks finds a block; add_block adds it, with params to configure it at creation; get_block_contract shows the params a block accepts. Add blocks in the order the data flows.
+3. Add blocks: list_available_blocks finds a block; add_block adds it, with params to configure it at creation (get_block_contract shows the params a kind accepts), or bare, in its default state. Add blocks in the order the data flows.
 4. Configure a block: read, change, write whole. get_block_state returns the block's data, its plugins' data and an output summary. Change the data and write the whole object back with set_block_data (or send an \`update\` expression the server evaluates against the current data). A plugin's data is written the same way, with its handle as pluginId. set_block_data waits for the block's outputs to settle on the new data and returns its readiness. The choices a block offers for its inputs (datasets, columns of blocks above) are in its outputs: get_block_outputs; get_column_values lists the values of a column.
+   From scratch: add the block bare, read its options outputs (the references to results of blocks above are there), copy the references you need into its data and write it with set_block_data. Creation params and data names can differ: read the data with get_block_state before writing it.
    Files: list_files finds them, get_file_handles makes import handles, and the handles go into the block's data with set_block_data. read_file reads a local file or a block's output blob.
 5. Check and run: the readiness (get_block_state, set_block_data) says whether a block can run and, if not, why, in the block's own words. get_project_overview shows the status of every block. run_block starts a block together with the stale blocks above it; await_block_done waits for it (waitForImports: also for its file uploads).
 6. Results: get_block_outputs, then list_columns and query_table for tables, get_block_logs for logs.
 
 Rules:
-- Project ids, block ids, references to blocks and columns, and table handles come from tool results. Copy them; do not compose them.
-- set_block_data replaces the data: send the whole object, not the changed part. A write that leaves out a top-level key is refused unless the key is named in removeKeys.
+- Project ids, block ids, references to blocks and columns, and table handles come from tool results. Copy them; do not compose them. The one exception: a reference to a result of a block above, {__isRef: true, blockId, name}, may be written by hand when get_block_contract declares that shape and you know the result's name, with the real id of a block above.
+- set_block_data replaces the data: send the whole object, not the changed part, or an update expression to change some fields. A write that leaves out a top-level key is refused unless the key is named in removeKeys.
 - Large results come as an outline of keys, types and sizes; read the part you need with transform.
 - Changing a block's data can make its results, and the results of blocks that read them, stale until they run again.
 - Waits are bounded: a wait that runs out returns what is still pending (timedOut or settled: false), not an error. Call again.

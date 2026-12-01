@@ -15,3 +15,8 @@ MCP: fixes from the final review.
 - `delete_project` is refused while another call of the same server works on the project (two agents on one application), with the same message as for other holders.
 - `get_block_logs` finds a log that is an output's value or sits at any depth, keys each log by its output (`<output key>/<sample id>`) so logs of one sample in two outputs no longer overwrite each other, and no longer fails on outputs whose `data` is not a list.
 - `run_block` refuses a block that cannot run, naming its blockers, and starts nothing; it answers with the blocks it started, or `nothingToRun: true` when everything is up to date. `Project.runBlock` returns the ids of the blocks it started.
+- `update_block` refuses a block pack on the legacy block API, as `add_block` does; its `resetArgs` says it discards the block's data and its plugins' data. `Project.updateBlockPack` takes `requireModelAPIVersion`.
+- `query_table` gives the values of a binary column by their size instead of failing, and refuses an empty `columns`. `get_block_outputs` reads table sizes under the request's signal and a timeout.
+- Texts: the server instructions and `add_block` describe configuring a block from scratch (add it bare, read its options outputs, write its data) and when a reference may be written by hand; `set_block_data` says `data` replaces the stored value whole and `update` edits some fields; a rejected `params` points to `get_block_contract`; `get_block_info` without the application says why.
+- The call log no longer reports as slow a `set_block_data` or `add_block` that was asked to wait.
+- Block storage is read through the SDK's `normalizeBlockStorage`; a numeric data version of early storage is shown as it is.
