@@ -248,10 +248,83 @@ describe("over the cap", () => {
   });
 
   test("the cap is a parameter", () => {
-    const contract = extractParamsContract(fixture("named"), 100);
+    const contract = extractParamsContract(fixture("named"), 1000);
     expect(contract.complete).toBe(false);
     expect(contract.declaration).toContain("  datasetRef?: PlRef;");
     expect(contract.declaration).toContain("  numPoints?: string;");
+  });
+
+  test("Partial, Required and Readonly set the outlined fields' modifiers", () => {
+    const padding = "x".repeat(200);
+    const source = `${ENVELOPE}
+type Inner = { datasets: string; label?: string; /** ${padding} */ pad: string };
+type BlockParams = Partial<{ datasets: string; inner: Required<Inner> }> &
+  Required<Pick<Inner, "label">> &
+  Readonly<Omit<Inner, "label" | "pad">>;
+declare const kind: CompiledBlockKind<BlockParams>;
+`;
+    const contract = extractParamsContract(source, 400);
+    expect(contract.complete).toBe(false);
+    expect(contract.declaration).toContain("  datasets?: string;\n  inner?: Required<Inner>;");
+    expect(contract.declaration).toContain("  label: string;");
+    expect(contract.declaration).toContain("  readonly datasets: string;");
+    expectDeclarations(contract.declaration);
+  });
+
+  test("the outline keeps to the cap: docs cut first, then the last fields named as left out", () => {
+    const longDoc = "A sentence of documentation. ".repeat(20);
+    const fields = Array.from(
+      { length: 1000 },
+      (_, i) => `  /**\n   * Field ${i}.\n   * ${longDoc}\n   */\n  field${i}: string;`,
+    );
+    const source = `${ENVELOPE}
+/**
+ * The params.
+ * ${longDoc.repeat(20)}
+ */
+type BlockParams = {
+${fields.join("\n")}
+};
+declare const kind: CompiledBlockKind<BlockParams>;
+`;
+    const contract = extractParamsContract(source);
+    const { declaration } = contract;
+    expect(contract.complete).toBe(false);
+    expect(Buffer.byteLength(declaration)).toBeLessThanOrEqual(PARAMS_CONTRACT_CAP_BYTES);
+    // The params' doc is down to its first line, the fields have no docs.
+    expect(declaration).toContain("/** The params. */\n// Outline:");
+    expect(declaration).not.toContain("A sentence of documentation");
+    expect(declaration).not.toContain("/** Field 0. */");
+    expect(declaration).toContain("  field0: string;");
+    const left = /\/\/ Fields left out to stay under the limit \((\d+)\): field(\d+), /.exec(
+      declaration,
+    );
+    expect(left).not.toBeNull();
+    const [, count, first] = left!.map(Number);
+    expect(first + count).toBe(1000);
+    expect(declaration).toContain(`  field${first - 1}: string;`);
+    expect(declaration).not.toContain(`  field${first}: string;`);
+    expect(declaration).toMatch(/, … \d+ more\n\};$/);
+    expectDeclarations(declaration);
+  });
+
+  test("an outline that fits keeps the fields' first doc lines", () => {
+    const more = "More text. ".repeat(10);
+    const fields = Array.from(
+      { length: 40 },
+      (_, i) => `  /**\n   * Field ${i}.\n   * ${more}\n   */\n  field${i}: string;`,
+    );
+    const source = `${ENVELOPE}
+type BlockParams = {
+${fields.join("\n")}
+};
+declare const kind: CompiledBlockKind<BlockParams>;
+`;
+    const contract = extractParamsContract(source, 2000);
+    expect(contract.complete).toBe(false);
+    expect(contract.fullBytes).toBeGreaterThan(2000);
+    expect(contract.declaration).toContain("  /** Field 39. */\n  field39: string;");
+    expect(contract.declaration).not.toContain("left out");
   });
 });
 

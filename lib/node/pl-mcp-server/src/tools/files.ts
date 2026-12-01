@@ -11,7 +11,7 @@ import * as fsp from "node:fs/promises";
 import * as path from "node:path";
 import { z } from "zod";
 import { isImportHandle } from "./imports";
-import { safeEval } from "./sandbox";
+import { safeEval, SandboxError, TIMEOUT } from "./sandbox";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, RESULT_CHAR_LIMIT, textResult, transformFailedResult } from "./types";
 import { isRecord } from "./value-outline";
@@ -28,6 +28,8 @@ export const READ_DEFAULT_BYTES = 16_384;
 export const READ_MAX_BYTES = 65_536;
 /** The most bytes `read_file` reads for a `transform`. */
 export const READ_MAX_TRANSFORM_BYTES = 4 * 1024 * 1024;
+/** How long matching `pattern` against the names of one folder may take, in milliseconds. */
+export const PATTERN_TIME_BUDGET_MS = 500;
 /** How long one read of a block's blob may take before it is given up. */
 const BLOB_READ_TIMEOUT_MS = 60_000;
 /** Default timeout of a `transform`, in milliseconds. */
@@ -137,49 +139,88 @@ export type ListPage = {
 
 /** Options of {@link pageEntries}. */
 export type PageOptions = {
-  pattern?: RegExp;
+  /** A regular expression the name must match, tested in the sandbox ({@link matchNames}). */
+  pattern?: string;
   type?: "file" | "dir";
   offset: number;
   limit: number;
 };
 
+/** A `pattern` of `list_files` that does not parse, or takes too long to match. */
+export class PatternError extends Error {
+  constructor(
+    message: string,
+    readonly hint: string,
+  ) {
+    super(message);
+    this.name = "PatternError";
+  }
+}
+
 /**
- * Filters entries by `pattern` (tested against the name) and `type`, sorts them by name and
+ * The indices of the names `pattern` matches. The caller's regular expression runs in the
+ * sandbox, all names in one evaluation under `budgetMs`: a pattern that backtracks
+ * catastrophically is stopped there instead of blocking the server. Throws a
+ * {@link PatternError} when the pattern does not parse or runs out of time.
+ */
+export async function matchNames(
+  pattern: string,
+  names: string[],
+  budgetMs: number = PATTERN_TIME_BUDGET_MS,
+): Promise<number[]> {
+  try {
+    const hits = await safeEval(
+      "(() => { const re = new RegExp(pattern); const hits = []; " +
+        "for (let i = 0; i < names.length; i++) if (re.test(names[i])) hits.push(i); " +
+        "return hits; })()",
+      { pattern, names },
+      budgetMs,
+    );
+    return hits as number[];
+  } catch (e: unknown) {
+    if (e instanceof SandboxError && e.errorClass === TIMEOUT)
+      throw new PatternError(
+        `\`pattern\` took longer than ${budgetMs} ms to match ${names.length} ` +
+          `${names.length === 1 ? "name" : "names"}.`,
+        "Simplify it: avoid nested repetition such as `(a+)+`, or anchor it with ^…$.",
+      );
+    if (e instanceof SandboxError && e.errorClass === "SyntaxError")
+      throw new PatternError(
+        `\`pattern\` is not a valid regular expression: ${e.message}`,
+        "Give a JavaScript regular expression, e.g. `^S\\d+_R[12]\\.fastq\\.gz$`.",
+      );
+    throw e;
+  }
+}
+
+/**
+ * Filters entries by `type` and `pattern` (tested against the name), sorts them by name and
  * returns the page `[offset, offset + limit)`.
  */
-export function pageEntries<E extends { name: string; type: "file" | "dir" }>(
+export async function pageEntries<E extends { name: string; type: "file" | "dir" }>(
   entries: E[],
   options: PageOptions,
-): { total: number; page: E[]; hasMore: boolean; nextOffset?: number } {
-  const matching = entries
-    .filter((e) => (options.type === undefined || e.type === options.type) && matches(e, options))
-    .toSorted((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+): Promise<{ total: number; page: E[]; hasMore: boolean; nextOffset?: number }> {
+  let matching = entries.filter((e) => options.type === undefined || e.type === options.type);
+  if (options.pattern !== undefined) {
+    const candidates = matching;
+    const hits = await matchNames(
+      options.pattern,
+      candidates.map((e) => e.name),
+    );
+    matching = hits.map((i) => candidates[i]);
+  }
+  matching.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   const page = matching.slice(options.offset, options.offset + options.limit);
   const end = options.offset + page.length;
   const hasMore = end < matching.length;
   return { total: matching.length, page, hasMore, ...(hasMore ? { nextOffset: end } : {}) };
 }
 
-function matches(entry: { name: string }, options: PageOptions): boolean {
-  if (options.pattern === undefined) return true;
-  options.pattern.lastIndex = 0;
-  return options.pattern.test(entry.name);
-}
-
 /** The page size asked for, clamped to `[1, LIST_MAX_LIMIT]`. */
 export function clampLimit(limit: number | undefined, fallback: number, max: number): number {
   if (limit === undefined || !Number.isFinite(limit)) return fallback;
   return Math.min(max, Math.max(1, Math.floor(limit)));
-}
-
-/** Compiles the `pattern` of `list_files`; an error text when it is not a valid regexp. */
-export function compilePattern(pattern: string | undefined): RegExp | string | undefined {
-  if (pattern === undefined || pattern === "") return undefined;
-  try {
-    return new RegExp(pattern);
-  } catch (e: unknown) {
-    return e instanceof Error ? e.message : String(e);
-  }
 }
 
 /**
@@ -205,7 +246,7 @@ export async function listLocalFolder(dir: string, options: PageOptions): Promis
     }
     if (type !== undefined) entries.push({ name: d.name, type, path: full });
   }
-  const { total, page, hasMore, nextOffset } = pageEntries(entries, options);
+  const { total, page, hasMore, nextOffset } = await pageEntries(entries, options);
   const withSizes = await Promise.all(
     page.map(async (e): Promise<ListedEntry> => {
       if (e.type !== "file") return e;
@@ -239,7 +280,7 @@ export async function listRemoteFolder(
     path: e.fullPath,
     ...(e.type === "file" ? { size: e.size } : {}),
   }));
-  const { total, page, hasMore, nextOffset } = pageEntries(entries, options);
+  const { total, page, hasMore, nextOffset } = await pageEntries(entries, options);
   return {
     total,
     offset: options.offset,
@@ -330,39 +371,45 @@ export function clampRange(
   return { from, to: Math.min(from + Math.max(0, length), size) };
 }
 
+/** Bytes a UTF-8 character has after its first one, at most. */
+const UTF8_MAX_TAIL = 3;
 /**
- * The length of the part of `bytes` that ends on a whole UTF-8 character: up to 3 bytes of a
- * character cut by the end of the range are left for the next read.
+ * Bytes `read_file` reads past the asked range: enough to skip the tail of a character the range
+ * starts in, and to finish one character it ends in.
  */
-export function wholeUtf8Length(bytes: Uint8Array): number {
-  const n = bytes.length;
-  for (let back = 1; back <= Math.min(4, n); back++) {
-    const b = bytes[n - back];
-    if ((b & 0xc0) === 0x80) continue; // a continuation byte: look further back
-    const need = b >= 0xf0 ? 4 : b >= 0xe0 ? 3 : b >= 0xc0 ? 2 : 1;
-    return need > back ? n - back : n;
-  }
-  return n;
+export const UTF8_READ_SLACK = 2 * UTF8_MAX_TAIL;
+
+function isUtf8Continuation(b: number): boolean {
+  return (b & 0xc0) === 0x80;
 }
 
 /** Decoded content: text when it is UTF-8 without NUL bytes, otherwise binary. */
 export type Decoded =
-  | { encoding: "utf-8"; text: string; usedBytes: number }
+  | { encoding: "utf-8"; text: string; skippedBytes: number; usedBytes: number }
   | { encoding: "binary"; usedBytes: number };
 
 /**
- * Decodes a range of a file. `eof` says the range ends at the end of the file; when it does not,
- * a character cut by the range end is left out (`usedBytes` is less than the range).
+ * Decodes the first `wanted` bytes of `bytes`; `bytes` may run on past them (by up to
+ * {@link UTF8_READ_SLACK}) so that text keeps whole characters and always advances:
+ * - a range that starts inside a character skips its tail (`skippedBytes`, at most 3);
+ * - a range that ends inside a character runs to its end, and holds at least one character.
+ *
+ * Binary content is the `wanted` bytes as they are.
  */
-export function decodeContent(bytes: Uint8Array, eof: boolean): Decoded {
-  const used = eof ? bytes.length : wholeUtf8Length(bytes);
-  const part = bytes.subarray(0, used);
-  if (part.includes(0)) return { encoding: "binary", usedBytes: bytes.length };
+export function decodeContent(bytes: Uint8Array, wanted: number = bytes.length): Decoded {
+  const binary: Decoded = { encoding: "binary", usedBytes: Math.min(wanted, bytes.length) };
+  let start = 0;
+  while (start < UTF8_MAX_TAIL && start < bytes.length && isUtf8Continuation(bytes[start])) start++;
+  let end = Math.min(bytes.length, Math.max(wanted, start + 1));
+  for (let k = 0; k < UTF8_MAX_TAIL && end < bytes.length && isUtf8Continuation(bytes[end]); k++)
+    end++;
+  const part = bytes.subarray(start, end);
+  if (part.includes(0)) return binary;
   try {
     const text = new TextDecoder("utf-8", { fatal: true }).decode(part);
-    return { encoding: "utf-8", text, usedBytes: used };
+    return { encoding: "utf-8", text, skippedBytes: start, usedBytes: end - start };
   } catch {
-    return { encoding: "binary", usedBytes: bytes.length };
+    return binary;
   }
 }
 
@@ -393,7 +440,7 @@ export function fitToResult(decoded: Decoded, base64: boolean): Decoded {
   const code = decoded.text.charCodeAt(cut - 1);
   if (cut > 0 && code >= 0xd800 && code <= 0xdbff) cut--;
   const text = decoded.text.slice(0, cut);
-  return { encoding: "utf-8", text, usedBytes: Buffer.byteLength(text, "utf8") };
+  return { ...decoded, text, usedBytes: Buffer.byteLength(text, "utf8") };
 }
 
 /** What a source of `read_file` reads: its size, and a range of its bytes. */
@@ -603,11 +650,8 @@ export async function listFilesResult(ls: FileLsDriver, input: ListFilesInput) {
       })),
     });
 
-  const compiled = compilePattern(pattern);
-  if (typeof compiled === "string")
-    return errorResult(`\`pattern\` is not a valid regular expression: ${compiled}`);
   const options: PageOptions = {
-    pattern: compiled,
+    pattern: pattern === undefined || pattern === "" ? undefined : pattern,
     type,
     offset: Math.max(0, Math.floor(offset ?? 0)),
     limit: clampLimit(limit, LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
@@ -631,6 +675,7 @@ export async function listFilesResult(ls: FileLsDriver, input: ListFilesInput) {
       ...(await listLocalFolder(folder, options)),
     });
   } catch (e: unknown) {
+    if (e instanceof PatternError) return errorResult(e.message, e.hint);
     return errorResult(
       `Cannot list ${dir ?? "the folder"}: ${errorText(e)}`,
       "Check the path with list_files on its parent folder.",
@@ -711,22 +756,28 @@ export async function readFileResult(
   const max = input.transform !== undefined ? READ_MAX_TRANSFORM_BYTES : READ_MAX_BYTES;
   const length = Math.min(max, Math.max(1, Math.floor(input.length ?? READ_DEFAULT_BYTES)));
   const range = clampRange(Math.floor(input.offset ?? 0), length, source.size);
+  // A few bytes past the range let text start and end on whole characters (decodeContent).
+  const readTo = Math.min(source.size, range.to + UTF8_READ_SLACK);
   let bytes: Uint8Array;
   try {
-    bytes = range.to > range.from ? await source.read(range) : new Uint8Array(0);
+    bytes =
+      range.to > range.from
+        ? await source.read({ from: range.from, to: readTo })
+        : new Uint8Array(0);
   } catch (e: unknown) {
     return errorResult(`Read failed: ${errorText(e)}`);
   }
-  const eof = range.from + bytes.length >= source.size;
-  let decoded = decodeContent(bytes, eof);
+  let decoded = decodeContent(bytes, range.to - range.from);
   if (input.transform === undefined) decoded = fitToResult(decoded, input.base64 === true);
+  const skipped = decoded.encoding === "utf-8" ? decoded.skippedBytes : 0;
   const used = decoded.usedBytes;
-  bytes = bytes.subarray(0, used);
-  const end = range.from + used;
+  bytes = bytes.subarray(skipped, skipped + used);
+  const start = range.from + skipped;
+  const end = start + used;
   const meta = {
     source: source.kind,
     size: source.size,
-    offset: range.from,
+    offset: start,
     bytesRead: used,
     eof: end >= source.size,
     ...(end < source.size ? { nextOffset: end } : {}),
@@ -798,7 +849,8 @@ export function registerFileTools(server: ToolRegistrar, ctx: ToolContext): void
           .optional()
           .describe(
             "JavaScript regular expression the entry name must match (tested anywhere in the " +
-              "name: anchor it with ^…$ for the whole name), e.g. `^S\\d+_R[12]\\.fastq\\.gz$`.",
+              "name: anchor it with ^…$ for the whole name), e.g. `^S\\d+_R[12]\\.fastq\\.gz$`. " +
+              `Matching one folder may take at most ${PATTERN_TIME_BUDGET_MS} ms.`,
           ),
         type: z.enum(["file", "dir"]).optional().describe("Only files, or only folders."),
         offset: z.number().optional().describe("Entries to skip (default 0)."),
@@ -848,7 +900,9 @@ export function registerFileTools(server: ToolRegistrar, ctx: ToolContext): void
         `\`length\` bytes from \`offset\` (default ${READ_DEFAULT_BYTES}, at most ` +
         `${READ_MAX_BYTES}); a range past the end is cut to it. Result: \`{ size, offset, ` +
         "bytesRead, eof, nextOffset?, encoding: utf-8|binary, text? , base64? }`: text when the " +
-        "bytes are UTF-8, otherwise only their count (base64 with `base64: true`). With " +
+        "bytes are UTF-8, otherwise only their count (base64 with `base64: true`). Text keeps " +
+        "whole characters: a range that starts inside one starts after it (`offset` says where) " +
+        "and one that ends inside one runs to its end, so `nextOffset` always moves on. With " +
         "`transform` the server reads up to 4 MiB and returns only the expression's value. " +
         "index:// handles (files of a data library) cannot be read here: read the block's " +
         "output blob instead.",

@@ -19,6 +19,6 @@ Middle layer:
 
 MCP server:
 
-- New read-only tool `get_block_contract`: the TypeScript declaration of the params a block kind accepts in `add_block`, for a block named as `add_block` names it. The params type is cut out of the kind's declarations with the types it references; SDK id types such as `PlRef` are declared in short form, zod is left out. Over 16 KB the tool returns an outline of the top-level fields and the names of the types it leaves out.
+- New read-only tool `get_block_contract`: the TypeScript declaration of the params a block kind accepts in `add_block`, for a block named as `add_block` names it. The params type is cut out of the kind's declarations with the types it references; SDK id types such as `PlRef` are declared in short form, zod is left out. Over 16 KB the tool returns an outline of the top-level fields (optional and readonly as `Partial`, `Required` and `Readonly` make them) and the names of the types it leaves out; the outline keeps to 16 KB as well, cutting docs first and then naming the fields it leaves out.
 - `add_block` and the server instructions point to `get_block_contract`.
 - Depends on `@babel/parser` to read the declarations.

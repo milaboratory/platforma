@@ -16,7 +16,9 @@ import { parse } from "@babel/parser";
  * - Namespaces and declarations named `Zod*` are never followed; they are listed as omitted.
  *
  * Over `capBytes` the result is an outline: the top-level fields of the params type with their
- * types summarised, and the names of the declarations left out.
+ * types summarised (optional and readonly as `Partial`, `Required` and `Readonly` make them),
+ * and the names of the declarations left out. The outline keeps to `capBytes` too: docs are cut
+ * to their first line, then dropped, then the last fields are left out and named.
  *
  * The registry publisher writes the cut beside `kind.d.ts` as `params.d.ts`
  * ({@link makeParamsDeclaration}); readers of kind versions published without it cut `kind.d.ts`
@@ -374,6 +376,18 @@ function memberKey(source: string, member: Node): string {
 }
 
 /**
+ * A member of the object type a params type comes down to, with what `Partial`, `Required` and
+ * `Readonly` around it make of it.
+ */
+interface Member {
+  node: Node;
+  /** `true` under `Partial`, `false` under `Required`; unset: the member's own `?`. */
+  optional?: boolean;
+  /** `true` under `Readonly`; unset: the member's own `readonly`. */
+  readonly?: boolean;
+}
+
+/**
  * The members of the object type a params type comes down to, through local aliases, interfaces,
  * intersections and `Partial`/`Required`/`Readonly`/`Omit`/`Pick`. `undefined` for any other
  * shape, such as a union.
@@ -383,13 +397,14 @@ function objectMembers(
   decls: Map<string, Decl[]>,
   node: Node,
   depth = 0,
-): Node[] | undefined {
+): Member[] | undefined {
   if (depth > 20) return undefined;
   const next = (n: Node | undefined) =>
     n === undefined ? undefined : objectMembers(source, decls, n, depth + 1);
+  const own = (nodes: Node[]): Member[] => nodes.map((m) => ({ node: m }));
   switch (node.type) {
     case "TSTypeLiteral":
-      return children(node, "members");
+      return own(children(node, "members"));
     case "TSParenthesizedType":
       return next(child(node, "typeAnnotation"));
     case "TSIntersectionType": {
@@ -400,19 +415,24 @@ function objectMembers(
       const name = identifierName(child(node, "typeName"));
       const args = children(child(node, "typeParameters") ?? node, "params");
       if (name === undefined) return undefined;
-      if (["Partial", "Required", "Readonly"].includes(name) && args.length === 1)
-        return next(args[0]);
+      // The outermost modifier wins: it is applied last.
+      if (name === "Partial" && args.length === 1)
+        return next(args[0])?.map((m) => ({ ...m, optional: true }));
+      if (name === "Required" && args.length === 1)
+        return next(args[0])?.map((m) => ({ ...m, optional: false }));
+      if (name === "Readonly" && args.length === 1)
+        return next(args[0])?.map((m) => ({ ...m, readonly: true }));
       if ((name === "Omit" || name === "Pick") && args.length === 2) {
         const keys = literalKeys(args[1]);
         return next(args[0])?.filter(
-          (m) => keys.includes(memberKey(source, m)) === (name === "Pick"),
+          (m) => keys.includes(memberKey(source, m.node)) === (name === "Pick"),
         );
       }
       const decl = decls.get(name)?.find((d) => d.kind === "type");
       if (decl?.node.type === "TSTypeAliasDeclaration")
         return next(child(decl.node, "typeAnnotation"));
       if (decl?.node.type === "TSInterfaceDeclaration")
-        return children(child(decl.node, "body")!, "body");
+        return own(children(child(decl.node, "body")!, "body"));
       return undefined;
     }
     default:
@@ -420,37 +440,125 @@ function objectMembers(
   }
 }
 
+/** The first line of text of a doc comment, as a one-line doc comment. */
+function firstDocLine(comment: string | undefined): string | undefined {
+  const line = comment
+    ?.replace(/^\/\*\*\s*/, "")
+    .split("\n")
+    .map((l) => l.replace(/^\s*\*\s?/, "").trim())
+    .find((l) => l.length > 0 && !l.startsWith("*/"));
+  return line === undefined ? undefined : `/** ${line.replace(/\*\/.*$/, "").trim()} */`;
+}
+
+/** One field of an outline. */
+interface OutlineField {
+  /** The field's name, for the list of fields left out. */
+  name: string;
+  /** Its first doc line, indented, or `""`. */
+  doc: string;
+  /** The field itself, indented. */
+  text: string;
+}
+
+/** The most characters of names the "fields left out" entry of an outline lists. */
+const LEFT_OUT_NAMES_CHARS = 1000;
+
+function leftOutEntry(fields: OutlineField[]): string {
+  const names: string[] = [];
+  let chars = 0;
+  for (const f of fields) {
+    if (names.length > 0 && chars + f.name.length + 2 > LEFT_OUT_NAMES_CHARS) break;
+    names.push(f.name);
+    chars += f.name.length + 2;
+  }
+  const rest = fields.length - names.length;
+  return (
+    `  // Fields left out to stay under the limit (${fields.length}): ${names.join(", ")}` +
+    (rest === 0 ? "" : `, … ${rest} more`)
+  );
+}
+
+/**
+ * The outline of a params type over the cap: its top-level fields with their types summarised,
+ * after the SDK declarations it uses and the params' doc comment. The outline itself keeps to
+ * `capBytes`: over it, the params' doc comes down to its first line, then the fields lose their
+ * docs, then the last fields are left out and named in a "fields left out" entry.
+ */
 function outline(
   source: string,
+  sdkDeclarations: string[],
+  doc: string | undefined,
   typeName: string,
   root: Node,
-  members: Node[] | undefined,
+  members: Member[] | undefined,
   fullBytes: number,
   capBytes: number,
 ): string {
   const header =
     `// Outline: the full declaration is ${fullBytes} bytes, over the limit of ${capBytes}. ` +
     "Field types are summarised; the types they name are listed in omittedTypes.";
-  if (members === undefined) return `${header}\ntype ${typeName} = ${summarizeType(source, root)};`;
+  const assemble = (rootDoc: string | undefined, body: string[]) =>
+    [...sdkDeclarations, ...(rootDoc === undefined ? [] : [rootDoc]), header, ...body].join("\n");
+  if (members === undefined)
+    return assemble(doc, [`type ${typeName} = ${summarizeType(source, root)};`]);
 
-  const lines = members.map((member) => {
-    const doc = docComment(member)
-      ?.replace(/^\/\*\*\s*/, "")
-      .split("\n")
-      .map((l) => l.replace(/^\s*\*\s?/, "").trim())
-      .find((l) => l.length > 0 && !l.startsWith("*/"));
-    const docLine = doc === undefined ? "" : `  /** ${doc.replace(/\*\/.*$/, "").trim()} */\n`;
-    if (member.type !== "TSPropertySignature")
-      return `${docLine}  ${squash(source.slice(member.start, member.end)).slice(0, OUTLINE_TYPE_CHARS)}`;
+  const fields = members.map((m): OutlineField => {
+    const member = m.node;
+    const docLine = firstDocLine(docComment(member));
+    const shownDoc = docLine === undefined ? "" : `  ${docLine}`;
+    if (member.type !== "TSPropertySignature") {
+      const shown = squash(source.slice(member.start, member.end)).slice(0, OUTLINE_TYPE_CHARS);
+      return { name: shown.slice(0, 40), doc: shownDoc, text: `  ${shown}` };
+    }
     const type = child(child(member, "typeAnnotation") ?? member, "typeAnnotation");
     const key = squash(source.slice(child(member, "key")!.start, child(member, "key")!.end));
     const shownKey = member.computed === true ? `[${key}]` : key;
-    const optional = member.optional === true ? "?" : "";
-    const readonly = member.readonly === true ? "readonly " : "";
+    const optional = (m.optional ?? member.optional === true) ? "?" : "";
+    const readonly = (m.readonly ?? member.readonly === true) ? "readonly " : "";
     const shownType = type === undefined ? "unknown" : summarizeType(source, type);
-    return `${docLine}  ${readonly}${shownKey}${optional}: ${shownType};`;
+    return {
+      name: shownKey,
+      doc: shownDoc,
+      text: `  ${readonly}${shownKey}${optional}: ${shownType};`,
+    };
   });
-  return `${header}\ntype ${typeName} = {\n${lines.join("\n")}\n};`;
+  const withDocs = (f: OutlineField) => (f.doc === "" ? [f.text] : [f.doc, f.text]);
+  const body = (kept: string[], leftOut: OutlineField[]) => [
+    `type ${typeName} = {`,
+    ...kept,
+    ...(leftOut.length === 0 ? [] : [leftOutEntry(leftOut)]),
+    "};",
+  ];
+  const fits = (text: string) => Buffer.byteLength(text, "utf8") <= capBytes;
+
+  const shortDoc = firstDocLine(doc);
+  const attempts = [
+    assemble(doc, body(fields.flatMap(withDocs), [])),
+    assemble(shortDoc, body(fields.flatMap(withDocs), [])),
+    assemble(
+      shortDoc,
+      body(
+        fields.map((f) => f.text),
+        [],
+      ),
+    ),
+  ];
+  const fitting = attempts.find(fits);
+  if (fitting !== undefined) return fitting;
+  // The most leading fields that fit with the entry naming the rest.
+  let kept = fields.length - 1;
+  let text = "";
+  for (; kept >= 0; kept--) {
+    text = assemble(
+      shortDoc,
+      body(
+        fields.slice(0, kept).map((f) => f.text),
+        fields.slice(kept),
+      ),
+    );
+    if (fits(text)) break;
+  }
+  return text;
 }
 
 /**
@@ -561,16 +669,21 @@ export function extractParamsContract(
   // whole closure can run to hundreds of names, most of them far from the params.
   const members = objectMembers(dts, decls, root.type);
   const named = new Cutter(decls, false);
-  for (const node of members ?? [root.type]) named.walk(node, new Set());
+  for (const node of members?.map((m) => m.node) ?? [root.type]) named.walk(node, new Set());
   const outlineSdkTypes = [...named.sdkTypes].sort();
   const doc = root.declared === undefined ? undefined : docComment(root.declared.statement);
   return {
     typeName,
-    declaration: [
-      ...outlineSdkTypes.map((name) => SDK_TYPES[name]),
-      ...(doc === undefined ? [] : [doc]),
-      outline(dts, typeName, root.type, members, fullBytes, capBytes),
-    ].join("\n"),
+    declaration: outline(
+      dts,
+      outlineSdkTypes.map((name) => SDK_TYPES[name]),
+      doc,
+      typeName,
+      root.type,
+      members,
+      fullBytes,
+      capBytes,
+    ),
     complete: false,
     fullBytes,
     sdkTypes: outlineSdkTypes,
