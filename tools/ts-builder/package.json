@@ -18,6 +18,7 @@
   "scripts": {
     "build": "rolldown -c",
     "watch": "rolldown -c --watch",
+    "test": "vitest run",
     "do-pack": "shx rm -f *.tgz && pnpm pack && shx mv *.tgz package.tgz",
     "check": "oxlint && oxfmt --check && tsc --noEmit",
     "fmt": "oxlint --fix && oxfmt"
@@ -44,6 +45,7 @@
     "vue-tsc": "catalog:"
   },
   "devDependencies": {
-    "shx": "catalog:"
+    "shx": "catalog:",
+    "vitest": "catalog:"
   }
 }
