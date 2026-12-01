@@ -24,6 +24,7 @@ import {
   type UniqueValuesResponse,
 } from "@milaboratories/pl-model-common";
 import { z } from "zod";
+import { ownValue } from "./block-storage";
 import {
   blockIdInput,
   columnIdInput,
@@ -296,8 +297,9 @@ export async function listColumnsResult(
       if (!c.spec.name.toLowerCase().includes(needle) && !label.toLowerCase().includes(needle))
         return false;
     }
+    // Filter keys are names an agent gives: only keys a spec has itself match them.
     for (const [key, value] of Object.entries(options.annotations ?? {}))
-      if (c.spec.annotations?.[key] !== value) return false;
+      if (ownValue(c.spec.annotations ?? {}, key) !== value) return false;
     return true;
   });
   const offset = clampInt(options.offset, 0, 0, Number.MAX_SAFE_INTEGER);

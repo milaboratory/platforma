@@ -21,6 +21,7 @@ import {
   type StringMatcher,
 } from "@milaboratories/pl-model-common";
 import { z } from "zod";
+import { ownValue } from "./block-storage";
 import { blockIdInput, columnIdInput, projectIdInput } from "./ids";
 import { pagingArgs } from "./paging";
 import { findBlock, type BlockLookupProject } from "./readiness";
@@ -242,13 +243,15 @@ export function matchesPoolFilters(spec: PColumnSpec, input: PoolListInput): boo
   const axisName = input.axisName?.toLowerCase();
   if (axisName !== undefined && !spec.axesSpec.some((a) => a.name.toLowerCase().includes(axisName)))
     return false;
+  // Filter keys are names an agent gives: only keys a spec has itself match them.
   for (const [key, value] of Object.entries(input.domain ?? {})) {
     const has =
-      spec.domain?.[key] === value || spec.axesSpec.some((a) => a.domain?.[key] === value);
+      ownValue(spec.domain ?? {}, key) === value ||
+      spec.axesSpec.some((a) => ownValue(a.domain ?? {}, key) === value);
     if (!has) return false;
   }
   for (const [key, value] of Object.entries(input.annotations ?? {}))
-    if (spec.annotations?.[key] !== value) return false;
+    if (ownValue(spec.annotations ?? {}, key) !== value) return false;
   if (
     input.legacySelector !== undefined &&
     !legacyColumnSelectorsToPredicate(input.legacySelector)(spec)

@@ -147,6 +147,9 @@ describe("list_pool_columns", () => {
     ]);
     expect(await names({ domain: { "pl7.app/vdj/chain": "IGLight" } })).toEqual([]);
     expect(await names({ annotations: { "pl7.app/label": "Score" } })).toEqual(["pl7.app/score"]);
+    // A key a spec only inherits is no key of it.
+    expect(await names({ domain: { constructor: "Object" } })).toEqual([]);
+    expect(await names({ annotations: { toString: "" } })).toEqual([]);
   });
 
   test("a legacy selector is matched as resultPool.getOptions matches it", async () => {
