@@ -1,9 +1,9 @@
-import type { BlockCodeFeatureFlags } from "@milaboratories/pl-model-common";
+import type { BlockCodeFeatureFlags, BlockId } from "@milaboratories/pl-model-common";
 import type { PluginHandle } from "@platforma-sdk/model";
 import type { MutateBlockStorageOps, Project } from "@milaboratories/pl-middle-layer";
 import { BlockStorageChangedError } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
-import { type BlockId, projectIdInput, blockIdInput, pluginHandleInput } from "./ids";
+import { projectIdInput, blockIdInput, pluginHandleInput } from "./ids";
 import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
 import {
   blockView,

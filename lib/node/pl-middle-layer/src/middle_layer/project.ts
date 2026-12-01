@@ -71,7 +71,7 @@ import type {
   BlockSettings,
   BlockStateInternalV3,
 } from "@milaboratories/pl-model-middle-layer";
-import type { ColumnLink } from "@milaboratories/pl-model-common";
+import { asBlockId, type BlockId, type ColumnLink } from "@milaboratories/pl-model-common";
 import { activeConfigs } from "./active_cfg";
 import { NavigationStates } from "./navigation_states";
 import {
@@ -148,7 +148,7 @@ export type AddBlockOps = {
      * project. The block's model replaces them in every reference it recognizes. An id that is
      * not listed is left as it is, so params that already hold real block ids need no map.
      */
-    blockIds?: Readonly<Record<string, string>>;
+    blockIds?: Readonly<Record<string, BlockId>>;
   };
   /** Refuse to add a block whose model API version differs from this one. */
   requireModelAPIVersion?: number;
@@ -171,7 +171,7 @@ export type MutateBlockStorageOps = {
  */
 export class BlockStorageChangedError extends Error {
   constructor(
-    public readonly blockId: string,
+    public readonly blockId: BlockId,
     /** The storage the transaction found, parsed: a fresher read than the caller's. */
     public readonly currentStorage: unknown,
   ) {
@@ -835,8 +835,9 @@ export class Project {
       author,
       (mut) => {
         if (precondition !== undefined) {
-          const current = mut.getBlockStorage(blockId);
-          if (!precondition(current)) throw new BlockStorageChangedError(blockId, current);
+          const id = asBlockId(blockId);
+          const current = mut.getBlockStorage(id);
+          if (!precondition(current)) throw new BlockStorageChangedError(id, current);
         }
         mut.setStates([{ modelAPIVersion: 2, blockId, payload }]);
       },
@@ -856,7 +857,7 @@ export class Project {
    * @throws when the project has no such block, or the block's model fails to project its params
    */
   public async getBlockInitializationParams(
-    blockId: string,
+    blockId: BlockId,
   ): Promise<{ kind: BlockKindReference | undefined; params: unknown }> {
     return await withProject(
       this.env.projectHelper,
@@ -981,7 +982,7 @@ export class Project {
 
       const computables: BlockStateComputables = {
         fullState: fullState.withPreCalculatedValueTree(),
-        readiness: blockReadiness(this.projectTree.entry(), blockId, this.env),
+        readiness: blockReadiness(this.projectTree.entry(), asBlockId(blockId), this.env),
         dependencies,
         dependents,
       };
@@ -1135,7 +1136,7 @@ export class Project {
    * {@link BlockReadiness}). The block's model runs when the value is asked for, not before, and
    * again only after the project changed. `undefined` for a block not on model API version 2.
    */
-  public getBlockReadiness(blockId: string): Computable<BlockReadiness | undefined> {
+  public getBlockReadiness(blockId: BlockId): Computable<BlockReadiness | undefined> {
     return this.getBlockComputables(blockId).readiness;
   }
 

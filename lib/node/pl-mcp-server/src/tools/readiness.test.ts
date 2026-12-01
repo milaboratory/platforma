@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { BlockReadiness } from "@milaboratories/pl-middle-layer";
-import { asProjectId } from "@milaboratories/pl-model-common";
+import { asBlockId, asProjectId } from "@milaboratories/pl-model-common";
 import type { ReadinessOverviewBlock } from "./readiness";
 import {
   buildReadiness,
@@ -9,7 +9,6 @@ import {
   READINESS_MESSAGE_CHARS,
 } from "./readiness";
 import { dedupeHandleSummaries } from "./data-query";
-import { asBlockId } from "./ids";
 
 function overviewBlock(
   overrides: Partial<ReadinessOverviewBlock> & { id: string },
@@ -93,8 +92,8 @@ describe("buildReadiness", () => {
       [up, b, below],
       model({
         missingReferences: [
-          { blockId: "gone", reason: "unknown-block" },
-          { blockId: "below", reason: "not-above" },
+          { blockId: asBlockId("gone"), reason: "unknown-block" },
+          { blockId: asBlockId("below"), reason: "not-above" },
         ],
       }),
     );
