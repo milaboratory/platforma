@@ -1,4 +1,8 @@
-import type { MutateBlockStorageOps, Project } from "@milaboratories/pl-middle-layer";
+import type {
+  BlockReadiness,
+  MutateBlockStorageOps,
+  Project,
+} from "@milaboratories/pl-middle-layer";
 import { BlockStorageChangedError } from "@milaboratories/pl-middle-layer";
 import { ModelAPIVersionMismatchError } from "@milaboratories/pl-errors";
 import { z } from "zod";
@@ -15,7 +19,13 @@ import {
   readStorageView,
 } from "./block-storage";
 import { clip, summarizeOutputs } from "./tokens";
-import { blockStatus, buildReadiness, findBlock, type Readiness } from "./readiness";
+import {
+  blockStatus,
+  buildReadiness,
+  findBlock,
+  type Readiness,
+  type ReadinessOverviewBlock,
+} from "./readiness";
 import {
   awaitBlockSettled,
   clampWait,
@@ -399,13 +409,19 @@ async function planWrite(
   return { kind: "write", current, next };
 }
 
+/** What {@link readinessOf} reads of a project; a middle-layer `Project` has it. */
+export type ReadinessProject = {
+  overview: { getValue(): Promise<{ blocks: ReadinessOverviewBlock[] } | undefined> };
+  getBlockReadiness(blockId: string): { getValue(): Promise<BlockReadiness | undefined> };
+};
+
 /**
  * The readiness of a block (see {@link Readiness}): the block's overview entry, those of the blocks
  * above, and what its model makes of its current data. `undefined` when the project has no such
  * block. A model that cannot be run leaves out what only the model says.
  */
 export async function readinessOf(
-  project: Pick<Project, "overview" | "getBlockReadiness">,
+  project: ReadinessProject,
   blockId: string,
 ): Promise<Readiness | undefined> {
   const overview = await project.overview.getValue();
