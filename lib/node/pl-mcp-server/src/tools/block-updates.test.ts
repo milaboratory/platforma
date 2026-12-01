@@ -18,12 +18,17 @@ import {
   type UpdateBlocksInput,
   type UpdateBlocksOptions,
   type UpdateBlocksProject,
+  UPDATE_BLOCKER_CHARS,
+  UPDATE_LABEL_CHARS,
+  UPDATE_READINESS_BLOCKERS,
+  UPDATE_REASON_CHARS,
   updateBlocks,
   type UpdatesOverviewBlock,
   type UpdateSpec,
 } from "./block-updates";
 import type { ReadinessOverviewBlock } from "./readiness";
 import type { WaitContext } from "./settle";
+import { RESULT_CHAR_LIMIT } from "./types";
 import { writeQueueOf } from "./write-queue";
 
 const P = asProjectId("p");
@@ -111,11 +116,12 @@ function options(overrides: Partial<UpdateBlocksOptions> = {}): UpdateBlocksOpti
 
 type Outcome = {
   blockId: string;
+  label?: string;
   status: string;
   reason?: string;
   from?: unknown;
   to?: unknown;
-  readiness?: { status: string };
+  readiness?: { status: string; blockers?: { message: string }[]; moreBlockers?: number };
 };
 type Answer = {
   blocks: Outcome[];
@@ -124,6 +130,7 @@ type Answer = {
   skipped: number;
   unchanged: number;
   stoppedBy?: string;
+  omitted?: number;
   note?: string;
 };
 
@@ -142,6 +149,20 @@ async function run(
 
 function answerOf(result: { content: { text: string }[] }): Answer {
   return JSON.parse(result.content[0].text);
+}
+
+/** Holds the write queue of block `blockId` with a change until the returned function is called. */
+function holdQueue(project: UpdateBlocksProject, blockId: string): () => void {
+  let release = () => {};
+  void writeQueueOf(project).run({ blockId: asBlockId(blockId) }, async () => {
+    await new Promise<void>((resolve) => (release = resolve));
+  });
+  return () => release();
+}
+
+/** Resolves once `condition` holds, checking every millisecond. */
+async function until(condition: () => boolean): Promise<void> {
+  while (!condition()) await new Promise((resolve) => setTimeout(resolve, 1));
 }
 
 /** No pack's flags are known. */
@@ -514,6 +535,115 @@ describe("update_blocks", () => {
     release();
     await Promise.all([earlier, updating]);
     expect(order).toEqual(["earlier write", "update"]);
+  });
+
+  test("a cancel while a block waits for an earlier change of it skips it", async () => {
+    const controller = new AbortController();
+    const { project, calls } = fakeProject([upgradable("a"), upgradable("b"), upgradable("c")]);
+    const release = holdQueue(project, "b");
+    const updating = run(project, { all: "recommended" }, { signal: controller.signal });
+    await until(() => calls.length === 1);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    controller.abort();
+    release();
+    const answer = answerOf(await updating);
+    expect(calls.map((c) => c.blockId)).toEqual(["a"]);
+    expect(answer.blocks.map((b) => b.status)).toEqual(["done", "skipped", "skipped"]);
+    expect(answer.blocks[1].reason).toContain("cancelled while this block waited");
+    expect(answer.stoppedBy).toBe("aborted");
+  });
+
+  test("a block whose turn comes after the timeout is skipped", async () => {
+    const { project, calls } = fakeProject([upgradable("a"), upgradable("b")]);
+    const release = holdQueue(project, "a");
+    const updating = run(project, { all: "recommended" }, { timeoutMs: 10 });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    release();
+    const answer = answerOf(await updating);
+    expect(calls).toEqual([]);
+    expect(answer.blocks.map((b) => b.status)).toEqual(["skipped", "skipped"]);
+    expect(answer.blocks[0].reason).toContain("time ran out while this block waited");
+    expect(answer.stoppedBy).toBe("timeout");
+  });
+
+  test("a large batch keeps its answer in bounds, with counts and every failed or skipped block", async () => {
+    const total = 120;
+    const controller = new AbortController();
+    const blocks = Array.from({ length: total }, (_, i) =>
+      upgradable(`block-${i}`, { title: `${i} ${"long label ".repeat(50)}` }),
+    );
+    const { project: base } = fakeProject(blocks, (blockId) => {
+      const i = Number(blockId.slice("block-".length));
+      if (i === 100) controller.abort();
+      if (i % 6 === 0) throw new Error(`refused ${"because ".repeat(1000)}`);
+    });
+    // Every updated block comes back blocked by 20 long messages of its model.
+    const project: UpdateBlocksProject = {
+      ...base,
+      getBlockReadiness: () => ({
+        getValue: async () => ({
+          args: {
+            type: "blocked",
+            issues: Array.from({ length: 20 }, (_, n) => ({
+              severity: "error" as const,
+              message: `issue ${n} ${"x".repeat(1000)}`,
+            })),
+          },
+          prerun: { type: "staged", issues: [] },
+          missingReferences: [],
+        }),
+      }),
+    };
+    const result = await run(project, { all: "recommended" }, { signal: controller.signal });
+    expect(result.content[0].text.length).toBeLessThan(RESULT_CHAR_LIMIT);
+    const answer = answerOf(result);
+    const failed = blocks.filter((_, i) => i <= 100 && i % 6 === 0).map((b) => b.id);
+    const skipped = blocks.slice(101).map((b) => b.id);
+    expect(answer).toMatchObject({
+      done: total - failed.length - skipped.length,
+      failed: failed.length,
+      skipped: skipped.length,
+      unchanged: 0,
+      stoppedBy: "aborted",
+    });
+    const ids = (status: string) =>
+      answer.blocks.filter((b) => b.status === status).map((b) => b.blockId);
+    expect(ids("failed")).toEqual(failed);
+    expect(ids("skipped")).toEqual(skipped);
+    expect(answer.omitted).toBeGreaterThan(0);
+    expect(answer.blocks.length + (answer.omitted ?? 0)).toBe(total);
+    expect(answer.note).toContain("list_block_updates");
+    for (const b of answer.blocks) {
+      expect(b.label?.length ?? 0).toBeLessThanOrEqual(UPDATE_LABEL_CHARS);
+      expect(b.reason?.length ?? 0).toBeLessThanOrEqual(UPDATE_REASON_CHARS);
+    }
+  });
+
+  test("an updated block's readiness is its status and the first blockers, cut", async () => {
+    const { project: base } = fakeProject([upgradable("a")]);
+    const project: UpdateBlocksProject = {
+      ...base,
+      getBlockReadiness: () => ({
+        getValue: async () => ({
+          args: {
+            type: "blocked",
+            issues: Array.from({ length: 5 }, (_, n) => ({
+              severity: "error" as const,
+              message: `issue ${n} ${"x".repeat(1000)}`,
+            })),
+          },
+          prerun: { type: "staged", issues: [] },
+          missingReferences: [],
+        }),
+      }),
+    };
+    const answer = answerOf(await run(project, { all: "recommended" }));
+    const readiness = answer.blocks[0].readiness;
+    expect(readiness?.blockers).toHaveLength(UPDATE_READINESS_BLOCKERS);
+    expect(readiness?.moreBlockers).toBe(5 - UPDATE_READINESS_BLOCKERS);
+    for (const b of readiness?.blockers ?? [])
+      expect(b.message.length).toBeLessThanOrEqual(UPDATE_BLOCKER_CHARS);
+    expect(answer.omitted).toBeUndefined();
   });
 
   test("progress counts the blocks and only grows", async () => {

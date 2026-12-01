@@ -250,19 +250,24 @@ export type BlockPackProject = Pick<Project, "updateBlockPack">;
  * current block API. Answers the error result of the shared block API guard when the pack is
  * refused for its block API (nothing is changed), `undefined` when the block was moved; any other
  * failure is thrown.
+ *
+ * `beforeWrite` runs when the block's turn starts, right before the write: what it throws is
+ * thrown here and nothing is changed. A caller that waited in the queue checks there whether it
+ * still wants the write.
  */
 export async function applyBlockPack(
   project: BlockPackProject,
   blockId: BlockId,
   spec: BlockPackSpecAny,
-  options: { resetArgs: boolean; author: AuthorMarker },
+  options: { resetArgs: boolean; author: AuthorMarker; beforeWrite?: () => void },
 ): Promise<ReturnType<typeof errorResult> | undefined> {
   try {
-    await writeQueueOf(project).run({ blockId }, () =>
-      project.updateBlockPack(blockId, spec, options.resetArgs, options.author, {
+    await writeQueueOf(project).run({ blockId }, async () => {
+      options.beforeWrite?.();
+      await project.updateBlockPack(blockId, spec, options.resetArgs, options.author, {
         requireModelAPIVersion: SUPPORTED_BLOCK_API,
-      }),
-    );
+      });
+    });
   } catch (e: unknown) {
     const unsupported = unsupportedBlockApiResult(e);
     if (unsupported) return unsupported;

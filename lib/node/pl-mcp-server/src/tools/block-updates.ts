@@ -18,19 +18,43 @@ import { readinessOf, type ReadinessProject } from "./block-state";
 import { applyBlockPack, type BlockPackProject, updateBlockSpecInput } from "./blocks";
 import { blockIdInput, projectIdInput } from "./ids";
 import { page, pagingArgs } from "./paging";
-import { type Readiness, unknownBlockResult } from "./readiness";
+import {
+  type BlockStatus,
+  type Readiness,
+  type ReadinessBlocker,
+  unknownBlockResult,
+} from "./readiness";
 import { clampWait, type WaitContext } from "./settle";
 import { clip } from "./tokens";
 import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
-import { errorResult, hints, textResult } from "./types";
+import { errorResult, hints, RESULT_CHAR_LIMIT, textResult } from "./types";
+import { jsonChars } from "./value-outline";
 
 /** How many blocks list_block_updates returns when the caller does not say. */
 export const BLOCK_UPDATES_DEFAULT_LIMIT = 50;
 /** The most blocks one list_block_updates call returns. */
 export const BLOCK_UPDATES_MAX_LIMIT = 200;
 
-/** The most characters of the reason a block failed to update. */
-export const UPDATE_REASON_CHARS = 500;
+/** The most characters of the reason of a block's outcome in the answer of update_blocks. */
+export const UPDATE_REASON_CHARS = 300;
+
+/** The most characters of a block's label in the answer of update_blocks. */
+export const UPDATE_LABEL_CHARS = 80;
+
+/** The most blockers of an updated block's readiness the answer of update_blocks lists. */
+export const UPDATE_READINESS_BLOCKERS = 3;
+
+/** The most characters of one such blocker's message. */
+export const UPDATE_BLOCKER_CHARS = 200;
+
+/** The most characters of a registry URL, folder or pack URL in `from` and `to`. */
+const UPDATE_SOURCE_CHARS = 300;
+
+/**
+ * The most characters of the answer of update_blocks. Well under {@link RESULT_CHAR_LIMIT}, so the
+ * answer is never replaced by an outline: a call that changed the project always says how.
+ */
+export const UPDATE_ANSWER_CHARS = Math.floor((RESULT_CHAR_LIMIT * 2) / 3);
 
 /** The release line of an update the registry offers, against the block's current version. */
 export type UpdateLevel = "major" | "minor" | "patch";
@@ -367,6 +391,23 @@ export type BlockUpdateOutcome = {
   readiness?: Readiness;
 };
 
+/**
+ * An updated block's readiness as the answer of update_blocks gives it: its status and at most
+ * {@link UPDATE_READINESS_BLOCKERS} blockers, or only its status in an answer cut to size.
+ * get_block_state gives it in full.
+ */
+export type ReadinessSummary = {
+  status: BlockStatus;
+  blockers?: ReadinessBlocker[];
+  /** How many blockers were left out. */
+  moreBlockers?: number;
+};
+
+/** One block in the answer of update_blocks: its outcome with every text cut to a bound. */
+export type BlockUpdateEntry = Omit<BlockUpdateOutcome, "readiness"> & {
+  readiness?: ReadinessSummary;
+};
+
 /** The input of update_blocks. */
 export type UpdateBlocksInput = {
   projectId: ProjectId;
@@ -383,9 +424,12 @@ export type UpdateBlocksOptions = {
   check: CandidateChecker;
   /** The marker of the next write; one per block updated. */
   author: () => AuthorMarker;
-  /** No block starts updating after this long; the one under way finishes. */
+  /**
+   * No block starts updating after this long, a block waiting for an earlier change of it
+   * included; the one under way finishes.
+   */
   timeoutMs: number;
-  /** The call was cancelled: no block starts updating after it. */
+  /** The call was cancelled: no block starts updating after it, a waiting one included. */
   signal?: AbortSignal;
   /** Called after each block with how many of the `total` blocks are over. */
   onProgress?: (done: number, total: number, message: string) => void;
@@ -398,11 +442,22 @@ type PlannedUpdate = {
   spec?: BlockPackSpecAny;
 };
 
+/** Why update_blocks stopped starting blocks. */
+type StopReason = "timeout" | "aborted";
+
+/** Thrown in a block's turn of the write queue when the call stopped while the block waited. */
+class StoppedWhileWaiting extends Error {
+  constructor(readonly stoppedBy: StopReason) {
+    super(`update_blocks stopped (${stoppedBy}) before the block's turn`);
+  }
+}
+
 /**
  * Updates blocks of a project, one at a time, top to bottom, each through {@link applyBlockPack}.
  * Each target is resolved from the project overview first; a target the block does not have
- * fails that block only. Stops starting blocks on `signal` or after `timeoutMs`: the blocks still
- * waiting are `skipped`. Runs nothing.
+ * fails that block only. Stops starting blocks on `signal` or after `timeoutMs`, checked again
+ * when a block's turn of the write queue starts: the blocks still waiting are `skipped`. Runs
+ * nothing. The answer is bounded (see {@link boundedAnswer}).
  */
 export async function updateBlocks(
   project: UpdateBlocksProject,
@@ -455,18 +510,20 @@ export async function updateBlocks(
   const total = plan.length;
   let over = 0;
   const report = (message: string) => options.onProgress?.(++over, total, message);
-  let stoppedBy: "timeout" | "aborted" | undefined;
+  const stopNow = (): StopReason | undefined =>
+    options.signal?.aborted
+      ? "aborted"
+      : Date.now() - start >= options.timeoutMs
+        ? "timeout"
+        : undefined;
+  let stoppedBy: StopReason | undefined;
   for (const step of plan) {
     const { outcome, spec } = step;
     if (spec === undefined) {
       report(`${nameOf(outcome)}: ${outcome.status}`);
       continue;
     }
-    stoppedBy ??= options.signal?.aborted
-      ? "aborted"
-      : Date.now() - start >= options.timeoutMs
-        ? "timeout"
-        : undefined;
+    stoppedBy ??= stopNow();
     if (stoppedBy !== undefined) {
       outcome.status = "skipped";
       outcome.reason =
@@ -480,6 +537,11 @@ export async function updateBlocks(
       const refused = await applyBlockPack(project, outcome.blockId, spec, {
         resetArgs: false,
         author: options.author(),
+        // The block may have waited behind an earlier change of it: check again at its turn.
+        beforeWrite: () => {
+          const stop = stopNow();
+          if (stop !== undefined) throw new StoppedWhileWaiting(stop);
+        },
       });
       if (refused !== undefined) {
         outcome.status = "failed";
@@ -488,11 +550,19 @@ export async function updateBlocks(
         outcome.status = "done";
       }
     } catch (e: unknown) {
-      outcome.status = "failed";
-      outcome.reason = clip(
-        `The block was not updated: ${e instanceof Error ? e.message : String(e)}`,
-        UPDATE_REASON_CHARS,
-      );
+      if (e instanceof StoppedWhileWaiting) {
+        stoppedBy = e.stoppedBy;
+        outcome.status = "skipped";
+        outcome.reason =
+          stoppedBy === "aborted"
+            ? "The call was cancelled while this block waited for an earlier change of it; " +
+              "it was not updated."
+            : "The time ran out while this block waited for an earlier change of it; it was " +
+              "not updated. Call update_blocks again for it.";
+      } else {
+        outcome.status = "failed";
+        outcome.reason = `The block was not updated: ${e instanceof Error ? e.message : String(e)}`;
+      }
     }
     if (outcome.status === "done") {
       // The block is updated by now: a failure to read it afterwards only leaves the readiness out.
@@ -502,17 +572,103 @@ export async function updateBlocks(
     report(`${nameOf(outcome)}: ${outcome.status}`);
   }
 
-  const outcomes = plan.map((s) => s.outcome);
+  return textResult(
+    boundedAnswer(
+      plan.map((s) => s.outcome),
+      stoppedBy,
+    ),
+  );
+}
+
+/** What an answer cut to size says of the blocks it leaves out. */
+export const OMITTED_NOTE =
+  "The answer is cut to size: `omitted` blocks, done or unchanged first, are left out. " +
+  "list_block_updates and get_block_state show the current state of every block.";
+
+/** What an answer that cut the readiness of updated blocks to their status says. */
+const READINESS_CUT_NOTE =
+  "The readiness of updated blocks is cut to its status; get_block_state gives it in full.";
+
+/**
+ * The answer of update_blocks, bounded by {@link UPDATE_ANSWER_CHARS} whatever the batch: the
+ * counts always; each block as a {@link BlockUpdateEntry} with its texts cut. When the entries
+ * still do not fit, the updated blocks lose their readiness but its status, and then entries are
+ * left out, the failed and skipped kept first, and counted in `omitted`.
+ */
+function boundedAnswer(outcomes: BlockUpdateOutcome[], stoppedBy: StopReason | undefined) {
   const count = (status: UpdateStatus) => outcomes.filter((o) => o.status === status).length;
-  return textResult({
-    blocks: outcomes,
+  const head = {
     done: count("done"),
     failed: count("failed"),
     skipped: count("skipped"),
     unchanged: count("unchanged"),
     ...(stoppedBy !== undefined ? { stoppedBy } : {}),
-    ...(total === 0 ? { note: "No block of the project has a recommended update." } : {}),
-  });
+  };
+  if (outcomes.length === 0)
+    return { blocks: [], ...head, note: "No block of the project has a recommended update." };
+
+  const entries = outcomes.map(entryOf);
+  const fits = (blocks: BlockUpdateEntry[], extra: object = {}) =>
+    jsonChars({ blocks, ...head, ...extra }) <= UPDATE_ANSWER_CHARS;
+  if (fits(entries)) return { blocks: entries, ...head };
+
+  const lean = entries.map((e): BlockUpdateEntry =>
+    e.readiness === undefined ? e : { ...e, readiness: { status: e.readiness.status } },
+  );
+  const leanNote = { note: READINESS_CUT_NOTE };
+  if (fits(lean, leanNote)) return { blocks: lean, ...head, ...leanNote };
+
+  const cutNote = {
+    omitted: lean.length,
+    note: `${OMITTED_NOTE} ${READINESS_CUT_NOTE}`,
+  };
+  const urgent = (e: BlockUpdateEntry) => e.status === "failed" || e.status === "skipped";
+  const byPriority = [
+    ...lean.flatMap((e, i) => (urgent(e) ? [i] : [])),
+    ...lean.flatMap((e, i) => (urgent(e) ? [] : [i])),
+  ];
+  let chars = jsonChars({ blocks: [], ...head, ...cutNote });
+  const kept = new Set<number>();
+  for (const i of byPriority) {
+    const size = jsonChars(lean[i]) + 1;
+    if (chars + size > UPDATE_ANSWER_CHARS) continue;
+    chars += size;
+    kept.add(i);
+  }
+  const blocks = lean.filter((_, i) => kept.has(i));
+  return { blocks, ...head, ...cutNote, omitted: lean.length - blocks.length };
+}
+
+/** One outcome with its texts cut and its readiness summed up. */
+function entryOf(outcome: BlockUpdateOutcome): BlockUpdateEntry {
+  const { readiness, label, from, to, reason, ...rest } = outcome;
+  return {
+    ...rest,
+    label: label === undefined ? undefined : clip(label, UPDATE_LABEL_CHARS),
+    ...(from !== undefined ? { from: clipSource(from) } : {}),
+    ...(to !== undefined ? { to: clipSource(to) } : {}),
+    ...(reason !== undefined ? { reason: clip(reason, UPDATE_REASON_CHARS) } : {}),
+    ...(readiness !== undefined ? { readiness: summaryOf(readiness) } : {}),
+  };
+}
+
+function summaryOf(readiness: Readiness): ReadinessSummary {
+  const blockers = readiness.blockers
+    .slice(0, UPDATE_READINESS_BLOCKERS)
+    .map((b) => ({ ...b, message: clip(b.message, UPDATE_BLOCKER_CHARS) }));
+  const more = readiness.blockers.length - blockers.length;
+  return { status: readiness.status, blockers, ...(more > 0 ? { moreBlockers: more } : {}) };
+}
+
+function clipSource(source: PackSource): PackSource {
+  switch (source.source) {
+    case "registry":
+      return { ...source, registry: clip(source.registry, UPDATE_SOURCE_CHARS) };
+    case "dev":
+      return { ...source, folder: clip(source.folder, UPDATE_SOURCE_CHARS) };
+    case "pack":
+      return { ...source, packUrl: clip(source.packUrl, UPDATE_SOURCE_CHARS) };
+  }
 }
 
 function nameOf(outcome: BlockUpdateOutcome): string {
@@ -700,8 +856,12 @@ export function registerBlockUpdateTools(server: ToolRegistrar, ctx: ToolContext
         "or when cancelled: the block being updated finishes, the blocks still waiting are " +
         "`skipped`; call again for them. Progress notifications count the blocks.\n\n" +
         "Result: `{ blocks: [{ blockId, label, from, to, status, reason?, readiness? }], done, " +
-        "failed, skipped, unchanged, stoppedBy? }`; status is done, failed, skipped or " +
-        "unchanged (already on that version, or nothing recommended).",
+        "failed, skipped, unchanged, stoppedBy?, omitted?, note? }`; status is done, failed, " +
+        "skipped or unchanged (already on that version, or nothing recommended). Labels and " +
+        "reasons are cut short; `readiness` is the status and at most " +
+        `${UPDATE_READINESS_BLOCKERS} blockers (get_block_state gives it in full). A large ` +
+        "batch's answer leaves blocks out, done and unchanged first, and counts them in " +
+        "`omitted`; list_block_updates and get_block_state show the current state.",
       inputSchema: z.object({
         projectId: projectIdInput.describe("Project ID"),
         updates: z
