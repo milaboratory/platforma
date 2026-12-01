@@ -136,7 +136,7 @@ describe("designAnalyses", () => {
     );
 
   test("a panel runs with the trajectories through its arms, as one analysis", () => {
-    // the alpaca shape: a panning line and a control off one pool, one click
+    // a panning line and a control off one pool, one click
     expect(of(designAnalyses(design, data))).toEqual([
       ["panel:Rep1", "trajectory:R2", "trajectory:NEG"],
     ]);
@@ -153,7 +153,7 @@ describe("designAnalyses", () => {
       panels: {
         "panel:IMM": {
           anchor: { material: "IMM", reads: [] },
-          arms: [{ material: "ES2", positions: [["ES2"]], trajectories: [] }],
+          arms: [{ material: "M2", positions: [["M2"]], trajectories: [] }],
         },
       },
     };
@@ -245,12 +245,12 @@ describe("designFactors", () => {
       factors(
         panelOf({
           "trajectory:R2": label([
-            ["Antigen", "PSMA"],
-            ["Species", "alpaca"],
+            ["Antigen", "A"],
+            ["Species", "mouse"],
           ]),
           "trajectory:NEG": label([
             ["Antigen", "none"],
-            ["Species", "alpaca"],
+            ["Species", "mouse"],
           ]),
         }),
       ),
@@ -258,7 +258,7 @@ describe("designFactors", () => {
   });
 
   test("a column every trajectory shares names nothing, so it is no factor", () => {
-    const shared: [string, string][] = [["Species", "alpaca"]];
+    const shared: [string, string][] = [["Species", "mouse"]];
     expect(
       factors(panelOf({ "trajectory:R2": label(shared), "trajectory:NEG": label(shared) })),
     ).toEqual([]);
@@ -275,7 +275,7 @@ describe("designFactors", () => {
     expect(
       factors(
         panelOf({
-          "trajectory:R2": label([["Antigen", "PSMA"]], {
+          "trajectory:R2": label([["Antigen", "A"]], {
             axes: [{ cols: ["Round"], values: [["0"], ["1"], ["2"]] }],
             mixed: [{ cols: ["Ladder"], values: [[""], ["1-R1"], ["2-R2"]] }],
           }),
@@ -288,18 +288,18 @@ describe("designFactors", () => {
   });
 
   test("the panel is not compared with the trajectories through it", () => {
-    const species: [string, string] = ["Species", "alpaca"];
+    const species: [string, string] = ["Species", "mouse"];
     expect(
       factors(
         panelOf(
           {
-            "trajectory:R2": label([["Antigen", "PSMA"], species]),
+            "trajectory:R2": label([["Antigen", "A"], species]),
             "trajectory:NEG": label([["Antigen", "none"], species]),
           },
           // the panel names its arms by the column the trajectories end on, and holds none of the trunk
           {
             "panel:Rep1": label([["Population", "sorted"]], {
-              axes: [{ cols: ["Antigen"], values: [["PSMA"], ["none"]] }],
+              axes: [{ cols: ["Antigen"], values: [["A"], ["none"]] }],
             }),
           },
         ),
@@ -322,16 +322,17 @@ describe("designFactors", () => {
     const alone = designAnalyses(design, { ...data, panels: {}, trajectories: {} });
     expect(alone).toEqual([]);
     expect(designFactors(data, { tensors: [] })).toEqual([]);
-    const one = panelOf({ "trajectory:R2": label([["Antigen", "PSMA"]]) });
+    const one = panelOf({ "trajectory:R2": label([["Antigen", "A"]]) });
     expect(factors(one)).toEqual([]);
   });
 });
 
 describe("designLabelTag", () => {
   test("says every value the columns took, each once", () => {
-    expect(
-      designLabelTag({ cols: ["Antigen"], values: [["FP8v1"], ["FP8v2"], ["FP8v1"], null] }),
-    ).toEqual(["Antigen", "FP8v1 \u00b7 FP8v2"]);
+    expect(designLabelTag({ cols: ["Antigen"], values: [["A"], ["B"], ["A"], null] })).toEqual([
+      "Antigen",
+      "A \u00b7 B",
+    ]);
   });
 
   test("names a column set by its columns, and reads a blank as no value", () => {
@@ -445,7 +446,7 @@ describe("designGroupName", () => {
   });
 
   test("names a group by its axis values", () => {
-    expect(designGroupName(axis(["Antigen"], [["PSMA"], ["none"]]), 1)).toBe("none");
+    expect(designGroupName(axis(["Antigen"], [["A"], ["none"]]), 1)).toBe("none");
   });
 
   test("shows a bare number with the column it came from", () => {
@@ -456,15 +457,15 @@ describe("designGroupName", () => {
   });
 
   test("joins one axis's columns by space, and separate axes by a dot", () => {
-    expect(designGroupName(axis(["Antigen", "conc"], [["PSMA", "5"]]), 0)).toBe("PSMA conc 5");
+    expect(designGroupName(axis(["Antigen", "conc"], [["A", "5"]]), 0)).toBe("A conc 5");
     const confounded = {
-      ...axis(["Antigen"], [["PSMA"]]),
+      ...axis(["Antigen"], [["A"]]),
       axes: [
-        { cols: ["Antigen"], values: [["PSMA"]] },
+        { cols: ["Antigen"], values: [["A"]] },
         { cols: ["Arm"], values: [["left"]] },
       ],
     };
-    expect(designGroupName(confounded, 0)).toBe("PSMA \u00b7 left");
+    expect(designGroupName(confounded, 0)).toBe("A \u00b7 left");
   });
 
   test("is undefined when nothing names the group, so a caller can fall back", () => {
@@ -472,6 +473,6 @@ describe("designGroupName", () => {
     expect(designGroupName({ axes: [], mixed: [], within: [], constant: [] }, 0)).toBeUndefined();
     expect(designGroupName(axis(["Antigen"], [null]), 0)).toBeUndefined();
     expect(designGroupName(axis(["Antigen"], [[""]]), 0)).toBeUndefined();
-    expect(designGroupName(axis(["Antigen"], [["PSMA"]]), 7)).toBeUndefined();
+    expect(designGroupName(axis(["Antigen"], [["A"]]), 7)).toBeUndefined();
   });
 });
