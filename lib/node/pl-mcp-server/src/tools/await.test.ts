@@ -143,6 +143,74 @@ describe("await_block_done", () => {
     expect(result.hint).toContain("has not run");
   });
 
+  describe("with waitForImports, a block whose pre-run outputs are still computing", () => {
+    /** An output still computing: no import progress yet, so no imports either. */
+    const computing = { h: { ok: true, stable: false, value: {} } };
+    /** The output once computed, naming one file whose upload is `done` or not. */
+    const named = (done: boolean) => ({
+      h: { ok: true, stable: true, value: { "upload://upload/f": upload(done).value } },
+    });
+
+    for (const status of ["NotCalculated", "Limbo"] as const)
+      test(`${status}: waits for the outputs, then for the import they name`, async () => {
+        const fake = fakeProject({ status, outputs: computing });
+        let answered = false;
+        const answer = awaitBlockDone(fake.project, input({ waitForImports: true })).finally(
+          () => (answered = true),
+        );
+        await vi.advanceTimersByTimeAsync(3_000);
+        expect(answered).toBe(false);
+
+        fake.set({ outputs: named(false) });
+        await vi.advanceTimersByTimeAsync(3_000);
+        expect(answered).toBe(false);
+
+        fake.set({ outputs: named(true) });
+        const result = json(await answer);
+        expect(result).toMatchObject({ status, outputsSettled: true });
+        expect(result.imports).toMatchObject({ total: 1, done: 1 });
+        expect(result.waitedMs).toBeGreaterThanOrEqual(6_000);
+      });
+
+    test("outputs that do not settle in time end the wait at the deadline", async () => {
+      const fake = fakeProject({ status: "NotCalculated", outputs: computing });
+      let answered = false;
+      const answer = awaitBlockDone(
+        fake.project,
+        input({ waitForImports: true, timeout: 2_000 }),
+      ).finally(() => (answered = true));
+      await vi.advanceTimersByTimeAsync(1_500);
+      expect(answered).toBe(false);
+      await vi.advanceTimersByTimeAsync(1_000);
+      const result = json(await answer);
+      expect(result).toMatchObject({
+        timedOut: true,
+        status: "NotCalculated",
+        settled: false,
+        pendingOutputs: ["h"],
+      });
+      expect(result.waitedMs).toBeLessThan(2_500);
+    });
+
+    test("a cancelled request ends the wait at once", async () => {
+      const fake = fakeProject({ status: "NotCalculated", outputs: computing });
+      const abort = new AbortController();
+      const call: WaitContext = { mcpReq: { signal: abort.signal, notify: async () => {} } };
+      let answered = false;
+      const answer = awaitBlockDone(fake.project, input({ waitForImports: true }), {
+        call,
+      }).finally(() => (answered = true));
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(answered).toBe(false);
+      abort.abort();
+      await vi.advanceTimersByTimeAsync(200);
+      expect(answered).toBe(true);
+      const result = json(await answer);
+      expect(result).toMatchObject({ timedOut: true, settled: false, pendingOutputs: ["h"] });
+      expect(result.waitedMs).toBeLessThan(2_000);
+    });
+  });
+
   test("progress only grows across the run and the uploads", async () => {
     const fake = fakeProject({
       status: "Running",
