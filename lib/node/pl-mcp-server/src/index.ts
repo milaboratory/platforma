@@ -5,4 +5,4 @@ export type {
   ServerConnection,
   McpSecret,
 } from "./server";
-export type { BlockId } from "./tools/ids";
+export type { BlockId } from "@milaboratories/pl-model-common";
