@@ -2,7 +2,14 @@ import { BLOCK_STORAGE_FACADE_VERSION, isBlockStorage } from "@platforma-sdk/mod
 import { importsOf, type ImportsSummary } from "./imports";
 import { estimateTokens, summarizeOutputs, type OutputSummary } from "./tokens";
 import { errorResult } from "./types";
-import { isRecord, jsonChars, outlineValue, type ValueOutline } from "./value-outline";
+import {
+  bytesLength,
+  isBytesStub,
+  isRecord,
+  jsonChars,
+  outlineValue,
+  type ValueOutline,
+} from "./value-outline";
 
 export { outlineValue };
 
@@ -274,4 +281,40 @@ export function diffValues(before: unknown, after: unknown, limit = MAX_CHANGES)
 
   walk("", before, after);
   return more > 0 ? { changes, moreChanges: more } : { changes };
+}
+
+/** Paths of binary data in a stored value that a new value replaces with a `{bytes: N}` stub. */
+export type StubsWrittenBack = { paths: string[]; morePaths: number };
+
+/**
+ * The paths where `stored` holds binary data (see {@link bytesLength}) and `next` holds an object of
+ * exactly the shape tool results show binary data as, `{bytes: N}`: a value read through a tool
+ * and written back whole would replace the data with its size. Objects and arrays are followed
+ * where both values have them; at most `limit` paths are named, the rest counted.
+ */
+export function bytesStubsWrittenBack(stored: unknown, next: unknown, limit = 5): StubsWrittenBack {
+  const paths: string[] = [];
+  let more = 0;
+
+  function walk(path: string, a: unknown, b: unknown): void {
+    if (a === b) return;
+    if (bytesLength(a) !== undefined) {
+      if (isBytesStub(b)) {
+        if (paths.length < limit) paths.push(path || "(root)");
+        else more++;
+      }
+      return;
+    }
+    if (Array.isArray(a) && Array.isArray(b)) {
+      for (let i = 0; i < Math.min(a.length, b.length); i++) walk(`${path}[${i}]`, a[i], b[i]);
+      return;
+    }
+    if (isRecord(a) && isRecord(b)) {
+      for (const key of Object.keys(a))
+        if (Object.hasOwn(b, key)) walk(childPath(path, key), a[key], b[key]);
+    }
+  }
+
+  walk("", stored, next);
+  return { paths, morePaths: more };
 }
