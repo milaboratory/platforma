@@ -1,6 +1,6 @@
 {
   "name": "@milaboratories/pl-mcp-server",
-  "version": "49.0.0",
+  "version": "50.0.0",
   "description": "MCP server for Platforma Desktop",
   "keywords": [],
   "license": "UNLICENSED",
@@ -53,7 +53,7 @@
   },
   "peerDependencies": {
     "@milaboratories/pl-middle-layer": ">=2.9.0",
-    "@platforma-sdk/model": ">=1.91.0"
+    "@platforma-sdk/model": ">=1.92.0"
   },
   "engines": {
     "node": ">=24"

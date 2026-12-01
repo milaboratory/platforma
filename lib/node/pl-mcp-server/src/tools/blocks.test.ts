@@ -8,6 +8,7 @@ import type { BlockReadiness } from "@milaboratories/pl-middle-layer";
 import type { AddBlockDeps, AddBlockInput, RunProject, UpdateProject } from "./blocks";
 import { addBlock, runBlockResult, updateBlockResult } from "./blocks";
 import type { ReadinessOverviewBlock } from "./readiness";
+import { UNSUPPORTED_BLOCK_API_TEXT } from "./block-api";
 
 const devSpec: AddBlockInput["spec"] = { type: "dev-v2", folder: "/blocks/enter-numbers" };
 const resolvedSpec: BlockPackSpecAny = {
@@ -111,7 +112,7 @@ describe("add_block", () => {
     expect(calls).toEqual([]);
   });
 
-  test("reports a block on the legacy block API", async () => {
+  test("refuses a block on block API 1", async () => {
     const { deps } = depsRecording(() => {
       throw new ModelAPIVersionMismatchError("new-block", 2, 1);
     });
@@ -119,8 +120,7 @@ describe("add_block", () => {
     const result = await addBlock(deps, input());
 
     expect(result).toMatchObject({ isError: true });
-    expect(textOf(result)).toContain("legacy block API");
-    expect(textOf(result)).toContain("Nothing was created");
+    expect(textOf(result)).toBe(UNSUPPORTED_BLOCK_API_TEXT);
   });
 
   test("reports params the block does not accept, in the block's words", async () => {
@@ -262,13 +262,12 @@ describe("update_block", () => {
     expect(calls).toEqual([{ blockId: "b", resetArgs: false, required: 2 }]);
   });
 
-  test("refuses a pack on the legacy block API, saying nothing was changed", async () => {
+  test("refuses a pack on block API 1 with the shared error", async () => {
     const { project } = updateProject(() => {
       throw new ModelAPIVersionMismatchError("b", 2, 1);
     });
     const result: Result = await updateBlockResult(project, update, author);
     expect(result.isError).toBe(true);
-    expect(result.content[0].text).toContain("legacy block API");
-    expect(result.content[0].text).toContain("Nothing was changed");
+    expect(result.content[0].text).toBe(UNSUPPORTED_BLOCK_API_TEXT);
   });
 });

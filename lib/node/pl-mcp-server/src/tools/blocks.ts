@@ -1,6 +1,6 @@
 import type { BlockPackSpecAny, Project } from "@milaboratories/pl-middle-layer";
 import { BlockKindRef, CentralBlockRegistry } from "@milaboratories/pl-middle-layer";
-import { BLOCK_STORAGE_FACADE_VERSION, type BlockKindReference } from "@platforma-sdk/model";
+import type { BlockKindReference } from "@platforma-sdk/model";
 import { z } from "zod";
 import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, textResult } from "./types";
@@ -16,8 +16,8 @@ import { blockStatus, type BlockLookupProject, findBlock, unknownBlockResult } f
 import { clampWait } from "./settle";
 import { page, pagingArgs } from "./paging";
 import { writeQueueOf } from "./write-queue";
-import { isBlockInitParamsRejectedError, isModelApiVersionMismatchError } from "./errors";
-import { legacyPackError } from "./block-storage";
+import { isBlockInitParamsRejectedError } from "./errors";
+import { SUPPORTED_BLOCK_API, unsupportedBlockApiResult } from "./block-api";
 
 /** How many blocks list_available_blocks returns when the caller does not say. */
 export const AVAILABLE_BLOCKS_DEFAULT_LIMIT = 100;
@@ -164,12 +164,13 @@ export async function addNewBlock(
       undefined,
       {
         init: params === undefined ? undefined : { params, blockIds },
-        requireModelAPIVersion: BLOCK_STORAGE_FACADE_VERSION,
+        requireModelAPIVersion: SUPPORTED_BLOCK_API,
       },
     );
     return { blockId };
   } catch (e: unknown) {
-    if (isModelApiVersionMismatchError(e)) return { result: legacyPackError("created") };
+    const unsupported = unsupportedBlockApiResult(e);
+    if (unsupported) return { result: unsupported };
     if (isBlockInitParamsRejectedError(e))
       return refuse(
         `The block did not accept the params: ${e.reason}. Nothing was created.`,
@@ -240,11 +241,12 @@ export async function updateBlockResult(
   try {
     await writeQueueOf(project).run({ blockId }, () =>
       project.updateBlockPack(blockId, input.spec, input.resetArgs ?? false, author, {
-        requireModelAPIVersion: BLOCK_STORAGE_FACADE_VERSION,
+        requireModelAPIVersion: SUPPORTED_BLOCK_API,
       }),
     );
   } catch (e: unknown) {
-    if (isModelApiVersionMismatchError(e)) return legacyPackError("changed");
+    const unsupported = unsupportedBlockApiResult(e);
+    if (unsupported) return unsupported;
     throw e;
   }
   return textResult({ ok: true });

@@ -1,4 +1,4 @@
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import { ModelAPIVersionMismatchError } from "@milaboratories/pl-errors";
 import type { MutateBlockStorageOps } from "@milaboratories/pl-middle-layer";
 import { BlockStorageChangedError } from "@milaboratories/pl-middle-layer";
@@ -11,6 +11,7 @@ import {
   writeAndSettle,
 } from "./block-state";
 import { RESULT_CHAR_LIMIT, textResult } from "./types";
+import { UNSUPPORTED_BLOCK_API_TEXT } from "./block-api";
 
 type Payload = { operation: string; value: unknown; pluginId?: string };
 
@@ -27,41 +28,23 @@ function storage(data: unknown, plugins: Record<string, unknown> = {}) {
   };
 }
 
-/**
- * A project with one block `b1` whose storage is `blockStorage`. It records the storage writes;
- * `setBlockArgs`, the legacy write, is a spy that must never be called.
- */
+/** A project with one block `b1` whose storage is `blockStorage`. It records the storage writes. */
 function stubProject(
   blockStorage: unknown,
   options: {
-    modelApiVersion?: number;
     mutate?: (payload: Payload, ops: MutateBlockStorageOps | undefined) => void;
   } = {},
 ) {
   const writes: Payload[] = [];
-  const setBlockArgs = vi.fn();
-  const project: BlockDataProject & { setBlockArgs: typeof setBlockArgs } = {
-    overview: {
-      getValue: async () => ({
-        blocks: [
-          {
-            id: "b1",
-            featureFlags:
-              options.modelApiVersion === 1
-                ? {}
-                : { requiresModelAPIVersion: options.modelApiVersion ?? 2 },
-          },
-        ],
-      }),
-    },
+  const project: BlockDataProject = {
+    overview: { getValue: async () => ({ blocks: [{ id: "b1" }] }) },
     getBlockState: () => ({ getValue: async () => ({ blockStorage }) }),
     mutateBlockStorage: async (_blockId, payload, _author, ops) => {
       options.mutate?.(payload, ops);
       writes.push(payload);
     },
-    setBlockArgs,
   };
-  return { project, writes, setBlockArgs };
+  return { project, writes };
 }
 
 const author = { authorId: "test", localVersion: 1 };
@@ -85,30 +68,19 @@ function errorText(result: Result): string {
 }
 
 describe("set_block_data", () => {
-  test("a legacy block gets an error and nothing is written", async () => {
-    const { project, writes, setBlockArgs } = stubProject(
-      { args: { a: 1 }, uiState: {} },
-      { modelApiVersion: 1 },
-    );
-    const result = await setBlockData(project, author, input({ data: { args: { a: 2 } } }));
-    expect(errorText(result)).toContain("legacy block API");
-    expect(writes).toEqual([]);
-    expect(setBlockArgs).not.toHaveBeenCalled();
-  });
-
-  test("a mismatch found by the middle layer is the legacy error, no fallback", async () => {
-    const { project, setBlockArgs } = stubProject(storage({ a: 1 }), {
+  test("a block on block API 1, refused by the middle layer, gets the shared error", async () => {
+    const { project, writes } = stubProject(storage({ a: 1 }), {
       mutate: () => {
         throw new ModelAPIVersionMismatchError("b1", 2, 1);
       },
     });
     const result = await setBlockData(project, author, input({ data: { a: 2 } }));
-    expect(errorText(result)).toContain("legacy block API");
-    expect(setBlockArgs).not.toHaveBeenCalled();
+    expect(errorText(result)).toBe(UNSUPPORTED_BLOCK_API_TEXT);
+    expect(writes).toEqual([]);
   });
 
   test("writes the data whole: an `args` key is not unwrapped", async () => {
-    const { project, writes, setBlockArgs } = stubProject(storage({ args: { a: 0 }, other: 1 }));
+    const { project, writes } = stubProject(storage({ args: { a: 0 }, other: 1 }));
     const result = await setBlockData(
       project,
       author,
@@ -124,7 +96,6 @@ describe("set_block_data", () => {
     expect(writes).toEqual([
       { operation: "update-block-data", value: { args: { a: 1 }, other: 2 } },
     ]);
-    expect(setBlockArgs).not.toHaveBeenCalled();
   });
 
   test("refuses a write that drops top-level keys", async () => {

@@ -1,7 +1,7 @@
 import type { BlockReadiness, BlockStateOverview } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
 import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
-import { blockView, isLegacy, modelApiVersionOf, readStorageView } from "./block-storage";
+import { blockView, readStorageView } from "./block-storage";
 import { readinessOf } from "./block-state";
 import { awaitImportsDone } from "./imports";
 import { findBlock, staleResults } from "./readiness";
@@ -111,7 +111,7 @@ async function stoppedAnswer(
     block: blockInfo(block),
     waitedMs,
     readiness: await readinessOf(project, blockId),
-    ...blockView(block, state),
+    ...blockView(state),
     outputsSettled: pendingOutputKeys(state.outputs).length === 0,
   });
 }
@@ -220,12 +220,11 @@ export async function awaitBlockDone(
   const info = blockInfo(block);
 
   if (transform) {
-    const legacy = isLegacy(modelApiVersionOf(block, state.blockStorage));
     try {
       const result = await safeEval(
         transform,
         {
-          data: legacy ? undefined : readStorageView(state.blockStorage).data,
+          data: readStorageView(state.blockStorage).data,
           outputs: state.outputs,
           block: info,
         },
@@ -247,7 +246,7 @@ export async function awaitBlockDone(
     block: info,
     waitedMs: Date.now() - start,
     readiness: await readinessOf(project, blockId),
-    ...blockView(block, state),
+    ...blockView(state),
   });
 }
 

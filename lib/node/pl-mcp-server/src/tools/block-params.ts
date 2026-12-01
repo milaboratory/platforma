@@ -1,6 +1,6 @@
 import type { BlockPackSpecAny, DescribedBlockPack } from "@milaboratories/pl-middle-layer";
 import { BlockKindRef } from "@milaboratories/pl-middle-layer";
-import { BLOCK_STORAGE_FACADE_VERSION, type BlockKindReference } from "@platforma-sdk/model";
+import type { BlockKindReference } from "@platforma-sdk/model";
 import { z } from "zod";
 import { blockSpecInput, centralBlockRegistryUrl } from "./blocks";
 import { sdkTypesOf } from "./sdk-types";
@@ -84,13 +84,9 @@ export async function getBlockContract(deps: GetBlockContractDeps, input: GetBlo
     );
   }
 
-  const notes: string[] = [];
-  if (described.modelAPIVersion !== BLOCK_STORAGE_FACADE_VERSION)
-    notes.push("This block is built on the legacy block API: add_block does not accept it.");
-
   if (described.kind === undefined)
     return textResult({
-      notes: [...notes, "This block declares no kind, so add_block takes no params for it."],
+      notes: ["This block declares no kind, so add_block takes no params for it."],
     });
   const declaredKind = described.declaredKind;
   const identity = {
@@ -102,7 +98,6 @@ export async function getBlockContract(deps: GetBlockContractDeps, input: GetBlo
     return textResult({
       ...identity,
       notes: [
-        ...notes,
         declaredKind === undefined
           ? "Kind declarations are read only for registry and dev blocks."
           : `No declaration is published with kind ${declaredKind}.`,
@@ -116,7 +111,6 @@ export async function getBlockContract(deps: GetBlockContractDeps, input: GetBlo
       declarationUrl: declaration.url,
       ...(described.homepage !== undefined ? { homepage: described.homepage } : {}),
       notes: [
-        ...notes,
         `Kind ${declaredKind} was built before kinds carried a declaration agents can read, ` +
           "so no declaration is returned. " +
           (spec.type === "dev-v2"
@@ -137,7 +131,6 @@ export async function getBlockContract(deps: GetBlockContractDeps, input: GetBlo
       declarationBytes: bytes,
       declarationUrl: declaration.url,
       notes: [
-        ...notes,
         `The declaration is ${bytes} bytes, over the ${DECLARATION_CAP_BYTES} this tool ` +
           "returns. Read it at `declarationUrl`.",
       ],
@@ -147,7 +140,6 @@ export async function getBlockContract(deps: GetBlockContractDeps, input: GetBlo
   return textResult({
     ...identity,
     source: KIND_DECLARATION_FILE,
-    ...(notes.length > 0 ? { notes } : {}),
     declaration: declaration.text,
     ...(Object.keys(sdkTypes).length > 0 ? { sdkTypes } : {}),
   });

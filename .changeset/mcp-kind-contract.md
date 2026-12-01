@@ -17,7 +17,7 @@ Block tools:
 
 Middle layer:
 
-- `MiddleLayer.describeBlockPack(spec)` reads a block pack without adding it: the kind of its model, its block API version, and its kind's `kind.d.ts` with its format and URL, from the registry for `from-registry-v2` specs or from the block folder's kind package for `dev-v2` specs. For a `legacy` file it also reads the block's homepage from its meta.
+- `MiddleLayer.describeBlockPack(spec)` reads a block pack without adding it: the kind of its model and its kind's `kind.d.ts` with its format and URL, from the registry for `from-registry-v2` specs or from the block folder's kind package for `dev-v2` specs. For a `legacy` file it also reads the block's homepage from its meta.
 
 MCP server:
 
