@@ -11,6 +11,7 @@ import {
   deepEqual,
   diffValues,
   missingTopLevelKeys,
+  pluginOf,
   readStorageView,
 } from "./block-storage";
 import { clip, summarizeOutputs } from "./tokens";
@@ -300,7 +301,7 @@ function refuse(result: ReturnType<typeof errorResult>): WriteRefused {
 /** The value a write replaces: the block's data, or the data of the plugin `pluginId`. */
 function selectValue(rawStorage: unknown, pluginId: PluginHandle | undefined): unknown {
   const storage = readStorageView(rawStorage);
-  return pluginId === undefined ? storage.data : storage.plugins[pluginId]?.data;
+  return pluginId === undefined ? storage.data : pluginOf(storage, pluginId)?.data;
 }
 
 /**
@@ -316,7 +317,7 @@ async function planWrite(
   const storage = readStorageView(rawStorage);
   let current: unknown;
   if (pluginId !== undefined) {
-    const plugin = storage.plugins[pluginId];
+    const plugin = pluginOf(storage, pluginId);
     if (plugin === undefined) {
       const known = Object.keys(storage.plugins);
       return refuse(
