@@ -18,6 +18,8 @@ Order of work:
 5. Check and run: the readiness (get_block_state, set_block_data) says whether a block can run and, if not, why, in the block's own words. get_project_overview shows the status of every block. run_block starts a block together with the stale blocks above it; await_block_done waits for it (waitForImports: also for its file uploads).
 6. Results: get_block_outputs, then list_columns and query_table for tables, get_block_logs for logs.
 
+Result pool: the columns blocks export for the blocks below them. list_pool_columns lists them with their specs, as one block sees them or for the whole project, and tests a column selector of a block's model against them; get_pool_column gives one whole spec. Use them to see what data a project has or to write a block's selector, not to configure a block: its choices are in its option outputs.
+
 Rules:
 - Project ids, block ids, references to blocks and columns, and table handles come from tool results. Copy them; do not compose them. The one exception: a reference to a result of a block above, {__isRef: true, blockId, name}, may be written by hand when get_block_contract declares that shape and you know the result's name, with the real id of a block above.
 - set_block_data replaces the data: send the whole object, not the changed part, or an update expression to change some fields. A write that leaves out a top-level key is refused unless the key is named in removeKeys.

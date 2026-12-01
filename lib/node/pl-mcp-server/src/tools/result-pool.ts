@@ -1,0 +1,443 @@
+import type {
+  BlockStateOverview,
+  PoolColumn,
+  PoolColumns,
+  PoolColumnsQuery,
+} from "@milaboratories/pl-middle-layer";
+import {
+  Annotation,
+  legacyColumnSelectorsToPredicate,
+  PlRef,
+  readAnnotation,
+  ValueType,
+  type AxisSpec,
+  type BlockId,
+  type ColumnSelector,
+  type PColumnSelector,
+  type PColumnSpec,
+  type ProjectId,
+  type RelaxedAxisSelector,
+  type RelaxedColumnSelector,
+  type StringMatcher,
+} from "@milaboratories/pl-model-common";
+import { z } from "zod";
+import { blockIdInput, columnIdInput, projectIdInput } from "./ids";
+import { pagingArgs } from "./paging";
+import { findBlock, type BlockLookupProject } from "./readiness";
+import type { ToolContext, ToolRegistrar } from "./types";
+import { errorResult, hints, textResult } from "./types";
+
+/** Default page of {@link listPoolColumnsResult}. */
+export const POOL_COLUMNS_DEFAULT = 50;
+/** Largest page of {@link listPoolColumnsResult}. */
+export const POOL_COLUMNS_MAX = 200;
+
+// Selectors, in the forms block models pass them. Typed against the SDK's types, so a schema that
+// drifts from them does not compile.
+
+/** A regular expression the pattern of a selector must compile to. */
+function regexText(what: string) {
+  return z.string().superRefine((value, ctx) => {
+    try {
+      new RegExp(value);
+    } catch (err) {
+      ctx.addIssue({
+        code: "custom",
+        message: `${what} is not a valid regular expression: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+  });
+}
+
+const stringMatcher: z.ZodType<StringMatcher> = z.union([
+  z.strictObject({ type: z.literal("exact"), value: z.string() }),
+  z.strictObject({ type: z.literal("regex"), value: regexText("A `regex` matcher") }),
+]);
+
+/** A plain string is a regular expression, as in the SDK. */
+const relaxedMatchers = z.union([
+  regexText("A plain-string matcher"),
+  stringMatcher,
+  z.array(z.union([regexText("A plain-string matcher"), stringMatcher])),
+]);
+
+const relaxedRecord = z.record(z.string(), relaxedMatchers);
+const valueType = z.enum(ValueType);
+const axisValueType = z.enum(["Int", "Long", "String"]);
+
+const relaxedAxisSelector: z.ZodType<RelaxedAxisSelector> = z.strictObject({
+  name: relaxedMatchers.optional(),
+  type: z.union([axisValueType, z.array(axisValueType)]).optional(),
+  domain: relaxedRecord.optional(),
+  contextDomain: relaxedRecord.optional(),
+  annotations: relaxedRecord.optional(),
+});
+
+const relaxedColumnSelector: z.ZodType<RelaxedColumnSelector> = z.strictObject({
+  name: relaxedMatchers.optional(),
+  type: z.union([valueType, z.array(valueType)]).optional(),
+  domain: relaxedRecord.optional(),
+  contextDomain: relaxedRecord.optional(),
+  annotations: relaxedRecord.optional(),
+  axes: z.array(relaxedAxisSelector).optional(),
+  partialAxesMatch: z.boolean().optional(),
+});
+
+/** `ColumnSelector`: one selector or several, any of which may match. */
+export const columnSelectorInput: z.ZodType<ColumnSelector> = z.union([
+  relaxedColumnSelector,
+  z.array(relaxedColumnSelector),
+]);
+
+/** The `include` / `exclude` pair of `ColumnsCollection.filter`. */
+export const poolSelectorInput = z.strictObject({
+  include: columnSelectorInput.optional(),
+  exclude: columnSelectorInput.optional(),
+});
+
+const stringRecord = z.record(z.string(), z.string());
+
+const legacyAxisSelector = z.strictObject({
+  type: z.union([valueType, z.array(valueType)]).optional(),
+  name: z.string().optional(),
+  domain: stringRecord.optional(),
+  contextDomain: stringRecord.optional(),
+});
+
+const legacyColumnSelector: z.ZodType<PColumnSelector> = z.strictObject({
+  name: z.string().optional(),
+  namePattern: regexText("`namePattern`").optional(),
+  type: z.union([valueType, z.array(valueType)]).optional(),
+  domain: stringRecord.optional(),
+  contextDomain: stringRecord.optional(),
+  axes: z.array(legacyAxisSelector).optional(),
+  partialAxesMatch: z.boolean().optional(),
+  annotations: stringRecord.optional(),
+  annotationPatterns: z.record(z.string(), regexText("An `annotationPatterns` value")).optional(),
+  matchStrategy: z.enum(["expectSingle", "expectMultiple", "takeFirst"]).optional(),
+});
+
+/** `PColumnSelector` or an array of them, as `resultPool.getOptions` takes them. */
+export const legacySelectorInput: z.ZodType<PColumnSelector | PColumnSelector[]> = z.union([
+  legacyColumnSelector,
+  z.array(legacyColumnSelector),
+]);
+
+// Results
+
+/** What the pool tools need of a project: its overview (block titles) and its pool columns. */
+export type PoolProject = BlockLookupProject<Pick<BlockStateOverview, "id" | "title">> & {
+  getPoolColumns(query: PoolColumnsQuery): { getValue(): Promise<PoolColumns> };
+};
+
+/** Which part of the pool a tool reads, and how it is filtered. */
+export type PoolListInput = {
+  blockId?: BlockId;
+  /** Case-insensitive substring of the column's name or label. */
+  text?: string;
+  valueType?: ValueType;
+  /** Case-insensitive substring of the name of one of the column's axes. */
+  axisName?: string;
+  /** Domain key → value the column, or one of its axes, has. */
+  domain?: Record<string, string>;
+  /** Annotation key → value the column has. */
+  annotations?: Record<string, string>;
+  selector?: { include?: ColumnSelector; exclude?: ColumnSelector };
+  legacySelector?: PColumnSelector | PColumnSelector[];
+  detail?: "summary" | "full";
+  limit?: number;
+  offset?: number;
+};
+
+const POOL_NOT_COMPLETE_NOTE =
+  "Some blocks in view are still being calculated: more columns may appear when they finish.";
+
+/** Reads the pool columns, or the error result to return. */
+async function readPool(
+  project: PoolProject,
+  projectId: ProjectId,
+  input: Pick<PoolListInput, "blockId" | "selector">,
+): Promise<
+  | { pool: PoolColumns; titles: Map<string, string>; error?: undefined }
+  | { error: ReturnType<typeof errorResult> }
+> {
+  const overview = await project.overview.getValue();
+  if (overview === undefined)
+    return { error: errorResult("Project overview not available yet. Try again.") };
+  if (input.blockId !== undefined) {
+    const { error } = await findBlock(project, projectId, input.blockId);
+    if (error) return { error };
+  }
+  const titles = new Map<string, string>();
+  for (const b of overview.blocks) if (b.title !== undefined) titles.set(b.id, b.title);
+  try {
+    const pool = await project
+      .getPoolColumns({
+        viewAs: input.blockId,
+        include: input.selector?.include,
+        exclude: input.selector?.exclude,
+      })
+      .getValue();
+    return { pool, titles };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return {
+      error:
+        input.selector !== undefined
+          ? errorResult(
+              `The selector was not accepted: ${message}`,
+              "Check the selector against the ColumnSelector type of the SDK; a plain string is a regular expression.",
+            )
+          : errorResult(`Reading the result pool failed: ${message}`),
+    };
+  }
+}
+
+function axisEntry(a: AxisSpec, full: boolean) {
+  return {
+    name: a.name,
+    type: a.type,
+    ...(a.domain !== undefined && Object.keys(a.domain).length > 0 ? { domain: a.domain } : {}),
+    ...(readAnnotation(a, Annotation.Label) !== undefined
+      ? { label: readAnnotation(a, Annotation.Label) }
+      : {}),
+    ...(full && a.annotations !== undefined ? { annotations: a.annotations } : {}),
+  };
+}
+
+function nonEmpty(r: Record<string, string> | undefined): Record<string, string> | undefined {
+  return r !== undefined && Object.keys(r).length > 0 ? r : undefined;
+}
+
+/** One column as the pool tools show it. */
+export function poolColumnEntry(c: PoolColumn, titles: Map<string, string>, full: boolean) {
+  const spec = c.spec;
+  const label = readAnnotation(spec, Annotation.Label);
+  const title = titles.get(c.producedBy);
+  const domain = nonEmpty(spec.domain);
+  const contextDomain = nonEmpty(spec.contextDomain);
+  return {
+    columnId: c.columnId,
+    ref: c.ref,
+    producedBy: { blockId: c.producedBy, ...(title !== undefined ? { label: title } : {}) },
+    name: spec.name,
+    ...(label !== undefined ? { label } : {}),
+    valueType: spec.valueType,
+    axes: spec.axesSpec.map((a) => axisEntry(a, full)),
+    ...(domain !== undefined ? { domain } : {}),
+    ...(contextDomain !== undefined ? { contextDomain } : {}),
+    ...(full && spec.annotations !== undefined ? { annotations: spec.annotations } : {}),
+  };
+}
+
+/** Whether a column passes the plain filters of `list_pool_columns`. */
+export function matchesPoolFilters(spec: PColumnSpec, input: PoolListInput): boolean {
+  if (input.valueType !== undefined && spec.valueType !== input.valueType) return false;
+  const text = input.text?.toLowerCase();
+  if (text !== undefined) {
+    const label = readAnnotation(spec, Annotation.Label) ?? "";
+    if (!spec.name.toLowerCase().includes(text) && !label.toLowerCase().includes(text))
+      return false;
+  }
+  const axisName = input.axisName?.toLowerCase();
+  if (axisName !== undefined && !spec.axesSpec.some((a) => a.name.toLowerCase().includes(axisName)))
+    return false;
+  for (const [key, value] of Object.entries(input.domain ?? {})) {
+    const has =
+      spec.domain?.[key] === value || spec.axesSpec.some((a) => a.domain?.[key] === value);
+    if (!has) return false;
+  }
+  for (const [key, value] of Object.entries(input.annotations ?? {}))
+    if (spec.annotations?.[key] !== value) return false;
+  if (
+    input.legacySelector !== undefined &&
+    !legacyColumnSelectorsToPredicate(input.legacySelector)(spec)
+  )
+    return false;
+  return true;
+}
+
+/** The result-pool columns of a project, filtered and paged (`list_pool_columns`). */
+export async function listPoolColumnsResult(
+  project: PoolProject,
+  projectId: ProjectId,
+  input: PoolListInput,
+) {
+  const read = await readPool(project, projectId, input);
+  if (read.error) return read.error;
+  const { pool, titles } = read;
+  const matching = pool.columns.filter((c) => matchesPoolFilters(c.spec, input));
+  const offset = input.offset ?? 0;
+  const limit = input.limit ?? POOL_COLUMNS_DEFAULT;
+  const pageItems = matching.slice(offset, offset + limit);
+  const end = offset + pageItems.length;
+  const full = input.detail === "full";
+  return textResult(
+    {
+      total: matching.length,
+      ...(matching.length !== pool.columns.length ? { inPool: pool.columns.length } : {}),
+      offset,
+      hasMore: end < matching.length,
+      ...(end < matching.length ? { nextOffset: end } : {}),
+      ...(pool.isComplete ? {} : { isComplete: false, note: POOL_NOT_COMPLETE_NOTE }),
+      columns: pageItems.map((c) => poolColumnEntry(c, titles, full)),
+    },
+    {
+      hint:
+        'Ask for fewer columns: a smaller `limit`, `detail: "summary"`, a `text` filter or a ' +
+        "selector.",
+    },
+  );
+}
+
+/**
+ * The block and export name a column id of the pool stands for: the id is the column's ref as
+ * canonical JSON, so an id written with other spacing or key order still finds the column.
+ */
+function refKey(columnId: string): string | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(columnId);
+  } catch {
+    return undefined;
+  }
+  const ref = PlRef.safeParse(parsed);
+  return ref.success ? JSON.stringify([ref.data.blockId, ref.data.name]) : undefined;
+}
+
+/** One column of the result pool with its whole spec (`get_pool_column`). */
+export async function poolColumnResult(
+  project: PoolProject,
+  projectId: ProjectId,
+  input: { columnId: string; blockId?: BlockId },
+) {
+  const read = await readPool(project, projectId, input);
+  if (read.error) return read.error;
+  const { pool, titles } = read;
+  const key = refKey(input.columnId);
+  const column = pool.columns.find(
+    (c) => c.columnId === input.columnId || (key !== undefined && refKey(c.columnId) === key),
+  );
+  if (column === undefined)
+    return errorResult(
+      `Column ${input.columnId} is not in the result pool of project ${projectId}` +
+        (input.blockId !== undefined ? ` as block ${input.blockId} sees it.` : "."),
+      "list_pool_columns lists the column ids of the pool" +
+        (input.blockId !== undefined
+          ? "; a block sees only its own columns and those of the blocks above it."
+          : "."),
+    );
+  const title = titles.get(column.producedBy);
+  return textResult({
+    columnId: column.columnId,
+    ref: column.ref,
+    producedBy: { blockId: column.producedBy, ...(title !== undefined ? { label: title } : {}) },
+    ...(pool.isComplete ? {} : { isComplete: false, note: POOL_NOT_COMPLETE_NOTE }),
+    spec: column.spec,
+  });
+}
+
+// Tools
+
+const WHAT_THE_POOL_IS =
+  "The result pool is the set of columns that blocks export for blocks below them: a block sees " +
+  "the columns of the blocks above it and its own.";
+
+export function registerResultPoolTools(server: ToolRegistrar, ctx: ToolContext): void {
+  server.registerTool(
+    "list_pool_columns",
+    {
+      title: "List Result Pool Columns",
+      annotations: hints.read,
+      description:
+        `${WHAT_THE_POOL_IS} List those columns with their specs, a page at a time: \`{ total, ` +
+        "offset, hasMore, nextOffset?, isComplete?, columns: [{ columnId, ref, producedBy: { " +
+        "blockId, label? }, name, label?, valueType, axes: [{ name, type, domain?, label? }], " +
+        'domain?, contextDomain?, annotations? }] }` (annotations with `detail: "full"`). ' +
+        "With `blockId`, the pool as that block sees it; without, every block's columns. " +
+        "Use it to see what data a project has, and to write or check the column selector of a " +
+        "block's model: `selector` takes `{ include?, exclude? }` exactly as a model passes them " +
+        'to `ColumnsCollection(["result_pool"]).filter(…)`, `legacySelector` a `PColumnSelector` ' +
+        "or an array of them, as `resultPool.getOptions(…)` takes them; the result is what the " +
+        "selector matches here. `ref` is the reference a block stores to point at a column. " +
+        "Specs only, no values. To configure a block, use the choices in its own option outputs " +
+        "(get_block_outputs), not this list.",
+      inputSchema: z.object({
+        projectId: projectIdInput.describe("Project ID"),
+        blockId: blockIdInput
+          .optional()
+          .describe("See the pool as this block does: its own columns and those of blocks above."),
+        text: z
+          .string()
+          .optional()
+          .describe("Only columns whose name or label contains this (case-insensitive)."),
+        valueType: z
+          .enum(ValueType)
+          .optional()
+          .describe("Only columns of this value type: Int, Long, Float, Double, String, Bytes."),
+        axisName: z
+          .string()
+          .optional()
+          .describe("Only columns with an axis whose name contains this (case-insensitive)."),
+        domain: z
+          .record(z.string(), z.string())
+          .optional()
+          .describe(
+            "Only columns with these domain values, on the column or on one of its axes, e.g. " +
+              '`{"pl7.app/vdj/chain": "IGHeavy"}`.',
+          ),
+        annotations: z
+          .record(z.string(), z.string())
+          .optional()
+          .describe(
+            'Only columns with these annotation values, e.g. `{"pl7.app/isAnchor": "true"}`.',
+          ),
+        selector: poolSelectorInput
+          .optional()
+          .describe(
+            "`{ include?, exclude? }` of `ColumnsCollection.filter`: a `ColumnSelector` each " +
+              "(one selector or an array, any of which may match). A selector has `name`, " +
+              "`type`, `domain`, `contextDomain`, `annotations`, `axes`, `partialAxesMatch`; a " +
+              'matcher is `{ type: "exact" | "regex", value }`, and a plain string is a regex.',
+          ),
+        legacySelector: legacySelectorInput
+          .optional()
+          .describe(
+            "A `PColumnSelector` or an array of them (any may match), the form " +
+              "`resultPool.getOptions` takes: exact `name`, `namePattern` regex, `type`, " +
+              "`domain`, `axes`, `annotations`, `annotationPatterns`.",
+          ),
+        detail: z
+          .enum(["summary", "full"])
+          .optional()
+          .describe("`summary` (default): no annotations; `full`: column and axis annotations."),
+        ...pagingArgs("columns", POOL_COLUMNS_DEFAULT, POOL_COLUMNS_MAX),
+      }),
+    },
+    async ({ projectId, ...input }) =>
+      await ctx.withProject(projectId, (project) =>
+        listPoolColumnsResult(project, projectId, input),
+      ),
+  );
+
+  server.registerTool(
+    "get_pool_column",
+    {
+      title: "Get Result Pool Column",
+      annotations: hints.read,
+      description:
+        "Get one column of the result pool with its whole spec: `{ columnId, ref, producedBy: { " +
+        "blockId, label? }, isComplete?, spec }`, the spec with every domain and annotation of " +
+        "the column and its axes. Column ids come from list_pool_columns. Specs only, no values.",
+      inputSchema: z.object({
+        projectId: projectIdInput.describe("Project ID"),
+        columnId: columnIdInput.describe("Column id, from list_pool_columns."),
+        blockId: blockIdInput
+          .optional()
+          .describe("Look the column up as this block sees the pool (default: every block's)."),
+      }),
+    },
+    async ({ projectId, ...input }) =>
+      await ctx.withProject(projectId, (project) => poolColumnResult(project, projectId, input)),
+  );
+}
