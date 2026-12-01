@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { BlockPackSpecAny, DescribedBlockPack } from "@milaboratories/pl-middle-layer";
 import type { BlockKindReference } from "@platforma-sdk/model";
 import type { GetBlockContractDeps, GetBlockContractInput } from "./block-params";
-import { getBlockContract } from "./block-params";
+import { DECLARATION_CAP_BYTES, getBlockContract } from "./block-params";
 
 const kind = "@platforma-open/org.numbers.kind@1.0.0" as BlockKindReference;
 const resolvedSpec: BlockPackSpecAny = {
@@ -10,12 +10,13 @@ const resolvedSpec: BlockPackSpecAny = {
   registryUrl: "https://registry.test/",
   id: { organization: "org", name: "numbers", version: "1.2.3" },
 };
-const kindDts = `
-type CompiledBlockKind<P> = { parse: (value: unknown) => P };
-/** Numbers to sum. */
-export type BlockParams = { numbers?: number[]; source?: PlRef };
-export declare const kind: CompiledBlockKind<BlockParams>;
-`;
+const kindDtsUrl = "https://registry.test/kinds/org/numbers/1.0.0/kind.d.ts";
+const builtDts =
+  "// @platforma-kind-declaration v1\n" +
+  'import { PlRef } from "@platforma-sdk/model";\n' +
+  "/** Numbers to sum. */\n" +
+  "type BlockParams = { numbers?: number[]; source?: PlRef };\n" +
+  'export declare const kind: import("@platforma-sdk/block-kind").CompiledBlockKind<BlockParams>;\n';
 
 /** An error with the name the registry reader gives its read failures. */
 function registryReadError(message: string): Error {
@@ -46,12 +47,12 @@ function resultOf(result: Awaited<ReturnType<typeof getBlockContract>>) {
 }
 
 describe("get_block_contract", () => {
-  test("returns the params declaration of the kind the resolved block implements", async () => {
+  test("returns the built declaration of the kind the resolved block implements, whole", async () => {
     const { deps: d, described } = deps(async () => ({
       kind,
       modelAPIVersion: 2,
       declaredKind: kind,
-      declaration: { fileName: "kind.d.ts", text: kindDts },
+      declaration: { format: "built", text: builtDts, url: kindDtsUrl },
     }));
 
     const result = resultOf(await getBlockContract(d, byKind));
@@ -61,32 +62,103 @@ describe("get_block_contract", () => {
     expect(JSON.parse(result.text)).toEqual({
       kind,
       source: "kind.d.ts",
-      typeName: "BlockParams",
-      complete: true,
-      declaration:
-        "/** Reference to an output of another block of this project. Copy it from a tool result. */\n" +
-        "type PlRef = { __isRef: true; blockId: string; name: string; requireEnrichments?: true };\n" +
-        "/** Numbers to sum. */\n" +
-        "type BlockParams = { numbers?: number[]; source?: PlRef };",
-      sdkTypes: ["PlRef"],
-      omittedTypes: [],
+      declaration: builtDts,
+      sdkTypes: {
+        PlRef:
+          "/** Reference to an output of another block of this project. Copy it from a tool result. */\n" +
+          "type PlRef = { __isRef: true; blockId: string; name: string; requireEnrichments?: true };",
+      },
     });
   });
 
-  test("a dev block whose kind package differs from its built model says so", async () => {
+  test("a declaration over the cap is its size and URL, not its text", async () => {
+    const big = builtDts + `/** ${"x".repeat(DECLARATION_CAP_BYTES)} */\n`;
+    const { deps: d } = deps(async () => ({
+      kind,
+      modelAPIVersion: 2,
+      declaredKind: kind,
+      declaration: { format: "built", text: big, url: kindDtsUrl },
+    }));
+
+    const result = JSON.parse(resultOf(await getBlockContract(d, byKind)).text);
+
+    expect(result).toEqual({
+      kind,
+      source: "kind.d.ts",
+      declarationBytes: Buffer.byteLength(big),
+      declarationUrl: kindDtsUrl,
+      notes: [
+        `The declaration is ${Buffer.byteLength(big)} bytes, over the ${DECLARATION_CAP_BYTES} ` +
+          "this tool returns. Read it at `declarationUrl`.",
+      ],
+    });
+  });
+
+  test("a kind published before declarations is a note pointing to its file and the block", async () => {
+    const { deps: d } = deps(async () => ({
+      kind,
+      modelAPIVersion: 2,
+      declaredKind: kind,
+      declaration: { format: "legacy", text: "type Inlined = 1;", url: kindDtsUrl },
+      homepage: "https://github.com/org/numbers",
+    }));
+
+    const result = JSON.parse(resultOf(await getBlockContract(d, byKind)).text);
+
+    expect(result).toEqual({
+      kind,
+      declarationUrl: kindDtsUrl,
+      homepage: "https://github.com/org/numbers",
+      notes: [
+        `Kind ${kind} was built before kinds carried a declaration agents can read, so no ` +
+          "declaration is returned. One comes with the next release of the block. " +
+          "`declarationUrl` is its kind.d.ts, with every dependency inlined (tens of KB); the " +
+          "params are the type argument of `kind`. The block's homepage is `homepage`.",
+      ],
+    });
+    expect(result).not.toHaveProperty("declaration");
+  });
+
+  test("a dev block reads the kind package it depends on", async () => {
     const newer = "@platforma-open/org.numbers.kind@1.1.0" as BlockKindReference;
-    const { deps: d, described } = deps(async () => ({
+    const fileUrl = "file:///blocks/numbers/node_modules/kind/dist/kind.d.ts";
+    const built = deps(async () => ({
       kind,
       modelAPIVersion: 2,
       declaredKind: newer,
-      declaration: { fileName: "params.d.ts", text: "export type BlockParams = { a: 1 };" },
+      declaration: { format: "built", text: builtDts, url: fileUrl },
     }));
     const dev: GetBlockContractInput = { spec: { type: "dev-v2", folder: "/blocks/numbers" } };
 
-    const result = JSON.parse(resultOf(await getBlockContract(d, dev)).text);
+    const result = JSON.parse(resultOf(await getBlockContract(built.deps, dev)).text);
 
-    expect(described).toEqual([dev.spec]);
-    expect(result).toMatchObject({ kind, declaredKind: newer, source: "params.d.ts" });
+    expect(built.described).toEqual([dev.spec]);
+    expect(result).toMatchObject({
+      kind,
+      declaredKind: newer,
+      source: "kind.d.ts",
+      declaration: builtDts,
+    });
+
+    // A dev kind package built before declarations is rebuilt, not released.
+    const legacy = JSON.parse(
+      resultOf(
+        await getBlockContract(
+          deps(async () => ({
+            kind,
+            modelAPIVersion: 2,
+            declaredKind: kind,
+            declaration: { format: "legacy", text: "type Inlined = 1;", url: fileUrl },
+          })).deps,
+          dev,
+        ),
+      ).text,
+    );
+    expect(legacy).toMatchObject({ kind, declarationUrl: fileUrl });
+    expect(legacy).not.toHaveProperty("homepage");
+    expect(legacy.notes[0]).toContain(
+      "Rebuilding the kind package with a current @milaboratories/ts-builder adds one.",
+    );
   });
 
   test("an unknown kind and an unreadable registry are told apart", async () => {
@@ -161,21 +233,5 @@ describe("get_block_contract", () => {
       ).text,
     );
     expect(noFiles).toEqual({ kind, notes: [`No declaration is published with kind ${kind}.`] });
-  });
-
-  test("a declaration with no params type is an error", async () => {
-    const result = resultOf(
-      await getBlockContract(
-        deps(async () => ({
-          kind,
-          modelAPIVersion: 2,
-          declaredKind: kind,
-          declaration: { fileName: "kind.d.ts", text: "type Other = 1;" },
-        })).deps,
-        byKind,
-      ),
-    );
-    expect(result.isError).toBe(true);
-    expect(result.text).toContain(`The kind.d.ts of kind ${kind} was not understood: No params`);
   });
 });

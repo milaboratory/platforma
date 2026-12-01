@@ -534,7 +534,7 @@ test("readKindFile reads the files of a published kind version", async () => {
 
     expect(await reader.readKindFile(ref, "kind.d.ts")).toEqual(kindDts);
     // A file the version does not have, and a version that is not published, read as absent.
-    expect(await reader.readKindFile(ref, "params.d.ts")).toBeUndefined();
+    expect(await reader.readKindFile(ref, "kind.js")).toBeUndefined();
     expect(
       await reader.readKindFile(`${kindTestKindNpmName}@2.0.0` as BlockKindReference, "kind.d.ts"),
     ).toBeUndefined();
@@ -543,6 +543,34 @@ test("readKindFile reads the files of a published kind version", async () => {
       reader.readKindFile(`${kindTestKindNpmName}@^1.0.0` as BlockKindReference, "kind.d.ts"),
     ).rejects.toThrow(/exact version/);
     await expect(reader.readKindFile(ref, "../overview.json")).rejects.toThrow(/file name/);
+    // The URL names the same file.
+    expect(reader.kindFileUrl(ref, "kind.d.ts")).toBe(
+      `file://${storagePath}/kinds/kindorg/kindpkg/1.0.0/kind.d.ts`,
+    );
+  } finally {
+    await fsp.rm(storagePath, { recursive: true, force: true });
+  }
+});
+
+test("getBlockHomepage reads the url a block names in its meta", async () => {
+  const storagePath = path.resolve("tmp", randomUUID().toString());
+  const registry = new BlockRegistryV2(storageByUrl("file://" + storagePath));
+  const reader = new RegistryV2Reader(folderReaderByUrl("file://" + storagePath));
+  const plain = kindImplementingManifest("1.0.0", "1.0.0");
+  const named = BlockPackManifest.parse({
+    ...kindImplementingManifest("1.1.0", "1.0.0"),
+    description: {
+      ...kindImplementingManifest("1.1.0", "1.0.0").description,
+      meta: { ...plain.description.meta, url: "https://example.com/kindblk" },
+    },
+  });
+
+  try {
+    await registry.publishPackage(plain, kindTestFileReader);
+    await registry.publishPackage(named, kindTestFileReader);
+
+    expect(await reader.getBlockHomepage(named.description.id)).toBe("https://example.com/kindblk");
+    expect(await reader.getBlockHomepage(plain.description.id)).toBeUndefined();
   } finally {
     await fsp.rm(storagePath, { recursive: true, force: true });
   }

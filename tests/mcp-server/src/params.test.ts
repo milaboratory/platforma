@@ -192,52 +192,42 @@ test("before places the new block ahead of an existing one", { timeout: 60_000 }
 });
 
 test(
-  "get_block_contract declares the params of a dev block's kind",
+  "get_block_contract points to the kind.d.ts of a dev block's kind built before declarations",
   { timeout: 60_000 },
   async () => {
     await withMcpServer(async ({ client }) => {
       const contract = (await call(client, "get_block_contract", { spec: enterNumbersSpec })) as {
         kind: string;
-        source: string;
-        typeName: string;
-        complete: boolean;
-        declaration: string;
+        declarationUrl: string;
+        notes: string[];
       };
 
       expect(contract.kind).toContain("test-enter-numbers.kind@");
-      expect(contract).toMatchObject({
-        source: "kind.d.ts",
-        typeName: "BlockParams",
-        complete: true,
-      });
-      expect(contract.declaration).toContain("type BlockParams = {\n  numbers?: number[];\n};");
-      expect(contract.declaration).not.toContain("CompiledBlockKind");
+      expect(contract.declarationUrl).toMatch(/^file:.*\/dist\/kind\.d\.ts$/);
+      expect(contract).not.toHaveProperty("declaration");
+      expect(contract.notes.join(" ")).toContain("Rebuilding the kind package");
     });
   },
 );
 
 // Reads the central block registry: the kind resolves to a published block, whose kind files are
-// read from the registry.
+// read from the registry. This version was published before kinds carried a declaration.
 test(
-  "get_block_contract declares the params of a published kind",
+  "get_block_contract points to the kind.d.ts of a published kind",
   { timeout: 60_000 },
   async () => {
     await withMcpServer(async ({ client }) => {
       const kind = "@platforma-open/milaboratories.samples-and-data.kind@1.2.0";
       const contract = (await call(client, "get_block_contract", {
         spec: { type: "kind", kind },
-      })) as {
-        kind: string;
-        source: string;
-        complete: boolean;
-        declaration: string;
-        sdkTypes: string[];
-      };
+      })) as { kind: string; declarationUrl: string; notes: string[] };
 
-      expect(contract).toMatchObject({ kind, source: "kind.d.ts", complete: true });
-      expect(contract.sdkTypes).toEqual(["ImportFileHandle", "PlId"]);
-      expect(contract.declaration).toContain("type BlockParams = Partial<{");
-      expect(contract.declaration).not.toMatch(/Zod/);
+      expect(contract.kind).toBe(kind);
+      expect(contract.declarationUrl).toMatch(
+        /\/kinds\/milaboratories\/samples-and-data\/1\.2\.0\/kind\.d\.ts$/,
+      );
+      expect(contract).not.toHaveProperty("declaration");
+      expect(contract.notes.join(" ")).toContain("One comes with the next release of the block.");
 
       const error = expectToolError(
         await client.callTool({

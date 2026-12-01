@@ -30,7 +30,6 @@
     "fmt": "ts-builder format"
   },
   "dependencies": {
-    "@babel/parser": "catalog:",
     "@milaboratories/helpers": "workspace:*",
     "@modelcontextprotocol/node": "catalog:",
     "@modelcontextprotocol/server": "catalog:",

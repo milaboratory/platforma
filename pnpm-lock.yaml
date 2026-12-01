@@ -173,9 +173,6 @@ catalogs:
     '@aws-sdk/lib-storage':
       specifier: 3.1157.0
       version: 3.1157.0
-    '@babel/parser':
-      specifier: ^7.29.11
-      version: 7.29.11
     '@bytecodealliance/jco-transpile':
       specifier: ^0.20.0
       version: 0.20.0
@@ -3374,9 +3371,6 @@ importers:
 
   lib/node/pl-mcp-server:
     dependencies:
-      '@babel/parser':
-        specifier: 'catalog:'
-        version: 7.29.11
       '@milaboratories/helpers':
         specifier: workspace:*
         version: link:../../util/helpers

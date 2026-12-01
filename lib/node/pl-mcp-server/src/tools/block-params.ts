@@ -3,8 +3,7 @@ import { BlockKindRef } from "@milaboratories/pl-middle-layer";
 import { BLOCK_STORAGE_FACADE_VERSION, type BlockKindReference } from "@platforma-sdk/model";
 import { z } from "zod";
 import { blockSpecInput, centralBlockRegistryUrl } from "./blocks";
-import type { ParamsContract } from "./kind-contract";
-import { extractParamsContract, PARAMS_CONTRACT_CAP_BYTES } from "./kind-contract";
+import { sdkTypesOf } from "./sdk-types";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, textResult } from "./types";
 import { findBlock } from "./readiness";
@@ -36,12 +35,19 @@ function isRegistryReadError(e: unknown): boolean {
   return e instanceof Error && e.name === "RegistryReadError";
 }
 
+/** The size over which `get_block_contract` returns where the declaration is, not its text. */
+export const DECLARATION_CAP_BYTES = 16 * 1024;
+
+/** The file the declaration is read from: the kind's `kind.d.ts`. */
+const KIND_DECLARATION_FILE = "kind.d.ts";
+
 const REGISTRY_HINT =
   "The registry could not be read; this says nothing about the kind. Try again.";
 
 /**
- * Returns the params declaration of the kind the block in `input` implements: what `params` of
- * add_block accepts for it.
+ * Returns the declaration of the kind the block in `input` implements, whose type argument of
+ * `kind` is what `params` of add_block accepts. A kind built before kinds carried a declaration
+ * agents read gets a note and where to look instead.
  */
 export async function getBlockContract(deps: GetBlockContractDeps, input: GetBlockContractInput) {
   const { spec } = input;
@@ -85,42 +91,64 @@ export async function getBlockContract(deps: GetBlockContractDeps, input: GetBlo
     return textResult({
       notes: [...notes, "This block declares no kind, so add_block takes no params for it."],
     });
-  if (described.declaration === undefined)
+  const declaredKind = described.declaredKind;
+  const identity = {
+    kind: described.kind,
+    ...(declaredKind !== undefined && declaredKind !== described.kind ? { declaredKind } : {}),
+  };
+  const declaration = described.declaration;
+  if (declaration === undefined)
     return textResult({
-      kind: described.kind,
+      ...identity,
       notes: [
         ...notes,
-        described.declaredKind === undefined
+        declaredKind === undefined
           ? "Kind declarations are read only for registry and dev blocks."
-          : `No declaration is published with kind ${described.declaredKind}.`,
+          : `No declaration is published with kind ${declaredKind}.`,
       ],
     });
 
-  let contract: ParamsContract;
-  try {
-    contract = extractParamsContract(described.declaration.text);
-  } catch (e: unknown) {
-    return errorResult(
-      `The ${described.declaration.fileName} of kind ${described.declaredKind} was not ` +
-        `understood: ${errorMessage(e)}`,
-    );
+  if (declaration.format === "legacy") {
+    const where = described.homepage !== undefined ? " The block's homepage is `homepage`." : "";
+    return textResult({
+      ...identity,
+      declarationUrl: declaration.url,
+      ...(described.homepage !== undefined ? { homepage: described.homepage } : {}),
+      notes: [
+        ...notes,
+        `Kind ${declaredKind} was built before kinds carried a declaration agents can read, ` +
+          "so no declaration is returned. " +
+          (spec.type === "dev-v2"
+            ? "Rebuilding the kind package with a current @milaboratories/ts-builder adds one. "
+            : "One comes with the next release of the block. ") +
+          `\`declarationUrl\` is its ${KIND_DECLARATION_FILE}, with every dependency inlined ` +
+          "(tens of KB); the params are the type argument of `kind`." +
+          where,
+      ],
+    });
   }
-  if (!contract.complete)
-    notes.push(
-      `The full declaration is ${contract.fullBytes} bytes, over the limit of ` +
-        `${PARAMS_CONTRACT_CAP_BYTES}: this is an outline of the top-level fields.`,
-    );
 
+  const bytes = Buffer.byteLength(declaration.text, "utf8");
+  if (bytes > DECLARATION_CAP_BYTES)
+    return textResult({
+      ...identity,
+      source: KIND_DECLARATION_FILE,
+      declarationBytes: bytes,
+      declarationUrl: declaration.url,
+      notes: [
+        ...notes,
+        `The declaration is ${bytes} bytes, over the ${DECLARATION_CAP_BYTES} this tool ` +
+          "returns. Read it at `declarationUrl`.",
+      ],
+    });
+
+  const sdkTypes = sdkTypesOf(declaration.text);
   return textResult({
-    kind: described.kind,
-    ...(described.declaredKind !== described.kind ? { declaredKind: described.declaredKind } : {}),
-    source: described.declaration.fileName,
-    typeName: contract.typeName,
-    complete: contract.complete,
+    ...identity,
+    source: KIND_DECLARATION_FILE,
     ...(notes.length > 0 ? { notes } : {}),
-    declaration: contract.declaration,
-    sdkTypes: contract.sdkTypes,
-    omittedTypes: contract.omittedTypes,
+    declaration: declaration.text,
+    ...(Object.keys(sdkTypes).length > 0 ? { sdkTypes } : {}),
   });
 }
 
@@ -157,15 +185,16 @@ export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext
       title: "Get Block Contract",
       annotations: hints.read,
       description:
-        "Get the params a block kind accepts at creation: the TypeScript declaration of the " +
-        "`params` of add_block for that block. `spec` names the block as add_block does. " +
-        "This describes creation params only; the data of an existing block is read with " +
-        "get_block_state.\n\n" +
-        "Returns `{ kind, typeName, declaration, complete, sdkTypes, omittedTypes, notes? }`. " +
-        "`declaration` declares `typeName` and the types it uses. SDK types (`sdkTypes`, such as " +
-        "PlRef) are declared in short form at the top; their values are copied from tool " +
-        "results. When the declaration is too large, `complete` is false and `declaration` is " +
-        "an outline of the top-level fields; `omittedTypes` names the types it leaves out.",
+        "Get the params a block kind accepts at creation: the kind's TypeScript declaration " +
+        "(`kind.d.ts`), where `params` of add_block is the type argument of the exported `kind` " +
+        "(usually `BlockParams`). `spec` names the block as add_block does. This describes " +
+        "creation params only; the data of an existing block is read with get_block_state.\n\n" +
+        "Returns `{ kind, source, declaration, sdkTypes?, notes? }`. `declaration` is the whole " +
+        "file: the kind's own types, with the SDK types they use imported; `sdkTypes` declares " +
+        "those in short form, and their values are copied from tool results. Over 16 KB, " +
+        "`declaration` is replaced by `declarationBytes` and `declarationUrl`. A kind published " +
+        "before kinds carried this declaration returns no `declaration`: a note says so, with " +
+        "`declarationUrl` of its published file and the block's `homepage` when it names one.",
       inputSchema: getBlockContractInput,
     },
     async (input) => {

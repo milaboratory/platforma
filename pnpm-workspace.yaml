@@ -243,8 +243,6 @@ catalog:
   "mime-types": ^2.1.35
   "semver": ^7.7.2
   "jsonc-parser": 3.3.1
-  # Reads the TypeScript declarations of block kinds (pl-mcp-server get_block_contract).
-  "@babel/parser": ^7.29.11
 
   "tar": ^7.5.22
   "tar-fs": ^3.1.3
