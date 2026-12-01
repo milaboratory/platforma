@@ -4,8 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { randomUUID } from "node:crypto";
 import type { MiLogger } from "@milaboratories/helpers";
 import type { MiddleLayer } from "@milaboratories/pl-middle-layer";
-import type { Branded, ProjectId } from "@milaboratories/pl-model-common";
-import type { BlockId } from "./tools/ids";
+import type { BlockId, Branded, ProjectId } from "@milaboratories/pl-model-common";
 import { version } from "../package.json";
 import { SERVER_INSTRUCTIONS } from "./instructions";
 import type { TxCounters } from "./server-log";
