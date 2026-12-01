@@ -1,5 +1,6 @@
 import { isProjectInUseError } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
+import { projectIdInput } from "./ids";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, textResult } from "./types";
 
@@ -49,7 +50,7 @@ export function registerProjectTools(server: ToolRegistrar, ctx: ToolContext): v
       description:
         "Delete a project permanently, with all its blocks and results. Refused while the project " +
         "is in use by another agent or by the user in the application.",
-      inputSchema: z.object({ projectId: z.string().describe("Project ID") }),
+      inputSchema: z.object({ projectId: projectIdInput.describe("Project ID") }),
     },
     async ({ projectId }) => {
       const entry = await ctx.resolveProject(projectId);

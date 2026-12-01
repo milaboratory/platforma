@@ -1,4 +1,5 @@
 import type { MiLogger } from "@milaboratories/helpers";
+import type { McpInstanceId } from "./server";
 import type { ToolRegistrar } from "./tools/types";
 import { isTimedOutResult, transformFailureClass } from "./tools/types";
 
@@ -72,7 +73,7 @@ export type ServerLogOptions = {
   /** Where the lines go. */
   logger: MiLogger;
   /** Id of the server instance, the first part of every call id: `mcp-<8 hex>`. */
-  instanceId: string;
+  instanceId: McpInstanceId;
   /** Reads the counters of the connected backend client; `undefined` when there is none. */
   txCounters?: () => TxCounters | undefined;
   /** Strings that must not reach the log. An occurrence in a line is replaced with `<secret>`. */
@@ -118,7 +119,7 @@ type Finish = { thrown: false; result: unknown } | { thrown: true; error: unknow
  */
 export class ServerLog {
   private readonly logger: MiLogger;
-  private readonly instanceId: string;
+  private readonly instanceId: McpInstanceId;
   private readonly txCounters: () => TxCounters | undefined;
   /** Removes the secrets from a text; for the lines and fields that are not about a call's arguments. */
   private readonly secrets: Redactor;

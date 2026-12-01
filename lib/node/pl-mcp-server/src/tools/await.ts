@@ -1,6 +1,7 @@
 import { isTimeoutError } from "@milaboratories/pl-middle-layer";
 import { deriveDataFromStorage } from "@platforma-sdk/model";
 import { z } from "zod";
+import { projectIdInput, blockIdInput } from "./ids";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { summarizeOutputs } from "./tokens";
 import { safeEval } from "./sandbox";
@@ -17,8 +18,8 @@ export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): voi
         "Returns block status, data, and concise output summary with token estimates. " +
         "Use `transform` to extract specific data server-side on completion.",
       inputSchema: z.object({
-        projectId: z.string().describe("Project ID"),
-        blockId: z.string().describe("Block ID to wait for"),
+        projectId: projectIdInput.describe("Project ID"),
+        blockId: blockIdInput.describe("Block ID to wait for"),
         timeout: z.number().optional().default(120000).describe("Timeout in ms (default 120000)"),
         transform: z
           .string()

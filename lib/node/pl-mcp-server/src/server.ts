@@ -4,7 +4,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { randomUUID } from "node:crypto";
 import type { MiLogger } from "@milaboratories/helpers";
 import type { MiddleLayer, Project } from "@milaboratories/pl-middle-layer";
-import type { Branded } from "@milaboratories/pl-model-common";
+import type { Branded, ProjectId } from "@milaboratories/pl-model-common";
+import type { BlockId } from "./tools/ids";
 import { version } from "../package.json";
 import { HandleOwners, handlesIn } from "./handle-owners";
 import { SERVER_INSTRUCTIONS } from "./instructions";
@@ -27,12 +28,12 @@ import { registerScreenshotTool } from "./tools/screenshot";
 import { registerUIInteractionTools } from "./tools/ui-interaction";
 
 export interface PlMcpServerCallbacks {
-  onProjectCreated?: (projectId: string) => void | Promise<void>;
+  onProjectCreated?: (projectId: ProjectId) => void | Promise<void>;
   /** @deprecated Never called: the server has no tool that opens a project. */
-  onProjectOpened?: (projectId: string) => void | Promise<void>;
+  onProjectOpened?: (projectId: ProjectId) => void | Promise<void>;
   /** @deprecated Never called: the server has no tool that closes a project. */
-  onProjectClosed?: (projectId: string) => void | Promise<void>;
-  onProjectDeleted?: (projectId: string) => void | Promise<void>;
+  onProjectClosed?: (projectId: ProjectId) => void | Promise<void>;
+  onProjectDeleted?: (projectId: ProjectId) => void | Promise<void>;
   /** Capture the current application window as a PNG screenshot. Returns base64-encoded PNG. */
   captureScreenshot?: () => Promise<string>;
   /** Send an input event to the application window. */
@@ -45,12 +46,12 @@ export interface PlMcpServerCallbacks {
    */
   executeJavaScript?: (
     code: string,
-    target?: { projectId: string; blockId: string },
+    target?: { projectId: ProjectId; blockId: BlockId },
   ) => Promise<unknown>;
   /** List available blocks from all configured registries. */
   listAvailableBlocks?: (query?: string) => Promise<unknown[]>;
   /** Show a block to the user: the application's window navigates to it. */
-  selectBlock?: (projectId: string, blockId: string) => Promise<void>;
+  selectBlock?: (projectId: ProjectId, blockId: BlockId) => Promise<void>;
   /** Read recent lines from the application log. */
   readAppLog?: (lines: number, search?: string) => Promise<string>;
   /** List saved server connections. */
@@ -88,6 +89,17 @@ export interface ServerConnection {
 
 /** Branded type for the MCP server URL secret path segment. */
 export type McpSecret = Branded<string, "McpSecret">;
+
+/**
+ * Id of one server instance, `mcp-<8 hex>`: the author id of every write the instance makes and the
+ * first part of every call id in its log.
+ */
+export type McpInstanceId = Branded<string, "McpInstanceId">;
+
+/** Makes the id of a new server instance. */
+function newMcpInstanceId(): McpInstanceId {
+  return `mcp-${randomUUID().slice(0, 8)}` as McpInstanceId;
+}
 
 export interface PlMcpServerOptions {
   /** MiddleLayer instance providing access to projects, blocks, etc. Optional — server can start without it. */
@@ -145,7 +157,7 @@ export class PlMcpServer {
     this.callbacks = options.callbacks ?? {};
     // Also the first part of every call id in the log, which ties a logged call to the writes it
     // made.
-    const instanceId = `mcp-${randomUUID().slice(0, 8)}`;
+    const instanceId = newMcpInstanceId();
     this.log = options.logger
       ? new ServerLog({
           logger: options.logger,
@@ -343,7 +355,7 @@ export class PlMcpServer {
   }
 
   /** Resolves a project from the list by its projectId. */
-  private async resolveProject(projectId: string) {
+  private async resolveProject(projectId: ProjectId) {
     const projects = await this.listProjects(this.requireMl());
     const entry = projects.find((p) => p.id === projectId);
     if (!entry) throw new Error(`Project ${projectId} not found`);
@@ -355,7 +367,7 @@ export class PlMcpServer {
    * runs, so nothing else can destroy it under the call, and for the idle time after.
    */
   private async withProject<T>(
-    projectId: string,
+    projectId: ProjectId,
     fn: (project: Project) => Promise<T>,
   ): Promise<T> {
     const ml = this.requireMl();
