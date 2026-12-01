@@ -1,11 +1,13 @@
 import { describe, expect, test } from "vitest";
 import type { AddBlockOps, BlockPackSpecAny } from "@milaboratories/pl-middle-layer";
+import { asProjectId } from "@milaboratories/pl-model-common";
 import {
   BlockInitParamsRejectedError,
   ModelAPIVersionMismatchError,
 } from "@milaboratories/pl-errors";
 import type { AddBlockDeps, AddBlockInput } from "./blocks";
 import { addBlock } from "./blocks";
+import { asBlockId } from "./ids";
 import { UNSUPPORTED_BLOCK_API_TEXT } from "./block-api";
 
 const devSpec: AddBlockInput["spec"] = { type: "dev-v2", folder: "/blocks/enter-numbers" };
@@ -43,7 +45,7 @@ function depsRecording(outcome: () => string, resolved: BlockPackSpecAny = resol
 }
 
 function input(overrides: Partial<AddBlockInput> = {}): Omit<AddBlockInput, "wait" | "timeout"> {
-  return { projectId: "project", label: "Block", spec: devSpec, ...overrides };
+  return { projectId: asProjectId("project"), label: "Block", spec: devSpec, ...overrides };
 }
 
 function textOf(result: Awaited<ReturnType<typeof addBlock>>): string {
@@ -72,7 +74,11 @@ describe("add_block", () => {
 
     await addBlock(
       deps,
-      input({ params: { numbers: [1] }, blockIds: { alias: "real" }, before: "other" }),
+      input({
+        params: { numbers: [1] },
+        blockIds: { alias: asBlockId("real") },
+        before: asBlockId("other"),
+      }),
     );
 
     expect(calls[0].before).toBe("other");

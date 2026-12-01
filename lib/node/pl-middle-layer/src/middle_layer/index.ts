@@ -1,8 +1,8 @@
 export { MiddleLayer } from "./middle_layer";
 export { BlockStorageChangedError, Project } from "./project";
 export type { AddBlockOps, MutateBlockStorageOps } from "./project";
-export type { ProjectHandle, ProjectHandleEnd } from "./project_holds";
-export { isProjectInUseError, ProjectInUseError } from "./project_holds";
+export type { ProjectHandle, ProjectHandleEnd, ProjectHolder } from "./project_holds";
+export { asProjectHolder, isProjectInUseError, ProjectInUseError } from "./project_holds";
 export * from "./driver_kit";
 export * from "./ops";
 export type { TreeSnapshotMiss, TreeSnapshotStat } from "./tree_snapshot_store";

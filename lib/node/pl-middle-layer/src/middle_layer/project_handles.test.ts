@@ -8,7 +8,7 @@ import type { ProjectId } from "../model/project_model";
 import { withMl } from "../test/with_ml";
 import { countWriteTx, onceAfterWriteTx } from "../test/write_tx_hooks";
 import { MiddleLayer } from "./middle_layer";
-import { ProjectInUseError } from "./project_holds";
+import { asProjectHolder, ProjectInUseError } from "./project_holds";
 
 /**
  * Shared project handles against a live backend: a project stays loaded while anyone holds it,
@@ -32,8 +32,8 @@ async function isListedOpened(ml: MiddleLayer, id: ProjectId): Promise<boolean |
 test("T-ML1: a project stays loaded until its last holder releases it", async () => {
   await withMl(async (ml) => {
     const id = await ml.createProject({ label: "two holders" });
-    const a = await ml.acquireProject(id, "a");
-    const b = await ml.acquireProject(id, "b");
+    const a = await ml.acquireProject(id, asProjectHolder("a"));
+    const b = await ml.acquireProject(id, asProjectHolder("b"));
     expect(b.project).toBe(a.project);
     expect(ml.projectHolders(id).sort()).toEqual(["a", "b"]);
     expect(await isListedOpened(ml, id)).toBe(true);
@@ -55,7 +55,7 @@ test("T-ML2: concurrent acquires load the project once, and the last release sto
     const txs = countWriteTx(ml.pl);
     try {
       const handles = await Promise.all(
-        [1, 2, 3, 4, 5].map((n) => ml.acquireProject(id, `holder-${n}`)),
+        [1, 2, 3, 4, 5].map((n) => ml.acquireProject(id, asProjectHolder(`holder-${n}`))),
       );
       expect(txs.count("ProjectAction: init")).toBe(1);
       expect(new Set(handles.map((h) => h.project)).size).toBe(1);
@@ -75,8 +75,8 @@ test("T-ML2: concurrent acquires load the project once, and the last release sto
 test("T-ML3: a second release does nothing, and an ended handle has no project", async () => {
   await withMl(async (ml) => {
     const id = await ml.createProject({ label: "release twice" });
-    const a = await ml.acquireProject(id, "a");
-    const b = await ml.acquireProject(id, "b");
+    const a = await ml.acquireProject(id, asProjectHolder("a"));
+    const b = await ml.acquireProject(id, asProjectHolder("b"));
     await a.release();
     await expect(a.release()).resolves.toBeUndefined();
     expect(ml.projectHolders(id)).toEqual(["b"]);
@@ -91,7 +91,7 @@ test("T-ML3: a second release does nothing, and an ended handle has no project",
 test("T-ML4: an acquire right after the last release gets a fresh project, never two at once", async () => {
   await withMl(async (ml) => {
     const id = await ml.createProject({ label: "release then acquire" });
-    const a = await ml.acquireProject(id, "a");
+    const a = await ml.acquireProject(id, asProjectHolder("a"));
     const first = a.project;
     await first.overview.awaitStableValue();
 
@@ -99,7 +99,7 @@ test("T-ML4: an acquire right after the last release gets a fresh project, never
     const released = a.release().then(() => {
       destroyed = true;
     });
-    const b = await ml.acquireProject(id, "b");
+    const b = await ml.acquireProject(id, asProjectHolder("b"));
     expect(destroyed).toBe(true);
     expect(b.project).not.toBe(first);
     expect((await b.project.overview.awaitStableValue()).meta.label).toBe("release then acquire");
@@ -113,8 +113,8 @@ test("T-ML5: a write resolves when another holder, or the last one, releases dur
     const id = await ml.createProject({ label: "release during write" });
 
     // Another holder goes away right after the commit: the writer still holds the project.
-    const a = await ml.acquireProject(id, "a");
-    const b = await ml.acquireProject(id, "b");
+    const a = await ml.acquireProject(id, asProjectHolder("a"));
+    const b = await ml.acquireProject(id, asProjectHolder("b"));
     const otherGoes = onceAfterWriteTx(ml.pl, "ProjectAction: addBlock", () => b.release());
     let first: string;
     try {
@@ -138,7 +138,7 @@ test("T-ML5: a write resolves when another holder, or the last one, releases dur
     expect(writerGoes.fired()).toBe(true);
     expect(ml.isProjectOpened(id)).toBe(false);
 
-    const c = await ml.acquireProject(id, "c");
+    const c = await ml.acquireProject(id, asProjectHolder("c"));
     const blocks = (await c.project.overview.awaitStableValue()).blocks.map((x) => x.id);
     expect(blocks).toEqual([first, second]);
     await c.release();
@@ -148,8 +148,8 @@ test("T-ML5: a write resolves when another holder, or the last one, releases dur
 test("T-ML6: deleting a held project ends every hold and stops the project", async () => {
   await withMl(async (ml) => {
     const id = await ml.createProject({ label: "deleted while held" });
-    const a = await ml.acquireProject(id, "a");
-    const b = await ml.acquireProject(id, "b");
+    const a = await ml.acquireProject(id, asProjectHolder("a"));
+    const b = await ml.acquireProject(id, asProjectHolder("b"));
     await a.project.overview.awaitStableValue();
 
     await ml.deleteProject(id);
@@ -166,7 +166,7 @@ test("T-ML6: deleting a held project ends every hold and stops the project", asy
     } finally {
       txs.restore();
     }
-    await expect(ml.acquireProject(id, "c")).rejects.toThrow(/not found/);
+    await expect(ml.acquireProject(id, asProjectHolder("c"))).rejects.toThrow(/not found/);
   });
 });
 
@@ -174,7 +174,7 @@ test("T-ML6: deleting the folder of a held project ends every hold", async () =>
   await withMl(async (ml) => {
     const folder = await ml.createFolder("Doomed");
     const id = await ml.createProject({ label: "in a folder" }, folder);
-    const a = await ml.acquireProject(id, "a");
+    const a = await ml.acquireProject(id, asProjectHolder("a"));
 
     const planned = await ml.previewFolderDeletion(folder);
     expect(planned.ok).toBe(true);
@@ -195,7 +195,7 @@ test("T-ML7: a project deleted while it loads is not left loaded", async () => {
       ml.deleteProject(id),
     );
     try {
-      await expect(ml.acquireProject(id, "a")).rejects.toThrow(/not found/);
+      await expect(ml.acquireProject(id, asProjectHolder("a"))).rejects.toThrow(/not found/);
     } finally {
       deleteDuringLoad.restore();
     }
@@ -213,7 +213,7 @@ test("T-ML8: the legacy open and close are a hold of their own", async () => {
     await ml.openProject(id);
     expect(ml.projectHolders(id)).toEqual(["legacy"]);
 
-    const agent = await ml.acquireProject(id, "mcp:test");
+    const agent = await ml.acquireProject(id, asProjectHolder("mcp:test"));
     await ml.closeProject(id);
     expect(ml.isProjectOpened(id)).toBe(true);
     expect(ml.projectHolders(id)).toEqual(["mcp:test"]);
@@ -240,13 +240,15 @@ test("T-ML9: closing the middle layer ends every hold and refuses later acquires
       },
     });
     const id = await ml.createProject({ label: "closing" });
-    const a = await ml.acquireProject(id, "a");
+    const a = await ml.acquireProject(id, asProjectHolder("a"));
     await ml.openProject(id);
 
     await ml.close();
     expect(a.signal.reason).toBe("closed");
     expect(ml.isProjectOpened(id)).toBe(false);
-    await expect(ml.acquireProject(id, "b")).rejects.toThrow("Middle layer is closed");
+    await expect(ml.acquireProject(id, asProjectHolder("b"))).rejects.toThrow(
+      "Middle layer is closed",
+    );
   });
 });
 
@@ -264,7 +266,7 @@ test("T-ML10: two concurrent legacy opens take one hold, and one close lets the 
 test("T-ML11: a delete that refuses other holders is refused by an acquire still loading", async () => {
   await withMl(async (ml) => {
     const id = await ml.createProject({ label: "loading elsewhere" });
-    const loading = ml.acquireProject(id, "desktop");
+    const loading = ml.acquireProject(id, asProjectHolder("desktop"));
     // The acquire has not finished loading; it is a holder already.
     expect(ml.isProjectOpened(id)).toBe(false);
     expect(ml.projectHolders(id)).toEqual(["desktop"]);
@@ -281,7 +283,7 @@ test("T-ML11: a delete that refuses other holders is refused by an acquire still
 
     // The holds it allows do not refuse it: they end with the delete.
     await tab.release();
-    const mine = await ml.acquireProject(id, "mcp:me");
+    const mine = await ml.acquireProject(id, asProjectHolder("mcp:me"));
     await ml.deleteProject(id, { refuseIfHeldBy: (holder) => holder !== "mcp:me" });
     expect(mine.signal.reason).toBe("deleted");
     expect(ml.isProjectOpened(id)).toBe(false);

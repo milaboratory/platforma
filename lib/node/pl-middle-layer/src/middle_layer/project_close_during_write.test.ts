@@ -6,6 +6,7 @@ import { withMl } from "../test/with_ml";
 import { onceAfterWriteTx } from "../test/write_tx_hooks";
 import type { MiddleLayer } from "./middle_layer";
 import type { Project } from "./project";
+import { asProjectHolder } from "./project_holds";
 
 /**
  * A write whose transaction has committed resolves even when the project is closed before the
@@ -101,7 +102,7 @@ function onceInWriteRefresh(
 test("a committed write resolves when the project is destroyed while its refresh runs", async () => {
   await withMl(async (ml) => {
     const id = await ml.createProject({ label: "destroyed during refresh" });
-    const handle = await ml.acquireProject(id, "writer");
+    const handle = await ml.acquireProject(id, asProjectHolder("writer"));
     const project = handle.project;
     // The refresh has started when the last hold goes: it then finds the tree terminated.
     const hook = onceInWriteRefresh(project, async (original) => {
@@ -123,7 +124,7 @@ test("a committed write resolves when the project is destroyed while its refresh
 test("a refresh that fails on a project still loaded fails the write", async () => {
   await withMl(async (ml) => {
     const id = await ml.createProject({ label: "refresh fails" });
-    const handle = await ml.acquireProject(id, "writer");
+    const handle = await ml.acquireProject(id, asProjectHolder("writer"));
     const hook = onceInWriteRefresh(handle.project, async () => {
       throw new Error("refresh failed");
     });
