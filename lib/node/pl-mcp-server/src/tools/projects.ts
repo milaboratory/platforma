@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { projectIdInput } from "./ids";
 import type { ToolContext } from "./types";
 import { hints, textResult } from "./types";
 
@@ -50,7 +51,7 @@ export function registerProjectTools(server: McpServer, ctx: ToolContext): void 
       annotations: hints.idempotent,
       description: "Open a project for editing. Required before working with blocks.",
       inputSchema: z.object({
-        projectId: z.string().describe("Project ID from list_projects or create_project"),
+        projectId: projectIdInput.describe("Project ID from list_projects or create_project"),
       }),
     },
     async ({ projectId }) => {
@@ -68,7 +69,7 @@ export function registerProjectTools(server: McpServer, ctx: ToolContext): void 
       annotations: hints.idempotent,
       description:
         "Close an opened project, releasing its resources in the application. Nothing is deleted.",
-      inputSchema: z.object({ projectId: z.string().describe("Project ID") }),
+      inputSchema: z.object({ projectId: projectIdInput.describe("Project ID") }),
     },
     async ({ projectId }) => {
       const entry = await ctx.resolveProject(projectId);
@@ -84,7 +85,7 @@ export function registerProjectTools(server: McpServer, ctx: ToolContext): void 
       title: "Delete Project",
       annotations: hints.destructive,
       description: "Delete a project permanently. The project must be closed first.",
-      inputSchema: z.object({ projectId: z.string().describe("Project ID") }),
+      inputSchema: z.object({ projectId: projectIdInput.describe("Project ID") }),
     },
     async ({ projectId }) => {
       const entry = await ctx.resolveProject(projectId);

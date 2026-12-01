@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { BlockActionContextNode } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
+import { projectIdInput, blockIdInput } from "./ids";
 import type { ToolContext } from "./types";
 import { errorResult, hints, textResult } from "./types";
 
@@ -71,8 +72,8 @@ export function registerBlockActionContextTools(server: McpServer, ctx: ToolCont
         "childrenOmitted or transitionsOmitted has more. Pass its contextId to read below it. " +
         "Reads the current state; call again to refresh.",
       inputSchema: z.object({
-        projectId: z.string().describe("Project ID (must be opened)"),
-        blockId: z.string().describe("Block ID"),
+        projectId: projectIdInput.describe("Project ID (must be opened)"),
+        blockId: blockIdInput.describe("Block ID"),
         mode: z
           .enum(["prod", "staging"])
           .optional()
