@@ -1,9 +1,11 @@
 import { describe, expect, test } from "vitest";
 import {
+  EXPERIMENT_DESIGN_ID_DOMAIN,
   designAnalyses,
   designFactors,
   designLabelTag,
   designTensorLabel,
+  experimentDesignId,
   designTensorId,
   designTensorIds,
   designTensorSamples,
@@ -315,5 +317,22 @@ describe("designTensorLabel", () => {
   test("is undefined for a tensor the design does not name", () => {
     const id = designTensorId({ __isDesignTensor: true, design, type: "panel", tensor: "nope" });
     expect(designTensorLabel(labelled, id)).toBeUndefined();
+  });
+});
+
+describe("experimentDesignId", () => {
+  const spec = (domain?: Record<string, string>) => ({
+    kind: "ExperimentDesign" as const,
+    name: "pl7.app/design" as const,
+    ...(domain !== undefined && { domain }),
+  });
+
+  test("reads the id the publisher filed the design under", () => {
+    expect(experimentDesignId(spec({ [EXPERIMENT_DESIGN_ID_DOMAIN]: "d1" }))).toBe("d1");
+  });
+
+  test("is undefined when the publisher gave none", () => {
+    expect(experimentDesignId(spec({ "pl7.app/blockId": "b1" }))).toBeUndefined();
+    expect(experimentDesignId(spec())).toBeUndefined();
   });
 });

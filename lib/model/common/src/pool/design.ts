@@ -25,6 +25,12 @@ export const EXPERIMENT_DESIGN_SAMPLE_AXIS_ANNOTATION = "pl7.app/design/sampleAx
 /** Every sample the design names, as a JSON-encoded array, so a block can tell which data covers it. */
 export const EXPERIMENT_DESIGN_SAMPLES_ANNOTATION = "pl7.app/design/samples";
 
+/**
+ * Domain key the publishing block files a design's own id under. A block stores that id rather
+ * than the ref, so a choice survives the design being republished.
+ */
+export const EXPERIMENT_DESIGN_ID_DOMAIN = "pl7.app/design/designId";
+
 /** The only {@link ExperimentDesignData.schemaVersion} readers understand. */
 export const EXPERIMENT_DESIGN_SCHEMA_VERSION = 1;
 
@@ -179,6 +185,11 @@ export function isExperimentDesignSpec(spec: PObjectSpec): spec is ExperimentDes
 export function experimentDesignSampleAxis(spec: ExperimentDesignSpec): AxisId | undefined {
   const raw = spec.annotations?.[EXPERIMENT_DESIGN_SAMPLE_AXIS_ANNOTATION];
   return raw === undefined ? undefined : parseJsonSafely<AxisId, undefined>(raw);
+}
+
+/** The id the publisher gave this design, or undefined when it gave none. */
+export function experimentDesignId(spec: ExperimentDesignSpec): string | undefined {
+  return spec.domain?.[EXPERIMENT_DESIGN_ID_DOMAIN];
 }
 
 /** Every sample the design names, read from the spec so no data has to be fetched. */
