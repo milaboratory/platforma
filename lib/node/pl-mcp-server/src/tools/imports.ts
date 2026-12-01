@@ -1,4 +1,5 @@
 import { getFileNameFromHandle, type ImportFileHandle } from "@milaboratories/pl-model-common";
+import { awaitChangeOrWake, withDeadline } from "./settle";
 import { clip } from "./tokens";
 import { isRecord } from "./value-outline";
 
@@ -242,13 +243,11 @@ export type ImportsWait<S> = {
   imports: ImportsSummary | undefined;
 };
 
-/** The shortest time one look at the block takes, so a state that changes all the time does not spin. */
-const MIN_LOOK_MS = 100;
-
 /**
  * Waits until no import of a block is left to finish here ({@link unfinishedImports} is 0), or
- * `timeoutMs` runs out, or `signal` fires. Every change of the block state is a look: the state
- * changes as the upload progress does.
+ * `timeoutMs` runs out, or `signal` fires. Every change of the block state is a look (the state
+ * changes as the upload progress does), and so is every 5 s without one ({@link awaitChangeOrWake}),
+ * for the progress notifications.
  */
 export async function awaitImportsDone<S extends { outputs?: Record<string, unknown> | undefined }>(
   computable: ImportsStateComputable<S>,
@@ -259,37 +258,22 @@ export async function awaitImportsDone<S extends { outputs?: Record<string, unkn
   },
 ): Promise<ImportsWait<S>> {
   const start = Date.now();
-  const timeout = AbortSignal.timeout(Math.max(0, options.timeoutMs));
-  const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
-  for (;;) {
-    const lookStart = Date.now();
-    const full = await computable.getFullValue();
-    const imports = importsOf(full.value.outputs);
-    const ended = (done: boolean): ImportsWait<S> => ({
-      done,
-      aborted: options.signal?.aborted ?? false,
-      waitedMs: Date.now() - start,
-      state: full.value,
-      imports,
-    });
-    if (unfinishedImports(imports) === 0) return ended(true);
-    if (signal.aborted) return ended(false);
-    options.onProgress?.(Date.now() - start, options.timeoutMs);
-    try {
-      await computable.awaitChange(signal, full.uTag);
-    } catch {
-      // the signal fired; the next look returns
-    }
-    const spent = Date.now() - lookStart;
-    if (spent < MIN_LOOK_MS && !signal.aborted)
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(done, MIN_LOOK_MS - spent);
-        signal.addEventListener("abort", done, { once: true });
-        function done() {
-          clearTimeout(timer);
-          signal.removeEventListener("abort", done);
-          resolve();
-        }
+  return await withDeadline(options.timeoutMs, options.signal, async (signal) => {
+    for (;;) {
+      const lookStart = Date.now();
+      const full = await computable.getFullValue();
+      const imports = importsOf(full.value.outputs);
+      const ended = (done: boolean): ImportsWait<S> => ({
+        done,
+        aborted: options.signal?.aborted ?? false,
+        waitedMs: Date.now() - start,
+        state: full.value,
+        imports,
       });
-  }
+      if (unfinishedImports(imports) === 0) return ended(true);
+      if (signal.aborted) return ended(false);
+      options.onProgress?.(Date.now() - start, options.timeoutMs);
+      await awaitChangeOrWake(computable, full.uTag, signal, lookStart);
+    }
+  });
 }

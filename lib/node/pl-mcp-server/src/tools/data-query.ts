@@ -16,6 +16,7 @@ import {
   type PFrameDriver,
   type PObjectId,
   type PTableRecordFilter,
+  type PTableShape,
   type TableRange,
   type UniqueValuesRequest,
   type UniqueValuesResponse,
@@ -191,10 +192,8 @@ export const DATA_QUERY_TIMEOUT_MS = 60_000;
  * What the data query tools use of the PFrame driver: the public methods, and the internal
  * driver's `signal` on the ones that take it.
  */
-export type DataQueryDriver = Pick<
-  PFrameDriver,
-  "getSpec" | "getShape" | "listColumns" | "getColumnSpec"
-> & {
+export type DataQueryDriver = Pick<PFrameDriver, "getSpec" | "listColumns" | "getColumnSpec"> & {
+  getShape(handle: PTableHandle, signal?: AbortSignal): Promise<PTableShape>;
   getUniqueValues(
     handle: PFrameHandle,
     request: UniqueValuesRequest,
@@ -433,9 +432,14 @@ export async function queryTableResult(
   let totalRows: number;
   try {
     spec = await driver.getSpec(handle);
-    totalRows = (await driver.getShape(handle)).rows;
+    totalRows = (await driver.getShape(handle, signal)).rows;
   } catch (err) {
     if (isUnknownHandleError(err)) return staleHandleResult("PTable", pTableHandle, err);
+    if (signal?.aborted)
+      return errorResult(
+        `Reading the size of the table failed: ${errorMessage(err)}`,
+        "The read took too long or was cancelled: try again, or ask for a smaller table.",
+      );
     throw err;
   }
 

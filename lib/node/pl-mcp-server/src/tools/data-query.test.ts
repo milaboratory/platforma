@@ -77,7 +77,7 @@ const TABLE_SPEC: PTableColumnSpec[] = [
 ];
 
 /** A fake PFrame driver over {@link COLUMNS} and a table of `rows` rows. */
-function fakeDriver(options: { rows?: number; failGetData?: boolean } = {}) {
+function fakeDriver(options: { rows?: number; failGetData?: boolean; hangShape?: boolean } = {}) {
   const rows = options.rows ?? 25_000;
   const calls = {
     unique: [] as { request: UniqueValuesRequest; signal?: AbortSignal }[],
@@ -101,7 +101,14 @@ function fakeDriver(options: { rows?: number; failGetData?: boolean } = {}) {
       if (h !== TABLE) throw new PFrameDriverError("Invalid PTable handle");
       return TABLE_SPEC;
     },
-    getShape: async () => ({ columns: 2, rows }),
+    getShape: async (_h, signal) => {
+      if (!options.hangShape) return { columns: 2, rows };
+      // A shape read that only ends when its signal aborts.
+      return await new Promise((_, reject) => {
+        if (signal?.aborted) reject(signal.reason);
+        signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    },
     getData: async (_h, columns, range) => {
       calls.getData.push({ columns, range });
       if (options.failGetData) throw new Error("engine exploded");
@@ -284,6 +291,17 @@ describe("query_table", () => {
     const r = out(await queryTableResult(driver, base));
     expect(r).toMatch(/^ERROR: Reading rows 0 to 50 of columns \[0, 1\] failed: engine exploded/);
     expect(r).toContain("Hint:");
+  });
+
+  test("a slow shape read ends when the request is aborted", async () => {
+    const { driver, calls } = fakeDriver({ hangShape: true });
+    const controller = new AbortController();
+    const pending = queryTableResult(driver, base, controller.signal);
+    setTimeout(() => controller.abort(new Error("cancelled")), 10);
+    const r = out(await pending);
+    expect(r).toMatch(/^ERROR: Reading the size of the table failed: cancelled/);
+    expect(r).toContain("took too long or was cancelled");
+    expect(calls.getData).toHaveLength(0);
   });
 
   test("column indices out of range are refused before reading", async () => {

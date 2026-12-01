@@ -106,16 +106,52 @@ export async function awaitBlockSettled<S extends SettleBlockState>(
   options: SettleOptions,
 ): Promise<SettleResult<S>> {
   const start = Date.now();
+  return await withDeadline(options.timeoutMs, options.signal, (signal) =>
+    settleLoop(project, blockId, options, start, signal),
+  );
+}
+
+/**
+ * Runs `wait` with a signal that fires when `signal` (the request's) does or `timeoutMs` runs
+ * out, whichever comes first.
+ */
+export async function withDeadline<T>(
+  timeoutMs: number,
+  signal: AbortSignal | undefined,
+  wait: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
   const deadline = new AbortController();
-  const deadlineTimer = setTimeout(() => deadline.abort(), Math.max(0, options.timeoutMs));
-  const signal = options.signal
-    ? AbortSignal.any([options.signal, deadline.signal])
-    : deadline.signal;
+  const deadlineTimer = setTimeout(() => deadline.abort(), Math.max(0, timeoutMs));
   try {
-    return await settleLoop(project, blockId, options, start, signal);
+    return await wait(signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal);
   } finally {
     clearTimeout(deadlineTimer);
   }
+}
+
+/**
+ * One wait of a waiting loop for a computable to change from `uTag`: it ends on the change, on
+ * `signal`, or after {@link WAKE_INTERVAL_MS} without a change (so the loop looks again and sends
+ * its progress), and not before {@link MIN_ITERATION_MS} after `iterationStart` (so a computable
+ * that changes all the time does not spin).
+ */
+export async function awaitChangeOrWake(
+  computable: { awaitChange(abortSignal?: AbortSignal, uTag?: string): Promise<void> },
+  uTag: string,
+  signal: AbortSignal,
+  iterationStart: number,
+): Promise<void> {
+  const wake = new AbortController();
+  const wakeTimer = setTimeout(() => wake.abort(), WAKE_INTERVAL_MS);
+  try {
+    await computable.awaitChange(AbortSignal.any([signal, wake.signal]), uTag);
+  } catch {
+    // the wait ended or the wake-up came; the next look decides
+  } finally {
+    clearTimeout(wakeTimer);
+  }
+  const spent = Date.now() - iterationStart;
+  if (spent < MIN_ITERATION_MS && !signal.aborted) await sleep(MIN_ITERATION_MS - spent, signal);
 }
 
 async function settleLoop<S extends SettleBlockState>(
@@ -194,17 +230,7 @@ async function settleLoop<S extends SettleBlockState>(
     if (signal.aborted) return result(false, options.signal?.aborted ? "aborted" : "timeout");
     options.onProgress?.(Date.now() - start, options.timeoutMs);
 
-    const wake = new AbortController();
-    const wakeTimer = setTimeout(() => wake.abort(), WAKE_INTERVAL_MS);
-    try {
-      await computable.awaitChange(AbortSignal.any([signal, wake.signal]), full.uTag);
-    } catch {
-      // the wait ended or the wake-up came; the next look decides
-    } finally {
-      clearTimeout(wakeTimer);
-    }
-    const spent = Date.now() - iterationStart;
-    if (spent < MIN_ITERATION_MS && !signal.aborted) await sleep(MIN_ITERATION_MS - spent, signal);
+    await awaitChangeOrWake(computable, full.uTag, signal, iterationStart);
   }
 }
 
