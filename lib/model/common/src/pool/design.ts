@@ -88,7 +88,7 @@ export type DesignLabelColumn = { cols: string[]; values: (string[] | null)[] };
 export type DesignTensorLabel = {
   /** The columns whose values differ across groups, which is what names each group. */
   axes: DesignLabelColumn[];
-  /** The columns that differ within a group rather than across them. */
+  /** The columns with one value per group that differ across groups but are in no axis. */
   mixed: DesignLabelColumn[];
   /** The columns read inside the tensor, by name. */
   within: string[];
