@@ -3,14 +3,18 @@ import {
   asBlockId,
   asProjectId,
   type BlockCodeFeatureFlags,
+  RuntimeCapabilities,
 } from "@milaboratories/pl-model-common";
 import { ModelAPIVersionMismatchError } from "@milaboratories/pl-errors";
 import type { BlockPackSpec, BlockPackSpecAny } from "@milaboratories/pl-middle-layer";
 import { UNSUPPORTED_BLOCK_API_TEXT } from "./block-api";
 import {
   blockUpdatesOf,
+  candidateChecker,
   countProgressReporter,
   listBlockUpdates,
+  mlIncompatibleFlags,
+  type PackFlagsLookup,
   type UpdateBlocksInput,
   type UpdateBlocksOptions,
   type UpdateBlocksProject,
@@ -98,6 +102,7 @@ function fakeProject(
 function options(overrides: Partial<UpdateBlocksOptions> = {}): UpdateBlocksOptions {
   let version = 0;
   return {
+    check: unknownCheck,
     author: () => ({ authorId: "mcp", localVersion: ++version }),
     timeoutMs: 50_000,
     ...overrides,
@@ -139,7 +144,52 @@ function answerOf(result: { content: { text: string }[] }): Answer {
   return JSON.parse(result.content[0].text);
 }
 
-const noFlags = async () => undefined;
+/** No pack's flags are known. */
+const unknownCheck = candidateChecker(
+  async () => undefined,
+  () => [],
+);
+
+/** The flags of a block that runs here: BlockModelV3, the PFrames and UI API this app has. */
+const RUNNABLE: BlockCodeFeatureFlags = {
+  requiresModelAPIVersion: 2,
+  requiresUIAPIVersion: 3,
+  requiresPFramesVersion: 4,
+  requiresArgsIssues: true,
+  supportsLazyState: true,
+};
+
+/**
+ * A middle layer's check with fake capabilities: block API 1 and 2, UI API 1 to 3, PFrames 4,
+ * args issues; the same class the middle layer enforces at load.
+ */
+function fakeCapabilities() {
+  const caps = new RuntimeCapabilities()
+    .addSupportedRequirement("requiresModelAPIVersion", 1)
+    .addSupportedRequirement("requiresModelAPIVersion", 2)
+    .addSupportedRequirement("requiresUIAPIVersion", 1)
+    .addSupportedRequirement("requiresUIAPIVersion", 2)
+    .addSupportedRequirement("requiresUIAPIVersion", 3)
+    .addSupportedRequirement("requiresPFramesVersion", 4)
+    .addSupportedRequirement("requiresArgsIssues");
+  return mlIncompatibleFlags({
+    checkBlockCompatibility: (flags) => caps.checkCompatibility(flags),
+  });
+}
+
+/** Flags known for these registry versions only, as the registry's listing gives them. */
+function flagsByVersion(byVersion: Record<string, BlockCodeFeatureFlags>): PackFlagsLookup {
+  return async (spec) =>
+    spec.type === "from-registry-v2" ? byVersion[spec.id.version] : undefined;
+}
+
+/** A checker of the fake capabilities, with flags known for these versions. */
+function checkerOf(byVersion: Record<string, BlockCodeFeatureFlags>) {
+  return candidateChecker(flagsByVersion(byVersion), fakeCapabilities());
+}
+
+/** Flags that need a newer PFrames than the fake application has. */
+const NEWER_PFRAMES: BlockCodeFeatureFlags = { ...RUNNABLE, requiresPFramesVersion: 5 };
 
 describe("blockUpdatesOf", () => {
   test("lists the suggestions with their level and the recommended one with its level", () => {
@@ -187,13 +237,13 @@ describe("list_block_updates", () => {
   test("lists only blocks with an update by default, every block with all", async () => {
     const { project } = fakeProject(blocks);
     const some = JSON.parse(
-      (await listBlockUpdates(project, { projectId: P }, noFlags)).content[0].text,
+      (await listBlockUpdates(project, { projectId: P }, unknownCheck)).content[0].text,
     );
     expect(some.blocks.map((b: { blockId: string }) => b.blockId)).toEqual(["b", "c"]);
     expect(some).toMatchObject({ total: 2, offset: 0, hasMore: false });
 
     const every = JSON.parse(
-      (await listBlockUpdates(project, { projectId: P, all: true }, noFlags)).content[0].text,
+      (await listBlockUpdates(project, { projectId: P, all: true }, unknownCheck)).content[0].text,
     );
     expect(every.blocks.map((b: { blockId: string }) => b.blockId)).toEqual(["a", "b", "c"]);
   });
@@ -209,7 +259,7 @@ describe("list_block_updates", () => {
             blockIds: [asBlockId("c"), asBlockId("b"), asBlockId("x")],
             limit: 1,
           },
-          noFlags,
+          unknownCheck,
         )
       ).content[0].text,
     );
@@ -217,19 +267,58 @@ describe("list_block_updates", () => {
     expect(result).toMatchObject({ total: 2, hasMore: true, notFound: ["x"] });
   });
 
-  test("marks a candidate on block API 1 where its flags are known", async () => {
+  async function listed(check: ReturnType<typeof checkerOf>) {
     const { project } = fakeProject([upgradable("b")]);
-    const flagsOf = async (spec: BlockPackSpec): Promise<BlockCodeFeatureFlags | undefined> => {
-      if (spec.type !== "from-registry-v2") return undefined;
-      if (spec.id.version === "2.0.0") return { requiresModelAPIVersion: 1 };
-      if (spec.id.version === "1.1.0") return { requiresModelAPIVersion: 2 };
-      return undefined;
-    };
     const result = JSON.parse(
-      (await listBlockUpdates(project, { projectId: P }, flagsOf)).content[0].text,
+      (await listBlockUpdates(project, { projectId: P }, check)).content[0].text,
     );
-    const [b] = result.blocks;
-    expect(b.recommended.blockApi).toBe("unsupported");
+    return result.blocks[0];
+  }
+
+  test("a candidate the application runs is ok; one without known flags is unknown", async () => {
+    const b = await listed(checkerOf({ "2.0.0": RUNNABLE, "1.1.0": RUNNABLE }));
+    expect(b.recommended).toEqual({
+      version: "2.0.0",
+      level: "major",
+      spec: registrySpec("2.0.0"),
+      compatibility: "ok",
+    });
+    // 1.0.1 is not the newest of its channel: the registry gives no flags for it.
+    expect(b.available.map((c: { compatibility: string }) => c.compatibility)).toEqual([
+      "ok",
+      "ok",
+      "unknown",
+    ]);
+  });
+
+  test("a candidate that needs a newer PFrames or UI API names the flags", async () => {
+    const b = await listed(
+      checkerOf({ "2.0.0": NEWER_PFRAMES, "1.1.0": { ...RUNNABLE, requiresUIAPIVersion: 4 } }),
+    );
+    // The recommended update stays what the middle layer recommends, and says it cannot run.
+    expect(b.recommended).toMatchObject({
+      version: "2.0.0",
+      compatibility: "needs-newer-app",
+      incompatibleFlags: [{ flag: "requiresPFramesVersion", required: 5 }],
+    });
+    expect(b.available[1]).toMatchObject({
+      version: "1.1.0",
+      compatibility: "needs-newer-app",
+      incompatibleFlags: [{ flag: "requiresUIAPIVersion", required: 4 }],
+    });
+    expect(b.available[2].incompatibleFlags).toBeUndefined();
+  });
+
+  test("a requirement the application has never heard of is incompatible too", async () => {
+    const b = await listed(checkerOf({ "2.0.0": { ...RUNNABLE, requiresTimeTravel: true } }));
+    expect(b.recommended.incompatibleFlags).toEqual([
+      { flag: "requiresTimeTravel", required: true },
+    ]);
+  });
+
+  test("block API 1 is unsupported by this server though the application runs it", async () => {
+    const b = await listed(checkerOf({ "2.0.0": { ...RUNNABLE, requiresModelAPIVersion: 1 } }));
+    expect(b.recommended).toMatchObject({ compatibility: "ok", blockApi: "unsupported" });
     expect(b.available.map((c: { blockApi?: string }) => c.blockApi)).toEqual([
       "unsupported",
       undefined,
@@ -320,6 +409,58 @@ describe("update_blocks", () => {
       reason: UNSUPPORTED_BLOCK_API_TEXT,
     });
     expect(answer.blocks[1]).toMatchObject({ status: "done" });
+  });
+
+  test("a target known not to run here fails before it is applied; the rest go on", async () => {
+    const { project, calls } = fakeProject([upgradable("a"), upgradable("b"), upgradable("c")]);
+    const check = checkerOf({ "2.0.0": NEWER_PFRAMES, "1.1.0": RUNNABLE });
+    const answer = answerOf(
+      await run(
+        project,
+        {
+          updates: [
+            { blockId: asBlockId("a"), to: "recommended" },
+            { blockId: asBlockId("b"), to: "minor" },
+            { blockId: asBlockId("c"), to: targetSpec("2.0.0") },
+          ],
+        },
+        { check },
+      ),
+    );
+    expect(answer.blocks[0]).toMatchObject({
+      blockId: "a",
+      status: "failed",
+      to: { version: "2.0.0" },
+    });
+    expect(answer.blocks[0].reason).toContain("needs a newer application");
+    expect(answer.blocks[0].reason).toContain("requiresPFramesVersion: 5");
+    expect(answer.blocks[0].readiness).toBeUndefined();
+    expect(answer.blocks[1]).toMatchObject({ blockId: "b", status: "done" });
+    // A spec given explicitly is checked the same way.
+    expect(answer.blocks[2]).toMatchObject({ blockId: "c", status: "failed" });
+    expect(answer).toMatchObject({ done: 1, failed: 2 });
+    expect(calls.map((c) => c.blockId)).toEqual(["b"]);
+  });
+
+  test("a target on block API 1 fails before it is applied", async () => {
+    const { project, calls } = fakeProject([upgradable("a")]);
+    const check = checkerOf({ "2.0.0": { ...RUNNABLE, requiresModelAPIVersion: 1 } });
+    const answer = answerOf(await run(project, { all: "recommended" }, { check }));
+    expect(answer.blocks[0]).toMatchObject({
+      status: "failed",
+      reason: UNSUPPORTED_BLOCK_API_TEXT,
+    });
+    expect(calls).toEqual([]);
+  });
+
+  test("a target whose flags are not known is applied", async () => {
+    const { project, calls } = fakeProject([upgradable("a")]);
+    const check = checkerOf({ "2.0.0": NEWER_PFRAMES });
+    const answer = answerOf(
+      await run(project, { updates: [{ blockId: asBlockId("a"), to: "patch" }] }, { check }),
+    );
+    expect(answer.blocks[0]).toMatchObject({ status: "done", to: { version: "1.0.1" } });
+    expect(calls.map((c) => c.blockId)).toEqual(["a"]);
   });
 
   test("any other failure of the middle layer fails the block with its message", async () => {

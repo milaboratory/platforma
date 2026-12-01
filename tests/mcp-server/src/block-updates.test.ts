@@ -24,14 +24,21 @@ const enterNumbersPack = path.resolve(
   "block-pack",
 );
 
-/** The versions the test registry holds, all on the stable channel. */
+/** The versions the test registry holds by default, all on the stable channel. */
 const VERSIONS = ["1.0.0", "1.0.1", "1.1.0"];
+
+/** A version the test registry holds, with feature flags changed from the built pack's. */
+type TestVersion = { version: string; featureFlags?: Record<string, number | boolean> };
 
 /**
  * Runs `cb` with a block registry served over HTTP on this machine, holding the enter-numbers
- * block pack under each of {@link VERSIONS} (the same files, the version changed in the manifest).
+ * block pack under each of `versions` (the same files, the version and the given feature flags
+ * changed in the manifest).
  */
-async function withTestRegistry(cb: (registryUrl: string) => Promise<void>): Promise<void> {
+async function withTestRegistry(
+  cb: (registryUrl: string) => Promise<void>,
+  versions: TestVersion[] = VERSIONS.map((version) => ({ version })),
+): Promise<void> {
   const root = await fsp.mkdtemp(path.join(os.tmpdir(), `mcp-block-updates-${randomUUID()}`));
   const server = http.createServer((req, res) => {
     const relative = decodeURIComponent(new URL(req.url ?? "/", "http://x").pathname);
@@ -51,10 +58,15 @@ async function withTestRegistry(cb: (registryUrl: string) => Promise<void>): Pro
     );
     const quiet = { info: () => {}, warn: () => {}, error: () => {} };
     const registry = new BlockRegistryV2(storageByUrl(`file://${root}`), quiet);
-    for (const version of VERSIONS) {
+    for (const { version, featureFlags } of versions) {
       const id = { ...manifest.description.id, version };
+      const description = {
+        ...manifest.description,
+        id,
+        featureFlags: { ...manifest.description.featureFlags, ...featureFlags },
+      };
       await registry.publishPackage(
-        { ...manifest, description: { ...manifest.description, id } },
+        { ...manifest, description },
         async (name) => await fsp.readFile(path.join(enterNumbersPack, name)),
       );
       await registry.addPackageToChannel(id, "stable");
@@ -70,7 +82,14 @@ async function withTestRegistry(cb: (registryUrl: string) => Promise<void>): Pro
   }
 }
 
-type Candidate = { version: string; level: string; spec: unknown; blockApi?: string };
+type Candidate = {
+  version: string;
+  level: string;
+  spec: unknown;
+  compatibility: string;
+  incompatibleFlags?: { flag: string; required: number | boolean }[];
+  blockApi?: string;
+};
 type Listed = {
   blockId: string;
   label: string;
@@ -154,7 +173,9 @@ describe("block updates", () => {
             "minor 1.1.0",
             "patch 1.0.1",
           ]);
-          // 1.1.0 is the newest of the stable channel, so the registry's listing gives its flags.
+          // 1.1.0 is the newest of the stable channel, so the registry's listing gives its flags;
+          // 1.0.1 is not, so whether it runs here is not known.
+          expect(listed?.available.map((c) => c.compatibility)).toEqual(["ok", "unknown"]);
           expect(listed?.available.every((c) => c.blockApi === undefined)).toBe(true);
           // Listed by default too, since it has an update.
           expect((await listUpdates(client, { projectId })).total).toBe(1);
@@ -221,6 +242,91 @@ describe("block updates", () => {
           await client.callTool({ name: "delete_project", arguments: { projectId } });
         });
       });
+    },
+  );
+
+  test(
+    "says which update needs a newer application and refuses it, leaving the block as it was",
+    { timeout: 120_000 },
+    async () => {
+      /** A PFrames version far beyond any this application has. */
+      const tooNew = 999_999_999;
+      await withTestRegistry(
+        async (registryUrl) => {
+          await withMcpServer(async ({ client }) => {
+            const { projectId } = parseResult(
+              await client.callTool({
+                name: "create_project",
+                arguments: { label: "Updates too new" },
+              }),
+            ) as { projectId: string };
+            const { blockId } = parseResult(
+              await client.callTool({
+                name: "add_block",
+                arguments: {
+                  projectId,
+                  label: "Numbers",
+                  spec: {
+                    type: "from-registry-v2",
+                    registryUrl,
+                    id: {
+                      organization: "milaboratories",
+                      name: "test-enter-numbers",
+                      version: "1.0.0",
+                    },
+                  },
+                },
+              }),
+            ) as { blockId: string };
+
+            const listed = await awaitUpdates(
+              client,
+              projectId,
+              blockId,
+              (e) => e?.recommended !== undefined,
+            );
+            // Still the one the middle layer recommends, saying it cannot run here.
+            expect(listed?.recommended).toMatchObject({
+              version: "2.0.0",
+              level: "major",
+              compatibility: "needs-newer-app",
+              incompatibleFlags: [{ flag: "requiresPFramesVersion", required: tooNew }],
+            });
+            expect(listed?.available.map((c) => `${c.level} ${c.compatibility}`)).toEqual([
+              "major needs-newer-app",
+              "patch unknown",
+            ]);
+
+            const refused = parseResult(
+              await client.callTool({
+                name: "update_blocks",
+                arguments: { projectId, all: "recommended" },
+              }),
+            ) as Updated;
+            expect(refused).toMatchObject({ done: 0, failed: 1 });
+            expect(refused.blocks[0]).toMatchObject({ status: "failed", to: { version: "2.0.0" } });
+            expect(refused.blocks[0].reason).toContain(`requiresPFramesVersion: ${tooNew}`);
+            const after = await listUpdates(client, { projectId, blockIds: [blockId] });
+            expect(after.blocks[0].current).toMatchObject({ version: "1.0.0" });
+
+            // A version whose flags are not known is applied.
+            const patched = parseResult(
+              await client.callTool({
+                name: "update_blocks",
+                arguments: { projectId, updates: [{ blockId, to: "patch" }] },
+              }),
+            ) as Updated;
+            expect(patched.blocks[0]).toMatchObject({ status: "done", to: { version: "1.0.1" } });
+
+            await client.callTool({ name: "delete_project", arguments: { projectId } });
+          });
+        },
+        [
+          { version: "1.0.0" },
+          { version: "1.0.1" },
+          { version: "2.0.0", featureFlags: { requiresPFramesVersion: tooNew } },
+        ],
+      );
     },
   );
 
