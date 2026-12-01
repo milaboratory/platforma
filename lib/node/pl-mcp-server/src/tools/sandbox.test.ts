@@ -262,6 +262,26 @@ describe("contextFor", () => {
     });
     expect(contextFor("outputs.x", context)).toEqual({ outputs: { x: 1, y: 2 } });
   });
+
+  it("keeps keys named with characters outside ASCII", async () => {
+    const params = { café: 1, caf: 2, other: 3 };
+    expect(contextFor("params.café", { params }, ["params"])).toEqual({ params: { café: 1 } });
+    expect(await safeEval("params.café", { params }, TIMEOUT, { narrow: ["params"] })).toBe(1);
+    // A key with an escape is not read with certainty: the whole record is kept.
+    expect(contextFor("params.caf\\u00e9", { params }, ["params"])).toEqual({ params });
+    // A longer name that contains a variable's name is not that variable, whatever its letters.
+    expect(contextFor("éparams", { params })).toEqual({});
+  });
+
+  it("narrows the records of the shapes a transform reads them in", () => {
+    const outputs = { "a b": 1, x: 2, y: 3 };
+    expect(contextFor('outputs["a b"]', { outputs }, ["outputs"])).toEqual({
+      outputs: { "a b": 1 },
+    });
+    expect(contextFor("outputs?.x", { outputs }, ["outputs"])).toEqual({ outputs: { x: 2 } });
+    const data = { x: 1, y: 2 };
+    expect(contextFor("data.x // comment", { data }, ["data"])).toEqual({ data: { x: 1 } });
+  });
 });
 
 describe("staticKeysOf", () => {
@@ -273,14 +293,29 @@ describe("staticKeysOf", () => {
     ["outputs.a.value + outputs.b.value", ["a", "b"]],
     // `.outputs` of another value is not the variable.
     ["block.outputs.length + outputs.a", ["a"]],
+    ["outputs.café", ["café"]],
+    ["outputs?.ключ", ["ключ"]],
+    ["outputs.$a_1", ["$a_1"]],
+    ["outputs.\u{1d465}", ["\u{1d465}"]],
+    ["outputs.a // comment", ["a"]],
   ])("%s reads %j", (expression, keys) => {
     expect([...(staticKeysOf(expression, "outputs") ?? [])].toSorted()).toEqual(keys);
   });
 
-  it.each(["outputs", "outputs[k]", "({ ...outputs })", "Object.keys(outputs)", "f(outputs).a"])(
-    "%s reads it whole",
-    (expression) => {
-      expect(staticKeysOf(expression, "outputs")).toBeUndefined();
-    },
-  );
+  it.each([
+    "outputs",
+    "outputs[k]",
+    "({ ...outputs })",
+    "Object.keys(outputs)",
+    "f(outputs).a",
+    // Uses that cannot be read with certainty.
+    "outputs.caf\\u00e9",
+    'outputs["a\\"b"]',
+    "outputs[`a`]",
+    "outputs?.(1)",
+    "outputs?.[k]",
+    "outputs./* c */a",
+  ])("%s reads it whole", (expression) => {
+    expect(staticKeysOf(expression, "outputs")).toBeUndefined();
+  });
 });

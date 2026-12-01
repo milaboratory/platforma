@@ -129,37 +129,65 @@ const OUT_OF_MEMORY_HINT =
   "The values the expression reads do not fit in the sandbox's 16 MB. Read less: name the " +
   "parts you need, e.g. `outputs.<key>?.value` or `data.<key>`, instead of whole values.";
 
-/** A character that can be part of a JavaScript identifier, as far as the names here go. */
-const IDENTIFIER_CHAR = /[\w$]/;
+/**
+ * A character that can continue a JavaScript identifier (ECMAScript `IdentifierPartChar`): one
+ * with the Unicode property ID_Continue, `$`, ZWNJ or ZWJ. `_` is ID_Continue.
+ */
+const IDENTIFIER_CHAR = /^[\p{ID_Continue}$\u200C\u200D]$/u;
+
+/** A whole JavaScript identifier written without escapes (ECMAScript `IdentifierName`). */
+const IDENTIFIER = String.raw`[\p{ID_Start}$_][\p{ID_Continue}$\u200C\u200D]*`;
+
+/** The character (a whole code point) that starts at `at` in `text`; `""` at the end. */
+function charAt(text: string, at: number): string {
+  const code = text.codePointAt(at);
+  return code === undefined ? "" : String.fromCodePoint(code);
+}
+
+/** The character (a whole code point) that ends right before `at` in `text`; `""` at the start. */
+function charBefore(text: string, at: number): string {
+  if (at <= 0) return "";
+  const low = text.charCodeAt(at - 1);
+  const high = at >= 2 ? text.charCodeAt(at - 2) : 0;
+  const pair = low >= 0xdc00 && low <= 0xdfff && high >= 0xd800 && high <= 0xdbff;
+  return text.slice(pair ? at - 2 : at - 1, at);
+}
 
 /** Where `name` occurs in `expression` as a whole word. */
 function occurrences(expression: string, name: string): number[] {
   const found: number[] = [];
   for (let i = expression.indexOf(name); i !== -1; i = expression.indexOf(name, i + 1)) {
-    const before = i > 0 ? expression[i - 1] : "";
-    const after = expression[i + name.length] ?? "";
+    const before = charBefore(expression, i);
+    const after = charAt(expression, i + name.length);
     if (!IDENTIFIER_CHAR.test(before) && !IDENTIFIER_CHAR.test(after)) found.push(i);
   }
   return found;
 }
 
 /** `.key`, `?.key`, `["key"]` or `?.["key"]` (with single quotes too), right after a name. */
-const STATIC_MEMBER =
-  /^\s*(?:\?\.\s*([A-Za-z_$][\w$]*)|\.\s*([A-Za-z_$][\w$]*)|(?:\?\.)?\s*\[\s*(?:"([^"\\]*)"|'([^'\\]*)')\s*\])/;
+const STATIC_MEMBER = new RegExp(
+  String.raw`^\s*(?:\?\.\s*(${IDENTIFIER})|\.\s*(${IDENTIFIER})|(?:\?\.)?\s*\[\s*(?:"([^"\\]*)"|'([^'\\]*)')\s*\])`,
+  "u",
+);
 
 /**
  * The keys of `name` the expression reads, when every place it uses `name` reads one key given
  * as it is (`name.key`, `name?.key`, `name["key"]`); `undefined` when any place uses it otherwise
- * (`name`, `name[k]`, `{...name}`, `Object.keys(name)`). A `.name` that is the property of
- * something else is not a use of the variable.
+ * (`name`, `name[k]`, `{...name}`, `Object.keys(name)`) or reads a key this cannot be sure of
+ * (`name.caf\u00e9`, a key with escapes). A `.name` that is the property of something else is not
+ * a use of the variable.
  */
 export function staticKeysOf(expression: string, name: string): Set<string> | undefined {
   const keys = new Set<string>();
   for (const at of occurrences(expression, name)) {
     // `x.name` is a property of x; `...name` is a spread of the variable.
     if (expression[at - 1] === "." && expression[at - 2] !== ".") continue;
-    const member = STATIC_MEMBER.exec(expression.slice(at + name.length));
+    const rest = expression.slice(at + name.length);
+    const member = STATIC_MEMBER.exec(rest);
     if (member === null) return undefined;
+    // A key the pattern ends inside of, such as one with a `\u` escape, is not the key read.
+    const next = charAt(rest, member[0].length);
+    if (IDENTIFIER_CHAR.test(next) || next === "\\") return undefined;
     keys.add(member[1] ?? member[2] ?? member[3] ?? member[4]);
   }
   return keys;
