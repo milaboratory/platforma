@@ -1,5 +1,7 @@
 import type { MiLogger } from "@milaboratories/helpers";
+import type { ProjectId } from "@milaboratories/pl-model-common";
 import { describe, expect, test } from "vitest";
+import type { McpInstanceId } from "./server";
 import type { ServerLogOptions, TxCounters } from "./server-log";
 import { describeError, fields, ServerLog } from "./server-log";
 import { recordingLogger } from "./test/recording-logger";
@@ -13,7 +15,8 @@ import {
   transformFailureClass,
 } from "./tools/types";
 
-const instanceId = "mcp-1a2b3c4d";
+const instanceId = "mcp-1a2b3c4d" as McpInstanceId;
+const P1 = "p-1" as ProjectId;
 
 /** A log writing to a recording logger, on a clock the test moves by hand. */
 function logOnManualClock(options: Partial<ServerLogOptions> = {}) {
@@ -898,8 +901,8 @@ describe("fields", () => {
 describe("projects the server holds", () => {
   test("a hold kept past the idle time and a hold given back write their lines", () => {
     const { log, at } = logOnManualClock();
-    log.projectKept("p-1", "imports", 3);
-    log.projectReleased("p-1", "idle");
+    log.projectKept(P1, "imports", 3);
+    log.projectReleased(P1, "idle");
     const [kept, released] = at("info");
     expect(kept.split(" ", 1)[0]).toBe("mcp-project-keep");
     expect(parse(kept)).toEqual({

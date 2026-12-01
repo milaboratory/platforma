@@ -1,3 +1,5 @@
+import type { ProjectId } from "@milaboratories/pl-model-common";
+import type { BlockId } from "./ids";
 import type { BlockReadiness, BlockStateOverview } from "@milaboratories/pl-middle-layer";
 import { clip } from "./tokens";
 import { errorResult } from "./types";
@@ -157,7 +159,7 @@ function boundIssues(readiness: Readiness): Readiness {
 }
 
 /** The error of a tool given a block id the project does not have. */
-export function unknownBlockResult(projectId: string, blockId: string, nothingChanged = false) {
+export function unknownBlockResult(projectId: ProjectId, blockId: BlockId, nothingChanged = false) {
   return errorResult(
     `Block ${blockId} is not in project ${projectId}.${nothingChanged ? " Nothing was changed." : ""}`,
     "Use get_project_overview to list the block ids of the project.",
@@ -175,8 +177,8 @@ export type BlockLookupProject<B extends { id: string }> = {
  */
 export async function findBlock<B extends { id: string }>(
   project: BlockLookupProject<B>,
-  projectId: string,
-  blockId: string,
+  projectId: ProjectId,
+  blockId: BlockId,
   options: { nothingChanged?: boolean } = {},
 ): Promise<{ block: B; error?: undefined } | { block?: undefined; error: ToolErrorResult }> {
   const overview = await project.overview.getValue();
