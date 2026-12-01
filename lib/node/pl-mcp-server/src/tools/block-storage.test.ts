@@ -215,6 +215,19 @@ describe("stripBytes", () => {
     };
     expect(stripBytes(value)).toBe(value);
   });
+
+  test("keeps `__proto__` and `constructor` keys in the copy", () => {
+    const value: unknown = JSON.parse(
+      '{"__proto__": {"a": 1, "blob": {"type": "Buffer", "data": [1, 2]}}, "constructor": 2}',
+    );
+    const stripped = stripBytes(value);
+    expect(stripped).not.toBe(value);
+    expect(Object.keys(stripped as object)).toEqual(["__proto__", "constructor"]);
+    expect(Object.getPrototypeOf(stripped)).toBe(Object.prototype);
+    expect(JSON.stringify(stripped)).toBe(
+      '{"__proto__":{"a":1,"blob":{"bytes":2}},"constructor":2}',
+    );
+  });
 });
 
 describe("outlineValue", () => {
@@ -240,5 +253,17 @@ describe("outlineValue", () => {
     const wide = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`k${i}`, i]));
     const outline = outlineValue(wide, { maxKeys: 10 });
     expect(outline).toMatchObject({ type: "object", keys: 100, moreKeys: 90 });
+  });
+
+  test("keeps `__proto__` and `constructor` keys among the fields", () => {
+    const outline = outlineValue(JSON.parse('{"__proto__": {"a": 1}, "constructor": 2}'));
+    expect(outline.type).toBe("object");
+    const fields = outline.type === "object" ? outline.fields : undefined;
+    expect(Object.keys(fields ?? {})).toEqual(["__proto__", "constructor"]);
+    expect(Object.getPrototypeOf(fields)).toBe(Object.prototype);
+    expect(JSON.stringify(fields)).toBe(
+      '{"__proto__":{"type":"object","chars":7,"keys":1,"fields":{"a":{"type":"number","chars":1}}},' +
+        '"constructor":{"type":"number","chars":1}}',
+    );
   });
 });

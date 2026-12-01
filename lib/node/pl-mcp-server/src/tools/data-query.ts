@@ -155,11 +155,12 @@ async function resolveHandlesInValue(
       value.map((v) => resolveHandlesInValue(v, driver, maxColumns, cache, signal)),
     );
   }
-  const out: Record<string, unknown> = {};
+  const entries: [string, unknown][] = [];
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    out[k] = await resolveHandlesInValue(v, driver, maxColumns, cache, signal);
+    entries.push([k, await resolveHandlesInValue(v, driver, maxColumns, cache, signal)]);
   }
-  return out;
+  // `Object.fromEntries` defines own keys: a key such as `__proto__` stays a key of the copy.
+  return Object.fromEntries(entries);
 }
 
 /**
