@@ -351,7 +351,7 @@ export function designTensorLabel(
 /**
  * The columns that tell the members of one analysis apart: the ones they do not all agree on.
  *
- * A column is a factor only against a group, never on its own. One the whole analysis shares
+ * A column is a factor only against an analysis, never on its own. One the whole analysis shares
  * says nothing about which member you are reading, so it is left out, and the same column is a
  * factor in a design that varies it. An analysis of one member has nothing to tell apart.
  */
