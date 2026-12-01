@@ -86,6 +86,27 @@ export class HandleOwners {
     this.owners.clear();
   }
 
+  /**
+   * Runs `fn`, a read of `handle`, holding an owner of the handle that is loaded now (with `hold`),
+   * so the project cannot be let go under the read. When no owner is loaded, `fn` runs holding
+   * nothing: a project that is not loaded has no live handles, and loading it would not bring the
+   * handle back, so the driver's answer (a stale handle) is the one to give, without the cost of a
+   * load.
+   */
+  async withLoadedOwner<Id extends string, T>(
+    handle: string,
+    projects: {
+      listed: () => Promise<readonly Id[]>;
+      isLoaded: (projectId: Id) => boolean;
+      hold: (projectId: Id, fn: () => Promise<T>) => Promise<T>;
+    },
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    const owner = await this.ownerToRead(handle, projects.listed, projects.isLoaded);
+    if (owner === undefined || !projects.isLoaded(owner)) return await fn();
+    return await projects.hold(owner, fn);
+  }
+
   /** Moves the handle to the most recently used end. */
   private touch(handle: string, owners: string[]): void {
     this.owners.delete(handle);

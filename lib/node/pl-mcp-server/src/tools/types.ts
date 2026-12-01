@@ -35,9 +35,9 @@ export interface ToolContext {
    */
   rememberHandles: (projectId: string, outputs: unknown) => void;
   /**
-   * Runs `fn`, a read of a PFrame or PTable handle, holding a project the handle was recorded for
-   * by {@link rememberHandles}: a loaded one first, else the most recent. With no owner known `fn`
-   * runs holding nothing, and the driver alone decides whether the handle still works.
+   * Runs `fn`, a read of a PFrame or PTable handle, holding a loaded project the handle was
+   * recorded for by {@link rememberHandles}. With no owner loaded `fn` runs holding nothing (no
+   * project is loaded for it), and the driver alone decides whether the handle still works.
    */
   withHandleProject: <T>(handle: string, fn: () => Promise<T>) => Promise<T>;
   /** The label of this server's holds, as the middle layer's `projectHolders` lists them. */

@@ -20,3 +20,4 @@ MCP: fixes from the final review.
 - Texts: the server instructions and `add_block` describe configuring a block from scratch (add it bare, read its options outputs, write its data) and when a reference may be written by hand; `set_block_data` says `data` replaces the stored value whole and `update` edits some fields; a rejected `params` points to `get_block_contract`; `get_block_info` without the application says why.
 - The call log no longer reports as slow a `set_block_data` or `add_block` that was asked to wait.
 - Block storage is read through the SDK's `normalizeBlockStorage`; a numeric data version of early storage is shown as it is.
+- A tool call on a known project no longer reads the project list from the backend first, and reading a table handle whose project is not loaded no longer loads the project: it answers at once that the handle is stale.

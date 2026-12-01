@@ -9,6 +9,7 @@ import { version } from "../package.json";
 import { HandleOwners, handlesIn } from "./handle-owners";
 import { SERVER_INSTRUCTIONS } from "./instructions";
 import { ProjectHolds } from "./project-holds";
+import { findListedProject } from "./project-list";
 import type { TxCounters } from "./server-log";
 import { ServerLog } from "./server-log";
 import type { ToolContext, ToolRegistrar } from "./tools/types";
@@ -352,16 +353,12 @@ export class PlMcpServer {
     return this.ml;
   }
 
-  /** The projects that exist, as the backend lists them now. */
-  private async listProjects(ml: MiddleLayer) {
-    await ml.projectList.refreshState();
-    return await ml.projectList.awaitStableValue();
-  }
-
-  /** Resolves a project from the list by its projectId. */
+  /**
+   * Resolves a project from the list by its projectId: the list as the middle layer last read it,
+   * read again from the backend only when the project is not in it (see {@link findListedProject}).
+   */
   private async resolveProject(projectId: string) {
-    const projects = await this.listProjects(this.requireMl());
-    const entry = projects.find((p) => p.id === projectId);
+    const entry = await findListedProject(this.requireMl().projectList, projectId);
     if (!entry) throw new Error(`Project ${projectId} not found`);
     return entry;
   }
@@ -380,20 +377,22 @@ export class PlMcpServer {
   }
 
   /**
-   * Runs `fn`, a read of a PFrame or PTable handle, holding a project whose block outputs carried
-   * the handle: one the middle layer has loaded, else the most recent one. Owners that no longer
-   * exist are forgotten. A handle with no owner known is read with no project held: whether it
-   * still works is for the driver to say.
+   * Runs `fn`, a read of a PFrame or PTable handle, holding a loaded project whose block outputs
+   * carried the handle. Owners that no longer exist are forgotten. A handle with no owner loaded is
+   * read with no project held, and none is loaded for it: whether it still works is for the driver
+   * to say (it does not, and the agent is told to read the outputs again).
    */
   private async withHandleProject<T>(handle: string, fn: () => Promise<T>): Promise<T> {
     const ml = this.requireMl();
-    const owner = await this.handleOwners.ownerToRead(
+    return await this.handleOwners.withLoadedOwner(
       handle,
-      async () => (await this.listProjects(ml)).map((p) => p.id),
-      (id) => ml.isProjectOpened(id) || ml.projectHolders(id).length > 0,
+      {
+        listed: async () => (await ml.projectList.awaitStableValue()).map((p) => p.id),
+        isLoaded: (id) => ml.isProjectOpened(id) || ml.projectHolders(id).length > 0,
+        hold: (id, read) => this.holds.use(ml, id, () => read()),
+      },
+      fn,
     );
-    if (owner === undefined) return await fn();
-    return await this.holds.use(ml, owner, () => fn());
   }
 }
 
