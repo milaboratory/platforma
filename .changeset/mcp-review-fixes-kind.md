@@ -18,7 +18,10 @@ Middle layer:
 
 - `describeBlockPack` falls back to `kind.d.ts` when `params.d.ts` cannot be read for any reason (an S3 bucket without list permission answers 403 for a missing file) or an older generator made it. Only a failure to read `kind.d.ts` is an error.
 - Re-exports `extractTypeDeclarations` and `TypeDeclarations`.
+- `V2RegistryProvider` keeps the readers of at most 16 registries, the least recently used dropped. Registry URLs can come from agents; a configured registry that is dropped only loses its caches and gets a new reader on its next use.
+- The deprecated `openProject` and `closeProject` of one project take effect in the order they are called: a `closeProject` while `openProject` is still loading the project waits for it and releases its hold, instead of doing nothing and leaving the project held.
 
 MCP server:
 
 - `get_block_contract` takes `types`: names of types (from `omittedTypes` of an earlier answer) to declare instead of the params type. The answer has `types`, `declaration`, `complete`, `sdkTypes`, `omittedTypes` and `notFound` for names the kind does not declare. Over the size limit it is an outline again, so an oversized kind is read a step at a time. The note on an outline says how.
+- Declares `@milaboratories/pl-errors` and `@milaboratories/pl-model-common`, which it imports at run time, as dependencies (they were dev dependencies).

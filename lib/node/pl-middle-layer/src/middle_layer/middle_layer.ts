@@ -139,6 +139,7 @@ import { WatchableValue } from "@milaboratories/computable";
 import { Project } from "./project";
 import type { ProjectHandle } from "./project_holds";
 import { ProjectSlots } from "./project_holds";
+import { LegacyProjectHolds } from "./legacy_project_holds";
 import type { MiddleLayerOps, MiddleLayerOpsConstructor } from "./ops";
 import { DefaultMiddleLayerOpsPaths, DefaultMiddleLayerOpsSettings } from "./ops";
 import { randomUUID } from "node:crypto";
@@ -1819,7 +1820,10 @@ export class MiddleLayer {
   });
 
   /** The holds taken by {@link openProject}, one per project, released by {@link closeProject}. */
-  private readonly legacyHolds = new Map<ProjectId, ProjectHandle>();
+  private readonly legacyHolds = new LegacyProjectHolds<ProjectId, ProjectHandle>(
+    (id) => this.projectSlots.acquire(id, "legacy"),
+    (msg) => this.env.logger.info(msg),
+  );
 
   /** Snapshot writes started by a project close and not yet finished. Held only so
    *  {@link close} can give them a bounded chance to land. */
@@ -1888,43 +1892,23 @@ export class MiddleLayer {
   /**
    * Opens a project, and starts corresponding project maintenance loop: takes a hold labelled
    * `legacy`, which {@link closeProject} releases. Opening a project this API already holds does
-   * nothing.
+   * nothing. Opens and closes of one project take effect in the order they are called.
    *
    * @deprecated use {@link acquireProject}, and release the handle
    */
   public async openProject(id: ProjectId): Promise<void> {
-    if (this.legacyHolds.get(id)?.ended === false) return;
-    const handle = await this.projectSlots.acquire(id, "legacy");
-    // A concurrent open got there first.
-    if (this.legacyHolds.get(id)?.ended === false) {
-      await handle.release();
-      return;
-    }
-    this.legacyHolds.set(id, handle);
-    // A hold taken from this API (deleted, closed) leaves nothing behind.
-    handle.signal.addEventListener(
-      "abort",
-      () => {
-        if (this.legacyHolds.get(id) === handle) this.legacyHolds.delete(id);
-      },
-      { once: true },
-    );
+    await this.legacyHolds.open(id);
   }
 
   /**
    * Releases the hold {@link openProject} took. The project is destroyed only when nobody else
-   * holds it. Closing a project this API does not hold does nothing.
+   * holds it. A close while an open is still loading the project waits for it and releases the
+   * hold it took. Closing a project this API does not hold does nothing.
    *
    * @deprecated use {@link ProjectHandle.release}
    */
   public async closeProject(id: ProjectId): Promise<void> {
-    const handle = this.legacyHolds.get(id);
-    this.legacyHolds.delete(id);
-    if (handle === undefined || handle.ended) {
-      this.env.logger.info(`closeProject: project ${id} is not held by openProject`);
-      return;
-    }
-    await handle.release();
+    await this.legacyHolds.close(id);
   }
 
   /**

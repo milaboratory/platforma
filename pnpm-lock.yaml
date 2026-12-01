@@ -3377,6 +3377,12 @@ importers:
       '@milaboratories/helpers':
         specifier: workspace:*
         version: link:../../util/helpers
+      '@milaboratories/pl-errors':
+        specifier: workspace:*
+        version: link:../pl-errors
+      '@milaboratories/pl-model-common':
+        specifier: workspace:*
+        version: link:../../model/common
       '@modelcontextprotocol/node':
         specifier: 'catalog:'
         version: 2.1.2(@modelcontextprotocol/server@2.4.0)
@@ -3393,15 +3399,9 @@ importers:
       '@milaboratories/build-configs':
         specifier: workspace:*
         version: link:../../../tools/build-configs
-      '@milaboratories/pl-errors':
-        specifier: workspace:*
-        version: link:../pl-errors
       '@milaboratories/pl-middle-layer':
         specifier: workspace:*
         version: link:../pl-middle-layer
-      '@milaboratories/pl-model-common':
-        specifier: workspace:*
-        version: link:../../model/common
       '@milaboratories/ts-builder':
         specifier: workspace:*
         version: link:../../../tools/ts-builder
