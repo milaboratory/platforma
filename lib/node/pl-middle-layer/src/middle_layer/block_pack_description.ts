@@ -1,7 +1,6 @@
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { BlockKindReference } from "@milaboratories/pl-model-common";
-import { extractConfig } from "@platforma-sdk/model";
 import type { KindDeclarationFormat } from "@platforma-sdk/block-tools";
 import {
   isFileNotFound,
@@ -32,8 +31,6 @@ export interface KindDeclaration {
 export interface DescribedBlockPack {
   /** The kind the block's model was compiled against; absent for a block that declares none. */
   kind?: BlockKindReference;
-  /** The block API version of the model. */
-  modelAPIVersion: number;
   /**
    * The kind {@link declaration} was looked up for. For a dev block it is the kind package the
    * block folder depends on, which can differ from {@link kind} until the model is rebuilt.
@@ -112,9 +109,8 @@ async function kindDeclaration(
 }
 
 /**
- * Reads what `spec` is: its kind and model API version from the model, and the `kind.d.ts` of
- * its kind from the registry (`from-registry-v2`) or the kind package of the block folder
- * (`dev-v2`).
+ * Reads what `spec` is: its kind from the model, and the `kind.d.ts` of its kind from the
+ * registry (`from-registry-v2`) or the kind package of the block folder (`dev-v2`).
  *
  * @throws when the model cannot be read; `RegistryReadError` when a kind file is there but
  *   cannot be read; for `dev-v2`, when the kind package is declared but not built
@@ -128,7 +124,6 @@ export async function describeBlockPack(
   const kind = container.kind;
   return {
     kind,
-    modelAPIVersion: extractConfig(container).modelAPIVersion,
     ...(await kindDeclaration(registries, spec, kind)),
   };
 }
