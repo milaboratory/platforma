@@ -14,7 +14,7 @@ Files and bounded data queries.
 - `list_columns` pages (`offset`, `limit` 100 by default, at most 1000), filters by `name` (name or label), `valueType` and `annotations` in the server, and gives `detail: "brief"` (default) or `"full"`.
 - `query_table` returns at most 10000 rows whatever `maxLimit` says, adds `totalRows`, `hasMore` and `nextOffset`, refuses column indices out of range, and answers a failed read with an error result and a next step (before, a non-error `{error}`). `transform` also gets `totalRows`.
 - `get_block_outputs` takes `keys` and `resolveHandles` (`full`, the default, or `none`); PFrame and PTable summaries give each column's `columnId`; an output that failed or has no value gives `{ok, status, error?}`.
-- `execute_js` no longer points to a `lsDriver.getLocalFileHandle` that does not exist; it points to the file tools. The server instructions name the file tools and `get_column_values`.
+- The server instructions name the file tools and `get_column_values`.
 - Driver reads of `get_column_values` and `query_table` (its shape read included) are ended by the request's cancellation or after 60 s.
 - `get_block_info` takes `registryId`, the registry id `list_available_blocks` returns. `registryUrl` is a deprecated alias accepted for one release; when both are given, `registryId` is used.
 - `set_block_data` refuses a write that puts `{bytes: N}`, the stub tool results show binary data as, where the stored value holds binary data, for `data`, `update` and plugin data alike, naming the paths. Write such values with `update`, which runs on the stored value.
