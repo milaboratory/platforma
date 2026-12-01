@@ -162,4 +162,32 @@ describe("await_block_done", () => {
     expect(sent[0].message).toBe("Waiting for the block to finish");
     expect(sent.at(-1)?.message).toBe("Waiting for the block's imports");
   });
+
+  test("a block whose results are from an earlier configuration is Done and stale, with a note", async () => {
+    const { project } = fakeProject({
+      status: "Done",
+      stale: true,
+      outputs: { a: { ok: true, stable: true, value: 1 } },
+    });
+    const result = json(await awaitBlockDone(project, input()));
+    expect(result).toMatchObject({ status: "Done", stale: true });
+    expect(result.note).toContain("earlier configuration");
+    expect(result.note).toContain("run_block");
+
+    const transformed = json(
+      await awaitBlockDone(project, input({ transform: "outputs.a.value" })),
+    );
+    expect(transformed).toMatchObject({ status: "Done", stale: true, result: 1 });
+  });
+
+  test("a block whose results follow its data is not stale", async () => {
+    const { project } = fakeProject({
+      status: "Done",
+      stale: false,
+      outputs: { a: { ok: true, stable: true, value: 1 } },
+    });
+    const result = json(await awaitBlockDone(project, input()));
+    expect(result.stale).toBeUndefined();
+    expect(result.note).toBeUndefined();
+  });
 });

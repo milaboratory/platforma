@@ -1,8 +1,4 @@
-import type {
-  BlockReadiness,
-  MutateBlockStorageOps,
-  Project,
-} from "@milaboratories/pl-middle-layer";
+import type { BlockReadiness, MutateBlockStorageOps } from "@milaboratories/pl-middle-layer";
 import { BlockStorageChangedError } from "@milaboratories/pl-middle-layer";
 import { ModelAPIVersionMismatchError } from "@milaboratories/pl-errors";
 import { z } from "zod";
@@ -31,6 +27,8 @@ import {
   clampWait,
   pendingOutputKeys,
   progressReporter,
+  type SettleBlockState,
+  type SettleProject,
   type WaitContext,
 } from "./settle";
 import { importsOf } from "./imports";
@@ -165,6 +163,35 @@ export async function setBlockData(
   const outcome = await writeBlockData(project, author, input, importHandles);
   if (outcome.kind === "refused") return outcome.result;
   return textResult({ ok: true, ...writeSummary(outcome) });
+}
+
+/**
+ * The `set_block_data` tool on one project: {@link writeBlockData}, then the wait for the block's
+ * outputs to settle on the new data ({@link settleAfterChange}). Once the value is written the
+ * result is `ok`, whatever the wait finds.
+ */
+export async function writeAndSettle(
+  project: BlockDataProject & ChangeProject,
+  author: AuthorMarker,
+  input: Omit<SetBlockDataInput, "projectId">,
+  importHandles?: ImportHandleChecker,
+  call?: WaitContext,
+) {
+  const { wait, timeout, ...write } = input;
+  const outcome = await writeBlockData(project, author, write, importHandles);
+  if (outcome.kind === "refused") return outcome.result;
+  return textResult({
+    ok: true,
+    ...writeSummary(outcome),
+    ...(await settleAfterChange(project, input.blockId, {
+      wait: wait ?? true,
+      timeoutMs: clampWait(timeout, WRITE_WAIT_DEFAULT_MS, WRITE_WAIT_MIN_MS, WRITE_WAIT_MAX_MS),
+      // A skipped write leaves no marker to wait for.
+      expectAuthor: outcome.unchanged ? undefined : author,
+      call,
+      notePrerun: true,
+    })),
+  });
 }
 
 /** The `unchanged` and `changes` part of the result of a write. */
@@ -449,13 +476,40 @@ export type SettleAfterChangeOptions = {
   notePrerun: boolean;
 };
 
+/** What {@link settleAfterChange} reads of a project; a middle-layer `Project` has it. */
+export type ChangeProject = SettleProject<SettleBlockState> & ReadinessProject;
+
 /**
  * What a tool that changed a block adds to its result: whether the block's outputs settled on the
  * change (after waiting up to `timeoutMs`), how long it waited, the readiness and an output
  * summary; unsettled, what the outputs wait for.
+ *
+ * It never throws: the change is made by then, and an error result would have the agent make it
+ * again (a second block, a second write). A failure to read the block afterwards comes back as
+ * `settled: false` with `settleError`.
  */
 export async function settleAfterChange(
-  project: Project,
+  project: ChangeProject,
+  blockId: string,
+  options: SettleAfterChangeOptions,
+): Promise<
+  Awaited<ReturnType<typeof settleNow>> | { settled: false; settleError: string; note: string }
+> {
+  try {
+    return await settleNow(project, blockId, options);
+  } catch (e: unknown) {
+    return {
+      settled: false,
+      settleError: e instanceof Error ? e.message : String(e),
+      note:
+        "The change was made; reading the block afterwards failed. Do not repeat the change: " +
+        "get_block_state shows the block.",
+    };
+  }
+}
+
+async function settleNow(
+  project: ChangeProject,
   blockId: string,
   options: SettleAfterChangeOptions,
 ) {
@@ -480,7 +534,12 @@ export async function settleAfterChange(
       `The pre-run does not run on this data (prerun: ${readiness.prerun}), so the pre-run ` +
         "outputs still show the previous configuration.",
     );
-  if (!settle.settled && settle.waitingOn !== undefined)
+  if (!settle.settled && settle.stoppedBy === "upstream-not-run" && settle.waitingOn !== undefined)
+    notes.push(
+      `The outputs wait for block ${settle.waitingOn} above, which has not run; they compute ` +
+        "after it runs: run_block on this block starts it with the other stale blocks above.",
+    );
+  else if (!settle.settled && settle.waitingOn !== undefined)
     notes.push(
       `The outputs wait for block ${settle.waitingOn} above, which is running; ` +
         "await_block_done on it waits for it.",
@@ -495,7 +554,9 @@ export async function settleAfterChange(
       ? {}
       : {
           pendingOutputs: settle.pendingOutputs,
-          ...(settle.waitingOn !== undefined ? { waitingOn: settle.waitingOn } : {}),
+          ...(settle.waitingOn !== undefined
+            ? { waitingOn: settle.waitingOn, waitingOnStatus: settle.waitingOnStatus }
+            : {}),
           runningUpstreams: settle.runningUpstreams,
         }),
     readiness,
@@ -685,8 +746,9 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
         "the new data: the pre-run outputs (option lists, previews) recompute without run_block.\n\n" +
         "Result: `{ ok, unchanged?, changes: [{ path, op, from?, to? }], moreChanges?, settled, " +
         "waitedMs, readiness, outputs, superseded?, note? }`: at most 50 changed paths; " +
-        "`settled` false comes with `pendingOutputs`, `waitingOn` (a running block above) and " +
-        "`runningUpstreams`; `readiness` as get_block_state gives it, the block's own messages " +
+        "`settled` false comes with `pendingOutputs`, `waitingOn` (a block above that is running " +
+        "or has not run) and `runningUpstreams`, or with `settleError` when the block could not " +
+        "be read after the write (the write was made: do not repeat it); `readiness` as get_block_state gives it, the block's own messages " +
         "on what keeps it from running; `note` says when the pre-run outputs still show the " +
         "previous configuration. Blocks on the legacy block API cannot be written.\n\n" +
         "Files are given to a block as import handles from get_file_handles, written where the " +
@@ -695,34 +757,16 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
         "refused; `imports` in the result and in get_block_state shows the upload progress.",
       inputSchema: setBlockDataInput,
     },
-    async ({ projectId, wait, timeout, ...input }, call) => {
-      return await ctx.withProject(projectId, async (project) => {
-        const author = ctx.getAuthorMarker();
-        const outcome = await writeBlockData(
+    async ({ projectId, ...input }, call) => {
+      return await ctx.withProject(projectId, (project) =>
+        writeAndSettle(
           project,
-          author,
+          ctx.getAuthorMarker(),
           input,
           ctx.requireMl().internalDriverKit.lsDriver,
-        );
-        if (outcome.kind === "refused") return outcome.result;
-        return textResult({
-          ok: true,
-          ...writeSummary(outcome),
-          ...(await settleAfterChange(project, input.blockId, {
-            wait: wait ?? true,
-            timeoutMs: clampWait(
-              timeout,
-              WRITE_WAIT_DEFAULT_MS,
-              WRITE_WAIT_MIN_MS,
-              WRITE_WAIT_MAX_MS,
-            ),
-            // A skipped write leaves no marker to wait for.
-            expectAuthor: outcome.unchanged ? undefined : author,
-            call,
-            notePrerun: true,
-          })),
-        });
-      });
+          call,
+        ),
+      );
     },
   );
 }

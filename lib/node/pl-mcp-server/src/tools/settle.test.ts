@@ -156,7 +156,7 @@ describe("awaitBlockSettled", () => {
     },
   );
 
-  test("does not return early for a marker naming a block that is not running", async () => {
+  test("does not return early for a marker naming a block that is done", async () => {
     const { project } = fakeProject({
       state: { outputs: { a: pending() } },
       marker: "prod_not_locked:up",
@@ -177,6 +177,39 @@ describe("awaitBlockSettled", () => {
     });
     expect(result.waitedMs).toBeGreaterThanOrEqual(250);
   });
+
+  test.each([
+    ["prod_not_locked:up", "NotCalculated"],
+    ["no_data:up:main", "NotCalculated"],
+    ["prod_not_locked:up", "Limbo"],
+  ])(
+    "returns early when the outputs wait for an upstream that has not run (%s, %s)",
+    async (marker, status) => {
+      const { project } = fakeProject({
+        state: { author: ours, outputs: { a: pending() } },
+        marker,
+        blocks: [
+          { id: "up", calculationStatus: status, upstreams: [] },
+          { id: "b", calculationStatus: "NotCalculated", upstreams: ["up"] },
+        ],
+      });
+      const started = Date.now();
+      const result = await awaitBlockSettled(project, "b", {
+        timeoutMs: 10_000,
+        expectAuthor: ours,
+        waitForRun: false,
+      });
+      expect(Date.now() - started).toBeLessThan(1000);
+      expect(result).toMatchObject({
+        settled: false,
+        stoppedBy: "upstream-not-run",
+        waitingOn: "up",
+        waitingOnStatus: status,
+        pendingOutputs: ["a"],
+        runningUpstreams: [],
+      });
+    },
+  );
 
   test("stops on the request's abort signal", async () => {
     const { project } = fakeProject({ state: { outputs: { a: pending() } } });

@@ -2,8 +2,14 @@ import { describe, expect, test, vi } from "vitest";
 import { ModelAPIVersionMismatchError } from "@milaboratories/pl-errors";
 import type { MutateBlockStorageOps } from "@milaboratories/pl-middle-layer";
 import { BlockStorageChangedError } from "@milaboratories/pl-middle-layer";
-import type { BlockDataProject, SetBlockDataInput } from "./block-state";
-import { blockStatus, setBlockData, WRITE_RETRIES } from "./block-state";
+import type { BlockDataProject, ChangeProject, SetBlockDataInput } from "./block-state";
+import {
+  blockStatus,
+  settleAfterChange,
+  setBlockData,
+  WRITE_RETRIES,
+  writeAndSettle,
+} from "./block-state";
 import { RESULT_CHAR_LIMIT, textResult } from "./types";
 
 type Payload = { operation: string; value: unknown; pluginId?: string };
@@ -473,5 +479,55 @@ describe("set_block_data and binary data shown as {bytes: N}", () => {
     const result = await setBlockData(project, author, input({ data: { limits: { bytes: 5 } } }));
     expect(json(result)).toMatchObject({ ok: true });
     expect(writes).toEqual([{ operation: "update-block-data", value: { limits: { bytes: 5 } } }]);
+  });
+});
+
+describe("a write whose block cannot be read afterwards", () => {
+  /** A block `b1` whose storage writes land, and whose state then fails to read. */
+  function projectFailingAfterWrite() {
+    const writes: Payload[] = [];
+    const block = {
+      id: "b1",
+      featureFlags: { requiresModelAPIVersion: 2 },
+      calculationStatus: "NotCalculated" as const,
+      stale: true,
+      canRun: true,
+      missingReference: false,
+      upstreams: [],
+    };
+    const project: BlockDataProject & ChangeProject = {
+      overview: { getValue: async () => ({ blocks: [block] }) },
+      getBlockState: () => ({
+        getValue: async () => ({ blockStorage: storage({ a: 1 }) }),
+        getFullValue: async () => {
+          throw new Error("backend went away");
+        },
+        awaitChange: async () => {},
+      }),
+      getBlockReadiness: () => ({ getValue: async () => undefined }),
+      mutateBlockStorage: async (_blockId, payload) => {
+        writes.push(payload);
+      },
+    };
+    return { project, writes };
+  }
+
+  test("is ok with settled: false and the error, so the agent does not write again", async () => {
+    const { project, writes } = projectFailingAfterWrite();
+    const result = await writeAndSettle(project, author, { blockId: "b1", data: { a: 2 } });
+    expect(json(result)).toMatchObject({
+      ok: true,
+      changes: [{ path: "a", op: "replace", from: 1, to: 2 }],
+      settled: false,
+      settleError: "backend went away",
+    });
+    expect(writes).toHaveLength(1);
+  });
+
+  test("settleAfterChange never throws", async () => {
+    const { project } = projectFailingAfterWrite();
+    expect(
+      await settleAfterChange(project, "b1", { wait: true, timeoutMs: 1000, notePrerun: false }),
+    ).toMatchObject({ settled: false, settleError: "backend went away" });
   });
 });

@@ -25,7 +25,7 @@ import { z } from "zod";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { expressionTimeoutText, safeEval } from "./sandbox";
 import { errorResult, hints, textResult, transformFailedResult } from "./types";
-import { findBlock } from "./readiness";
+import { findBlock, STALE_RESULTS_NOTE } from "./readiness";
 import { summarizeOutputs } from "./tokens";
 import { isRecord } from "./value-outline";
 
@@ -523,6 +523,8 @@ export async function queryTableResult(
 
 /** Options of {@link blockOutputsResult}. */
 export type BlockOutputsOptions = {
+  /** The block the outputs are of: where its run stands, and whether its results follow its data. */
+  block: { calculationStatus: string; stale: boolean };
   keys?: string[];
   maxColumns: number;
   /** `full`: PFrame and PTable handles become summaries; `none`: handles stay as they are. */
@@ -530,9 +532,10 @@ export type BlockOutputsOptions = {
 };
 
 /**
- * The outputs of a block for `get_block_outputs`: output key → value, PFrame and PTable handles
- * summed up (once per handle). An output that failed, or has no value, gives its `status` and the
- * error text instead.
+ * The outputs of a block for `get_block_outputs`: `{ calculationStatus, stale, note?, outputs }`,
+ * `outputs` output key → value, PFrame and PTable handles summed up (once per handle). An output
+ * that failed, or has no value, gives its `status` and the error text instead. `note` says when
+ * the results are from an earlier configuration.
  */
 export async function blockOutputsResult(
   outputs: Record<string, unknown>,
@@ -572,11 +575,20 @@ export async function blockOutputsResult(
         : value;
   }
 
-  return textResult(options.resolveHandles === "full" ? dedupeHandleSummaries(result) : result, {
-    hint:
-      "Ask for fewer outputs (`keys`), a smaller `maxColumns`, or read one output with " +
-      "get_block_state `transform`, e.g. `outputs.<key>?.value`.",
-  });
+  const { calculationStatus, stale } = options.block;
+  return textResult(
+    {
+      calculationStatus,
+      stale,
+      ...(calculationStatus === "Done" && stale ? { note: STALE_RESULTS_NOTE } : {}),
+      outputs: options.resolveHandles === "full" ? dedupeHandleSummaries(result) : result,
+    },
+    {
+      hint:
+        "Ask for fewer outputs (`keys`), a smaller `maxColumns`, or read one output with " +
+        "get_block_state `transform`, e.g. `outputs.<key>?.value`.",
+    },
+  );
 }
 
 function errorMessage(err: unknown): string {
@@ -596,7 +608,9 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
       title: "Get Block Outputs",
       annotations: hints.read,
       description:
-        "Get block output values as a JSON map, output key → value. " +
+        "Get block output values: `{ calculationStatus, stale, note?, outputs }`, `outputs` a " +
+        "JSON map, output key → value. `stale: true` with `calculationStatus` Done means the " +
+        "results are from an earlier configuration (`note` says so); run_block runs it again. " +
         "PFrame/PTable handles are resolved inline to summaries with column specs (with " +
         "`columnId`, for get_column_values) and row counts; " +
         'a handle already summed up in an earlier output appears as `{ sameAs: "<output key>" }`. ' +
@@ -626,7 +640,7 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
     },
     async ({ projectId, blockId, keys, maxColumns, resolveHandles }) => {
       return await ctx.withProject(projectId, async (project) => {
-        const { error } = await findBlock(project, projectId, blockId);
+        const { block, error } = await findBlock(project, projectId, blockId);
         if (error) return error;
         const state = await project.getBlockState(blockId).getValue();
         if (!state.outputs)
@@ -636,6 +650,7 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
           );
         ctx.rememberHandles(projectId, state.outputs);
         return await blockOutputsResult(state.outputs, driver(), {
+          block,
           keys,
           maxColumns,
           resolveHandles: resolveHandles ?? "full",

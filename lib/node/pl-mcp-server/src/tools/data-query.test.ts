@@ -321,6 +321,7 @@ describe("query_table", () => {
 });
 
 describe("get_block_outputs", () => {
+  const block = { calculationStatus: "Done", stale: false };
   const outputs = {
     frame: { ok: true, value: FRAME },
     table: { ok: true, value: { a: TABLE, b: TABLE } },
@@ -331,8 +332,8 @@ describe("get_block_outputs", () => {
   test("summaries carry column ids; failed and empty outputs carry their status", async () => {
     const { driver } = fakeDriver();
     const r = out(
-      await blockOutputsResult(outputs, driver, { maxColumns: 2, resolveHandles: "full" }),
-    );
+      await blockOutputsResult(outputs, driver, { block, maxColumns: 2, resolveHandles: "full" }),
+    ).outputs;
     expect(r.frame.columns[0]).toMatchObject({ columnId: "c1", name: "pl7.app/vdj/sequence" });
     expect(r.table.a.columns[1]).toMatchObject({ columnId: "c1", index: 1 });
     expect(r.table.b).toEqual({ sameAs: "table" });
@@ -344,15 +345,17 @@ describe("get_block_outputs", () => {
     const { driver } = fakeDriver();
     const r = out(
       await blockOutputsResult(outputs, driver, {
+        block,
         keys: ["broken"],
         maxColumns: 2,
         resolveHandles: "full",
       }),
-    );
+    ).outputs;
     expect(Object.keys(r)).toEqual(["broken"]);
     expect(
       out(
         await blockOutputsResult(outputs, driver, {
+          block,
           keys: ["nope"],
           maxColumns: 2,
           resolveHandles: "full",
@@ -364,9 +367,34 @@ describe("get_block_outputs", () => {
   test("`resolveHandles: none` leaves handles as they are", async () => {
     const { driver } = fakeDriver();
     const r = out(
-      await blockOutputsResult(outputs, driver, { maxColumns: 2, resolveHandles: "none" }),
-    );
+      await blockOutputsResult(outputs, driver, { block, maxColumns: 2, resolveHandles: "none" }),
+    ).outputs;
     expect(r.frame).toBe(FRAME);
     expect(r.table).toEqual({ a: TABLE, b: TABLE });
+  });
+
+  test("the result says where the block's run stands, and when its results are stale", async () => {
+    const { driver } = fakeDriver();
+    const options = { maxColumns: 2, resolveHandles: "none" as const };
+    expect(out(await blockOutputsResult(outputs, driver, { ...options, block }))).toMatchObject({
+      calculationStatus: "Done",
+      stale: false,
+    });
+    const stale = out(
+      await blockOutputsResult(outputs, driver, {
+        ...options,
+        block: { calculationStatus: "Done", stale: true },
+      }),
+    );
+    expect(stale).toMatchObject({ calculationStatus: "Done", stale: true });
+    expect(stale.note).toContain("earlier configuration");
+    // A block that has not run is stale by definition; there is nothing earlier to warn about.
+    const notRun = out(
+      await blockOutputsResult(outputs, driver, {
+        ...options,
+        block: { calculationStatus: "NotCalculated", stale: true },
+      }),
+    );
+    expect(notRun.note).toBeUndefined();
   });
 });

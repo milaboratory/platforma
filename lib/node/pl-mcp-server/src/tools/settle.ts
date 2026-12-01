@@ -55,13 +55,15 @@ export type SettleResult<S extends SettleBlockState> = {
   settled: boolean;
   /**
    * Why the wait ended unsettled: out of time, the request was cancelled, the outputs wait for an
-   * upstream block that is running (`waitingOn`), or (with `waitForRun`) the block is not
-   * calculated or is in limbo. `block-gone`: the block was removed while waiting.
+   * upstream block that is running or that has not run (not calculated, or in limbo), named by
+   * `waitingOn`, or (with `waitForRun`) the block is not calculated or is in limbo. `block-gone`:
+   * the block was removed while waiting.
    */
   stoppedBy?:
     | "timeout"
     | "aborted"
     | "upstream-running"
+    | "upstream-not-run"
     | "not-calculated"
     | "limbo"
     | "block-gone";
@@ -72,8 +74,13 @@ export type SettleResult<S extends SettleBlockState> = {
   state: S;
   /** The outputs that have no final value yet. */
   pendingOutputs: string[];
-  /** The running upstream block the pending outputs wait for, when the block state names it. */
+  /**
+   * The upstream block the pending outputs wait for, when the block state names it and that
+   * block is running or has not run (see `waitingOnStatus`).
+   */
   waitingOn?: string;
+  /** The calculation status of the `waitingOn` block. */
+  waitingOnStatus?: string;
   /** The blocks above that are running. */
   runningUpstreams: string[];
   /** A later write replaced the one the wait was for; the outputs are those of the later one. */
@@ -94,10 +101,11 @@ export const WAKE_INTERVAL_MS = 5000;
  * this block count: the block state's own `stable` flag also waits for the titles of every other
  * block of the project.
  *
- * Returns early, unsettled, when the pending outputs wait for an upstream block that is running:
- * the block state is marked `prod_not_locked:<id>` or `no_data:<id>:<export>` and block `<id>` is
- * running. The outputs settle only after that block finishes, which may take longer than any wait
- * here. (With `waitForRun` and the block itself running, the wait goes on: the run includes the
+ * Returns early, unsettled, when the pending outputs wait for an upstream block that is running
+ * or has not run: the block state is marked `prod_not_locked:<id>` or `no_data:<id>:<export>` and
+ * block `<id>` is running (the outputs settle only after it finishes, which may take longer than
+ * any wait here), or is not calculated or in limbo (they settle only after somebody runs it).
+ * (With `waitForRun` and the block itself running, the wait goes on: the run includes the
  * upstream.)
  */
 export async function awaitBlockSettled<S extends SettleBlockState>(
@@ -177,7 +185,15 @@ async function settleLoop<S extends SettleBlockState>(
     );
     const pendingOutputs = pendingOutputKeys(full.value.outputs);
     const runningUpstreams = (block?.upstreams ?? []).filter((id) => running.has(id));
-    const waitingOn = upstreamOfMarker(full.unstableMarker);
+    const markerUpstream = upstreamOfMarker(full.unstableMarker);
+    const markerStatus = blocks.find((b) => b.id === markerUpstream)?.calculationStatus;
+    const upstreamHalt =
+      markerStatus === "Running"
+        ? "upstream-running"
+        : markerStatus === "NotCalculated" || markerStatus === "Limbo"
+          ? "upstream-not-run"
+          : undefined;
+    const waitingOn = upstreamHalt === undefined ? undefined : markerUpstream;
 
     const result = (
       settled: boolean,
@@ -189,7 +205,7 @@ async function settleLoop<S extends SettleBlockState>(
       calculationStatus: status,
       state: full.value,
       pendingOutputs,
-      ...(waitingOn !== undefined && running.has(waitingOn) ? { waitingOn } : {}),
+      ...(waitingOn !== undefined ? { waitingOn, waitingOnStatus: markerStatus } : {}),
       runningUpstreams,
       ...(superseded ? { superseded: true as const } : {}),
     });
@@ -218,14 +234,8 @@ async function settleLoop<S extends SettleBlockState>(
     )
       return result(true);
 
-    if (
-      authorSeen &&
-      !runPending &&
-      pendingOutputs.length > 0 &&
-      waitingOn !== undefined &&
-      running.has(waitingOn)
-    )
-      return result(false, "upstream-running");
+    if (authorSeen && !runPending && pendingOutputs.length > 0 && upstreamHalt !== undefined)
+      return result(false, upstreamHalt);
 
     if (signal.aborted) return result(false, options.signal?.aborted ? "aborted" : "timeout");
     options.onProgress?.(Date.now() - start, options.timeoutMs);

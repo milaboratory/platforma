@@ -110,7 +110,7 @@ test(
           blockId,
           keys: ["handle"],
         });
-        expect(outputs.handle).toMatchObject({ done: true, isUpload: true });
+        expect(outputs.outputs.handle).toMatchObject({ done: true, isUpload: true });
 
         // A new handle of a file changed since is refused; the stored one is not checked again.
         const other = path.join(dir, "other.csv");

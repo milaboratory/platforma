@@ -4,7 +4,7 @@ import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
 import { blockView, isLegacy, modelApiVersionOf, readStorageView } from "./block-storage";
 import { readinessOf } from "./block-state";
 import { awaitImportsDone } from "./imports";
-import { findBlock } from "./readiness";
+import { findBlock, staleResults } from "./readiness";
 import { expressionTimeoutText, safeEval } from "./sandbox";
 import {
   awaitBlockSettled,
@@ -232,7 +232,7 @@ export async function awaitBlockDone(
         input.transformTimeout ?? DEFAULT_TRANSFORM_TIMEOUT,
         { narrow: ["outputs"] },
       );
-      return textResult({ status: "Done", block: info, result });
+      return textResult({ status: "Done", block: info, ...staleResults(block), result });
     } catch (e: unknown) {
       return transformFailedResult(
         e,
@@ -243,6 +243,7 @@ export async function awaitBlockDone(
 
   return textResult({
     status: "Done",
+    ...staleResults(block),
     block: info,
     waitedMs: Date.now() - start,
     readiness: await readinessOf(project, blockId),
@@ -265,7 +266,9 @@ export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): voi
         "out is not an error: `{ timedOut: true, status, pendingOutputs, waitingOn?, " +
         "runningUpstreams }`, the block is not finished: call again. A block that was never run " +
         "(status NotCalculated) or is in limbo (results from before a block above changed: it " +
-        "failed, was stopped, or ran again) returns with a `note`; run_block starts it. " +
+        "failed, was stopped, or ran again) returns with a `note`; run_block starts it. A " +
+        "block whose results are from an earlier configuration (its data, or the data of a " +
+        "block above, changed after the run) is Done with `stale: true` and a `note`. " +
         "`waitForImports` also waits for the files the block imports (its `imports` summary), " +
         "for a block that has not run too: its pre-run uploads the files its data names.",
       inputSchema: z.object({
