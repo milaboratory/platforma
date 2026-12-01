@@ -2,6 +2,8 @@ import { describe, expect, test } from "vitest";
 import {
   designAnalyses,
   designFactors,
+  designLabelTag,
+  designTensorLabel,
   designTensorId,
   designTensorIds,
   designTensorSamples,
@@ -271,5 +273,47 @@ describe("designFactors", () => {
     const alone = designAnalyses(design, { ...data, panels: {}, trajectories: {} });
     expect(alone).toEqual([]);
     expect(designFactors(data, { tensors: [] })).toEqual([]);
+  });
+});
+
+describe("designLabelTag", () => {
+  test("says every value the columns took, each once", () => {
+    expect(
+      designLabelTag({ cols: ["Antigen"], values: [["FP8v1"], ["FP8v2"], ["FP8v1"], null] }),
+    ).toEqual(["Antigen", "FP8v1 \u00b7 FP8v2"]);
+  });
+
+  test("names a column set by its columns, and reads a blank as no value", () => {
+    expect(designLabelTag({ cols: ["Round", "Gate"], values: [["R1", ""]] })).toEqual([
+      "Round+Gate",
+      "R1",
+    ]);
+  });
+});
+
+describe("designTensorLabel", () => {
+  const labelled: ExperimentDesignData = {
+    ...data,
+    labels: {
+      ...data.labels,
+      trajectories: {
+        "trajectory:R2": { axes: [], mixed: [], within: [], constant: [["A", "1"]] },
+      },
+    },
+  };
+
+  test("finds the label without the reader switching on the section", () => {
+    const id = designTensorId({
+      __isDesignTensor: true,
+      design,
+      type: "trajectory",
+      tensor: "trajectory:R2",
+    });
+    expect(designTensorLabel(labelled, id)?.constant).toEqual([["A", "1"]]);
+  });
+
+  test("is undefined for a tensor the design does not name", () => {
+    const id = designTensorId({ __isDesignTensor: true, design, type: "panel", tensor: "nope" });
+    expect(designTensorLabel(labelled, id)).toBeUndefined();
   });
 });

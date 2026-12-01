@@ -297,26 +297,40 @@ export function designAnalyses(design: string, data: ExperimentDesignData): Desi
   return out;
 }
 
+/**
+ * One column set of a label as a single tag: what the columns are called, and every value they
+ * took over the tensor, each once. A set that varies inside a tensor says several things at
+ * once, and this is how it reads as one.
+ */
+export function designLabelTag(column: DesignLabelColumn): [string, string] {
+  const values = new Set(
+    column.values.flatMap((cells) => cells ?? []).filter((cell) => cell !== ""),
+  );
+  return [column.cols.join("+"), [...values].join(" · ")];
+}
+
 /** One value per label column for one tensor: what it holds throughout, mixes, and ends on. */
 function labelTags(label: DesignTensorLabel): Map<string, string> {
   const tags = new Map<string, string>();
   for (const [column, value] of label.constant) tags.set(column, value);
   for (const column of label.mixed) {
-    const values = new Set(
-      column.values.flatMap((cells) => cells ?? []).filter((cell) => cell !== ""),
-    );
-    tags.set(column.cols.join("+"), [...values].join(" · "));
+    const [name, value] = designLabelTag(column);
+    tags.set(name, value);
   }
   // where a tensor ends beats what it passed through, since that is what names it
   for (const [column, value] of label.end ?? []) tags.set(column, value);
   return tags;
 }
 
-/** The label of one tensor, or undefined when the design does not name it. */
-function tensorLabel(
+/**
+ * What a design calls one of its tensors, or undefined when the id names one it does not have.
+ * Saves every reader the switch over the four sections.
+ */
+export function designTensorLabel(
   data: ExperimentDesignData,
-  key: DesignTensorKey,
+  id: DesignTensorId,
 ): DesignTensorLabel | undefined {
+  const key = parseDesignTensorId(id);
   if (key.type === "recurrence") return data.labels.recurrence;
   if (key.type === "trajectory") return data.labels.trajectories[key.tensor];
   if (key.type === "partition") return data.labels.partitions[key.tensor];
@@ -332,7 +346,7 @@ function tensorLabel(
  */
 export function designFactors(data: ExperimentDesignData, analysis: DesignAnalysis): string[] {
   const tags = analysis.tensors
-    .map((id) => tensorLabel(data, parseDesignTensorId(id)))
+    .map((id) => designTensorLabel(data, id))
     .filter((label): label is DesignTensorLabel => label !== undefined)
     .map(labelTags);
   const first = tags[0];
