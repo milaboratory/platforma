@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { projectIdInput, blockIdInput } from "./ids";
 import type { ToolContext } from "./types";
 import { hints, textResult } from "./types";
 
@@ -17,8 +18,8 @@ export function registerBlockParamsTools(server: McpServer, ctx: ToolContext): v
         "change an existing block use get_block_state and set_block_data.\n\n" +
         "Returns `{ kind, params }`. `kind` is absent for a block that declares none.",
       inputSchema: z.object({
-        projectId: z.string().describe("Project ID (must be opened)"),
-        blockId: z.string().describe("Block ID"),
+        projectId: projectIdInput.describe("Project ID (must be opened)"),
+        blockId: blockIdInput.describe("Block ID"),
       }),
     },
     async ({ projectId, blockId }) => {

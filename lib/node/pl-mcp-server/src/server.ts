@@ -3,7 +3,8 @@ import { createMcpHandler, McpServer, type McpHttpHandler } from "@modelcontextp
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { randomUUID } from "node:crypto";
 import type { MiddleLayer } from "@milaboratories/pl-middle-layer";
-import type { Branded } from "@milaboratories/pl-model-common";
+import type { Branded, ProjectId } from "@milaboratories/pl-model-common";
+import type { BlockId } from "./tools/ids";
 import { version } from "../package.json";
 import { SERVER_INSTRUCTIONS } from "./instructions";
 import type { ToolContext } from "./tools/types";
@@ -22,10 +23,10 @@ import { registerScreenshotTool } from "./tools/screenshot";
 import { registerUIInteractionTools } from "./tools/ui-interaction";
 
 export interface PlMcpServerCallbacks {
-  onProjectCreated?: (projectId: string) => void | Promise<void>;
-  onProjectOpened?: (projectId: string) => void | Promise<void>;
-  onProjectClosed?: (projectId: string) => void | Promise<void>;
-  onProjectDeleted?: (projectId: string) => void | Promise<void>;
+  onProjectCreated?: (projectId: ProjectId) => void | Promise<void>;
+  onProjectOpened?: (projectId: ProjectId) => void | Promise<void>;
+  onProjectClosed?: (projectId: ProjectId) => void | Promise<void>;
+  onProjectDeleted?: (projectId: ProjectId) => void | Promise<void>;
   /** Capture the current application window as a PNG screenshot. Returns base64-encoded PNG. */
   captureScreenshot?: () => Promise<string>;
   /** Send an input event to the application window. */
@@ -38,12 +39,12 @@ export interface PlMcpServerCallbacks {
    */
   executeJavaScript?: (
     code: string,
-    target?: { projectId: string; blockId: string },
+    target?: { projectId: ProjectId; blockId: BlockId },
   ) => Promise<unknown>;
   /** List available blocks from all configured registries. */
   listAvailableBlocks?: (query?: string) => Promise<unknown[]>;
   /** Navigate the desktop UI to show a specific block. */
-  selectBlock?: (projectId: string, blockId: string) => Promise<void>;
+  selectBlock?: (projectId: ProjectId, blockId: BlockId) => Promise<void>;
   /** Read recent lines from the application log. */
   readAppLog?: (lines: number, search?: string) => Promise<string>;
   /** List saved server connections. */
@@ -270,7 +271,7 @@ export class PlMcpServer {
   }
 
   /** Resolves a project from the list by its projectId. */
-  private async resolveProject(projectId: string) {
+  private async resolveProject(projectId: ProjectId) {
     const ml = this.requireMl();
     await ml.projectList.refreshState();
     const projects = await ml.projectList.awaitStableValue();
@@ -280,7 +281,7 @@ export class PlMcpServer {
   }
 
   /** Gets an opened project by projectId. */
-  private async getOpenedProject(projectId: string) {
+  private async getOpenedProject(projectId: ProjectId) {
     const ml = this.requireMl();
     const entry = await this.resolveProject(projectId);
     return ml.getOpenedProject(entry.id);

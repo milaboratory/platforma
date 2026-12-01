@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { deriveDataFromStorage } from "@platforma-sdk/model";
 import { ModelAPIVersionMismatchError } from "@milaboratories/pl-errors";
 import { z } from "zod";
+import { projectIdInput, blockIdInput } from "./ids";
 import type { ToolContext } from "./types";
 import { summarizeOutputs } from "./tokens";
 import { safeEval } from "./sandbox";
@@ -16,7 +17,7 @@ export function registerBlockStateTools(server: McpServer, ctx: ToolContext): vo
       description:
         "Get project overview with all blocks and their statuses (calculationStatus, canRun, stale, errors, upstreams/downstreams)",
       inputSchema: z.object({
-        projectId: z.string().describe("Project ID (must be opened)"),
+        projectId: projectIdInput.describe("Project ID (must be opened)"),
       }),
     },
     async ({ projectId }) => {
@@ -54,8 +55,8 @@ export function registerBlockStateTools(server: McpServer, ctx: ToolContext): vo
         "- `data` — get only block args\n" +
         "- `({ preset: outputs.preset?.value, qc: outputs.qc?.value })` — get specific outputs",
       inputSchema: z.object({
-        projectId: z.string().describe("Project ID"),
-        blockId: z.string().describe("Block ID"),
+        projectId: projectIdInput.describe("Project ID"),
+        blockId: blockIdInput.describe("Block ID"),
         transform: z
           .string()
           .optional()
@@ -104,8 +105,8 @@ export function registerBlockStateTools(server: McpServer, ctx: ToolContext): vo
       annotations: hints.destructive,
       description: "Set the user-facing data of a block (triggers args derivation and staging)",
       inputSchema: z.object({
-        projectId: z.string().describe("Project ID"),
-        blockId: z.string().describe("Block ID"),
+        projectId: projectIdInput.describe("Project ID"),
+        blockId: blockIdInput.describe("Block ID"),
         data: z.record(z.string(), z.unknown()).describe("Block data object"),
       }),
     },

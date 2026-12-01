@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { AddBlockOps, BlockPackSpecAny } from "@milaboratories/pl-middle-layer";
+import { asProjectId } from "@milaboratories/pl-model-common";
 import {
   BlockInitParamsRejectedError,
   ModelAPIVersionMismatchError,
@@ -43,7 +44,7 @@ function depsRecording(outcome: () => string, resolved: BlockPackSpecAny = resol
 }
 
 function input(overrides: Partial<AddBlockInput> = {}): AddBlockInput {
-  return { projectId: "project", label: "Block", spec: devSpec, ...overrides };
+  return { projectId: asProjectId("project"), label: "Block", spec: devSpec, ...overrides };
 }
 
 function textOf(result: Awaited<ReturnType<typeof addBlock>>): string {
