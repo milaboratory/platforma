@@ -271,6 +271,104 @@ declare const kind: CompiledBlockKind<BlockParams>;
     expectDeclarations(contract.declaration);
   });
 
+  test("an interface's outline has the fields of the local interfaces it extends", () => {
+    const padding = "x".repeat(2000);
+    const source = `${ENVELOPE}
+import type { Imported } from "./elsewhere";
+interface Root {
+  /**
+   * The root field.
+   * ${padding}
+   */
+  rootField: string;
+  shared: number;
+}
+interface Base<T> extends Root {
+  anchor: T;
+  shared: string;
+  overridden?: T;
+}
+interface Twin {
+  shared: string;
+}
+/** The params. */
+interface BlockParams extends Partial<Base<PlRef>>, Twin, Imported, ns.Other {
+  own: string;
+  overridden: number;
+}
+declare const kind: CompiledBlockKind<BlockParams>;
+`;
+    const contract = extractParamsContract(source, 1500);
+    const { declaration } = contract;
+    expect(contract.complete).toBe(false);
+    expect(declaration).toContain(
+      [
+        "type BlockParams = {",
+        "  /** The root field. */",
+        "  rootField?: string;",
+        "  anchor?: PlRef;",
+        // Base's `shared` overrides Root's; Twin's, the same field, is not repeated.
+        "  shared?: string;",
+        "  // extends Imported — not expanded: its fields are not shown",
+        "  // extends ns.Other — not expanded: its fields are not shown",
+        "  own: string;",
+        // The interface's own member wins over the inherited one.
+        "  overridden: number;",
+        "};",
+      ].join("\n"),
+    );
+    expect(declaration).not.toContain("shared: number");
+    expect(contract.sdkTypes).toEqual(["PlRef"]);
+    expectDeclarations(declaration);
+  });
+
+  test("a generic's outline has the type arguments in place of its type parameters", () => {
+    const padding = "x".repeat(2000);
+    const longUnion = Array.from({ length: 40 }, (_, i) => `"choice-${i}"`).join(" | ");
+    const source = `${ENVELOPE}
+type Settings<T, U = T[]> = {
+  /**
+   * The value.
+   * ${padding}
+   */
+  value: T;
+  list: U;
+  arr: T[];
+  mapped: { [T in "k"]: T };
+};
+type Wrap<V> = Settings<V | null>;
+interface Holder<W> {
+  held: W;
+}
+type Loose<Z> = { z: Z };
+type Long<L> = { long: L };
+type Keys<K extends string> = Omit<{ a: string; b: string; c: string }, K>;
+type BlockParams = Wrap<string> & Holder<PlRef> & Loose & Long<${longUnion}> & Keys<"a" | "b">;
+declare const kind: CompiledBlockKind<BlockParams>;
+`;
+    const contract = extractParamsContract(source, 1500);
+    const { declaration } = contract;
+    expect(contract.complete).toBe(false);
+    expect(declaration).toContain("  /** The value. */\n  value: string | null;");
+    // A default is read with the arguments before it; a union is parenthesised in an array.
+    expect(declaration).toContain("  list: (string | null)[];");
+    expect(declaration).toContain("  arr: (string | null)[];");
+    // A mapped type's own `T` is not the parameter.
+    expect(declaration).toContain('  mapped: { [T in "k"]: T };');
+    expect(declaration).toContain("  held: PlRef;");
+    // No argument and no default: the parameter stays, marked.
+    expect(declaration).toContain("  z: Z /* type parameter, not substituted */;");
+    // A long argument is summarised like a long field type.
+    expect(declaration).toContain(
+      '  long: "choice-0" | "choice-1" | "choice-2" | "choice-3" | "choice-4" | "choice-5" | "choice-6" /* | 33 more */;',
+    );
+    // `Omit` with keys given as a type argument.
+    expect(declaration).toContain("  c: string;");
+    expect(declaration).not.toMatch(/^ {2}[ab]: string;$/m);
+    expect(contract.sdkTypes).toEqual(["PlRef"]);
+    expectDeclarations(declaration);
+  });
+
   test("the outline keeps to the cap: docs cut first, then the last fields named as left out", () => {
     const longDoc = "A sentence of documentation. ".repeat(20);
     const fields = Array.from(
