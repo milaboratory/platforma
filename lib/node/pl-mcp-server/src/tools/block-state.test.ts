@@ -492,7 +492,6 @@ describe("a write whose block cannot be read afterwards", () => {
     const writes: Payload[] = [];
     const block = {
       id: "b1",
-      featureFlags: { requiresModelAPIVersion: 2 },
       calculationStatus: "NotCalculated" as const,
       stale: true,
       canRun: true,

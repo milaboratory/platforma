@@ -227,8 +227,8 @@ export async function runBlockResult(project: RunProject, projectId: string, blo
 export type UpdateProject = BlockLookupProject<{ id: string }> & Pick<Project, "updateBlockPack">;
 
 /**
- * Moves a block to another block pack (D-003: one on the current block API only). Nothing is
- * changed when the block is not in the project or the pack is on the legacy block API.
+ * Moves a block to another block pack. Nothing is changed when the block is not in the project or
+ * the pack is refused (the shared block API guard included).
  */
 export async function updateBlockResult(
   project: UpdateProject,

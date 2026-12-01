@@ -53,7 +53,6 @@ export type AwaitOverviewBlock = Pick<
   | "outputErrors"
   | "missingReference"
   | "upstreams"
-  | "featureFlags"
 >;
 
 /** What `await_block_done` reads of a block state. */

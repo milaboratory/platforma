@@ -1,5 +1,5 @@
-import { ModelAPIVersionMismatchError } from "@milaboratories/pl-errors";
 import { BLOCK_STORAGE_FACADE_VERSION } from "@platforma-sdk/model";
+import { isModelApiVersionMismatchError } from "./errors";
 import { errorResult } from "./types";
 
 /**
@@ -18,7 +18,5 @@ export const UNSUPPORTED_BLOCK_API_TEXT =
  * other error.
  */
 export function unsupportedBlockApiResult(e: unknown) {
-  return e instanceof ModelAPIVersionMismatchError
-    ? errorResult(UNSUPPORTED_BLOCK_API_TEXT)
-    : undefined;
+  return isModelApiVersionMismatchError(e) ? errorResult(UNSUPPORTED_BLOCK_API_TEXT) : undefined;
 }

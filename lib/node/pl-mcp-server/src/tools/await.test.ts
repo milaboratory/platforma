@@ -16,7 +16,6 @@ function overviewBlock(overrides: Partial<AwaitOverviewBlock> = {}): AwaitOvervi
     outputErrors: false,
     missingReference: false,
     upstreams: [],
-    featureFlags: { requiresModelAPIVersion: 2 },
     ...overrides,
   };
 }
