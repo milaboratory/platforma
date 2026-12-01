@@ -24,6 +24,7 @@ import {
 import type { MiLogger } from "@milaboratories/ts-helpers";
 import { makeParamsDeclaration } from "../kind/params-contract";
 import { resolveKind } from "./kind_resolver";
+import { buildKindDist } from "../build_kind_dist";
 
 type TestStorageInstance = {
   storage: RegistryStorage;
@@ -663,17 +664,67 @@ describe("the params declaration of a published kind", () => {
     });
   });
 
-  test("a params.d.ts the kind build ships is published as built", async () => {
-    await withRegistry(async ({ storage, registry }) => {
-      const files = {
-        "kind.d.ts": paramsKindDts,
-        "params.d.ts": Buffer.from("export interface BlockParams { own: true }\n"),
-      };
-      await registry.publishKind(await kindManifestOf(files), readerOf(files));
-      expect((await storage.getFile(paramsPath))?.toString()).toBe(
-        "export interface BlockParams { own: true }\n",
-      );
+  /**
+   * A built kind package in a temporary folder: `package.json`, `src/`, and `dist/` with `dist`
+   * files; its manifest made by `buildKindDist`, and a reader of its `dist/`.
+   */
+  async function builtKind(dist: Record<string, Buffer>) {
+    const modulePath = path.resolve("tmp", randomUUID().toString());
+    const distDir = path.join(modulePath, "dist");
+    await fsp.mkdir(path.join(modulePath, "src"), { recursive: true });
+    await fsp.mkdir(distDir, { recursive: true });
+    await fsp.writeFile(
+      path.join(modulePath, "package.json"),
+      JSON.stringify({ name: kindTestKindNpmName, version: "1.0.0" }),
+    );
+    await fsp.writeFile(path.join(modulePath, "src", "index.ts"), "export {};\n");
+    for (const [name, bytes] of Object.entries(dist))
+      await fsp.writeFile(path.join(distDir, name), bytes);
+    const manifest = await buildKindDist({ modulePath });
+    const reader = async (fileName: string) =>
+      Buffer.from(await fsp.readFile(path.join(distDir, fileName)));
+    return { manifest, reader, cleanup: () => fsp.rm(modulePath, { recursive: true }) };
+  }
+
+  test("a params.d.ts the kind build ships is listed by buildKindDist and published as built", async () => {
+    const shipped = Buffer.from("export interface BlockParams { own: true }\n");
+    const kind = await builtKind({
+      "kind.js": Buffer.from("export const kind = {};\n"),
+      "kind.d.ts": paramsKindDts,
+      "params.d.ts": shipped,
     });
+    try {
+      expect(kind.manifest.files.map((f) => f.name)).toEqual([
+        "kind.js",
+        "kind.d.ts",
+        "params.d.ts",
+      ]);
+      await withRegistry(async ({ storage, registry, warnings }) => {
+        await registry.publishKind(kind.manifest, kind.reader);
+        expect((await storage.getFile(paramsPath))?.toString()).toBe(shipped.toString());
+        expect(warnings).toEqual([]);
+      });
+    } finally {
+      await kind.cleanup();
+    }
+  });
+
+  test("without a shipped params.d.ts, buildKindDist lists none and the publish derives it", async () => {
+    const kind = await builtKind({
+      "kind.js": Buffer.from("export const kind = {};\n"),
+      "kind.d.ts": paramsKindDts,
+    });
+    try {
+      expect(kind.manifest.files.map((f) => f.name)).toEqual(["kind.js", "kind.d.ts"]);
+      await withRegistry(async ({ storage, registry }) => {
+        await registry.publishKind(kind.manifest, kind.reader);
+        expect((await storage.getFile(paramsPath))?.toString()).toBe(
+          makeParamsDeclaration(paramsKindDts.toString(), { kind: ref }).text,
+        );
+      });
+    } finally {
+      await kind.cleanup();
+    }
   });
 
   test("a kind whose params are over the limit publishes no params.d.ts and warns", async () => {

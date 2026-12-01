@@ -2,7 +2,12 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import { util } from "@platforma-sdk/package-builder-lib";
 import { calculateSha256 } from "../util";
-import type { KindManifest, KindManifestFileInfo } from "./registry/schema_kinds";
+import {
+  KindDeclarationFileName,
+  KindParamsDeclarationFileName,
+  type KindManifest,
+  type KindManifestFileInfo,
+} from "./registry/schema_kinds";
 
 export interface BuildKindDistOptions {
   /** Kind package directory (the dir containing `package.json`, `src/`, `dist/`). */
@@ -72,22 +77,30 @@ export async function buildKindDist(opts: BuildKindDistOptions = {}): Promise<Ki
 
   const sourceHash = util.hashDirSync(srcDir).digest("hex").toUpperCase();
 
-  const artifactNames = [entryFileName, "kind.d.ts"];
+  // Required artifacts, then optional ones: a `params.d.ts` the build ships is published as
+  // built. Without one the publish derives it from `kind.d.ts` and leaves it out of the
+  // manifest. `sourceHash` covers `src/` only, so neither way changes it.
+  const artifacts: { name: string; optional: boolean }[] = [
+    { name: entryFileName, optional: false },
+    { name: KindDeclarationFileName, optional: false },
+    { name: KindParamsDeclarationFileName, optional: true },
+  ];
   const files: KindManifestFileInfo[] = [];
-  for (const artifact of artifactNames) {
-    const abs = path.resolve(dst, artifact);
+  for (const artifact of artifacts) {
+    const abs = path.resolve(dst, artifact.name);
     let bytes: Buffer;
     try {
       bytes = await fsp.readFile(abs);
     } catch (err: unknown) {
       if (err instanceof Error && "code" in err && err.code === "ENOENT") {
+        if (artifact.optional) continue;
         throw new Error(
-          `Kind build is incomplete: ${artifact} is missing from ${dst}. Run the kind's build before building its manifest.`,
+          `Kind build is incomplete: ${artifact.name} is missing from ${dst}. Run the kind's build before building its manifest.`,
         );
       }
       throw err;
     }
-    files.push({ name: artifact, size: bytes.length, sha256: await calculateSha256(bytes) });
+    files.push({ name: artifact.name, size: bytes.length, sha256: await calculateSha256(bytes) });
   }
 
   const manifest: KindManifest = {

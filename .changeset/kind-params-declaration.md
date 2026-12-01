@@ -9,10 +9,10 @@ Publishing a block kind writes the declaration of its init params, `params.d.ts`
 Block tools:
 
 - `publishKind` (and so `block-tools publish` of a block with a kind) writes `kinds/{org}/{name}/{version}/params.d.ts`: `BlockParams` and the types it uses, cut out of the kind's `kind.d.ts`, with SDK id types such as `PlRef` declared in short form and no zod. A few KB instead of the 75 KB and more of `kind.d.ts`.
-- A kind build that ships its own `params.d.ts` (listed in its manifest) publishes that file as built.
+- A kind build that ships its own `dist/params.d.ts` publishes that file as built: `build-kind-manifest` lists it in the kind manifest when it is there (`kind.js` and `kind.d.ts` stay the only required files).
 - Republishing a block whose kind version is already published adds `params.d.ts` when the version has none, and leaves one already there as it is. Kinds published before this change get the file without a version bump.
 - Only a whole cut is published. When the params declaration is over 16 KB, or uses zod or namespace types the cut leaves out, no `params.d.ts` is written and the publish logs a warning saying why. The publish itself goes on.
-- `params.d.ts` is derived content: it is not listed in the kind manifest and the source hash does not cover it.
+- A `params.d.ts` the publish derives is not listed in the kind manifest, and the source hash (of `src/`) covers neither kind of `params.d.ts`.
 - New exports: `extractParamsContract` and `PARAMS_CONTRACT_CAP_BYTES` (moved from the MCP server), and `makeParamsDeclaration`, which makes the text of `params.d.ts`.
 - Depends on `@babel/parser` to read the declarations.
 
