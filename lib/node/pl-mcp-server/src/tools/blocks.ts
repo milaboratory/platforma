@@ -3,7 +3,7 @@ import { BlockKindRef, CentralBlockRegistry } from "@milaboratories/pl-middle-la
 import { BlockInitParamsRejectedError } from "@milaboratories/pl-errors";
 import type { BlockKindReference } from "@platforma-sdk/model";
 import { z } from "zod";
-import { projectIdInput, blockIdInput } from "./ids";
+import { asBlockId, type BlockId, projectIdInput, blockIdInput } from "./ids";
 import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, textResult } from "./types";
 import {
@@ -128,7 +128,7 @@ export async function addBlock(deps: AddBlockDeps, input: Omit<AddBlockInput, "w
 export async function addNewBlock(
   deps: AddBlockDeps,
   input: Omit<AddBlockInput, "wait" | "timeout">,
-): Promise<{ blockId: string } | { result: ReturnType<typeof errorResult> }> {
+): Promise<{ blockId: BlockId } | { result: ReturnType<typeof errorResult> }> {
   const { label, spec, params, blockIds, before } = input;
   const refuse = (message: string, hint: string) => ({ result: errorResult(message, hint) });
 
@@ -163,7 +163,7 @@ export async function addNewBlock(
         requireModelAPIVersion: SUPPORTED_BLOCK_API,
       },
     );
-    return { blockId };
+    return { blockId: asBlockId(blockId) };
   } catch (e: unknown) {
     const unsupported = unsupportedBlockApiResult(e);
     if (unsupported) return { result: unsupported };

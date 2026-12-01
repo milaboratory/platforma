@@ -1,7 +1,9 @@
+import type { BlockCodeFeatureFlags } from "@milaboratories/pl-model-common";
+import type { PluginHandle } from "@platforma-sdk/model";
 import type { MutateBlockStorageOps, Project } from "@milaboratories/pl-middle-layer";
 import { BlockStorageChangedError } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
-import { projectIdInput, blockIdInput } from "./ids";
+import { type BlockId, projectIdInput, blockIdInput, pluginHandleInput } from "./ids";
 import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
 import {
   blockView,
@@ -21,7 +23,7 @@ import {
 } from "./settle";
 import { safeEval } from "./sandbox";
 import { page, pagingArgs } from "./paging";
-import { unsupportedBlockApiResult } from "./block-api";
+import { blockApiGuardResult, unsupportedBlockApiResult } from "./block-api";
 import { errorResult, hints, textResult, transformFailedResult } from "./types";
 
 export { blockStatus, type BlockStatus } from "./readiness";
@@ -50,14 +52,14 @@ export type BlockDataProject = {
   overview: {
     getValue(): Promise<
       | {
-          blocks: { id: string }[];
+          blocks: { id: string; featureFlags: BlockCodeFeatureFlags | undefined }[];
         }
       | undefined
     >;
   };
-  getBlockState(blockId: string): { getValue(): Promise<{ blockStorage: unknown }> };
+  getBlockState(blockId: BlockId): { getValue(): Promise<{ blockStorage: unknown }> };
   mutateBlockStorage(
-    blockId: string,
+    blockId: BlockId,
     payload: { operation: string; value: unknown },
     author?: AuthorMarker,
     ops?: MutateBlockStorageOps,
@@ -73,8 +75,7 @@ export const WRITE_RETRIES = 3;
 const setBlockDataInput = z.object({
   projectId: projectIdInput.describe("Project ID"),
   blockId: blockIdInput.describe("Block ID"),
-  pluginId: z
-    .string()
+  pluginId: pluginHandleInput
     .optional()
     .describe(
       "Write the data of this plugin of the block instead of the block's own data: a handle " +
@@ -185,9 +186,9 @@ export async function writeBlockData(
  * server run one after another, so they do not fail each other's condition; the condition still
  * guards against writes from elsewhere (the application, another server).
  */
-const writeQueues = new WeakMap<object, Map<string, Promise<void>>>();
+const writeQueues = new WeakMap<object, Map<BlockId, Promise<void>>>();
 
-async function oneAtATime<T>(project: object, blockId: string, fn: () => Promise<T>): Promise<T> {
+async function oneAtATime<T>(project: object, blockId: BlockId, fn: () => Promise<T>): Promise<T> {
   let queues = writeQueues.get(project);
   if (queues === undefined) {
     queues = new Map();
@@ -232,6 +233,10 @@ async function writeNow(
         "Use get_project_overview to list the block IDs of the project.",
       ),
     );
+  // Before the write is planned: a block on block API 1 keeps its data in another shape, and a
+  // guard of the plan would refuse it for that first (Q-042).
+  const otherApi = blockApiGuardResult(block);
+  if (otherApi) return refuse(otherApi);
 
   const state = await project.getBlockState(blockId).getValue();
 
@@ -279,7 +284,7 @@ function refuse(result: ReturnType<typeof errorResult>): WriteRefused {
 }
 
 /** The value a write replaces: the block's data, or the data of the plugin `pluginId`. */
-function selectValue(rawStorage: unknown, pluginId: string | undefined): unknown {
+function selectValue(rawStorage: unknown, pluginId: PluginHandle | undefined): unknown {
   const storage = readStorageView(rawStorage);
   return pluginId === undefined ? storage.data : storage.plugins[pluginId]?.data;
 }
@@ -367,7 +372,7 @@ async function planWrite(
  */
 export async function readinessOf(
   project: Pick<Project, "overview" | "getBlockReadiness">,
-  blockId: string,
+  blockId: BlockId,
 ): Promise<Readiness | undefined> {
   const overview = await project.overview.getValue();
   const block = overview?.blocks.find((b) => b.id === blockId);
@@ -401,7 +406,7 @@ export type SettleAfterChangeOptions = {
  */
 export async function settleAfterChange(
   project: Project,
-  blockId: string,
+  blockId: BlockId,
   options: SettleAfterChangeOptions,
 ) {
   const settle = await awaitBlockSettled(project, blockId, {
@@ -466,7 +471,7 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
       inputSchema: z.object({
         projectId: projectIdInput.describe("Project ID"),
         blockIds: z
-          .array(z.string())
+          .array(blockIdInput)
           .optional()
           .describe(
             "Only these blocks, in project order; `notFound` lists the ids the project lacks.",
@@ -478,7 +483,7 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
       return await ctx.withProject(projectId, async (project) => {
         const overview = await project.overview.getValue();
         if (!overview) return errorResult("Project overview not available yet.");
-        const wanted = blockIds === undefined ? undefined : new Set(blockIds);
+        const wanted = blockIds === undefined ? undefined : new Set<string>(blockIds);
         const selected =
           wanted === undefined ? overview.blocks : overview.blocks.filter((b) => wanted.has(b.id));
         const known = new Set(overview.blocks.map((b) => b.id));

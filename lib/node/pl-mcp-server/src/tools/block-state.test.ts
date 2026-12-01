@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import type { BlockCodeFeatureFlags } from "@milaboratories/pl-model-common";
 import { ModelAPIVersionMismatchError } from "@milaboratories/pl-errors";
 import type { MutateBlockStorageOps } from "@milaboratories/pl-middle-layer";
 import { BlockStorageChangedError } from "@milaboratories/pl-middle-layer";
@@ -6,7 +7,7 @@ import type { BlockDataProject, SetBlockDataInput } from "./block-state";
 import { blockStatus, setBlockData, WRITE_RETRIES } from "./block-state";
 import { RESULT_CHAR_LIMIT, textResult } from "./types";
 import { UNSUPPORTED_BLOCK_API_TEXT } from "./block-api";
-import { asBlockId } from "./ids";
+import { asBlockId, asPluginHandle } from "./ids";
 
 type Payload = { operation: string; value: unknown; pluginId?: string };
 
@@ -23,16 +24,30 @@ function storage(data: unknown, plugins: Record<string, unknown> = {}) {
   };
 }
 
+/** The feature flags of a BlockModelV3 block, as the project overview gives them. */
+const V3_FLAGS: BlockCodeFeatureFlags = { requiresModelAPIVersion: 2 };
+
 /** A project with one block `b1` whose storage is `blockStorage`. It records the storage writes. */
 function stubProject(
   blockStorage: unknown,
   options: {
     mutate?: (payload: Payload, ops: MutateBlockStorageOps | undefined) => void;
+    /**
+     * The block's feature flags in the overview; a BlockModelV3 block's when not given, none
+     * (the pack not loaded yet) when given as `undefined`.
+     */
+    featureFlags?: BlockCodeFeatureFlags | undefined;
   } = {},
 ) {
   const writes: Payload[] = [];
   const project: BlockDataProject = {
-    overview: { getValue: async () => ({ blocks: [{ id: "b1" }] }) },
+    overview: {
+      getValue: async () => ({
+        blocks: [
+          { id: "b1", featureFlags: "featureFlags" in options ? options.featureFlags : V3_FLAGS },
+        ],
+      }),
+    },
     getBlockState: () => ({ getValue: async () => ({ blockStorage }) }),
     mutateBlockStorage: async (_blockId, payload, _author, ops) => {
       options.mutate?.(payload, ops);
@@ -72,6 +87,32 @@ describe("set_block_data", () => {
     const result = await setBlockData(project, author, input({ data: { a: 2 } }));
     expect(errorText(result)).toBe(UNSUPPORTED_BLOCK_API_TEXT);
     expect(writes).toEqual([]);
+  });
+
+  test("a block on block API 1 gets the shared error before its data is looked at", async () => {
+    // Storage of block API 1: the data the agent sends would drop its top-level keys, which is
+    // refused on its own; the block API is checked first.
+    let mutated = false;
+    const { project, writes } = stubProject(
+      { args: { a: 1 }, uiState: {} },
+      {
+        featureFlags: {},
+        mutate: () => {
+          mutated = true;
+        },
+      },
+    );
+    const result = await setBlockData(project, author, input({ data: { a: 2 } }));
+    expect(errorText(result)).toBe(UNSUPPORTED_BLOCK_API_TEXT);
+    expect(writes).toEqual([]);
+    expect(mutated).toBe(false);
+  });
+
+  test("a block whose pack is not loaded yet is left to the middle layer's check", async () => {
+    const { project, writes } = stubProject(storage({ a: 1 }), { featureFlags: undefined });
+    const result = await setBlockData(project, author, input({ data: { a: 2 } }));
+    expect(json(result)).toMatchObject({ ok: true });
+    expect(writes).toHaveLength(1);
   });
 
   test("writes the data whole: an `args` key is not unwrapped", async () => {
@@ -164,7 +205,7 @@ describe("set_block_data", () => {
     const result = await setBlockData(
       project,
       author,
-      input({ pluginId: "counter", data: { count: 11, lastIncrement: "x" } }),
+      input({ pluginId: asPluginHandle("counter"), data: { count: 11, lastIncrement: "x" } }),
     );
     expect(json(result)).toMatchObject({
       ok: true,
@@ -173,7 +214,7 @@ describe("set_block_data", () => {
     expect(writes).toEqual([
       {
         operation: "update-plugin-data",
-        pluginId: "counter",
+        pluginId: asPluginHandle("counter"),
         value: { count: 11, lastIncrement: "x" },
       },
     ]);
@@ -184,7 +225,7 @@ describe("set_block_data", () => {
     const result = await setBlockData(
       project,
       author,
-      input({ pluginId: "counter", data: { count: 11 } }),
+      input({ pluginId: asPluginHandle("counter"), data: { count: 11 } }),
     );
     expect(errorText(result)).toContain("last");
     expect(writes).toEqual([]);
@@ -195,7 +236,7 @@ describe("set_block_data", () => {
     const result = await setBlockData(
       project,
       author,
-      input({ pluginId: "nope", data: { count: 2 } }),
+      input({ pluginId: asPluginHandle("nope"), data: { count: 2 } }),
     );
     const text = errorText(result);
     expect(text).toContain('no plugin "nope"');
@@ -283,7 +324,11 @@ describe("set_block_data", () => {
         seen = ops;
       },
     });
-    await setBlockData(project, author, input({ pluginId: "counter", data: { n: 2 } }));
+    await setBlockData(
+      project,
+      author,
+      input({ pluginId: asPluginHandle("counter"), data: { n: 2 } }),
+    );
     const precondition = seen?.precondition;
     expect(precondition?.(storage({ a: 99 }, { counter: { n: 1 } }))).toBe(true);
     expect(precondition?.(storage({ a: 1 }, { counter: { n: 3 } }))).toBe(false);

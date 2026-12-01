@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { BlockReadiness } from "@milaboratories/pl-middle-layer";
+import { asProjectId } from "@milaboratories/pl-model-common";
 import type { ReadinessOverviewBlock } from "./readiness";
 import {
   buildReadiness,
@@ -8,6 +9,7 @@ import {
   READINESS_MESSAGE_CHARS,
 } from "./readiness";
 import { dedupeHandleSummaries } from "./data-query";
+import { asBlockId } from "./ids";
 
 function overviewBlock(
   overrides: Partial<ReadinessOverviewBlock> & { id: string },
@@ -174,11 +176,13 @@ describe("findBlock", () => {
   const project = { overview: { getValue: async () => ({ blocks: [{ id: "b", x: 1 }] }) } };
 
   test("finds a block of the project", async () => {
-    expect(await findBlock(project, "p", "b")).toEqual({ block: { id: "b", x: 1 } });
+    expect(await findBlock(project, asProjectId("p"), asBlockId("b"))).toEqual({
+      block: { id: "b", x: 1 },
+    });
   });
 
   test("an unknown block is an error result naming it and pointing to the overview", async () => {
-    const { error } = await findBlock(project, "p", "zz");
+    const { error } = await findBlock(project, asProjectId("p"), asBlockId("zz"));
     expect(error?.isError).toBe(true);
     expect(error?.content[0].text).toContain("Block zz is not in project p.");
     expect(error?.content[0].text).toContain("get_project_overview");
