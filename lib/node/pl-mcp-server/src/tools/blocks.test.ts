@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { AddBlockOps, BlockPackSpecAny } from "@milaboratories/pl-middle-layer";
-import { asBlockId, asProjectId } from "@milaboratories/pl-model-common";
+import { asBlockId, asProjectId, type BlockId } from "@milaboratories/pl-model-common";
 import {
   BlockInitParamsRejectedError,
   ModelAPIVersionMismatchError,
@@ -176,7 +176,7 @@ const runnable: BlockReadiness = {
 function runProject(options: {
   blocks?: ReadinessOverviewBlock[];
   readiness?: BlockReadiness;
-  started?: readonly string[] | void;
+  started?: readonly BlockId[] | void;
 }) {
   const runs: string[] = [];
   const project: RunProject = {
@@ -194,7 +194,7 @@ type Result = { content: { text: string }[]; isError?: boolean };
 
 describe("run_block", () => {
   test("names the blocks the run started", async () => {
-    const { project, runs } = runProject({ started: ["up", "b"] });
+    const { project, runs } = runProject({ started: [asBlockId("up"), asBlockId("b")] });
     const result: Result = await runBlockResult(project, P, asBlockId("b"));
     expect(JSON.parse(result.content[0].text)).toEqual({ ok: true, started: ["up", "b"] });
     expect(runs).toEqual(["b"]);

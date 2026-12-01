@@ -1,4 +1,4 @@
-import type { BlockId } from "./ids";
+import type { BlockId } from "@milaboratories/pl-model-common";
 
 /**
  * How long a queued change may hold up the ones queued after it, in milliseconds. A change that

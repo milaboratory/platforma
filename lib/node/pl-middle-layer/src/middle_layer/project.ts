@@ -725,12 +725,12 @@ export class Project {
    * @returns the ids of the blocks whose production was started, in project order; empty when
    *   the block and the blocks above it were up to date and nothing was started
    * */
-  public async runBlock(blockId: string): Promise<string[]> {
+  public async runBlock(blockId: string): Promise<BlockId[]> {
     const started = await withProject(
       this.env.projectHelper,
       this.env.pl,
       this.rid,
-      (mut) => [...mut.renderProduction([blockId], true)],
+      (mut) => [...mut.renderProduction([blockId], true)].map(asBlockId),
       { name: "runBlock", lockId: this.projectLockId },
     );
     await this.refreshAfterWrite();

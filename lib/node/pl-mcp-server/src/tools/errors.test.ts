@@ -3,6 +3,7 @@ import {
   ModelAPIVersionMismatchError,
 } from "@milaboratories/pl-errors";
 import { BlockStorageChangedError } from "@milaboratories/pl-middle-layer";
+import { asBlockId } from "@milaboratories/pl-model-common";
 import { describe, expect, test } from "vitest";
 import {
   isBlockInitParamsRejectedError,
@@ -28,7 +29,9 @@ describe("error guards", () => {
       isBlockInitParamsRejectedError(copied("BlockInitParamsRejectedError", { reason: "x" })),
     ).toBe(true);
 
-    expect(isBlockStorageChangedError(new BlockStorageChangedError("b", { a: 1 }))).toBe(true);
+    expect(isBlockStorageChangedError(new BlockStorageChangedError(asBlockId("b"), { a: 1 }))).toBe(
+      true,
+    );
     expect(
       isBlockStorageChangedError(copied("BlockStorageChangedError", { currentStorage: 1 })),
     ).toBe(true);

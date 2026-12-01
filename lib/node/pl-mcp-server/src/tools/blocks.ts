@@ -188,7 +188,7 @@ export type RunProject = ReadinessProject & {
    * Starts the block and the stale blocks above it; the middle layer answers with the ids of the
    * blocks it started (older middle layers answer nothing).
    */
-  runBlock(blockId: BlockId): Promise<readonly string[] | void>;
+  runBlock(blockId: BlockId): Promise<readonly BlockId[] | void>;
 };
 
 /**

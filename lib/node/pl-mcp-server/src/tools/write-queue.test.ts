@@ -1,5 +1,5 @@
+import { asBlockId } from "@milaboratories/pl-model-common";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { asBlockId } from "./ids";
 import { WriteQueue } from "./write-queue";
 
 function deferred<T = void>() {
