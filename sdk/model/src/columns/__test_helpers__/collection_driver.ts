@@ -178,6 +178,7 @@ function buildPoolBlocks(
     const prodCtx: PoolCtxStub = {
       resourceType: { name: ResourceTypeName.PFrame },
       traverse: () => undefined,
+      getField: () => undefined,
       listInputFields: () => names.map((name) => `${name}.spec`),
       getInputsLocked: () => true,
       hasData: () => false,
