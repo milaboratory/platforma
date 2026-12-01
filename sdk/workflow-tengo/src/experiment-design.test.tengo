@@ -40,3 +40,26 @@ TestDomainAndAnnotationsAreAdded := func() {
 	// the label is still there beside what the caller added
 	test.isEqual(spec.annotations["pl7.app/label"], "d")
 }
+
+TestSampleAxisKeepsContextDomain := func() {
+	scoped := {
+		`type`: "String",
+		name: "pl7.app/sampleId",
+		domain: { "pl7.app/blockId": "b1" },
+		contextDomain: { "pl7.app/axisNature": "heterogeneous" }
+	}
+	decoded := json.decode(design.spec({ label: "d", sampleAxis: scoped }).annotations[design.SAMPLE_AXIS_ANNOTATION])
+	// the annotation is an AxisId, and contextDomain is part of one: dropping it publishes a
+	// different axis, which a reader then fails to match against the data that covers the design
+	test.isEqual(decoded.contextDomain["pl7.app/axisNature"], "heterogeneous")
+	test.isEqual(decoded.domain["pl7.app/blockId"], "b1")
+	test.isEqual(decoded["type"], "String")
+	test.isEqual(len(decoded), 4)
+}
+
+TestSampleAxisOmitsFieldsTheAxisDoesNotHave := func() {
+	// an absent field must be absent, not a null: a null is not what an AxisId holds
+	decoded := json.decode(design.spec({ label: "d", sampleAxis: { name: "s" } }).annotations[design.SAMPLE_AXIS_ANNOTATION])
+	test.isEqual(decoded.name, "s")
+	test.isEqual(len(decoded), 1)
+}

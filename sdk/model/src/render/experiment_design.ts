@@ -32,9 +32,14 @@ export type ExperimentDesign = {
 };
 
 function readData(ref: PlRef): ExperimentDesignData | undefined {
-  const object = getCfgRenderCtx().getDataFromResultPoolByRef(ref.blockId, ref.name);
-  if (object === undefined) return undefined;
-  const accessor = new TreeNodeAccessor(object.data, [ref.blockId, ref.name]);
+  // Read through the collection that keeps errors: the by-ref read turns a failed export into
+  // undefined, which a caller cannot tell from one that is still being computed.
+  const entry = getCfgRenderCtx()
+    .getDataWithErrorsFromResultPool()
+    .entries.find((e) => e.ref.blockId === ref.blockId && e.ref.name === ref.name);
+  if (entry === undefined) return undefined;
+  if (!entry.obj.data.ok) throw entry.obj.data.error;
+  const accessor = new TreeNodeAccessor(entry.obj.data.value, [ref.blockId, ref.name]);
   const data = accessor.getDataAsJsonOrUndefined<ExperimentDesignData>();
   if (data === undefined) return undefined;
   if (data.schemaVersion !== EXPERIMENT_DESIGN_SCHEMA_VERSION) {

@@ -29,7 +29,8 @@ optionsSchema := {
 	"sampleAxis": {
 		"name": "string",
 		"type,?": "string",
-		"domain,?": "any"
+		"domain,?": "any",
+		"contextDomain,?": "any"
 	},
 	"samples,?": ["string"],
 	"domain,?": "any",
@@ -54,11 +55,13 @@ designSpec := func(options) {
 	annotations := { "pl7.app/label": options.label }
 	// the axis the sample ids in `positions` belong to, so a block can find the data that
 	// covers this design without reading the design itself
-	annotations[SAMPLE_AXIS_ANNOTATION] = string(json.encode({
-		`type`: options.sampleAxis.type,
-		name: options.sampleAxis.name,
-		domain: options.sampleAxis.domain
-	}))
+	axisId := {}
+	for _, field in ["type", "name", "domain", "contextDomain"] {
+		if options.sampleAxis[field] != undefined {
+			axisId[field] = options.sampleAxis[field]
+		}
+	}
+	annotations[SAMPLE_AXIS_ANNOTATION] = string(json.encode(axisId))
 	if options.samples != undefined {
 		annotations[SAMPLES_ANNOTATION] = string(json.encode(options.samples))
 	}

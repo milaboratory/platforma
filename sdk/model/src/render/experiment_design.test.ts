@@ -1,4 +1,5 @@
-import type { PObjectSpec, PlRef } from "@milaboratories/pl-model-common";
+import type { ExperimentDesignData, PObjectSpec, PlRef } from "@milaboratories/pl-model-common";
+import { EXPERIMENT_DESIGN_SCHEMA_VERSION } from "@milaboratories/pl-model-common";
 import { afterEach, describe, expect, test } from "vitest";
 import {
   deriveExperimentDesignOptions,
@@ -18,14 +19,43 @@ const designSpec = (label: string, id = label): PObjectSpec => ({
 
 const columnSpec: PObjectSpec = { kind: "PColumn", name: "pl7.app/abundance" };
 
-/** The pool as a block model sees it: specs by ref, and the whole list. */
-function pool(entries: { ref: PlRef; obj: PObjectSpec }[]) {
+/** One pool entry: its spec, plus its content or the error its export failed with. */
+type Entry = { ref: PlRef; obj: PObjectSpec; data?: unknown };
+
+/** The pool as a block model sees it: specs by ref, the whole list, and the data with errors. */
+function pool(entries: Entry[]) {
+  const withData = entries
+    .filter((entry) => entry.data !== undefined)
+    .map((entry) => ({
+      ref: entry.ref,
+      obj: {
+        spec: entry.obj,
+        data:
+          entry.data instanceof Error
+            ? { ok: false, error: entry.data }
+            : { ok: true, value: JSON.stringify(entry.data) },
+      },
+    }));
   (globalThis as { cfgRenderCtx?: unknown }).cfgRenderCtx = {
     getSpecsFromResultPool: () => ({ entries, isComplete: true }),
     getSpecFromResultPoolByRef: (blockId: string, name: string) =>
       entries.find((entry) => entry.ref.blockId === blockId && entry.ref.name === name)?.obj,
+    getDataWithErrorsFromResultPool: () => ({ entries: withData, isComplete: true }),
+    // the accessor over a ready export: its handle here is the JSON itself
+    getIsReadyOrError: () => true,
+    getError: () => undefined,
+    getDataAsString: (handle: string) => handle,
   };
 }
+
+const emptyDesign: ExperimentDesignData = {
+  schemaVersion: EXPERIMENT_DESIGN_SCHEMA_VERSION,
+  trajectories: {},
+  partitions: {},
+  panels: {},
+  recurrence: null,
+  labels: { materials: {}, trajectories: {}, partitions: {}, panels: {} },
+};
 
 afterEach(() => {
   delete (globalThis as { cfgRenderCtx?: unknown }).cfgRenderCtx;
@@ -90,5 +120,31 @@ describe("deriveExperimentDesignOptions", () => {
       (option) => option.label,
     );
     expect(labels).toEqual(["Campaign", "Campaign"]);
+  });
+});
+
+describe("ExperimentDesign.getData", () => {
+  const read = () => experimentDesign(ref("design.d1"))?.getData();
+
+  test("reads the design a ready export carries", () => {
+    pool([{ ref: ref("design.d1"), obj: designSpec("Campaign 1"), data: emptyDesign }]);
+    expect(read()).toEqual(emptyDesign);
+  });
+
+  test("is undefined while the export has no data yet", () => {
+    pool([{ ref: ref("design.d1"), obj: designSpec("Campaign 1") }]);
+    expect(read()).toBeUndefined();
+  });
+
+  test("throws the error a failed export carries instead of reading as still loading", () => {
+    pool([
+      { ref: ref("design.d1"), obj: designSpec("Campaign 1"), data: new Error("export failed") },
+    ]);
+    expect(read).toThrow("export failed");
+  });
+
+  test("throws when the content is a design of a schema version this SDK does not know", () => {
+    pool([{ ref: ref("design.d1"), obj: designSpec("Campaign 1"), data: { schemaVersion: 99 } }]);
+    expect(read).toThrow(/schema version 99/);
   });
 });
