@@ -281,7 +281,7 @@ export function bytesStubsWrittenBack(stored: unknown, next: unknown, limit = 5)
     }
     if (isRecord(b))
       for (const [key, item] of Object.entries(b))
-        walk(childPath(path, key), isRecord(a) ? a[key] : undefined, item);
+        walk(childPath(path, key), isRecord(a) ? ownValue(a, key) : undefined, item);
   }
 
   walk("", stored, next);
