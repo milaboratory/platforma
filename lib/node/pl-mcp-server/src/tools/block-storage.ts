@@ -286,33 +286,42 @@ export function diffValues(before: unknown, after: unknown, limit = MAX_CHANGES)
 /** Paths of binary data in a stored value that a new value replaces with a `{bytes: N}` stub. */
 export type StubsWrittenBack = { paths: string[]; morePaths: number };
 
+/** Whether `value` holds binary data (see {@link bytesLength}) anywhere. */
+export function holdsBytes(value: unknown): boolean {
+  if (bytesLength(value) !== undefined) return true;
+  if (Array.isArray(value)) return value.some(holdsBytes);
+  if (isRecord(value)) return Object.values(value).some(holdsBytes);
+  return false;
+}
+
 /**
- * The paths where `stored` holds binary data (see {@link bytesLength}) and `next` holds an object of
- * exactly the shape tool results show binary data as, `{bytes: N}`: a value read through a tool
- * and written back whole would replace the data with its size. Objects and arrays are followed
- * where both values have them; at most `limit` paths are named, the rest counted.
+ * The paths where `next` holds an object of exactly the shape tool results show binary data as,
+ * `{bytes: N}`, and `stored` does not hold that same object at that same path: when `stored`
+ * holds binary data anywhere, such a stub most likely stands for it, read through a tool and
+ * written back (to the same path, or moved: an array shifted by an item, a key renamed), and the
+ * write would replace the data with its size. Nothing is found when `stored` holds no binary
+ * data: a `{bytes: N}` there is data of its own. At most `limit` paths are named, the rest counted.
  */
 export function bytesStubsWrittenBack(stored: unknown, next: unknown, limit = 5): StubsWrittenBack {
   const paths: string[] = [];
   let more = 0;
+  if (!holdsBytes(stored)) return { paths, morePaths: 0 };
 
   function walk(path: string, a: unknown, b: unknown): void {
-    if (a === b) return;
-    if (bytesLength(a) !== undefined) {
-      if (isBytesStub(b)) {
+    if (isBytesStub(b)) {
+      if (!deepEqual(a, b)) {
         if (paths.length < limit) paths.push(path || "(root)");
         else more++;
       }
       return;
     }
-    if (Array.isArray(a) && Array.isArray(b)) {
-      for (let i = 0; i < Math.min(a.length, b.length); i++) walk(`${path}[${i}]`, a[i], b[i]);
+    if (Array.isArray(b)) {
+      b.forEach((item, i) => walk(`${path}[${i}]`, Array.isArray(a) ? a[i] : undefined, item));
       return;
     }
-    if (isRecord(a) && isRecord(b)) {
-      for (const key of Object.keys(a))
-        if (Object.hasOwn(b, key)) walk(childPath(path, key), a[key], b[key]);
-    }
+    if (isRecord(b))
+      for (const [key, item] of Object.entries(b))
+        walk(childPath(path, key), isRecord(a) ? a[key] : undefined, item);
   }
 
   walk("", stored, next);

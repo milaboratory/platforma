@@ -441,7 +441,7 @@ describe("set_block_data and binary data shown as {bytes: N}", () => {
       author,
       input({ update: "({ ...data, blob: { bytes: 24 } })" }),
     );
-    expect(errorText(result)).toContain(": blob.");
+    expect(errorText(result)).toContain("at blob,");
     expect(writes).toEqual([]);
   });
 
@@ -454,7 +454,7 @@ describe("set_block_data and binary data shown as {bytes: N}", () => {
       author,
       input({ pluginId: "counter", data: { buf: { bytes: 3 } } }),
     );
-    expect(errorText(result)).toContain(": buf.");
+    expect(errorText(result)).toContain("at buf,");
     expect(writes).toEqual([]);
   });
 
@@ -472,6 +472,39 @@ describe("set_block_data and binary data shown as {bytes: N}", () => {
     expect(writes).toEqual([
       { operation: "update-block-data", value: { title: "b", logo: storedBytes } },
     ]);
+  });
+
+  test("a stub moved by an array shift is refused", async () => {
+    const other = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [String(i), 255 - i]));
+    const { project, writes } = stubProject(storage({ files: [storedBytes, other] }));
+    // The first file removed, the second read as a stub and written back at index 0.
+    const result = await setBlockData(project, author, input({ data: { files: [{ bytes: 20 }] } }));
+    expect(errorText(result)).toContain("files[0]");
+    expect(writes).toEqual([]);
+  });
+
+  test("a stub moved to another key is refused", async () => {
+    const { project, writes } = stubProject(storage({ logo: storedBytes, icon: null }));
+    const result = await setBlockData(
+      project,
+      author,
+      input({ data: { logo: null, icon: { bytes: 24 } } }),
+    );
+    expect(errorText(result)).toContain("icon");
+    expect(writes).toEqual([]);
+  });
+
+  test("a stub the stored value holds as it is, at the same path, may stay", async () => {
+    const { project, writes } = stubProject(
+      storage({ title: "a", logo: storedBytes, limits: { bytes: 7 } }),
+    );
+    const result = await setBlockData(
+      project,
+      author,
+      input({ update: '({ ...data, title: "b", limits: { bytes: 7 } })' }),
+    );
+    expect(json(result)).toMatchObject({ ok: true });
+    expect(writes).toHaveLength(1);
   });
 
   test("a genuine {bytes: 5} where the stored value holds no binary data is written", async () => {

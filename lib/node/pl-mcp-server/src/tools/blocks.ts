@@ -17,6 +17,7 @@ import {
 import { findBlock, unknownBlockResult } from "./readiness";
 import { clampWait } from "./settle";
 import { page, pagingArgs } from "./paging";
+import { writeQueueOf } from "./write-queue";
 
 /** How many blocks list_available_blocks returns when the caller does not say. */
 export const AVAILABLE_BLOCKS_DEFAULT_LIMIT = 100;
@@ -220,7 +221,12 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
         }
         const added = await addNewBlock(
           {
-            project,
+            // A new block changes the block list: the add runs alone among this server's
+            // changes of the project (the kind is resolved before, outside the queue).
+            project: {
+              addBlock: (...args) =>
+                writeQueueOf(project).run("project", () => project.addBlock(...args)),
+            },
             resolveKind: (kind, registryUrl, allowUnstable) =>
               ml.blockRegistryProvider
                 .getRegistry(registryUrl ?? centralBlockRegistryUrl())
@@ -286,11 +292,13 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
       return await ctx.withProject(projectId, async (project) => {
         const { error } = await findBlock(project, projectId, blockId, { nothingChanged: true });
         if (error) return error;
-        await project.updateBlockPack(
-          blockId,
-          spec as BlockPackSpecAny,
-          resetArgs ?? false,
-          ctx.getAuthorMarker(),
+        await writeQueueOf(project).run({ blockId }, () =>
+          project.updateBlockPack(
+            blockId,
+            spec as BlockPackSpecAny,
+            resetArgs ?? false,
+            ctx.getAuthorMarker(),
+          ),
         );
         return textResult({ ok: true });
       });
@@ -313,7 +321,9 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
       return await ctx.withProject(projectId, async (project) => {
         const { error } = await findBlock(project, projectId, blockId, { nothingChanged: true });
         if (error) return error;
-        await project.deleteBlock(blockId, ctx.getAuthorMarker());
+        await writeQueueOf(project).run({ blockId }, () =>
+          project.deleteBlock(blockId, ctx.getAuthorMarker()),
+        );
         return textResult({ ok: true });
       });
     },
@@ -380,7 +390,9 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
         const known = new Set(overview?.blocks.map((b) => b.id));
         const unknown = blockIds.find((id) => !known.has(id));
         if (unknown !== undefined) return unknownBlockResult(projectId, unknown, true);
-        await project.reorderBlocks(blockIds);
+        await writeQueueOf(project).run("project", () =>
+          project.reorderBlocks(blockIds, ctx.getAuthorMarker()),
+        );
         return textResult({ ok: true });
       });
     },

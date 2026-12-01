@@ -35,6 +35,7 @@ import { importsOf } from "./imports";
 import { expressionTimeoutText, safeEval } from "./sandbox";
 import { invalidHandlesResult, invalidNewImportHandles, type FileLsDriver } from "./files";
 import { page, pagingArgs } from "./paging";
+import { writeQueueOf } from "./write-queue";
 import { errorResult, hints, textResult, transformFailedResult } from "./types";
 
 export { blockStatus, type BlockStatus } from "./readiness";
@@ -206,8 +207,9 @@ function writeSummary(outcome: Extract<WriteOutcome, { kind: "written" }>) {
  * 2. the current value is read from the block's storage; a plugin must be one the block registers;
  * 3. the new value is `data`, or the value of `update` evaluated against the current one;
  * 4. guards: a plain-object value stays a plain object; no top-level key of the current value is
- *    dropped unless it is named in `removeKeys`; no binary data of the current value is replaced
- *    by the `{bytes: N}` stub tool results show it as (see {@link bytesStubsWrittenBack});
+ *    dropped unless it is named in `removeKeys`; when the current value holds binary data, the
+ *    new one holds no `{bytes: N}` stub (what tool results show binary data as) that the current
+ *    one does not hold at the same path (see {@link bytesStubsWrittenBack});
  * 5. with `importHandles`, the import handles of the new value that the current one does not have
  *    must check out (see {@link invalidNewImportHandles});
  * 6. a value equal to the current one is not written: `unchanged: true`;
@@ -216,8 +218,8 @@ function writeSummary(outcome: Extract<WriteOutcome, { kind: "written" }>) {
  *    in between, steps 2–7 run again on the value that write left (so the import handles are
  *    checked again against it), up to {@link WRITE_RETRIES} times; then the write is refused.
  *
- * Writes of this server to one block run one at a time; only writes from elsewhere can fail the
- * condition of step 7.
+ * Writes of this server to one block run one at a time, in the project's write queue with
+ * the other changes of the block; only writes from elsewhere can fail the condition of step 7.
  *
  * Returns whether the value was written and its changed paths, or the error result of a refusal
  * (nothing is written then).
@@ -228,35 +230,12 @@ export async function writeBlockData(
   input: Omit<SetBlockDataInput, "projectId" | "wait" | "timeout">,
   importHandles?: ImportHandleChecker,
 ): Promise<WriteOutcome> {
-  return await oneAtATime(project, input.blockId, () =>
+  // Writes to one block from this server run one after another (with the other changes of the
+  // block, see WriteQueue), so they do not fail each other's condition; the condition still
+  // guards against writes from elsewhere (the application, another server).
+  return await writeQueueOf(project).run({ blockId: input.blockId }, () =>
     writeNow(project, author, input, importHandles),
   );
-}
-
-/**
- * The writes of this server in progress, per project and block. Writes to one block from this
- * server run one after another, so they do not fail each other's condition; the condition still
- * guards against writes from elsewhere (the application, another server).
- */
-const writeQueues = new WeakMap<object, Map<string, Promise<void>>>();
-
-async function oneAtATime<T>(project: object, blockId: string, fn: () => Promise<T>): Promise<T> {
-  let queues = writeQueues.get(project);
-  if (queues === undefined) {
-    queues = new Map();
-    writeQueues.set(project, queues);
-  }
-  const run = (queues.get(blockId) ?? Promise.resolve()).then(fn);
-  const tail = run.then(
-    () => {},
-    () => {},
-  );
-  queues.set(blockId, tail);
-  try {
-    return await run;
-  } finally {
-    if (queues.get(blockId) === tail) queues.delete(blockId);
-  }
 }
 
 async function writeNow(
@@ -418,11 +397,12 @@ async function planWrite(
       stubs.paths.join(", ") + (stubs.morePaths > 0 ? ` and ${stubs.morePaths} more` : "");
     return refuse(
       errorResult(
-        `The new data puts \`{bytes: N}\` where the current data holds binary data: ${named}. ` +
-          "Nothing was changed.",
-        "The value was read with binary data shown as `{bytes: N}`; writing it back would " +
-          "replace the data with that stub. Write with `update` (which runs on the stored " +
-          "value) or leave that field out of the change.",
+        `The new data puts \`{bytes: N}\` at ${named}, where the current data does not hold ` +
+          "that same value, and the current data holds binary data. Nothing was changed.",
+        "The value was read with binary data shown as `{bytes: N}`; writing it back, at its " +
+          "place or moved (an array shifted, a key renamed), would replace the data with that " +
+          "stub. Write with `update` (which runs on the stored value) or leave that field out " +
+          "of the change.",
       ),
     );
   }
