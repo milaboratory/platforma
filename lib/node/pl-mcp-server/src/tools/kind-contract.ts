@@ -16,8 +16,10 @@ import { parse } from "@babel/parser";
  * - Namespaces and declarations named `Zod*` are never followed; they are listed as omitted.
  *
  * Over `capBytes` the result is an outline: the top-level fields of the params type with their
- * types summarised (optional and readonly as `Partial`, `Required` and `Readonly` make them),
- * and the names of the declarations left out. The outline keeps to `capBytes` too: docs are cut
+ * types summarised (optional and readonly as `Partial`, `Required` and `Readonly` make them,
+ * inherited ones from the local interfaces it extends, type arguments in place of the type
+ * parameters of a generic), and the names of the declarations left out. A base interface that is
+ * not local is named as not expanded. The outline keeps to `capBytes` too: docs are cut
  * to their first line, then dropped, then the last fields are left out and named.
  */
 
@@ -326,19 +328,144 @@ function squash(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
+/** A type argument, or default, given to a type parameter: no `node` when none was given. */
+interface Binding {
+  node?: Node;
+  /** The type parameters in scope where `node` is written. */
+  env: Env;
+}
+
+/** What the type parameters of the generic declarations being expanded stand for. */
+type Env = ReadonlyMap<string, Binding>;
+
+const NO_ENV: Env = new Map();
+
+/** The type arguments of a reference `A<X, Y>` or a heritage clause `extends A<X, Y>`. */
+function typeArguments(node: Node): Node[] {
+  return children(child(node, "typeParameters") ?? child(node, "typeArguments") ?? node, "params");
+}
+
+/**
+ * Binds the type parameters of a generic declaration to `args`, read in `env`; a parameter given
+ * no argument takes its default, read with the parameters before it.
+ */
+function bindTypeParameters(decl: Node, args: Node[], env: Env): Env {
+  const bound = new Map<string, Binding>();
+  children(child(decl, "typeParameters") ?? decl, "params").forEach((param, i) => {
+    const name = text(param, "name");
+    if (name === undefined) return;
+    const fallback = child(param, "default");
+    bound.set(
+      name,
+      i < args.length
+        ? { node: args[i], env }
+        : fallback !== undefined
+          ? { node: fallback, env: new Map(bound) }
+          : { env: NO_ENV },
+    );
+  });
+  return bound;
+}
+
+/** The type parameter of `env` that `node` is a bare reference to, if it is one. */
+function parameterReference(node: Node, env: Env): { name: string; binding: Binding } | undefined {
+  if (node.type !== "TSTypeReference" || typeArguments(node).length > 0) return undefined;
+  const name = identifierName(child(node, "typeName"));
+  const binding = name === undefined ? undefined : env.get(name);
+  return binding === undefined ? undefined : { name: name!, binding };
+}
+
+/** Marks a type parameter left as it is: it was given no argument and has no default. */
+const NOT_SUBSTITUTED = "/* type parameter, not substituted */";
+
+/** Where a type put in place of a type parameter needs no parentheses. */
+const BARE_CONTEXTS = new Set([
+  "TSTypeAnnotation",
+  "TSTypeParameterInstantiation",
+  "TSTupleType",
+  "TSParenthesizedType",
+]);
+
+/** Types that need no parentheses anywhere a type parameter can stand. */
+function isPrimaryType(node: Node): boolean {
+  return (
+    node.type.endsWith("Keyword") ||
+    [
+      "TSTypeReference",
+      "TSTypeLiteral",
+      "TSLiteralType",
+      "TSArrayType",
+      "TSTupleType",
+      "TSParenthesizedType",
+      "TSIndexedAccessType",
+      "TSTypeQuery",
+      "TSMappedType",
+      "TSTemplateLiteralType",
+    ].includes(node.type)
+  );
+}
+
+/**
+ * The text of `node` with the type parameters of `env` replaced by what they stand for (in
+ * parentheses where precedence needs them). A parameter given nothing stays, marked.
+ */
+function render(source: string, node: Node, env: Env, context = "TSTypeAnnotation"): string {
+  if (env.size === 0) return source.slice(node.start, node.end);
+  const edits: { start: number; end: number; text: string }[] = [];
+  const visit = (n: Node, parent: string, shadowed: ReadonlySet<string>): void => {
+    const param = parameterReference(n, env);
+    if (param !== undefined && !shadowed.has(param.name)) {
+      const { binding } = param;
+      let text = `${param.name} ${NOT_SUBSTITUTED}`;
+      if (binding.node !== undefined) {
+        text = render(source, binding.node, binding.env);
+        if (!BARE_CONTEXTS.has(parent) && !isPrimaryType(binding.node)) text = `(${text})`;
+      }
+      edits.push({ start: n.start, end: n.end, text });
+      return;
+    }
+    const bound = typeParameterNames(n);
+    const inner = bound.length === 0 ? shadowed : new Set([...shadowed, ...bound]);
+    if (n.type === "TSConditionalType") {
+      const infers = new Set(inner);
+      const extendsType = child(n, "extendsType");
+      if (extendsType !== undefined) inferNames(extendsType, infers);
+      for (const key of ["checkType", "extendsType", "trueType", "falseType"]) {
+        const c = child(n, key);
+        if (c !== undefined) visit(c, n.type, key === "trueType" ? infers : inner);
+      }
+      return;
+    }
+    forEachChild(n, (c) => visit(c, n.type, inner));
+  };
+  visit(node, context, new Set());
+  edits.sort((x, y) => x.start - y.start);
+  let at = node.start;
+  const parts: string[] = [];
+  for (const edit of edits) {
+    parts.push(source.slice(at, edit.start), edit.text);
+    at = edit.end;
+  }
+  parts.push(source.slice(at, node.end));
+  return parts.join("");
+}
+
 /** A field type in an outline: its text when short, else a summary that is still valid TypeScript. */
-function summarizeType(source: string, node: Node): string {
-  const text = squash(source.slice(node.start, node.end));
+function summarizeType(source: string, node: Node, env: Env = NO_ENV): string {
+  const text = squash(render(source, node, env));
   if (text.length <= OUTLINE_TYPE_CHARS) return text;
+  const param = parameterReference(node, env);
+  if (param?.binding.node !== undefined)
+    return summarizeType(source, param.binding.node, param.binding.env);
   switch (node.type) {
     case "TSTypeReference":
       return `${squash(source.slice(node.start, child(node, "typeName")!.end))} /* <…> */`;
     case "TSTypeLiteral":
       return "{ /* … */ }";
     case "TSArrayType":
-      return `Array<${summarizeType(source, child(node, "elementType")!)}>`;
+      return `Array<${summarizeType(source, child(node, "elementType")!, env)}>`;
     case "TSUnionType": {
-      const parts = children(node, "types").map((t) => summarizeType(source, t));
+      const parts = children(node, "types").map((t) => summarizeType(source, t, env));
       const shown: string[] = [];
       for (const part of parts) {
         if (shown.length > 0 && [...shown, part].join(" | ").length > OUTLINE_TYPE_CHARS) break;
@@ -353,9 +480,12 @@ function summarizeType(source: string, node: Node): string {
 }
 
 /** String literal keys of `"a" | "b"`, as written in `Omit`/`Pick`. */
-function literalKeys(node: Node | undefined): string[] {
+function literalKeys(node: Node | undefined, env: Env): string[] {
   if (node === undefined) return [];
-  if (node.type === "TSUnionType") return children(node, "types").flatMap(literalKeys);
+  const param = parameterReference(node, env);
+  if (param !== undefined) return literalKeys(param.binding.node, param.binding.env);
+  if (node.type === "TSUnionType")
+    return children(node, "types").flatMap((t) => literalKeys(t, env));
   const literal = child(node, "literal");
   const value = literal?.type === "StringLiteral" ? text(literal, "value") : undefined;
   return node.type === "TSLiteralType" && value !== undefined ? [value] : [];
@@ -376,40 +506,53 @@ function memberKey(source: string, member: Node): string {
  * `Readonly` around it make of it.
  */
 interface Member {
+  /** The member; for an `unexpanded` base, its heritage clause (`Base<X>`). */
   node: Node;
+  /** What the type parameters of the declaration the member is written in stand for. */
+  env: Env;
   /** `true` under `Partial`, `false` under `Required`; unset: the member's own `?`. */
   optional?: boolean;
   /** `true` under `Readonly`; unset: the member's own `readonly`. */
   readonly?: boolean;
+  /** A base interface the outline cannot expand (not local, or not an object type). */
+  unexpanded?: true;
 }
 
 /**
- * The members of the object type a params type comes down to, through local aliases, interfaces,
- * intersections and `Partial`/`Required`/`Readonly`/`Omit`/`Pick`. `undefined` for any other
- * shape, such as a union.
+ * The members of the object type a params type comes down to, through local aliases, interfaces
+ * (with the members of the local bases they extend), intersections, generics (type arguments in
+ * place of type parameters) and `Partial`/`Required`/`Readonly`/`Omit`/`Pick`. `undefined` for
+ * any other shape, such as a union.
  */
 function objectMembers(
   source: string,
   decls: Map<string, Decl[]>,
   node: Node,
+  env: Env = NO_ENV,
   depth = 0,
 ): Member[] | undefined {
   if (depth > 20) return undefined;
-  const next = (n: Node | undefined) =>
-    n === undefined ? undefined : objectMembers(source, decls, n, depth + 1);
-  const own = (nodes: Node[]): Member[] => nodes.map((m) => ({ node: m }));
+  const next = (n: Node | undefined, e: Env = env) =>
+    n === undefined ? undefined : objectMembers(source, decls, n, e, depth + 1);
+  const own = (nodes: Node[], e: Env): Member[] => nodes.map((m) => ({ node: m, env: e }));
   switch (node.type) {
     case "TSTypeLiteral":
-      return own(children(node, "members"));
+      return own(children(node, "members"), env);
     case "TSParenthesizedType":
       return next(child(node, "typeAnnotation"));
     case "TSIntersectionType": {
-      const parts = children(node, "types").map(next);
+      const parts = children(node, "types").map((t) => next(t));
       return parts.every((p) => p !== undefined) ? parts.flat() : undefined;
     }
-    case "TSTypeReference": {
-      const name = identifierName(child(node, "typeName"));
-      const args = children(child(node, "typeParameters") ?? node, "params");
+    case "TSTypeReference":
+    case "TSExpressionWithTypeArguments":
+    case "TSInterfaceHeritage": {
+      const param = parameterReference(node, env);
+      if (param !== undefined) return next(param.binding.node, param.binding.env);
+      const name = identifierName(
+        child(node, node.type === "TSTypeReference" ? "typeName" : "expression"),
+      );
+      const args = typeArguments(node);
       if (name === undefined) return undefined;
       // The outermost modifier wins: it is applied last.
       if (name === "Partial" && args.length === 1)
@@ -419,20 +562,61 @@ function objectMembers(
       if (name === "Readonly" && args.length === 1)
         return next(args[0])?.map((m) => ({ ...m, readonly: true }));
       if ((name === "Omit" || name === "Pick") && args.length === 2) {
-        const keys = literalKeys(args[1]);
+        const keys = literalKeys(args[1], env);
         return next(args[0])?.filter(
-          (m) => keys.includes(memberKey(source, m.node)) === (name === "Pick"),
+          (m) =>
+            m.unexpanded === true || keys.includes(memberKey(source, m.node)) === (name === "Pick"),
         );
       }
-      const decl = decls.get(name)?.find((d) => d.kind === "type");
-      if (decl?.node.type === "TSTypeAliasDeclaration")
-        return next(child(decl.node, "typeAnnotation"));
-      if (decl?.node.type === "TSInterfaceDeclaration")
-        return own(children(child(decl.node, "body")!, "body"));
-      return undefined;
+      const types = decls.get(name)?.filter((d) => d.kind === "type") ?? [];
+      const alias = types.find((d) => d.node.type === "TSTypeAliasDeclaration");
+      if (alias !== undefined)
+        return next(child(alias.node, "typeAnnotation"), bindTypeParameters(alias.node, args, env));
+      const interfaces = types.filter((d) => d.node.type === "TSInterfaceDeclaration");
+      if (interfaces.length === 0) return undefined;
+      const inherited: Member[] = [];
+      const declared: Member[] = [];
+      for (const { node: decl } of interfaces) {
+        const declEnv = bindTypeParameters(decl, args, env);
+        for (const heritage of children(decl, "extends"))
+          inherited.push(
+            ...(next(heritage, declEnv) ?? [{ node: heritage, env: declEnv, unexpanded: true }]),
+          );
+        declared.push(...own(children(child(decl, "body")!, "body"), declEnv));
+      }
+      return [...overridden(source, inherited, declared), ...declared];
     }
     default:
       return undefined;
+  }
+}
+
+/**
+ * The inherited members an interface keeps: not those it declares itself under the same name,
+ * and a field once when two bases both have it.
+ */
+function overridden(source: string, inherited: Member[], declared: Member[]): Member[] {
+  const ownKeys = new Set(declared.map((m) => memberKey(source, m.node)).filter((k) => k !== ""));
+  const seen = new Set<string>();
+  return inherited.filter((m) => {
+    if (m.unexpanded === true) return true;
+    const key = memberKey(source, m.node);
+    if (key === "") return true;
+    if (ownKeys.has(key)) return false;
+    if (m.node.type !== "TSPropertySignature") return true;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/** Walks `node` with the type parameters of `env` in scope, and the arguments they stand for. */
+function walkExpanded(cutter: Cutter, node: Node, env: Env, seen = new Set<Binding>()): void {
+  cutter.walk(node, new Set(env.keys()));
+  for (const binding of env.values()) {
+    if (binding.node === undefined || seen.has(binding)) continue;
+    seen.add(binding);
+    walkExpanded(cutter, binding.node, binding.env, seen);
   }
 }
 
@@ -500,10 +684,18 @@ function outline(
 
   const fields = members.map((m): OutlineField => {
     const member = m.node;
+    if (m.unexpanded === true) {
+      const base = squash(render(source, member, m.env));
+      return {
+        name: `extends ${base}`,
+        doc: "",
+        text: `  // extends ${base} — not expanded: its fields are not shown`,
+      };
+    }
     const docLine = firstDocLine(docComment(member));
     const shownDoc = docLine === undefined ? "" : `  ${docLine}`;
     if (member.type !== "TSPropertySignature") {
-      const shown = squash(source.slice(member.start, member.end)).slice(0, OUTLINE_TYPE_CHARS);
+      const shown = squash(render(source, member, m.env)).slice(0, OUTLINE_TYPE_CHARS);
       return { name: shown.slice(0, 40), doc: shownDoc, text: `  ${shown}` };
     }
     const type = child(child(member, "typeAnnotation") ?? member, "typeAnnotation");
@@ -511,7 +703,7 @@ function outline(
     const shownKey = member.computed === true ? `[${key}]` : key;
     const optional = (m.optional ?? member.optional === true) ? "?" : "";
     const readonly = (m.readonly ?? member.readonly === true) ? "readonly " : "";
-    const shownType = type === undefined ? "unknown" : summarizeType(source, type);
+    const shownType = type === undefined ? "unknown" : summarizeType(source, type, m.env);
     return {
       name: shownKey,
       doc: shownDoc,
@@ -660,7 +852,7 @@ export function extractParamsContract(
   // whole closure can run to hundreds of names, most of them far from the params.
   const members = objectMembers(dts, decls, root.type);
   const named = new Cutter(decls, false);
-  for (const node of members?.map((m) => m.node) ?? [root.type]) named.walk(node, new Set());
+  for (const m of members ?? [{ node: root.type, env: NO_ENV }]) walkExpanded(named, m.node, m.env);
   const outlineSdkTypes = [...named.sdkTypes].sort();
   const doc = root.declared === undefined ? undefined : docComment(root.declared.statement);
   return {
