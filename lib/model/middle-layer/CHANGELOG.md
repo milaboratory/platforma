@@ -1,5 +1,25 @@
 # @milaboratories/pl-model-middle-layer
 
+## 1.41.2
+
+### Patch Changes
+
+- Updated dependencies [a8e8cbd]
+  - @milaboratories/pl-model-common@1.58.0
+
+## 1.41.1
+
+### Patch Changes
+
+- Updated dependencies [067b04b]
+  - @milaboratories/pl-model-common@1.57.0
+
+## 1.41.0
+
+### Minor Changes
+
+- 26adc15: `BlockStatusSummary.usage`: the peak CPU and RAM of the block's jobs and what they were granted, summed over the runner's `exec/telemetry` readings. Absent until a job reports; only the k8s runner does.
+
 ## 1.40.0
 
 ### Minor Changes

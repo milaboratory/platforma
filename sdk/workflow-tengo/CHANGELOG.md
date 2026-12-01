@@ -1,5 +1,121 @@
 # @platforma-sdk/workflow-tengo
 
+## 7.0.0
+
+### Major Changes
+
+- b511609: Every exec must state its CPU and RAM requests: `.cpu()` and `.mem()`, or `.resources({ cpu, ram })`
+  with numbers or formulas. An exec that leaves either out is refused when the workflow is rendered
+  ("exec.builder: a cpu request is required" / "a ram request is required"), instead of running on its
+  queue's defaults (16 cores and 32 GiB on the heavy queue), which fit no command in particular. The
+  block run telemetry shows what a command really uses. A zero RAM or VRAM size string (`.mem("0GiB")`)
+  is refused the same way.
+
+### Minor Changes
+
+- 25f446f: Exec fallbacks. `exec.builder()` gains `copy()`, `fallbacks(policy)`, `verify()` and `plan()`;
+  the run result gains `getAttempts()`. On a backend with RunCommand v3 a software failure is an
+  outcome: the outcome router runs the plan the policy names for the failure reason (SoftwareError
+  by exit code or log match, OOM, GPUMissed with backendHasGPU / timeout, ...), up to the backend's attempt cap, and raises the
+  same error text as before plus the attempt history when nothing applies. A successful attempt is
+  saved with WorkdirSave v3, when the backend has it, and restarted from a fresh working directory when that directory was
+  lost (a database restored from a snapshot), within the backend's infrastructure attempt budget. An
+  attempt the infrastructure failed (`InfraError`: a launch the cluster or the host refused, an image
+  that could not be pulled) is restarted the same way, on RunCommand v3: the workflow decides on every
+  infrastructure failure, and the backend relaunches nothing itself, an OOM kill included (a block
+  without an OOM handler fails on it). Infrastructure failures do not count against the attempt cap. With fallbacks the
+  stdout / stderr stream is a `StreamCollection/1` that follows the running attempt. An exec without
+  fallbacks renders the same `exec.exec` inputs as before. On a backend without RunCommand v3 no
+  failure is seen: a GPU plan gives way to its GPUMissed plan, then the OOM plan with the most RAM
+  runs in place of the plan reached, or that plan when there is no OOM handler, with a notice.
+
+  A job that no plan can continue fails with every attempt's log kept: each attempt's stream ends on
+  its own saved file, and so does the stream a viewer follows. The backend numbers the attempts of a job: a
+  fallback or a restart links the outcome of the run it continues, and the outcome carries the job's
+  counts. An attempt whose GPU was never granted does not count against the attempt cap, and a restart
+  (the RunCommand option `restarted`) spends the backend's infrastructure attempt budget
+  (`infraAttemptLimit`). Needs a backend with milaboratory/pl#2502.
+
+  Every command, RunCommand v3 included, is linked to the block's action context, so its run records
+  carry the block. RunCommand v3 needs a backend whose v3 schema takes the link (milaboratory/pl#2471).
+
+  `getAttempts()` is a record of how a run went, not a completion signal: on a result reused from an
+  exec rendered by an SDK before this one it never resolves, so do not await it.
+
+### Patch Changes
+
+- @platforma-open/milaboratories.software-ptabler@2.3.2
+- @platforma-open/milaboratories.software-ptexter@1.2.8
+
+## 6.25.0
+
+### Minor Changes
+
+- 067b04b: A dataset's enrichment is named by its column id. `DatasetOption.enrichments` and `DatasetSelection.enrichments` hold `{ id, label }` entries (`DatasetEnrichment`), where `id` is the id of the discovered column. `tableBuilder.addColumn` / `addColumns` take a column id — a block output or a discovered column — and `{ id, label }` entries. `EnrichmentRef`, `EnrichmentStep`, `LabeledEnrichmentRef`, `createEnrichmentRef` and `isEnrichmentRef` are removed; `tableBuilder` no longer takes `{ __isEnrichment: "v1" }` maps. A dataset selection saved with enrichments in the old format has to be picked again.
+
+### Patch Changes
+
+- @platforma-open/milaboratories.software-ptabler@2.3.2
+- @platforma-open/milaboratories.software-ptexter@1.2.8
+
+## 6.24.3
+
+### Patch Changes
+
+- 3c6a385: Fix annotations failing with "tpl.body() callback must return the same list of outputs". The annotations template no longer imports :workflow, whose outputs were added to it now that the backend evaluates each module once per run.
+
+  Subsets exported by annotations now show their rule label in dataset pickers instead of "Unlabeled", once the annotation block is rerun.
+
+## 6.24.2
+
+### Patch Changes
+
+- 8515c5b: A multi-result query result also links its data map as `dataMap`, and the `PColumnBundle` await state waits for it. A template that reads a bundle with `addMulti` no longer runs before the data map of the query reaches the result, for family-2 queries too. `data` is kept for templates that await it; the unmarshaller reads the map from whichever of the two is set.
+
+## 6.24.1
+
+### Patch Changes
+
+- 02dc91f: Fix `smart.field.getValue: field "data" is not set` when a template that awaits only the specs of a multi-result query (for example the `PColumnBundle` state over a bundle with `addMulti`) runs before the data map of the query is set. The items of such a result now carry a future of their data.
+
+## 6.24.0
+
+### Minor Changes
+
+- a992704: pt.workflow().name(...) names the ptabler run in telemetry and job listings
+
+### Patch Changes
+
+- 3bc40f8: pframes.processColumn batch mode: size batches from the real post-filter row count, not the pre-filter input.
+
+  When a filtered column (a subset) was passed to batch mode, the orchestrator estimated the batch count from the unfiltered input and raised the batch size to keep the total under `batch.maxBatches`. The split step re-derives the count from the true post-filter rows, but it can only grow the batch size, never shrink it, so the inflated size was never undone. A small subset of a large inline-JSON column then ran as a few large batches instead of many small parallel ones (same results, lower parallelism).
+
+  The orchestrator no longer sizes batches from any pre-count — it has none it can trust (partition counts for partitioned inputs, pre-filter counts for filtered ones). The cap is enforced per isolation scope in `:pframes.process-pcolumn-batch-split`, which has the true count. Batch boundaries change for filtered inputs, so previously cached per-batch results are invalidated once.
+
+## 6.23.0
+
+### Minor Changes
+
+- 863d3f0: `xsv.importFile` accepts `memFloor`, `memSlope` and `memIntercept`. They set the auto-sized RAM request of the import, the same way the setters of `pt.workflow()` do, and apply to "Parquet" storage. Before, a block could only replace the request with a fixed `mem`, so an import of a large table kept the default slope of 10 and asked for more memory than a node has.
+
+## 6.22.5
+
+### Patch Changes
+
+- 3a7d90c: exec: `getStdoutStream()` / `getStderrStream()` now read the stream from a dedicated exec output with a single pure getter. Before, the stream went through the `fileStreams` map with an ephemeral getter, which deduplication cannot see, so an exec whose log a block output referenced was re-executed on every re-run instead of being recovered.
+
+  exec: remove the unused `streamFile()` builder method, `getFileStream()` and the exec template's `fileStreams` output. A stream of an arbitrary file could only be read through the `fileStreams` map, which becomes final only when the command exits, so it had the same recovery problem and could not be fixed the same way.
+
+## 6.22.4
+
+### Patch Changes
+
+- c1869c8: Update pframes-rs-node, pframes-rs-wasip2 and polars-pf to 1.3.1. pframes-rs-node and polars-pf get fixes for security advisories in the Rust crates arrow, parquet, rustix and zstd. pframes-rs-wasip2 has no functional change. polars-pf also gets the spec engine changes of pframes-rs 1.3.0 (reverse linker traversal, an axis mapping underflow fix), which pframes-rs-wasip2 already has. Bump runenv-python-3 to 1.16.2, which bundles polars-pf 1.3.1 for ptabler.
+- Updated dependencies [c1869c8]
+- Updated dependencies [c1869c8]
+  - @platforma-open/milaboratories.software-ptabler@2.3.2
+  - @platforma-open/milaboratories.software-ptexter@1.2.8
+
 ## 6.22.3
 
 ### Patch Changes
