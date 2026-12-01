@@ -1,5 +1,6 @@
 import type { BlockStateOverview, Project } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
+import { projectIdInput, blockIdInput } from "./ids";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { blockView, readStorageView } from "./block-storage";
 import { readinessOf } from "./block-state";
@@ -79,8 +80,8 @@ export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): voi
         "(status NotCalculated) or is in limbo (results from before a block above changed: it " +
         "failed, was stopped, or ran again) returns at once with a `note`; run_block starts it.",
       inputSchema: z.object({
-        projectId: z.string().describe("Project ID"),
-        blockId: z.string().describe("Block ID to wait for"),
+        projectId: projectIdInput.describe("Project ID"),
+        blockId: blockIdInput.describe("Block ID to wait for"),
         timeout: z
           .number()
           .optional()

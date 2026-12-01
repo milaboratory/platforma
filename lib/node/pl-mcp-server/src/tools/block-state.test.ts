@@ -6,6 +6,7 @@ import type { BlockDataProject, SetBlockDataInput } from "./block-state";
 import { blockStatus, setBlockData, WRITE_RETRIES } from "./block-state";
 import { RESULT_CHAR_LIMIT, textResult } from "./types";
 import { UNSUPPORTED_BLOCK_API_TEXT } from "./block-api";
+import { asBlockId } from "./ids";
 
 type Payload = { operation: string; value: unknown; pluginId?: string };
 
@@ -46,7 +47,7 @@ const author = { authorId: "test", localVersion: 1 };
 function input(
   overrides: Partial<SetBlockDataInput>,
 ): Omit<SetBlockDataInput, "projectId" | "wait" | "timeout"> {
-  return { blockId: "b1", ...overrides };
+  return { blockId: asBlockId("b1"), ...overrides };
 }
 
 type Result = { content: { text: string }[]; isError?: boolean };
@@ -291,7 +292,10 @@ describe("set_block_data", () => {
 
   test("an unknown block is refused", async () => {
     const { project, writes } = stubProject(storage({ a: 1 }));
-    const result = await setBlockData(project, author, { ...input({ data: {} }), blockId: "zz" });
+    const result = await setBlockData(project, author, {
+      ...input({ data: {} }),
+      blockId: asBlockId("zz"),
+    });
     expect(errorText(result)).toContain("not found");
     expect(writes).toEqual([]);
   });

@@ -1,7 +1,12 @@
 import { describe, expect, test } from "vitest";
 import type { ProjectId } from "../model/project_model";
 import type { SlotProject } from "./project_holds";
-import { isProjectInUseError, ProjectInUseError, ProjectSlots } from "./project_holds";
+import {
+  asProjectHolder,
+  isProjectInUseError,
+  ProjectInUseError,
+  ProjectSlots,
+} from "./project_holds";
 
 /**
  * The hold bookkeeping of {@link ProjectSlots} on projects that are plain objects, so every
@@ -71,7 +76,7 @@ function setup(
 
 /** Opens the project with one hold per label. */
 async function opened(s: ReturnType<typeof setup>, ...holders: string[]) {
-  const acquiring = Promise.all(holders.map((h) => s.slots.acquire(ID, h)));
+  const acquiring = Promise.all(holders.map((h) => s.slots.acquire(ID, asProjectHolder(h))));
   await settle();
   s.loads.at(-1)?.resolve();
   return await acquiring;
@@ -85,7 +90,11 @@ async function settle(): Promise<void> {
 describe("ProjectSlots", () => {
   test("concurrent acquires share one load and one project", async () => {
     const { slots, loads, projects } = setup();
-    const acquires = [slots.acquire(ID, "a"), slots.acquire(ID, "b"), slots.acquire(ID, "c")];
+    const acquires = [
+      slots.acquire(ID, asProjectHolder("a")),
+      slots.acquire(ID, asProjectHolder("b")),
+      slots.acquire(ID, asProjectHolder("c")),
+    ];
     await settle();
     expect(loads).toHaveLength(1);
     loads[0].resolve();
@@ -97,7 +106,10 @@ describe("ProjectSlots", () => {
 
   test("the project is destroyed only when the last hold is released", async () => {
     const { slots, loads, projects, published } = setup();
-    const acquiring = Promise.all([slots.acquire(ID, "a"), slots.acquire(ID, "b")]);
+    const acquiring = Promise.all([
+      slots.acquire(ID, asProjectHolder("a")),
+      slots.acquire(ID, asProjectHolder("b")),
+    ]);
     await settle();
     loads[0].resolve();
     const [a, b] = await acquiring;
@@ -116,7 +128,10 @@ describe("ProjectSlots", () => {
 
   test("a second release does nothing, and an ended handle has no project", async () => {
     const { slots, loads } = setup();
-    const acquiring = Promise.all([slots.acquire(ID, "a"), slots.acquire(ID, "b")]);
+    const acquiring = Promise.all([
+      slots.acquire(ID, asProjectHolder("a")),
+      slots.acquire(ID, asProjectHolder("b")),
+    ]);
     await settle();
     loads[0].resolve();
     const [a] = await acquiring;
@@ -130,13 +145,13 @@ describe("ProjectSlots", () => {
 
   test("an acquire right after the last release waits for the destroy and loads anew", async () => {
     const { slots, loads, projects } = setup();
-    const first = slots.acquire(ID, "a");
+    const first = slots.acquire(ID, asProjectHolder("a"));
     await settle();
     loads[0].resolve();
     const a = await first;
     const destroyed = a.release();
     expect(slots.get(ID)).toBeUndefined();
-    const second = slots.acquire(ID, "b");
+    const second = slots.acquire(ID, asProjectHolder("b"));
     await destroyed;
     await settle();
     expect(projects[0].destroyed).toBe(true);
@@ -148,12 +163,15 @@ describe("ProjectSlots", () => {
 
   test("a failed load rejects every waiter and leaves nothing behind", async () => {
     const { slots, loads } = setup();
-    const acquires = [slots.acquire(ID, "a"), slots.acquire(ID, "b")];
+    const acquires = [
+      slots.acquire(ID, asProjectHolder("a")),
+      slots.acquire(ID, asProjectHolder("b")),
+    ];
     await settle();
     loads[0].reject(new Error("load failed"));
     for (const acquire of acquires) await expect(acquire).rejects.toThrow("load failed");
     expect(slots.holders(ID)).toEqual([]);
-    const again = slots.acquire(ID, "c");
+    const again = slots.acquire(ID, asProjectHolder("c"));
     await settle();
     expect(loads).toHaveLength(2);
     loads[1].resolve();
@@ -162,7 +180,10 @@ describe("ProjectSlots", () => {
 
   test("eviction ends every hold with its reason and destroys the project", async () => {
     const { slots, loads, projects } = setup();
-    const acquiring = Promise.all([slots.acquire(ID, "a"), slots.acquire(ID, "b")]);
+    const acquiring = Promise.all([
+      slots.acquire(ID, asProjectHolder("a")),
+      slots.acquire(ID, asProjectHolder("b")),
+    ]);
     await settle();
     loads[0].resolve();
     const [a, b] = await acquiring;
@@ -177,7 +198,7 @@ describe("ProjectSlots", () => {
 
   test("eviction during the load rejects the waiters and destroys what the load produced", async () => {
     const { slots, loads, projects } = setup();
-    const acquire = slots.acquire(ID, "a");
+    const acquire = slots.acquire(ID, asProjectHolder("a"));
     await settle();
     const evicted = slots.evict(ID, "deleted");
     loads[0].resolve();
@@ -189,7 +210,7 @@ describe("ProjectSlots", () => {
 
   test("the project's own report that it was deleted evicts it", async () => {
     const { slots, loads, projects, goneCallbacks } = setup();
-    const acquire = slots.acquire(ID, "a");
+    const acquire = slots.acquire(ID, asProjectHolder("a"));
     await settle();
     loads[0].resolve();
     const a = await acquire;
@@ -201,11 +222,11 @@ describe("ProjectSlots", () => {
 
   test("a release while another acquire waits for the same load leaves the project loaded", async () => {
     const { slots, loads, projects } = setup();
-    const first = slots.acquire(ID, "a").then(async (a) => {
+    const first = slots.acquire(ID, asProjectHolder("a")).then(async (a) => {
       await a.release();
       return a;
     });
-    const second = slots.acquire(ID, "b");
+    const second = slots.acquire(ID, asProjectHolder("b"));
     await settle();
     loads[0].resolve();
     const [a, b] = await Promise.all([first, second]);
@@ -222,7 +243,10 @@ describe("ProjectSlots", () => {
     const { slots, loads, projects } = setup({
       beforeLoaded: (project, onGone) => onGone(project),
     });
-    const acquires = [slots.acquire(ID, "a"), slots.acquire(ID, "b")];
+    const acquires = [
+      slots.acquire(ID, asProjectHolder("a")),
+      slots.acquire(ID, asProjectHolder("b")),
+    ];
     await settle();
     loads[0].resolve();
     for (const acquire of acquires) await expect(acquire).rejects.toThrow(/not found/);
@@ -236,7 +260,7 @@ describe("ProjectSlots", () => {
   test("a load that fails because the project was deleted meanwhile says not found", async () => {
     let deleted = false;
     const { slots, loads } = setup({ deleted: () => deleted });
-    const acquire = slots.acquire(ID, "a");
+    const acquire = slots.acquire(ID, asProjectHolder("a"));
     await settle();
     deleted = true;
     loads[0].reject(new Error("resource 0x1 not found on the backend"));
@@ -244,7 +268,7 @@ describe("ProjectSlots", () => {
 
     // A project still listed fails with what the load said.
     deleted = false;
-    const again = slots.acquire(ID, "b");
+    const again = slots.acquire(ID, asProjectHolder("b"));
     await settle();
     loads[1].reject(new Error("connection lost"));
     await expect(again).rejects.toThrow("connection lost");
@@ -252,8 +276,8 @@ describe("ProjectSlots", () => {
 
   test("holders counts acquires still loading the project", async () => {
     const { slots, loads } = setup();
-    const a = slots.acquire(ID, "a");
-    const b = slots.acquire(ID, "b");
+    const a = slots.acquire(ID, asProjectHolder("a"));
+    const b = slots.acquire(ID, asProjectHolder("b"));
     expect(slots.holders(ID).sort()).toEqual(["a", "b"]);
     await settle();
     loads[0].resolve();
@@ -263,7 +287,7 @@ describe("ProjectSlots", () => {
 
   test("a refused delete removes nothing and leaves an acquire in flight alone", async () => {
     const { slots, loads, projects } = setup();
-    const loading = slots.acquire(ID, "desktop");
+    const loading = slots.acquire(ID, asProjectHolder("desktop"));
     await settle();
     let removed = false;
     const refused = slots.delete(
@@ -307,7 +331,7 @@ describe("ProjectSlots", () => {
       deleted = true;
     });
     await settle();
-    const late = s.slots.acquire(ID, "desktop");
+    const late = s.slots.acquire(ID, asProjectHolder("desktop"));
     await settle();
     // Held back: no load, no hold on the project being deleted.
     expect(s.loads).toHaveLength(1);
@@ -331,13 +355,13 @@ describe("ProjectSlots", () => {
     ).rejects.toThrow("write failed");
     expect(held.ended).toBe(false);
     expect(s.slots.get(ID)).toBe(s.projects[0]);
-    const second = await s.slots.acquire(ID, "b");
+    const second = await s.slots.acquire(ID, asProjectHolder("b"));
     expect(second.project).toBe(s.projects[0]);
   });
 
   test("closeAll waits for a load in flight and destroys what it produced", async () => {
     const { slots, loads, projects } = setup();
-    const acquire = slots.acquire(ID, "a");
+    const acquire = slots.acquire(ID, asProjectHolder("a"));
     acquire.catch(() => {});
     await settle();
     let closed = false;
@@ -355,13 +379,13 @@ describe("ProjectSlots", () => {
 
   test("after closeAll every hold has ended and acquires are refused", async () => {
     const { slots, loads, projects } = setup();
-    const acquire = slots.acquire(ID, "a");
+    const acquire = slots.acquire(ID, asProjectHolder("a"));
     await settle();
     loads[0].resolve();
     const a = await acquire;
     await slots.closeAll();
     expect(a.signal.reason).toBe("closed");
     expect(projects[0].destroyed).toBe(true);
-    await expect(slots.acquire(ID, "b")).rejects.toThrow("Middle layer is closed");
+    await expect(slots.acquire(ID, asProjectHolder("b"))).rejects.toThrow("Middle layer is closed");
   });
 });

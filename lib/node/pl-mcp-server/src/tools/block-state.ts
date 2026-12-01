@@ -1,6 +1,7 @@
 import type { MutateBlockStorageOps, Project } from "@milaboratories/pl-middle-layer";
 import { BlockStorageChangedError } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
+import { projectIdInput, blockIdInput } from "./ids";
 import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
 import {
   blockView,
@@ -70,8 +71,8 @@ export type BlockDataProject = {
 export const WRITE_RETRIES = 3;
 
 const setBlockDataInput = z.object({
-  projectId: z.string().describe("Project ID"),
-  blockId: z.string().describe("Block ID"),
+  projectId: projectIdInput.describe("Project ID"),
+  blockId: blockIdInput.describe("Block ID"),
   pluginId: z
     .string()
     .optional()
@@ -463,7 +464,7 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
         `${OVERVIEW_DEFAULT_LIMIT} blocks unless \`limit\` says otherwise; page with \`offset\`, ` +
         "or ask for some blocks by id with `blockIds`.",
       inputSchema: z.object({
-        projectId: z.string().describe("Project ID"),
+        projectId: projectIdInput.describe("Project ID"),
         blockIds: z
           .array(z.string())
           .optional()
@@ -545,8 +546,8 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
         '- `plugins["counter"]` — one plugin\'s data\n' +
         "- `({ preset: outputs.preset?.value, qc: outputs.qc?.value })` — several outputs",
       inputSchema: z.object({
-        projectId: z.string().describe("Project ID"),
-        blockId: z.string().describe("Block ID"),
+        projectId: projectIdInput.describe("Project ID"),
+        blockId: blockIdInput.describe("Block ID"),
         transform: z
           .string()
           .optional()
