@@ -10,11 +10,15 @@ import {
   upstreamOfMarker,
 } from "./settle";
 import type { WaitContext } from "./settle";
+import { asBlockId } from "./ids";
 
 type Outputs = Record<
   string,
   { ok: true; value: unknown; stable: boolean } | { ok: false; errors: string[] }
 >;
+
+/** The block every test waits for. */
+const B = asBlockId("b");
 
 const stable = (value: unknown) => ({ ok: true as const, value, stable: true });
 const pending = () => ({ ok: true as const, value: undefined, stable: false });
@@ -81,7 +85,7 @@ describe("awaitBlockSettled", () => {
     const { project } = fakeProject({
       state: { author: ours, outputs: { a: stable(1), b: failed() } },
     });
-    const result = await awaitBlockSettled(project, "b", {
+    const result = await awaitBlockSettled(project, B, {
       timeoutMs: 1000,
       expectAuthor: ours,
       waitForRun: false,
@@ -94,7 +98,7 @@ describe("awaitBlockSettled", () => {
     const fake = fakeProject({
       state: { author: { authorId: "mcp", localVersion: 2 }, outputs: { a: stable(1) } },
     });
-    const wait = awaitBlockSettled(fake.project, "b", {
+    const wait = awaitBlockSettled(fake.project, B, {
       timeoutMs: 5000,
       expectAuthor: ours,
       waitForRun: false,
@@ -112,7 +116,7 @@ describe("awaitBlockSettled", () => {
     const { project } = fakeProject({
       state: { author: { authorId: "desktop", localVersion: 9 }, outputs: { a: stable(1) } },
     });
-    const result = await awaitBlockSettled(project, "b", { timeoutMs: 1000, waitForRun: false });
+    const result = await awaitBlockSettled(project, B, { timeoutMs: 1000, waitForRun: false });
     expect(result.settled).toBe(true);
   });
 
@@ -120,7 +124,7 @@ describe("awaitBlockSettled", () => {
     const { project } = fakeProject({
       state: { author: { authorId: "mcp", localVersion: 4 }, outputs: { a: stable(1) } },
     });
-    const result = await awaitBlockSettled(project, "b", {
+    const result = await awaitBlockSettled(project, B, {
       timeoutMs: 1000,
       expectAuthor: ours,
       waitForRun: false,
@@ -140,7 +144,7 @@ describe("awaitBlockSettled", () => {
         ],
       });
       const started = Date.now();
-      const result = await awaitBlockSettled(project, "b", {
+      const result = await awaitBlockSettled(project, B, {
         timeoutMs: 10_000,
         expectAuthor: ours,
         waitForRun: false,
@@ -165,7 +169,7 @@ describe("awaitBlockSettled", () => {
         { id: "b", calculationStatus: "NotCalculated", upstreams: ["up"] },
       ],
     });
-    const result = await awaitBlockSettled(project, "b", { timeoutMs: 300, waitForRun: false });
+    const result = await awaitBlockSettled(project, B, { timeoutMs: 300, waitForRun: false });
     expect(result).toEqual({
       settled: false,
       stoppedBy: "timeout",
@@ -183,7 +187,7 @@ describe("awaitBlockSettled", () => {
     const controller = new AbortController();
     setTimeout(() => controller.abort(), 100);
     const started = Date.now();
-    const result = await awaitBlockSettled(project, "b", {
+    const result = await awaitBlockSettled(project, B, {
       timeoutMs: 10_000,
       signal: controller.signal,
       waitForRun: false,
@@ -194,7 +198,7 @@ describe("awaitBlockSettled", () => {
 
   test("does not spin on a state that never changes", async () => {
     const fake = fakeProject({ state: { outputs: { a: pending() } } });
-    await awaitBlockSettled(fake.project, "b", { timeoutMs: 300, waitForRun: false });
+    await awaitBlockSettled(fake.project, B, { timeoutMs: 300, waitForRun: false });
     expect(fake.looks()).toBeLessThanOrEqual(3);
   });
 
@@ -203,7 +207,7 @@ describe("awaitBlockSettled", () => {
       state: { outputs: { a: stable(1) } },
       blocks: [{ id: "b", calculationStatus: "Running", upstreams: [] }],
     });
-    const wait = awaitBlockSettled(fake.project, "b", { timeoutMs: 5000, waitForRun: true });
+    const wait = awaitBlockSettled(fake.project, B, { timeoutMs: 5000, waitForRun: true });
     await delay(150);
     fake.set({ blocks: [{ id: "b", calculationStatus: "Done", upstreams: [] }] });
     const result = await wait;
@@ -220,7 +224,7 @@ describe("awaitBlockSettled", () => {
         { id: "b", calculationStatus: "Running", upstreams: ["up"] },
       ],
     });
-    const result = await awaitBlockSettled(project, "b", { timeoutMs: 300, waitForRun: true });
+    const result = await awaitBlockSettled(project, B, { timeoutMs: 300, waitForRun: true });
     expect(result).toMatchObject({
       settled: false,
       stoppedBy: "timeout",
@@ -237,20 +241,20 @@ describe("awaitBlockSettled", () => {
       state: { outputs: {} },
       blocks: [{ id: "b", calculationStatus: status, upstreams: [] }],
     });
-    const result = await awaitBlockSettled(project, "b", { timeoutMs: 5000, waitForRun: true });
+    const result = await awaitBlockSettled(project, B, { timeoutMs: 5000, waitForRun: true });
     expect(result).toMatchObject({ settled: false, stoppedBy });
   });
 
   test("a block removed while waiting ends the wait", async () => {
     const { project } = fakeProject({ state: { outputs: { a: pending() } }, blocks: [] });
-    const result = await awaitBlockSettled(project, "b", { timeoutMs: 5000, waitForRun: false });
+    const result = await awaitBlockSettled(project, B, { timeoutMs: 5000, waitForRun: false });
     expect(result).toMatchObject({ settled: false, stoppedBy: "block-gone" });
   });
 
   test("reports progress while it waits", async () => {
     const { project } = fakeProject({ state: { outputs: { a: pending() } } });
     const calls: number[] = [];
-    await awaitBlockSettled(project, "b", {
+    await awaitBlockSettled(project, B, {
       timeoutMs: 300,
       waitForRun: false,
       onProgress: (elapsed) => calls.push(elapsed),
@@ -271,7 +275,7 @@ describe("progress of a quiet wait", () => {
     const ctx: WaitContext = {
       mcpReq: { signal: new AbortController().signal, _meta: { progressToken: "t" }, notify },
     };
-    const waiting = awaitBlockSettled(project, "b", {
+    const waiting = awaitBlockSettled(project, B, {
       timeoutMs: 50_000,
       waitForRun: false,
       onProgress: progressReporter(ctx, "Waiting"),

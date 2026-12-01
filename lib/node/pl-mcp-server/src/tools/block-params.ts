@@ -4,6 +4,7 @@ import type { BlockKindReference } from "@platforma-sdk/model";
 import { z } from "zod";
 import { blockSpecInput, centralBlockRegistryUrl } from "./blocks";
 import { sdkTypesOf } from "./sdk-types";
+import { projectIdInput, blockIdInput } from "./ids";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, textResult } from "./types";
 import { findBlock } from "./readiness";
@@ -158,8 +159,8 @@ export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext
         "change an existing block use get_block_state and set_block_data.\n\n" +
         "Returns `{ kind, params }`. `kind` is absent for a block that declares none.",
       inputSchema: z.object({
-        projectId: z.string().describe("Project ID"),
-        blockId: z.string().describe("Block ID"),
+        projectId: projectIdInput.describe("Project ID"),
+        blockId: blockIdInput.describe("Block ID"),
       }),
     },
     async ({ projectId, blockId }) => {

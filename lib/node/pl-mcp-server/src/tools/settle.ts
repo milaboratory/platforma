@@ -1,3 +1,4 @@
+import type { BlockId } from "./ids";
 import type { AuthorMarker } from "./types";
 
 /** What {@link awaitBlockSettled} reads of a block state. */
@@ -22,7 +23,7 @@ export type SettleStateComputable<S extends SettleBlockState> = {
 /** What {@link awaitBlockSettled} needs of a project; a `Project` of the middle layer has it. */
 export type SettleProject<S extends SettleBlockState> = {
   overview: { getValue(): Promise<{ blocks: SettleOverviewBlock[] } | undefined> };
-  getBlockState(blockId: string): SettleStateComputable<S>;
+  getBlockState(blockId: BlockId): SettleStateComputable<S>;
 };
 
 /** Options of {@link awaitBlockSettled}. */
@@ -102,7 +103,7 @@ export const WAKE_INTERVAL_MS = 5000;
  */
 export async function awaitBlockSettled<S extends SettleBlockState>(
   project: SettleProject<S>,
-  blockId: string,
+  blockId: BlockId,
   options: SettleOptions,
 ): Promise<SettleResult<S>> {
   const start = Date.now();
@@ -156,7 +157,7 @@ export async function awaitChangeOrWake(
 
 async function settleLoop<S extends SettleBlockState>(
   project: SettleProject<S>,
-  blockId: string,
+  blockId: BlockId,
   options: SettleOptions,
   start: number,
   signal: AbortSignal,

@@ -1,5 +1,7 @@
+import type { ProjectId } from "@milaboratories/pl-model-common";
 import type { BlockStateOverview, Project } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
+import { type BlockId, projectIdInput, blockIdInput } from "./ids";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { blockView, readStorageView } from "./block-storage";
 import { readinessOf } from "./block-state";
@@ -46,8 +48,8 @@ function blockInfo(block: BlockStateOverview) {
 /** The answer for a block whose status ends the wait without results: not calculated, in limbo. */
 async function stoppedAnswer(
   project: Project,
-  projectId: string,
-  blockId: string,
+  projectId: ProjectId,
+  blockId: BlockId,
   status: "NotCalculated" | "Limbo",
 ) {
   const { block, error } = await findBlock(project, projectId, blockId);
@@ -81,8 +83,8 @@ export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): voi
         "failed, was stopped, or ran again) returns at once with a `note`; run_block starts it. " +
         "`waitForImports` also waits for the files the block imports (its `imports` summary).",
       inputSchema: z.object({
-        projectId: z.string().describe("Project ID"),
-        blockId: z.string().describe("Block ID to wait for"),
+        projectId: projectIdInput.describe("Project ID"),
+        blockId: blockIdInput.describe("Block ID to wait for"),
         timeout: z
           .number()
           .optional()

@@ -1,6 +1,6 @@
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import type { MiddleLayer, ProjectId } from "@milaboratories/pl-middle-layer";
-import { Project } from "@milaboratories/pl-middle-layer";
+import type { MiddleLayer, ProjectHolder, ProjectId } from "@milaboratories/pl-middle-layer";
+import { asProjectHolder, Project } from "@milaboratories/pl-middle-layer";
 import { PlMcpServer } from "@milaboratories/pl-mcp-server";
 import type { McpSecret } from "@milaboratories/pl-mcp-server";
 import { describe, expect, test, vi } from "vitest";
@@ -57,8 +57,11 @@ async function blockIds(client: Client, projectId: string): Promise<string[]> {
   return overview.blocks.map((b) => b.id);
 }
 
+/** The holder the tests take a hold under, standing in for the application. */
+const DESKTOP = asProjectHolder("desktop");
+
 /** The holders of the project other than test stand-ins, i.e. the MCP server's. */
-function mcpHolders(ml: MiddleLayer, id: ProjectId): string[] {
+function mcpHolders(ml: MiddleLayer, id: ProjectId): ProjectHolder[] {
   return ml.projectHolders(id).filter((holder) => holder.startsWith("mcp:"));
 }
 
@@ -88,7 +91,7 @@ async function withTabClosedAfterCommit<T>(
   txName: string,
   tool: () => Promise<T>,
 ): Promise<T> {
-  const tab = await ml.acquireProject(id, "desktop");
+  const tab = await ml.acquireProject(id, DESKTOP);
   await untilServerLetsGo(ml, id);
   let heldByCall: string[] = [];
   const hook = onceAfterWriteTx(ml.pl, `ProjectAction: ${txName}`, async () => {
@@ -224,7 +227,7 @@ describe("project handles", () => {
 
         const inUse = await newProject(client, "Open in the application");
         await call(client, "get_project_overview", { projectId: inUse });
-        const tab = await ml.acquireProject(inUse, "desktop");
+        const tab = await ml.acquireProject(inUse, DESKTOP);
         try {
           const refusal = expectToolError(
             await client.callTool({ name: "delete_project", arguments: { projectId: inUse } }),
@@ -257,7 +260,7 @@ describe("project handles", () => {
           const blockId = await addBlock(client, projectId, tableTest);
 
           // The application runs the block; the server holds nothing when the wait starts.
-          const tab = await ml.acquireProject(projectId, "desktop");
+          const tab = await ml.acquireProject(projectId, DESKTOP);
           await untilServerLetsGo(ml, projectId);
           await tab.project.runBlock(blockId);
           let settled = false;
@@ -460,7 +463,7 @@ describe("project handles", () => {
         const table = firstTable(await call(client, "get_block_outputs", { projectId, blockId }));
         if (table === undefined) throw new Error("get_block_outputs resolved no table");
 
-        const tab = await ml.acquireProject(projectId, "desktop");
+        const tab = await ml.acquireProject(projectId, DESKTOP);
         try {
           // A new middle layer forgets every handle and gives back every hold; the tab keeps the
           // project, and with it the table, loaded.
