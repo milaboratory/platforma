@@ -4,7 +4,6 @@ import {
   deepEqual,
   diffValues,
   missingTopLevelKeys,
-  modelApiVersionOf,
   readStorageView,
 } from "./block-storage";
 import { outlineValue, stripBytes } from "./value-outline";
@@ -21,23 +20,6 @@ function storage(data: unknown, plugins: Record<string, { name: string; data: un
     ),
   };
 }
-
-const v3Block = { featureFlags: { requiresModelAPIVersion: 2 } };
-// Feature flags without `requiresModelAPIVersion`, as a legacy block has them.
-const legacyBlock = { featureFlags: {} };
-
-describe("modelApiVersionOf", () => {
-  test("reads the requiresModelAPIVersion flag, 1 when it is absent", () => {
-    expect(modelApiVersionOf(v3Block)).toBe(2);
-    expect(modelApiVersionOf(legacyBlock)).toBe(1);
-  });
-
-  test("without feature flags the storage format decides, else unknown", () => {
-    expect(modelApiVersionOf({ featureFlags: undefined }, storage({}))).toBe(2);
-    expect(modelApiVersionOf({ featureFlags: undefined }, { args: {} })).toBeUndefined();
-    expect(modelApiVersionOf(undefined)).toBeUndefined();
-  });
-});
 
 describe("readStorageView", () => {
   test("reads data, version and registered plugins", () => {
@@ -62,12 +44,11 @@ describe("readStorageView", () => {
 
 describe("blockView", () => {
   test("a BlockModelV3 block shows data, plugins and an output summary", () => {
-    const view = blockView(v3Block, {
+    const view = blockView({
       blockStorage: storage({ a: 1 }, { counter: { name: "counterPlugin", data: { count: 1 } } }),
       outputs: { x: { ok: true, value: 5, stable: true } },
     });
     expect(view).toEqual({
-      modelApiVersion: 2,
       dataVersion: "v3",
       data: { a: 1 },
       plugins: { counter: { name: "counterPlugin", dataVersion: "v1", data: { count: 1 } } },
@@ -75,19 +56,9 @@ describe("blockView", () => {
     });
   });
 
-  test("a legacy block shows its outputs and no data", () => {
-    const view = blockView(legacyBlock, {
-      blockStorage: { args: { secret: 1 } },
-      outputs: { x: { ok: true, value: 5, stable: true } },
-    });
-    expect(view).toMatchObject({ modelApiVersion: 1, legacy: true });
-    expect(view).not.toHaveProperty("data");
-    expect(view.outputs).toHaveLength(1);
-  });
-
   test("large data comes as an outline with a hint", () => {
     const big = { rows: Array.from({ length: 5000 }, (_, i) => `row-${i}-with-some-text`) };
-    const view = blockView(v3Block, { blockStorage: storage(big), outputs: {} });
+    const view = blockView({ blockStorage: storage(big), outputs: {} });
     expect(view).not.toHaveProperty("data");
     expect(view).toMatchObject({
       dataOutline: { type: "object", keys: 1, fields: { rows: { type: "array", length: 5000 } } },

@@ -1,5 +1,16 @@
 # @platforma-sdk/workflow-tengo
 
+## 6.25.0
+
+### Minor Changes
+
+- 067b04b: A dataset's enrichment is named by its column id. `DatasetOption.enrichments` and `DatasetSelection.enrichments` hold `{ id, label }` entries (`DatasetEnrichment`), where `id` is the id of the discovered column. `tableBuilder.addColumn` / `addColumns` take a column id — a block output or a discovered column — and `{ id, label }` entries. `EnrichmentRef`, `EnrichmentStep`, `LabeledEnrichmentRef`, `createEnrichmentRef` and `isEnrichmentRef` are removed; `tableBuilder` no longer takes `{ __isEnrichment: "v1" }` maps. A dataset selection saved with enrichments in the old format has to be picked again.
+
+### Patch Changes
+
+- @platforma-open/milaboratories.software-ptabler@2.3.2
+- @platforma-open/milaboratories.software-ptexter@1.2.8
+
 ## 6.24.3
 
 ### Patch Changes
