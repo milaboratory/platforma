@@ -7,10 +7,9 @@ import type {
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import {
   clampRange,
-  compilePattern,
   decodeContent,
   type FileBlobDriver,
   fileHandlesResult,
@@ -19,12 +18,14 @@ import {
   invalidNewImportHandles,
   listFilesResult,
   listLocalFolder,
+  matchNames,
   pageEntries,
+  PATTERN_TIME_BUDGET_MS,
+  PatternError,
   parseBlobHandle,
   READ_CONTENT_CHARS,
   READ_MAX_BYTES,
   readFileResult,
-  wholeUtf8Length,
 } from "./files";
 import {
   awaitImportsDone,
@@ -121,32 +122,49 @@ describe("pageEntries", () => {
     type: name === "d" ? ("dir" as const) : ("file" as const),
   }));
 
-  test("sorts by name and pages", () => {
-    const first = pageEntries(entries, { offset: 0, limit: 2 });
+  test("sorts by name and pages", async () => {
+    const first = await pageEntries(entries, { offset: 0, limit: 2 });
     expect(first.page.map((e) => e.name)).toEqual(["a", "b"]);
     expect(first).toMatchObject({ total: 5, hasMore: true, nextOffset: 2 });
-    const last = pageEntries(entries, { offset: 4, limit: 2 });
+    const last = await pageEntries(entries, { offset: 4, limit: 2 });
     expect(last.page.map((e) => e.name)).toEqual(["e"]);
     expect(last.hasMore).toBe(false);
     expect(last.nextOffset).toBeUndefined();
   });
 
-  test("filters by pattern and type before paging", () => {
-    const page = pageEntries(entries, { pattern: /^[a-c]$/, type: "file", offset: 0, limit: 10 });
+  test("filters by pattern and type before paging", async () => {
+    const page = await pageEntries(entries, {
+      pattern: "^[a-c]$",
+      type: "file",
+      offset: 0,
+      limit: 10,
+    });
     expect(page.page.map((e) => e.name)).toEqual(["a", "b", "c"]);
-    expect(pageEntries(entries, { type: "dir", offset: 0, limit: 10 }).total).toBe(1);
+    expect((await pageEntries(entries, { type: "dir", offset: 0, limit: 10 })).total).toBe(1);
   });
 
-  test("an invalid pattern is reported", () => {
-    expect(typeof compilePattern("(")).toBe("string");
-    expect(compilePattern("")).toBeUndefined();
+  test("an invalid pattern is reported", async () => {
+    await expect(matchNames("(", ["a"])).rejects.toThrow(
+      /^`pattern` is not a valid regular expression: SyntaxError/,
+    );
+  });
+
+  test("a catastrophic pattern is stopped by the time budget", async () => {
+    const names = ["a".repeat(30) + "!", "aaa"];
+    const started = Date.now();
+    const err = await matchNames("^(a+)+$", names).catch((e: unknown) => e);
+    const elapsed = Date.now() - started;
+    expect(err).toBeInstanceOf(PatternError);
+    expect((err as PatternError).message).toMatch(/took longer than 500 ms to match 2 names/);
+    expect(elapsed).toBeGreaterThanOrEqual(PATTERN_TIME_BUDGET_MS);
+    expect(elapsed).toBeLessThan(PATTERN_TIME_BUDGET_MS + 1000);
   });
 });
 
 describe("list_files", () => {
   test("lists a local folder with a regexp, sizes on the page only", async () => {
     const page = await listLocalFolder(dir, {
-      pattern: /_R1\.fastq\.gz$/,
+      pattern: "_R1\\.fastq\\.gz$",
       offset: 0,
       limit: 1,
     });
@@ -207,6 +225,18 @@ describe("list_files", () => {
     expect(out(await listFilesResult(ls, { path: dir, pattern: "(" }))).toMatch(
       /^ERROR: `pattern` is not a valid regular expression/,
     );
+  });
+
+  test("a pattern that takes too long is an error result, not a blocked server", async () => {
+    const name = "a".repeat(30) + "!";
+    const { ls } = fakeLs({
+      slow: [{ type: "file", name, fullPath: `slow/${name}`, handle: indexHandle(name), size: 1 }],
+    });
+    const slow = out(
+      await listFilesResult(ls, { storage: "library", path: "slow", pattern: "^(a+)+$" }),
+    );
+    expect(slow).toMatch(/^ERROR: `pattern` took longer than 500 ms to match 1 name\./);
+    expect(slow).toContain("Simplify it");
   });
 });
 
@@ -332,6 +362,30 @@ describe("read_file", () => {
     expect(Buffer.from(b64.base64, "base64")).toEqual(Buffer.from([1, 2, 0, 3]));
   });
 
+  test("text reads a byte at a time walk the file to its end", async () => {
+    const h = uploadHandle("/data/u.txt");
+    const content = Buffer.from("aé z😀!");
+    const { ls } = fakeLs({}, { [h]: content });
+    const seen: { offset: number; text: string }[] = [];
+    let offset: number | undefined = 0;
+    while (offset !== undefined) {
+      const r = out(await readFileResult(ls, noBlob, { handle: h, offset, length: 1 }, signal));
+      expect(r.encoding).toBe("utf-8");
+      expect(r.nextOffset === undefined || r.nextOffset > offset).toBe(true);
+      seen.push({ offset: r.offset, text: r.text });
+      offset = r.nextOffset;
+    }
+    expect(seen.map((s) => s.text).join("")).toBe("aé z😀!");
+    expect(seen.map((s) => s.offset)).toEqual([0, 1, 3, 4, 5, 9]);
+  });
+
+  test("a read that starts inside a character reports where it really started", async () => {
+    const h = uploadHandle("/data/u.txt");
+    const { ls } = fakeLs({}, { [h]: Buffer.from("aé z") });
+    const r = out(await readFileResult(ls, noBlob, { handle: h, offset: 2, length: 1 }, signal));
+    expect(r).toMatchObject({ offset: 3, bytesRead: 1, text: " ", nextOffset: 4 });
+  });
+
   test("an upload:// handle is read through the ls driver", async () => {
     const h = uploadHandle("/data/a.csv");
     const { ls } = fakeLs({}, { [h]: Buffer.from("a,b\n1,2\n") });
@@ -394,17 +448,38 @@ describe("read_file", () => {
 });
 
 describe("decoding", () => {
-  test("a character cut by the range end is left for the next read", () => {
-    const bytes = Buffer.from("aé"); // 61 c3 a9
-    expect(wholeUtf8Length(bytes.subarray(0, 2))).toBe(1);
-    expect(wholeUtf8Length(bytes)).toBe(3);
-    const cut = decodeContent(bytes.subarray(0, 2), false);
-    expect(cut).toEqual({ encoding: "utf-8", text: "a", usedBytes: 1 });
+  test("a character cut by the range end is read to its end", () => {
+    const bytes = Buffer.from("aé z"); // 61 c3 a9 20 7a
+    expect(decodeContent(bytes, 2)).toEqual({
+      encoding: "utf-8",
+      text: "aé",
+      skippedBytes: 0,
+      usedBytes: 3,
+    });
+    // One byte asked, and it starts a two-byte character: the read still advances.
+    expect(decodeContent(bytes.subarray(1), 1)).toMatchObject({ text: "é", usedBytes: 2 });
+  });
+
+  test("a range that starts inside a character starts after it", () => {
+    const bytes = Buffer.from("é z"); // c3 a9 20 7a
+    expect(decodeContent(bytes.subarray(1), 1)).toEqual({
+      encoding: "utf-8",
+      text: " ",
+      skippedBytes: 1,
+      usedBytes: 1,
+    });
+    const emoji = Buffer.from("😀x"); // f0 9f 98 80 78
+    expect(decodeContent(emoji.subarray(1), 1)).toMatchObject({ text: "x", skippedBytes: 3 });
   });
 
   test("NUL bytes or invalid UTF-8 make it binary", () => {
-    expect(decodeContent(Buffer.from([0x61, 0]), true).encoding).toBe("binary");
-    expect(decodeContent(Buffer.from([0xff, 0xfe, 0x61]), true).encoding).toBe("binary");
+    expect(decodeContent(Buffer.from([0x61, 0])).encoding).toBe("binary");
+    expect(decodeContent(Buffer.from([0xff, 0xfe, 0x61]))).toEqual({
+      encoding: "binary",
+      usedBytes: 3,
+    });
+    // Binary content is the asked bytes, not the extra ones read past them.
+    expect(decodeContent(Buffer.from([1, 2, 0, 3, 4, 5]), 4).usedBytes).toBe(4);
   });
 
   test("ranges and blob handles", () => {
@@ -578,5 +653,39 @@ describe("import progress in outputs", () => {
     );
     expect(wait).toMatchObject({ done: false, aborted: false });
     expect(wait.imports?.notStarted).toBe(1);
+  });
+
+  test("awaitImportsDone looks again every 5 s without a change, and ends on the request's abort", async () => {
+    vi.useFakeTimers();
+    try {
+      const looks: number[] = [];
+      const controller = new AbortController();
+      const pending = awaitImportsDone(
+        {
+          getFullValue: async () => ({
+            value: { outputs: { h: { ok: true, value: progress(false) } } },
+            uTag: "1",
+          }),
+          // A state that never changes: only a wake-up or the abort ends a wait.
+          awaitChange: (s?: AbortSignal) =>
+            new Promise<void>((_, reject) =>
+              s?.addEventListener("abort", () => reject(new Error("aborted"))),
+            ),
+        },
+        {
+          timeoutMs: 60_000,
+          signal: controller.signal,
+          onProgress: (elapsedMs) => looks.push(elapsedMs),
+        },
+      );
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(looks).toEqual([0, 5_000, 10_000]);
+      controller.abort();
+      await vi.advanceTimersByTimeAsync(0);
+      const wait = await pending;
+      expect(wait).toMatchObject({ done: false, aborted: true, waitedMs: 12_000 });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
