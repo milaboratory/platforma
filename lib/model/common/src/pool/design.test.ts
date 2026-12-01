@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+  designAnalyses,
   designTensorId,
   designTensorIds,
   designTensorSamples,
@@ -115,5 +116,93 @@ describe("designTensorSamples", () => {
     expect(
       samples({ __isDesignTensor: true, design, type: "panel", tensor: "nope" }),
     ).toBeUndefined();
+  });
+});
+
+describe("designAnalyses", () => {
+  const of = (analyses: ReturnType<typeof designAnalyses>) =>
+    analyses.map((analysis) =>
+      analysis.tensors.map((id) => parseDesignTensorId(id).tensor ?? "recurrence"),
+    );
+
+  test("a panel runs with the trajectories through its arms, as one analysis", () => {
+    // the alpaca shape: a panning line and a control off one pool, one click
+    expect(of(designAnalyses(design, data))).toEqual([
+      ["panel:Rep1", "trajectory:R2", "trajectory:NEG"],
+    ]);
+    expect(designAnalyses(design, data)[0]!.panel).toBe(
+      designTensorId({ __isDesignTensor: true, design, type: "panel", tensor: "panel:Rep1" }),
+    );
+  });
+
+  test("an arm that holds no trajectory still gives the panel its analysis", () => {
+    // ten one-sample arms under an unsequenced anchor: the arms are the whole comparison
+    const arms: ExperimentDesignData = {
+      ...data,
+      trajectories: {},
+      panels: {
+        "panel:IMM": {
+          anchor: { material: "IMM", reads: [] },
+          arms: [{ material: "ES2", positions: [["ES2"]], trajectories: [] }],
+        },
+      },
+    };
+    expect(of(designAnalyses(design, arms))).toEqual([["panel:IMM"]]);
+  });
+
+  test("separate roots of one design stay separate", () => {
+    // a ratio across them would compare two libraries
+    const roots: ExperimentDesignData = {
+      ...data,
+      trajectories: { "trajectory:A": { positions: [["A"]], pieceOf: [null] } },
+      panels: {
+        "panel:IMM": {
+          anchor: { material: "IMM", reads: [] },
+          arms: [{ material: "a", positions: [["A"]], trajectories: ["trajectory:A"] }],
+        },
+        "panel:NAIVE": { anchor: { material: "NAIVE", reads: [] }, arms: [] },
+      },
+    };
+    expect(of(designAnalyses(design, roots))).toEqual([
+      ["panel:IMM", "trajectory:A"],
+      ["panel:NAIVE"],
+    ]);
+  });
+
+  test("a trajectory the arms of two panels name joins the first of them", () => {
+    const twice: ExperimentDesignData = {
+      ...data,
+      trajectories: { "trajectory:A": { positions: [["A"], ["B"]], pieceOf: [null, null] } },
+      panels: {
+        "panel:1": {
+          anchor: { material: "LIB", reads: ["LIB"] },
+          arms: [{ material: "a", positions: [["A"]], trajectories: ["trajectory:A"] }],
+        },
+        "panel:2": {
+          anchor: { material: "A", reads: ["A"] },
+          arms: [{ material: "b", positions: [["B"]], trajectories: ["trajectory:A"] }],
+        },
+      },
+    };
+    expect(of(designAnalyses(design, twice))).toEqual([["panel:1", "trajectory:A"], ["panel:2"]]);
+  });
+
+  test("a partition, and a trajectory no panel covers, each stand alone", () => {
+    // the fork-and-merge shape: nothing published links the fork to the line it hangs off
+    const fork: ExperimentDesignData = {
+      ...data,
+      trajectories: { "trajectory:R3": { positions: [["R1"], ["R3"]], pieceOf: [null, null] } },
+      partitions: { "partition:R1": { material: "R1", positions: [["dep"], ["str"]] } },
+      panels: {},
+      recurrence: { positions: [["R1"], ["R3"]] },
+    };
+    expect(of(designAnalyses(design, fork))).toEqual([
+      ["trajectory:R3"],
+      ["partition:R1"],
+      ["recurrence"],
+    ]);
+    expect(designAnalyses(design, fork).every((analysis) => analysis.panel === undefined)).toBe(
+      true,
+    );
   });
 });

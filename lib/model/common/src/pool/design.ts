@@ -45,7 +45,11 @@ export type DesignTrajectory = {
 };
 
 /** Material split into pieces that are read side by side. */
-export type DesignPartition = { positions: DesignPosition[] };
+export type DesignPartition = {
+  /** The material that was split, as `anchor.material` is. Its name is in the labels. */
+  material: string;
+  positions: DesignPosition[];
+};
 
 /** One arm of a panel, naming the trajectories that pass through it. */
 export type DesignPanelArm = {
@@ -236,4 +240,59 @@ export function designTensorSamples(
     }
   }
   return [...out];
+}
+
+/**
+ * The tensors an analysis block runs in one pass: a panel and the trajectories through its arms,
+ * or a single tensor that no panel covers.
+ *
+ * A block filters these to the ones it can run; it does not regroup them. Enrichment keeps the
+ * panels and the lone trajectories, a sort block wants the partitions.
+ */
+export type DesignAnalysis = {
+  /** The panel the members hang off, where one covers them. First in `tensors`. */
+  panel?: DesignTensorId;
+  /** Members, the panel first where there is one. Never empty. */
+  tensors: DesignTensorId[];
+};
+
+/**
+ * Every analysis of one design, panels first, then the trajectories no panel covers, then the
+ * partitions, then the recurrence.
+ *
+ * Grouping goes no further than a panel's own arms. Two tensors that belong together through the
+ * design graph alone, such as a fork whose branches were pooled again, come out apart: the graph
+ * is not published, and widening this rule later needs no schema change.
+ *
+ * Separate roots of one design never join, which is what keeps a ratio from crossing two
+ * libraries. A trajectory named by the arms of two panels joins the first of them.
+ */
+export function designAnalyses(design: string, data: ExperimentDesignData): DesignAnalysis[] {
+  const id = (type: Exclude<DesignTensorType, "recurrence">, tensor: string) =>
+    designTensorId({ __isDesignTensor: true, design, type, tensor });
+  const out: DesignAnalysis[] = [];
+  const covered = new Set<string>();
+  for (const tensor of Object.keys(data.panels)) {
+    const panel = id("panel", tensor);
+    const through: DesignTensorId[] = [];
+    for (const arm of data.panels[tensor]!.arms) {
+      for (const trajectory of arm.trajectories) {
+        if (data.trajectories[trajectory] === undefined) continue;
+        if (covered.has(trajectory)) continue;
+        covered.add(trajectory);
+        through.push(id("trajectory", trajectory));
+      }
+    }
+    out.push({ panel, tensors: [panel, ...through] });
+  }
+  for (const tensor of Object.keys(data.trajectories)) {
+    if (!covered.has(tensor)) out.push({ tensors: [id("trajectory", tensor)] });
+  }
+  for (const tensor of Object.keys(data.partitions)) {
+    out.push({ tensors: [id("partition", tensor)] });
+  }
+  if (data.recurrence !== null) {
+    out.push({ tensors: [designTensorId({ __isDesignTensor: true, design, type: "recurrence" })] });
+  }
+  return out;
 }

@@ -12,7 +12,8 @@ one the way it picks a dataset. The design carries the tensors derived from its 
 no edges, so nothing downstream has to learn the graph vocabulary.
 
 - `pl-model-common`: the spec and data types, `DesignTensorId` with its create, parse and
-  guard functions, and `designTensorIds` / `designTensorSamples` over the data.
+  guard functions, `designTensorIds` / `designTensorSamples` over the data, and
+  `designAnalyses`, which groups the tensors an analysis block runs in one pass.
 - `@platforma-sdk/model`: `experimentDesign(ref)`, `listExperimentDesigns()` and
   `deriveExperimentDesignOptions()` for a block model.
 - `workflow-tengo`: `experiment-design.publish({ label, sampleAxis, samples, data })`.
