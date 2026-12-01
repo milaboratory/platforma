@@ -114,7 +114,6 @@ describe("describeBlockPack of a registry block", () => {
 
     expect(described).toEqual({
       kind,
-      modelAPIVersion: 2,
       declaredKind: kind,
       declaration: {
         format: "built",
@@ -150,7 +149,7 @@ describe("describeBlockPack of a registry block", () => {
       spec,
     );
 
-    expect(described).toEqual({ kind, modelAPIVersion: 2, declaredKind: kind });
+    expect(described).toEqual({ kind, declaredKind: kind });
   });
 });
 
@@ -196,7 +195,6 @@ describe("describeBlockPack of a dev block", () => {
 
     expect(described).toEqual({
       kind,
-      modelAPIVersion: 2,
       declaredKind: `${kindName}@1.1.0`,
       declaration: {
         format: "built",

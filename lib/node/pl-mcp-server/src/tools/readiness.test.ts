@@ -125,7 +125,7 @@ describe("buildReadiness", () => {
     ).toMatchObject({ prerun: "skipped", prerunReason: expect.any(String) });
   });
 
-  test("a legacy block (no model readiness) has no pre-run and keeps the stored facts", () => {
+  test("without model readiness there is no pre-run and the stored facts stay", () => {
     const b = overviewBlock({ id: "b", canRun: false, missingReference: true });
     const readiness = buildReadiness(b, [b], undefined);
     expect(readiness.prerun).toBeUndefined();

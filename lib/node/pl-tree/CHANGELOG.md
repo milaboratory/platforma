@@ -1,5 +1,12 @@
 # @milaboratories/pl-tree
 
+## 1.18.8
+
+### Patch Changes
+
+- @milaboratories/pl-client@3.27.1
+- @milaboratories/pl-errors@1.4.69
+
 ## 1.18.7
 
 ### Patch Changes

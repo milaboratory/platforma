@@ -50,7 +50,6 @@ describe("get_block_contract", () => {
   test("returns the built declaration of the kind the resolved block implements, whole", async () => {
     const { deps: d, described } = deps(async () => ({
       kind,
-      modelAPIVersion: 2,
       declaredKind: kind,
       declaration: { format: "built", text: builtDts, url: kindDtsUrl },
     }));
@@ -75,7 +74,6 @@ describe("get_block_contract", () => {
     const big = builtDts + `/** ${"x".repeat(DECLARATION_CAP_BYTES)} */\n`;
     const { deps: d } = deps(async () => ({
       kind,
-      modelAPIVersion: 2,
       declaredKind: kind,
       declaration: { format: "built", text: big, url: kindDtsUrl },
     }));
@@ -97,7 +95,6 @@ describe("get_block_contract", () => {
   test("a kind published before declarations is a note pointing to its file and the block", async () => {
     const { deps: d } = deps(async () => ({
       kind,
-      modelAPIVersion: 2,
       declaredKind: kind,
       declaration: { format: "legacy", text: "type Inlined = 1;", url: kindDtsUrl },
       homepage: "https://github.com/org/numbers",
@@ -124,7 +121,6 @@ describe("get_block_contract", () => {
     const fileUrl = "file:///blocks/numbers/node_modules/kind/dist/kind.d.ts";
     const built = deps(async () => ({
       kind,
-      modelAPIVersion: 2,
       declaredKind: newer,
       declaration: { format: "built", text: builtDts, url: fileUrl },
     }));
@@ -146,7 +142,6 @@ describe("get_block_contract", () => {
         await getBlockContract(
           deps(async () => ({
             kind,
-            modelAPIVersion: 2,
             declaredKind: kind,
             declaration: { format: "legacy", text: "type Inlined = 1;", url: fileUrl },
           })).deps,
@@ -214,22 +209,15 @@ describe("get_block_contract", () => {
 
   test("a block without a kind, or a kind without declarations, is a note", async () => {
     const noKind = JSON.parse(
-      resultOf(await getBlockContract(deps(async () => ({ modelAPIVersion: 1 })).deps, byKind))
-        .text,
+      resultOf(await getBlockContract(deps(async () => ({})).deps, byKind)).text,
     );
     expect(noKind).toEqual({
-      notes: [
-        "This block is built on the legacy block API: add_block does not accept it.",
-        "This block declares no kind, so add_block takes no params for it.",
-      ],
+      notes: ["This block declares no kind, so add_block takes no params for it."],
     });
 
     const noFiles = JSON.parse(
       resultOf(
-        await getBlockContract(
-          deps(async () => ({ kind, modelAPIVersion: 2, declaredKind: kind })).deps,
-          byKind,
-        ),
+        await getBlockContract(deps(async () => ({ kind, declaredKind: kind })).deps, byKind),
       ).text,
     );
     expect(noFiles).toEqual({ kind, notes: [`No declaration is published with kind ${kind}.`] });
