@@ -122,6 +122,27 @@ export type ExperimentDesignData = {
 export type DesignTensorType = "trajectory" | "partition" | "panel" | "recurrence";
 
 /**
+ * One tensor with the section it came from carried on it, which is how a reader that holds an
+ * id works with a design: the sections are how it is published, not how it is read.
+ */
+export type DesignTensor =
+  | ({ type: "trajectory" } & DesignTrajectory)
+  | ({ type: "partition" } & DesignPartition)
+  | ({ type: "panel" } & DesignPanel)
+  | ({ type: "recurrence" } & DesignRecurrence);
+
+/**
+ * A position as a string, so it can key a map or compare with `===`.
+ *
+ * A position is the samples read together at one point, as a set: two positions naming the same
+ * samples in a different order are the same position. Blocks store choices under these keys, so
+ * the string a position gives has to be the same one everywhere and over time.
+ */
+export function designPositionKey(position: DesignPosition): string {
+  return JSON.stringify([...position].sort());
+}
+
+/**
  * One tensor of one design, as a block stores a choice of it. The design is addressed by its
  * object id, the tensor by the key it has inside that design; recurrence is a design's only one
  * and so carries no tensor key. Tensor keys are opaque: they are never parsed.
@@ -168,6 +189,30 @@ export function designTensorId(key: DesignTensorKey): DesignTensorId {
 /** The design and the tensor an id was made of. */
 export function parseDesignTensorId(id: DesignTensorId): DesignTensorKey {
   return parseJson<DesignTensorKey>(id);
+}
+
+/**
+ * The tensor an id names, or undefined when the design does not have it. Saves every reader the
+ * switch over the four sections, and the flattened map most of them build to avoid it.
+ */
+export function designTensor(
+  data: ExperimentDesignData,
+  id: DesignTensorId,
+): DesignTensor | undefined {
+  const key = parseDesignTensorId(id);
+  if (key.type === "recurrence") {
+    return data.recurrence === null ? undefined : { type: "recurrence", ...data.recurrence };
+  }
+  if (key.type === "trajectory") {
+    const trajectory = data.trajectories[key.tensor];
+    return trajectory === undefined ? undefined : { type: "trajectory", ...trajectory };
+  }
+  if (key.type === "partition") {
+    const partition = data.partitions[key.tensor];
+    return partition === undefined ? undefined : { type: "partition", ...partition };
+  }
+  const panel = data.panels[key.tensor];
+  return panel === undefined ? undefined : { type: "panel", ...panel };
 }
 
 /** Whether a pool object is a published experiment design. */

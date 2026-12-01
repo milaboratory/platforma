@@ -4,6 +4,8 @@ import {
   designAnalyses,
   designFactors,
   designLabelTag,
+  designPositionKey,
+  designTensor,
   designTensorLabel,
   experimentDesignId,
   designTensorId,
@@ -334,5 +336,55 @@ describe("experimentDesignId", () => {
   test("is undefined when the publisher gave none", () => {
     expect(experimentDesignId(spec({ "pl7.app/blockId": "b1" }))).toBeUndefined();
     expect(experimentDesignId(spec())).toBeUndefined();
+  });
+});
+
+describe("designPositionKey", () => {
+  test("a position is a set, so the order its samples are written in does not matter", () => {
+    expect(designPositionKey(["Rep2", "Rep1"])).toBe(designPositionKey(["Rep1", "Rep2"]));
+  });
+
+  test("different samples are a different position", () => {
+    expect(designPositionKey(["Rep1"])).not.toBe(designPositionKey(["Rep2"]));
+    expect(designPositionKey(["Rep1"])).not.toBe(designPositionKey(["Rep1", "Rep2"]));
+  });
+
+  test("the key is this exact string, which stored choices are filed under", () => {
+    // Blocks persist choices under these keys, so changing the text orphans saved state.
+    expect(designPositionKey(["b", "a"])).toBe('["a","b"]');
+    expect(designPositionKey([])).toBe("[]");
+  });
+});
+
+describe("designTensor", () => {
+  const of = (key: DesignTensorKey) => designTensor(data, designTensorId(key));
+
+  test("finds a tensor by id and says which section it came from", () => {
+    expect(of({ __isDesignTensor: true, design, type: "panel", tensor: "panel:Rep1" })?.type).toBe(
+      "panel",
+    );
+    const trajectory = of({
+      __isDesignTensor: true,
+      design,
+      type: "trajectory",
+      tensor: "trajectory:R2",
+    });
+    expect(trajectory).toEqual({
+      type: "trajectory",
+      positions: [["Rep1", "Rep2"], ["R1"], ["R2"]],
+      pieceOf: [null, null, null],
+    });
+  });
+
+  test("is undefined for a tensor the design does not have", () => {
+    expect(of({ __isDesignTensor: true, design, type: "recurrence" })).toBeUndefined();
+    expect(
+      of({ __isDesignTensor: true, design, type: "partition", tensor: "nope" }),
+    ).toBeUndefined();
+  });
+
+  test("names every tensor the design lists", () => {
+    const found = designTensorIds(design, data).map((id) => designTensor(data, id)?.type);
+    expect(found).toEqual(["trajectory", "trajectory", "panel"]);
   });
 });
