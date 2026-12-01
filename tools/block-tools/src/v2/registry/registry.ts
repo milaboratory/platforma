@@ -40,10 +40,8 @@ import {
 } from "./schema_public";
 import {
   KindsPrefix,
-  KindDeclarationFileName,
   KindManifest,
   KindManifestFileName,
-  KindParamsDeclarationFileName,
   KindOverview,
   KindOverviewPathPattern,
   kindContentPrefix,
@@ -55,7 +53,6 @@ import type { RelativeContentReader } from "../model";
 import { addRelativePathPrefix } from "../model";
 import { randomUUID } from "node:crypto";
 import { calculateSha256 } from "../../util";
-import { makeParamsDeclaration } from "../kind/params-contract";
 
 export interface BlockRegistrySettings {
   skipSnapshotCreation?: boolean;
@@ -668,12 +665,6 @@ export class BlockRegistryV2 {
    *      it rides the block's publish ticket. A kind with zero implementing
    *      blocks is deliberately invisible (no `overview.json`).
    *
-   * Beside the build's files it writes the params declaration `params.d.ts`, cut
-   * out of `kind.d.ts`, unless the build ships one (see
-   * {@link publishKindParamsDeclaration}). A republish of a version already
-   * published adds it when absent, so kinds published before get it without a
-   * version bump.
-   *
    * The path is derived from the manifest's full npm package name
    * (`kind.name`) via `npmNameToKindPath` (inside `kindContentPrefix`) — the
    * SAME derivation the reconciler and readers use, so content and overview
@@ -695,17 +686,6 @@ export class BlockRegistryV2 {
         this.logger.info(
           `Kind ${npmName}@${version} already published with identical source — no-op`,
         );
-        // Versions published before params declarations existed get one; one already there
-        // stays as it is.
-        if (
-          !prev.files.some((f) => f.name === KindParamsDeclarationFileName) &&
-          (await this.storage.getFile(`${prefix}/${KindParamsDeclarationFileName}`)) === undefined
-        )
-          await this.publishKindParamsDeclaration(
-            prev,
-            await this.storage.getFile(`${prefix}/${KindDeclarationFileName}`),
-            { stale: false },
-          );
         return; // idempotent
       }
       throw new Error(
@@ -715,7 +695,6 @@ export class BlockRegistryV2 {
     }
 
     // content-first upload, per-file size + sha256 verify (mirrors publishPackage)
-    let kindDts: Buffer | undefined;
     for (const f of kindManifest.files) {
       const bytes = await fileReader(f.name);
       if (bytes.length !== f.size)
@@ -731,11 +710,7 @@ export class BlockRegistryV2 {
       const dst = `${prefix}/${f.name}`;
       this.logger.info(`Uploading ${f.name} -> ${dst} ...`);
       await this.storage.putFile(dst, bytes);
-      if (f.name === KindDeclarationFileName) kindDts = bytes;
     }
-
-    if (!kindManifest.files.some((f) => f.name === KindParamsDeclarationFileName))
-      await this.publishKindParamsDeclaration(kindManifest, kindDts, { stale: true });
 
     // manifest LAST = commit marker; stamp firstUploadTimestamp when absent.
     const toStore = KindManifest.parse({
@@ -748,44 +723,5 @@ export class BlockRegistryV2 {
 
     // NO `marchChanged`: the kind projection is derived from block manifests, so this
     // publish drops no ticket of its own — see the note on this method.
-  }
-
-  /**
-   * Writes `params.d.ts` of a kind version: the declaration of its init params cut out of its
-   * `kind.d.ts` ({@link makeParamsDeclaration}), which readers such as the MCP server read instead
-   * of the whole `kind.d.ts`. Only a whole cut is written. When there is none, as for a params
-   * type over the size limit, nothing is written and a warning says why; readers then cut
-   * `kind.d.ts` themselves and get the same outline. A kind whose params are not cut does not
-   * fail the publish.
-   *
-   * The file is derived content: it is not listed in the kind manifest, and `sourceHash` does not
-   * cover it.
-   *
-   * @param stale a `params.d.ts` already there may be left by an earlier publish of this version
-   *   that did not finish; it is removed when no new one is written
-   */
-  private async publishKindParamsDeclaration(
-    kindManifest: KindManifest,
-    kindDts: Buffer | undefined,
-    { stale }: { stale: boolean },
-  ): Promise<void> {
-    const { name: npmName, version } = kindManifest.kind;
-    const ref = `${npmName}@${version}`;
-    const dst = `${kindContentPrefix(npmName, version)}/${KindParamsDeclarationFileName}`;
-    const made =
-      kindDts === undefined
-        ? { reason: `the kind has no ${KindDeclarationFileName}` }
-        : makeParamsDeclaration(kindDts.toString("utf8"), { kind: ref });
-    if (made.text === undefined) {
-      this.logger.warn(
-        `No ${KindParamsDeclarationFileName} is published for kind ${ref}: ${made.reason}. ` +
-          `Readers cut the params out of ${KindDeclarationFileName} instead.`,
-      );
-      if (stale && (await this.storage.getFile(dst)) !== undefined)
-        await this.storage.deleteFiles(dst);
-      return;
-    }
-    this.logger.info(`Uploading ${KindParamsDeclarationFileName} -> ${dst} ...`);
-    await this.storage.putFile(dst, Buffer.from(made.text, "utf8"));
   }
 }

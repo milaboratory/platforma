@@ -173,9 +173,6 @@ catalogs:
     '@aws-sdk/lib-storage':
       specifier: 3.1157.0
       version: 3.1157.0
-    '@babel/parser':
-      specifier: ^7.29.11
-      version: 7.29.11
     '@bytecodealliance/jco-transpile':
       specifier: ^0.20.0
       version: 0.20.0
@@ -4638,9 +4635,6 @@ importers:
       '@aws-sdk/client-ecr-public':
         specifier: 'catalog:'
         version: 3.1157.0
-      '@babel/parser':
-        specifier: 'catalog:'
-        version: 7.29.11
       '@inquirer/prompts':
         specifier: 'catalog:'
         version: 7.10.1(@types/node@24.19.2)
