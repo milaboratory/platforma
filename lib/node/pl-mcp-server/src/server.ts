@@ -7,7 +7,7 @@ import { asProjectHolder } from "@milaboratories/pl-middle-layer";
 import type { MiddleLayer, Project } from "@milaboratories/pl-middle-layer";
 import type { BlockId, Branded, ProjectId } from "@milaboratories/pl-model-common";
 import { version } from "../package.json";
-import type { TableHandle } from "./handle-owners";
+import type { OwnedHandle } from "./handle-owners";
 import { HandleOwners, handlesIn } from "./handle-owners";
 import { SERVER_INSTRUCTIONS } from "./instructions";
 import { ProjectHolds } from "./project-holds";
@@ -155,8 +155,8 @@ export class PlMcpServer {
   /** The server's holds on the projects its tools work on. */
   private readonly holds: ProjectHolds<Project>;
   /**
-   * The projects whose block outputs carried each PFrame or PTable handle. A table read holds one
-   * of them, as any other call on it does.
+   * The projects whose block outputs carried each PFrame, PTable or blob handle. A table or blob
+   * read holds one of them, as any other call on it does.
    */
   private readonly handleOwners = new HandleOwners(MAX_REMEMBERED_HANDLES);
 
@@ -390,12 +390,12 @@ export class PlMcpServer {
   }
 
   /**
-   * Runs `fn`, a read of a PFrame or PTable handle, holding a loaded project whose block outputs
-   * carried the handle. Owners that no longer exist are forgotten. A handle with no owner loaded is
-   * read with no project held, and none is loaded for it: whether it still works is for the driver
-   * to say (it does not, and the agent is told to read the outputs again).
+   * Runs `fn`, a read of a PFrame, PTable or blob handle, holding a loaded project whose block
+   * outputs carried the handle. Owners that no longer exist are forgotten. A handle with no owner
+   * loaded is read with no project held, and none is loaded for it: whether it still works is for
+   * the driver to say (it does not, and the agent is told to read the outputs again).
    */
-  private async withHandleProject<T>(handle: TableHandle, fn: () => Promise<T>): Promise<T> {
+  private async withHandleProject<T>(handle: OwnedHandle, fn: () => Promise<T>): Promise<T> {
     const ml = this.requireMl();
     return await this.handleOwners.withLoadedOwner(
       handle,

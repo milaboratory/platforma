@@ -1,5 +1,6 @@
 import type { MiLogger } from "@milaboratories/helpers";
 import type { ProjectId } from "@milaboratories/pl-model-common";
+import { resolve } from "node:path";
 import { describe, expect, test } from "vitest";
 import type { McpInstanceId } from "./server";
 import type { ServerLogOptions, TxCounters } from "./server-log";
@@ -675,6 +676,29 @@ describe("argument values in the text of a failure", () => {
     expect(everything()).toContain(
       "TypeError: <arg>.<arg> is not a function, called with <arg> and null",
     );
+  });
+
+  test("that are paths are replaced in the forms a tool turns them into", async () => {
+    const { log, everything, throwing } = logOnManualClock();
+    const savePath = "/private-study//patient-4711/./result.png";
+    const relative = "study-zurich/donor-17.png";
+
+    await expect(
+      log.run(
+        "capture_screenshot",
+        { savePath, other: relative },
+        throwing(
+          new Error(
+            `EACCES: permission denied, open '${resolve(savePath)}' or '${resolve(relative)}'`,
+          ),
+        ),
+      ),
+    ).rejects.toThrow();
+
+    const written = everything();
+    expect(written).toContain("EACCES: permission denied, open '<arg>' or '<arg>'");
+    for (const value of ["patient-4711", "study-zurich", "donor-17"])
+      expect(written).not.toContain(value);
   });
 
   test("shorter than three characters are left, they would hit ordinary words", async () => {

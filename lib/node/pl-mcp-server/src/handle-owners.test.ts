@@ -1,11 +1,13 @@
 import { describe, expect, test } from "vitest";
 import type { ProjectId } from "@milaboratories/pl-model-common";
-import type { TableHandle } from "./handle-owners";
+import type { BlobHandle, TableHandle } from "./handle-owners";
 import { HandleOwners, handlesIn } from "./handle-owners";
 
 const H1 = "1".repeat(64) as TableHandle;
 const H2 = "2".repeat(64) as TableHandle;
 const H3 = "3".repeat(64) as TableHandle;
+const LOCAL_BLOB = "blob+local://download/some/file#signature" as BlobHandle;
+const REMOTE_BLOB = "blob+remote://download/PlBlob/1/42/sig/10#signature" as BlobHandle;
 const A = "A" as ProjectId;
 const B = "B" as ProjectId;
 
@@ -35,7 +37,33 @@ describe("handlesIn", () => {
   });
 });
 
+describe("handlesIn, for the blobs of outputs", () => {
+  test("finds local and remote blob handles beside table ones", () => {
+    expect(
+      handlesIn({
+        report: { ok: true, value: { handle: LOCAL_BLOB, size: 9 } },
+        files: { ok: true, value: [REMOTE_BLOB, "blob+local://no-signature"] },
+        table: { ok: true, value: H1 },
+      }),
+    ).toEqual(new Set([LOCAL_BLOB, REMOTE_BLOB, H1]));
+  });
+});
+
 describe("HandleOwners", () => {
+  test("a blob handle is read holding a loaded owner only", async () => {
+    const owners = new HandleOwners(10);
+    owners.record(A, handlesIn({ out: { ok: true, value: { handle: LOCAL_BLOB, size: 1 } } }));
+    owners.record(B, [LOCAL_BLOB]);
+
+    expect(await owners.ownerToRead(LOCAL_BLOB, listed(A, B), loaded(A))).toBe("A");
+    expect(await owners.ownerToRead(LOCAL_BLOB, listed(A, B), loaded(A, B))).toBe("B");
+    // No owner loaded: loading one would not bring the block's file back, so none is held.
+    expect(await owners.ownerToRead(LOCAL_BLOB, listed(A, B), nothingLoaded)).toBeUndefined();
+    // The owners are still kept for a later read.
+    expect(owners.size).toBe(1);
+    expect(await owners.ownerToRead(LOCAL_BLOB, listed(A, B), loaded(A))).toBe("A");
+  });
+
   test("a handle returned by two projects keeps both, and reads prefer a loaded one", async () => {
     const owners = new HandleOwners(10);
     owners.record(A, [H1]);
