@@ -73,6 +73,7 @@ import type {
 } from "@milaboratories/pl-model-middle-layer";
 import { asBlockId, type BlockId, type ColumnLink } from "@milaboratories/pl-model-common";
 import { activeConfigs } from "./active_cfg";
+import { poolColumns, type PoolColumns, type PoolColumnsQuery } from "./pool_columns";
 import { NavigationStates } from "./navigation_states";
 import {
   checkBlockFlag,
@@ -1162,6 +1163,17 @@ export class Project {
    */
   public getBlockReadiness(blockId: BlockId): Computable<BlockReadiness | undefined> {
     return this.getBlockComputables(blockId).readiness;
+  }
+
+  /**
+   * Returns a computable of the project's result-pool columns, specs and refs with no data: as the
+   * block `query.viewAs` sees them (the block and the blocks above it), or as the last block sees
+   * them, which is every block's, and filtered by the selectors a block model passes to
+   * `ColumnsCollection.filter`. Nothing is computed before the value is asked for, and the
+   * computable is not kept by the project: each call makes a new one.
+   */
+  public getPoolColumns(query: PoolColumnsQuery = {}): Computable<PoolColumns> {
+    return poolColumns(this.projectTree.entry(), query, this.env);
   }
 
   /**

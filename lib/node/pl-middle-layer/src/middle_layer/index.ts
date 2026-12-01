@@ -1,5 +1,6 @@
 export { MiddleLayer } from "./middle_layer";
 export { BlockStorageChangedError, Project } from "./project";
+export type { PoolColumn, PoolColumns, PoolColumnsQuery } from "./pool_columns";
 export type { AddBlockOps, MutateBlockStorageOps, UpdateBlockPackOps } from "./project";
 export type { DescribedBlockPack, KindDeclaration } from "./block_pack_description";
 export type { ProjectHandle, ProjectHandleEnd, ProjectHolder } from "./project_holds";

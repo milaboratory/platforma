@@ -11,6 +11,7 @@ import {
   type PColumn,
   type PColumnSpec,
   type PObjectId,
+  type PObjectSpec,
   type UpstreamBlockCtx,
 } from "@milaboratories/pl-model-common";
 
@@ -46,6 +47,24 @@ export function buildColumnRegistry(
   providers.push(new ResultPoolEntriesProvider<PlTreeNodeAccessor>(roots.upstreamBlockCtxes));
 
   return new ColumnRegistry<PlTreeNodeAccessor>(providers);
+}
+
+/**
+ * The spec of a leaf column of the registry, read from its `.spec` field; `undefined` when the id
+ * is not in the registry or its spec is not readable yet.
+ */
+export function resolveColumnSpec(
+  registry: ColumnRegistry<PlTreeNodeAccessor>,
+  id: PObjectId,
+): PObjectSpec | undefined {
+  const leaf = registry.resolve(id);
+  if (leaf === undefined) return undefined;
+  const specNode = leaf.accessor.traverse({
+    field: `${leaf.name}.spec`,
+    assertFieldType: "Input",
+    ignoreError: true,
+  });
+  return specNode?.getDataAsJson<PObjectSpec>();
 }
 
 /**
