@@ -62,7 +62,8 @@ const COLUMNS: PoolColumn[] = [
 ];
 
 /** A project with two blocks; its pool is {@link COLUMNS}, the lower block's only as it sees it. */
-function fakeProject(options: { fail?: Error; isComplete?: boolean } = {}) {
+function fakeProject(options: { fail?: Error; isComplete?: boolean; columns?: PoolColumn[] } = {}) {
+  const pool = options.columns ?? COLUMNS;
   const queries: PoolColumnsQuery[] = [];
   const project: PoolProject = {
     overview: {
@@ -77,8 +78,7 @@ function fakeProject(options: { fail?: Error; isComplete?: boolean } = {}) {
       getValue: async (): Promise<PoolColumns> => {
         queries.push(query);
         if (options.fail !== undefined) throw options.fail;
-        const columns =
-          query.viewAs === UPPER ? COLUMNS.filter((c) => c.producedBy === UPPER) : COLUMNS;
+        const columns = query.viewAs === UPPER ? pool.filter((c) => c.producedBy === UPPER) : pool;
         return { columns, isComplete: options.isComplete ?? true };
       },
     }),
@@ -228,6 +228,51 @@ describe("get_pool_column", () => {
     const res = out(await poolColumnResult(project, PROJECT, { columnId: id, blockId: UPPER }));
     expect(res).toMatch(/^ERROR: Column .* is not in the result pool .* as block upper sees it/);
     expect(res).toMatch(/blocks above it/);
+  });
+
+  test("a spec over the size limit comes as an outline, and `transform` reads part of it", async () => {
+    // Axis annotations of about 200,000 characters; the column's own annotations are small.
+    const large = spec("pl7.app/large", "String", "Large");
+    const axisAnnotations = Object.fromEntries(
+      Array.from({ length: 200 }, (_, i) => [`pl7.app/note${i}`, "x".repeat(1000)]),
+    );
+    large.axesSpec[0] = { ...large.axesSpec[0], annotations: axisAnnotations };
+    const column = poolColumn(UPPER, "large", large);
+    const { project } = fakeProject({ columns: [...COLUMNS, column] });
+
+    const whole = out(await poolColumnResult(project, PROJECT, { columnId: column.columnId }));
+    expect(whole).toMatchObject({ resultTooLarge: true, outline: expect.any(Object) });
+    expect(whole.hint).toMatch(/`transform`.*`spec\.annotations`/);
+
+    const part = out(
+      await poolColumnResult(project, PROJECT, {
+        columnId: column.columnId,
+        transform: "spec.annotations",
+      }),
+    );
+    expect(part).toEqual({ "pl7.app/label": "Large" });
+  });
+
+  test("`transform` sees the column's id, ref and producer", async () => {
+    const { project } = fakeProject();
+    const id = createGlobalPObjectId(UPPER, "reads");
+    const res = out(
+      await poolColumnResult(project, PROJECT, {
+        columnId: id,
+        transform: "({ columnId, name: ref.name, by: producedBy.label })",
+      }),
+    );
+    expect(res).toEqual({ columnId: id, name: "reads", by: "Upper" });
+  });
+
+  test("a failed `transform` names the variables", async () => {
+    const { project } = fakeProject();
+    const id = createGlobalPObjectId(UPPER, "reads");
+    const res = out(
+      await poolColumnResult(project, PROJECT, { columnId: id, transform: "nope.x" }),
+    );
+    expect(res).toMatch(/^ERROR: Transform failed: ReferenceError/);
+    expect(res).toMatch(/`spec`, `columnId`, `ref`, `producedBy`/);
   });
 });
 

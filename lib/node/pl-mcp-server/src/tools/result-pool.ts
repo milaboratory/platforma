@@ -25,8 +25,9 @@ import { ownValue } from "./block-storage";
 import { blockIdInput, columnIdInput, projectIdInput } from "./ids";
 import { pagingArgs } from "./paging";
 import { findBlock, type BlockLookupProject } from "./readiness";
+import { expressionTimeoutText, safeEval } from "./sandbox";
 import type { ToolContext, ToolRegistrar } from "./types";
-import { errorResult, hints, textResult } from "./types";
+import { errorResult, hints, textResult, transformFailedResult } from "./types";
 
 /** Default page of {@link listPoolColumnsResult}. */
 export const POOL_COLUMNS_DEFAULT = 50;
@@ -308,11 +309,20 @@ function refKey(columnId: string): string | undefined {
   return ref.success ? JSON.stringify([ref.data.blockId, ref.data.name]) : undefined;
 }
 
-/** One column of the result pool with its whole spec (`get_pool_column`). */
+/** Default timeout of a `transform` of `get_pool_column`, in milliseconds. */
+const DEFAULT_TRANSFORM_TIMEOUT = 5000;
+
+const POOL_COLUMN_TRANSFORM_VARIABLES = "`spec`, `columnId`, `ref`, `producedBy`";
+
+/**
+ * One column of the result pool with its whole spec (`get_pool_column`), or, with `transform`, the
+ * value of that expression evaluated in the sandbox against it (variables `spec`, `columnId`, `ref`
+ * and `producedBy`).
+ */
 export async function poolColumnResult(
   project: PoolProject,
   projectId: ProjectId,
-  input: { columnId: string; blockId?: BlockId },
+  input: { columnId: string; blockId?: BlockId; transform?: string; transformTimeout?: number },
 ) {
   const read = await readPool(project, projectId, input);
   if (read.error) return read.error;
@@ -331,13 +341,41 @@ export async function poolColumnResult(
           : "."),
     );
   const title = titles.get(column.producedBy);
-  return textResult({
-    columnId: column.columnId,
-    ref: column.ref,
-    producedBy: { blockId: column.producedBy, ...(title !== undefined ? { label: title } : {}) },
-    ...(pool.isComplete ? {} : { isComplete: false, note: POOL_NOT_COMPLETE_NOTE }),
-    spec: column.spec,
-  });
+  const producedBy = {
+    blockId: column.producedBy,
+    ...(title !== undefined ? { label: title } : {}),
+  };
+  if (input.transform) {
+    try {
+      return textResult(
+        await safeEval(
+          input.transform,
+          { spec: column.spec, columnId: column.columnId, ref: column.ref, producedBy },
+          input.transformTimeout ?? DEFAULT_TRANSFORM_TIMEOUT,
+          { narrow: ["spec"] },
+        ),
+      );
+    } catch (e: unknown) {
+      return transformFailedResult(
+        e,
+        `Check your JS expression syntax. Available variables: ${POOL_COLUMN_TRANSFORM_VARIABLES}.`,
+      );
+    }
+  }
+  return textResult(
+    {
+      columnId: column.columnId,
+      ref: column.ref,
+      producedBy,
+      ...(pool.isComplete ? {} : { isComplete: false, note: POOL_NOT_COMPLETE_NOTE }),
+      spec: column.spec,
+    },
+    {
+      hint:
+        "Read part of the spec with `transform`, e.g. `spec.annotations`, `spec.domain` or " +
+        "`spec.axesSpec[0]`.",
+    },
+  );
 }
 
 // Tools
@@ -431,13 +469,27 @@ export function registerResultPoolTools(server: ToolRegistrar, ctx: ToolContext)
       description:
         "Get one column of the result pool with its whole spec: `{ columnId, ref, producedBy: { " +
         "blockId, label? }, isComplete?, spec }`, the spec with every domain and annotation of " +
-        "the column and its axes. Column ids come from list_pool_columns. Specs only, no values.",
+        "the column and its axes. Column ids come from list_pool_columns. Specs only, no values. " +
+        "Read part of a large spec with `transform`, e.g. `spec.annotations`.",
       inputSchema: z.object({
         projectId: projectIdInput.describe("Project ID"),
         columnId: columnIdInput.describe("Column id, from list_pool_columns."),
         blockId: blockIdInput
           .optional()
           .describe("Look the column up as this block sees the pool (default: every block's)."),
+        transform: z
+          .string()
+          .optional()
+          .describe(
+            "JS expression evaluated server-side against the column. Available variables: " +
+              `${POOL_COLUMN_TRANSFORM_VARIABLES} (\`{ blockId, label? }\`). Omit for the whole ` +
+              "answer.",
+          ),
+        transformTimeout: z
+          .number()
+          .optional()
+          .default(DEFAULT_TRANSFORM_TIMEOUT)
+          .describe(expressionTimeoutText("transform evaluation", DEFAULT_TRANSFORM_TIMEOUT)),
       }),
     },
     async ({ projectId, ...input }) =>
