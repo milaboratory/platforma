@@ -1,11 +1,11 @@
-import type { ProjectId } from "@milaboratories/pl-middle-layer";
+import type { ProjectHolder, ProjectId } from "@milaboratories/pl-middle-layer";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Hold, HoldSource, KeptHoldRelease } from "./project-holds";
 import { ProjectHolds } from "./project-holds";
 
 const P1 = "p1" as ProjectId;
 const P2 = "p2" as ProjectId;
-const HOLDER = "mcp:test";
+const HOLDER = "mcp:test" as ProjectHolder;
 const IDLE_MS = 1_000;
 
 type FakeProject = { id: ProjectId };
@@ -15,7 +15,7 @@ class FakeSource implements HoldSource<FakeProject> {
   readonly live = new Set<FakeHold>();
   acquired = 0;
 
-  async acquireProject(id: ProjectId, holder: string): Promise<FakeHold> {
+  async acquireProject(id: ProjectId, holder: ProjectHolder): Promise<FakeHold> {
     expect(holder).toBe(HOLDER);
     this.acquired++;
     const hold = new FakeHold(this, { id });

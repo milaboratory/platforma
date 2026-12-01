@@ -2,6 +2,7 @@ import type {
   AuthorMarker,
   MiddleLayer,
   Project,
+  ProjectHolder,
   ProjectId,
   ProjectListEntry,
 } from "@milaboratories/pl-middle-layer";
@@ -13,6 +14,7 @@ import type {
   ToolAnnotations,
   ToolCallback,
 } from "@modelcontextprotocol/server";
+import type { TableHandle } from "../handle-owners";
 import type { McpInstanceId, PlMcpServerCallbacks } from "../server";
 import { errorClassOf, SandboxError, THROWN_VALUE } from "./sandbox";
 
@@ -32,15 +34,15 @@ export interface ToolContext {
    * one of its blocks. Tools that return block outputs call it, so a later read of a handle can
    * hold a project it came from.
    */
-  rememberHandles: (projectId: string, outputs: unknown) => void;
+  rememberHandles: (projectId: ProjectId, outputs: unknown) => void;
   /**
    * Runs `fn`, a read of a PFrame or PTable handle, holding a project the handle was recorded for
    * by {@link rememberHandles}: a loaded one first, else the most recent. With no owner known `fn`
    * runs holding nothing, and the driver alone decides whether the handle still works.
    */
-  withHandleProject: <T>(handle: string, fn: () => Promise<T>) => Promise<T>;
-  /** The label of this server's holds, as the middle layer's `projectHolders` lists them. */
-  projectHolder: string;
+  withHandleProject: <T>(handle: TableHandle, fn: () => Promise<T>) => Promise<T>;
+  /** The holder of this server's holds, as the middle layer's `projectHolders` lists them. */
+  projectHolder: ProjectHolder;
   callbacks: PlMcpServerCallbacks;
   /**
    * Returns the marker for the next write made through MCP. All writes of one server instance carry

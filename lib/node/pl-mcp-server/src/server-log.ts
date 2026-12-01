@@ -1,4 +1,5 @@
 import type { MiLogger } from "@milaboratories/helpers";
+import type { ProjectId } from "@milaboratories/pl-model-common";
 import type { McpInstanceId } from "./server";
 import type { ToolRegistrar } from "./tools/types";
 import { isTimedOutResult, transformFailureClass } from "./tools/types";
@@ -207,7 +208,7 @@ export class ServerLog {
   }
 
   /** The server gave back its hold on a project it had kept loaded between calls. */
-  projectReleased(projectId: string, reason: string): void {
+  projectReleased(projectId: ProjectId, reason: string): void {
     this.write(
       "info",
       () => `mcp-project-release ${fields({ id: this.instanceId, project: projectId, reason })}`,

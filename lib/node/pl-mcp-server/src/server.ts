@@ -3,10 +3,12 @@ import { createMcpHandler, McpServer, type McpHttpHandler } from "@modelcontextp
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { randomUUID } from "node:crypto";
 import type { MiLogger } from "@milaboratories/helpers";
+import { asProjectHolder } from "@milaboratories/pl-middle-layer";
 import type { MiddleLayer, Project } from "@milaboratories/pl-middle-layer";
 import type { Branded, ProjectId } from "@milaboratories/pl-model-common";
 import type { BlockId } from "./tools/ids";
 import { version } from "../package.json";
+import type { TableHandle } from "./handle-owners";
 import { HandleOwners, handlesIn } from "./handle-owners";
 import { SERVER_INSTRUCTIONS } from "./instructions";
 import { ProjectHolds } from "./project-holds";
@@ -168,7 +170,7 @@ export class PlMcpServer {
       : undefined;
     // Every hold the server takes carries this label, so the middle layer can tell them from the
     // holds of the application and of other servers.
-    const projectHolder = `mcp:${instanceId}`;
+    const projectHolder = asProjectHolder(`mcp:${instanceId}`);
     this.holds = new ProjectHolds<Project>({
       holder: projectHolder,
       idleMs: options.projectIdleReleaseMs ?? DEFAULT_PROJECT_IDLE_RELEASE_MS,
@@ -381,7 +383,7 @@ export class PlMcpServer {
    * exist are forgotten. A handle with no owner known is read with no project held: whether it
    * still works is for the driver to say.
    */
-  private async withHandleProject<T>(handle: string, fn: () => Promise<T>): Promise<T> {
+  private async withHandleProject<T>(handle: TableHandle, fn: () => Promise<T>): Promise<T> {
     const ml = this.requireMl();
     const owner = await this.handleOwners.ownerToRead(
       handle,

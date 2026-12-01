@@ -1,3 +1,8 @@
+import type { PFrameHandle, PTableHandle, ProjectId } from "@milaboratories/pl-model-common";
+
+/** A PFrame or PTable handle; the text alone does not tell which. */
+export type TableHandle = PFrameHandle | PTableHandle;
+
 /** A PFrame or PTable handle: 64 lowercase hex digits. */
 const HANDLE = /^[0-9a-f]{64}$/;
 
@@ -5,11 +10,11 @@ const HANDLE = /^[0-9a-f]{64}$/;
  * The strings in `value` that look like PFrame or PTable handles, found in arrays and objects at
  * any depth.
  */
-export function handlesIn(value: unknown): Set<string> {
-  const found = new Set<string>();
+export function handlesIn(value: unknown): Set<TableHandle> {
+  const found = new Set<TableHandle>();
   const visit = (v: unknown): void => {
     if (typeof v === "string") {
-      if (HANDLE.test(v)) found.add(v);
+      if (HANDLE.test(v)) found.add(asTableHandle(v));
       return;
     }
     if (typeof v !== "object" || v === null || ArrayBuffer.isView(v)) return;
@@ -28,7 +33,7 @@ export function handlesIn(value: unknown): Set<string> {
  */
 export class HandleOwners {
   /** Handle to its owners, most recent last. The map's order is the order of use, oldest first. */
-  private readonly owners = new Map<string, string[]>();
+  private readonly owners = new Map<TableHandle, ProjectId[]>();
 
   constructor(private readonly maxHandles: number) {}
 
@@ -38,7 +43,7 @@ export class HandleOwners {
   }
 
   /** Records `projectId` as the most recent owner of every handle in `handles`. */
-  record(projectId: string, handles: Iterable<string>): void {
+  record(projectId: ProjectId, handles: Iterable<TableHandle>): void {
     for (const handle of handles) {
       const owners = (this.owners.get(handle) ?? []).filter((id) => id !== projectId);
       owners.push(projectId);
@@ -55,16 +60,16 @@ export class HandleOwners {
    * exist): an owner `isLoaded` says is loaded, else the most recent owner. Owners not listed are
    * forgotten. `undefined` for a handle not kept, or one with no owner left.
    */
-  async ownerToRead<Id extends string>(
-    handle: string,
-    listed: () => Promise<readonly Id[]>,
-    isLoaded: (projectId: Id) => boolean,
-  ): Promise<Id | undefined> {
+  async ownerToRead(
+    handle: TableHandle,
+    listed: () => Promise<readonly ProjectId[]>,
+    isLoaded: (projectId: ProjectId) => boolean,
+  ): Promise<ProjectId | undefined> {
     const owners = this.owners.get(handle);
     if (owners === undefined) return undefined;
     this.touch(handle, owners);
     const projects = await listed();
-    const alive: Id[] = [];
+    const alive: ProjectId[] = [];
     for (const owner of owners.toReversed()) {
       const project = projects.find((id) => id === owner);
       if (project === undefined) this.forget(handle, owner);
@@ -74,7 +79,7 @@ export class HandleOwners {
   }
 
   /** Removes `projectId` from the owners of `handle`; a handle left with none is forgotten. */
-  forget(handle: string, projectId: string): void {
+  forget(handle: TableHandle, projectId: ProjectId): void {
     const owners = this.owners.get(handle);
     if (owners === undefined) return;
     const left = owners.filter((id) => id !== projectId);
@@ -87,8 +92,13 @@ export class HandleOwners {
   }
 
   /** Moves the handle to the most recently used end. */
-  private touch(handle: string, owners: string[]): void {
+  private touch(handle: TableHandle, owners: ProjectId[]): void {
     this.owners.delete(handle);
     this.owners.set(handle, owners);
   }
+}
+
+/** Brands a string that matched {@link HANDLE} as a PFrame or PTable handle. */
+function asTableHandle(handle: string): TableHandle {
+  return handle as TableHandle;
 }

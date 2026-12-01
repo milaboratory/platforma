@@ -12,7 +12,7 @@ import {
   PFrameDriver,
 } from "@milaboratories/pl-model-common";
 import { z } from "zod";
-import { projectIdInput, blockIdInput } from "./ids";
+import { projectIdInput, blockIdInput, pFrameHandleInput, pTableHandleInput } from "./ids";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { safeEval } from "./sandbox";
 import { errorResult, hints, textResult, transformFailedResult } from "./types";
@@ -193,9 +193,9 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
       description:
         "List all columns in a PFrame with their specs. Use get_block_outputs first to find the PFrame handle.",
       inputSchema: z.object({
-        pFrameHandle: z
-          .string()
-          .describe("PFrame handle (64-char hex hash from get_block_outputs)"),
+        pFrameHandle: pFrameHandleInput.describe(
+          "PFrame handle (64-char hex hash from get_block_outputs)",
+        ),
       }),
     },
     async ({ pFrameHandle }) => {
@@ -204,7 +204,7 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
         const pFrameDriver = ctx.requireMl().internalDriverKit.pFrameDriver;
         let columns;
         try {
-          columns = await pFrameDriver.listColumns(pFrameHandle as PFrameHandle);
+          columns = await pFrameDriver.listColumns(pFrameHandle);
         } catch (err) {
           if (isUnknownHandleError(err)) return staleHandleResult("PFrame", pFrameHandle, err);
           throw err;
@@ -236,9 +236,9 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
         "Query data from a PTable. Returns rows as arrays of values. Use get_block_outputs first to find the PTable handle. " +
         "Use `transform` to process results server-side and return only what you need.",
       inputSchema: z.object({
-        pTableHandle: z
-          .string()
-          .describe("PTable handle (64-char hex hash from get_block_outputs)"),
+        pTableHandle: pTableHandleInput.describe(
+          "PTable handle (64-char hex hash from get_block_outputs)",
+        ),
         columns: z
           .array(z.number())
           .optional()
@@ -271,7 +271,7 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
       // The handle lives as long as a project it came from stays loaded: the read holds one.
       return await ctx.withHandleProject(pTableHandle, async () => {
         const pFrameDriver = ctx.requireMl().internalDriverKit.pFrameDriver;
-        const handle = pTableHandle as PTableHandle;
+        const handle = pTableHandle;
 
         let spec;
         try {

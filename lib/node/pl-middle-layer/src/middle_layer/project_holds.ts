@@ -1,7 +1,19 @@
+import type { Branded } from "@milaboratories/pl-model-common";
 import type { MiLogger } from "@milaboratories/ts-helpers";
 import type { ProjectId } from "../model/project_model";
 import { notListedError } from "../mutator/list";
 import type { Project } from "./project";
+
+/**
+ * Who holds a loaded project: a free-form label for diagnostics, logs and `refuseIfHeldBy`, e.g.
+ * `desktop` or `mcp:mcp-1a2b3c4d`. Not an identity: two holds with the same label are two holds.
+ */
+export type ProjectHolder = Branded<string, "ProjectHolder">;
+
+/** Brands a label as a {@link ProjectHolder}; each holder makes its label once. */
+export function asProjectHolder(label: string): ProjectHolder {
+  return label as ProjectHolder;
+}
 
 /** Why a {@link ProjectHandle} stopped holding its project. */
 export type ProjectHandleEnd =
@@ -19,11 +31,8 @@ export type ProjectHandleEnd =
  */
 export interface ProjectHandle extends AsyncDisposable {
   readonly id: ProjectId;
-  /**
-   * Free-form label for diagnostics and logs, e.g. `desktop` or `mcp:mcp-1a2b3c4d`. Not an
-   * identity: two handles with the same label are two holds.
-   */
-  readonly holder: string;
+  /** Who holds the project; see {@link ProjectHolder}. */
+  readonly holder: ProjectHolder;
   /** The loaded project. Throws once the handle has ended. */
   readonly project: Project;
   /** Aborted when this handle stops holding; `signal.reason` is a {@link ProjectHandleEnd}. */
@@ -43,7 +52,7 @@ export class ProjectInUseError extends Error {
 
   constructor(
     readonly projectId: ProjectId,
-    readonly holders: string[],
+    readonly holders: ProjectHolder[],
   ) {
     super(`Project ${projectId} is in use by ${holders.join(", ")}`);
   }
@@ -101,7 +110,7 @@ export class SlotHandle<P> {
 
   constructor(
     readonly id: ProjectId,
-    readonly holder: string,
+    readonly holder: ProjectHolder,
     private readonly loaded: P,
     private readonly slot: Slot<P>,
     private readonly owner: { release(handle: SlotHandle<P>, slot: Slot<P>): Promise<void> },
@@ -151,7 +160,7 @@ const noop = () => {};
 export class ProjectSlots<P extends SlotProject> {
   private readonly slots = new Map<ProjectId, Slot<P>>();
   /** The labels of the acquires not answered yet, per project; a label once per acquire. */
-  private readonly pending = new Map<ProjectId, string[]>();
+  private readonly pending = new Map<ProjectId, ProjectHolder[]>();
   /** The deletes in flight, per project. Acquires of the project wait for them. */
   private readonly deletes = new Map<ProjectId, Promise<void>>();
   private closing = false;
@@ -162,7 +171,7 @@ export class ProjectSlots<P extends SlotProject> {
    * Takes a hold on the project, loading it when nobody holds it. From the call on, `holder` is
    * among the project's {@link holders}, also while the project loads.
    */
-  async acquire(id: ProjectId, holder: string): Promise<SlotHandle<P>> {
+  async acquire(id: ProjectId, holder: ProjectHolder): Promise<SlotHandle<P>> {
     if (this.closing) throw new Error("Middle layer is closed");
     this.addPending(id, holder);
     try {
@@ -205,7 +214,7 @@ export class ProjectSlots<P extends SlotProject> {
    * Labels of the live holds on the project and of the acquires of it not answered yet, one per
    * hold or acquire; empty when nobody holds or acquires it.
    */
-  holders(id: ProjectId): string[] {
+  holders(id: ProjectId): ProjectHolder[] {
     const slot = this.slots.get(id);
     const held = slot === undefined ? [] : [...slot.holds].map((h) => h.holder);
     return [...held, ...(this.pending.get(id) ?? [])];
@@ -224,7 +233,7 @@ export class ProjectSlots<P extends SlotProject> {
   async delete(
     id: ProjectId,
     remove: () => Promise<void>,
-    refuseIfHeldBy?: (holder: string) => boolean,
+    refuseIfHeldBy?: (holder: ProjectHolder) => boolean,
   ): Promise<void> {
     // One delete of a project at a time; a later one finds the project gone.
     for (let earlier = this.deletes.get(id); earlier !== undefined; earlier = this.deletes.get(id))
@@ -297,7 +306,7 @@ export class ProjectSlots<P extends SlotProject> {
     return slot.closed ?? Promise.resolve();
   }
 
-  private startLoad(id: ProjectId, holder: string): Slot<P> {
+  private startLoad(id: ProjectId, holder: ProjectHolder): Slot<P> {
     const startedAt = Date.now();
     const slot = new Slot<P>(async (s) => {
       let project: P;
@@ -332,7 +341,7 @@ export class ProjectSlots<P extends SlotProject> {
     return slot;
   }
 
-  private addHold(slot: Slot<P>, id: ProjectId, holder: string): SlotHandle<P> {
+  private addHold(slot: Slot<P>, id: ProjectId, holder: ProjectHolder): SlotHandle<P> {
     if (slot.project === undefined) throw new Error(`Project ${id} is open but not loaded`);
     const handle = new SlotHandle(id, holder, slot.project, slot, this);
     slot.holds.add(handle);
@@ -344,7 +353,7 @@ export class ProjectSlots<P extends SlotProject> {
     slot: Slot<P>,
     id: ProjectId,
     cause: ProjectHandleEnd,
-    holder: string | undefined,
+    holder: ProjectHolder | undefined,
     snapshot: boolean,
   ): void {
     const project = slot.project;
@@ -373,13 +382,13 @@ export class ProjectSlots<P extends SlotProject> {
     }
   }
 
-  private addPending(id: ProjectId, holder: string): void {
+  private addPending(id: ProjectId, holder: ProjectHolder): void {
     const labels = this.pending.get(id);
     if (labels === undefined) this.pending.set(id, [holder]);
     else labels.push(holder);
   }
 
-  private removePending(id: ProjectId, holder: string): void {
+  private removePending(id: ProjectId, holder: ProjectHolder): void {
     const labels = this.pending.get(id);
     if (labels === undefined) return;
     const at = labels.indexOf(holder);
