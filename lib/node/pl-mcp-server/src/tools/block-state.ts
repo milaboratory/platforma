@@ -1,6 +1,5 @@
 import type { MutateBlockStorageOps, Project } from "@milaboratories/pl-middle-layer";
 import { BlockStorageChangedError } from "@milaboratories/pl-middle-layer";
-import { ModelAPIVersionMismatchError } from "@milaboratories/pl-errors";
 import { z } from "zod";
 import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
 import {
@@ -8,10 +7,7 @@ import {
   bytesStubsWrittenBack,
   deepEqual,
   diffValues,
-  isLegacy,
-  legacyError,
   missingTopLevelKeys,
-  modelApiVersionOf,
   readStorageView,
 } from "./block-storage";
 import { clip, summarizeOutputs } from "./tokens";
@@ -27,6 +23,7 @@ import { importsOf } from "./imports";
 import { safeEval } from "./sandbox";
 import { invalidHandlesResult, invalidNewImportHandles, type FileLsDriver } from "./files";
 import { page, pagingArgs } from "./paging";
+import { unsupportedBlockApiResult } from "./block-api";
 import { errorResult, hints, textResult, transformFailedResult } from "./types";
 
 export { blockStatus, type BlockStatus } from "./readiness";
@@ -55,10 +52,7 @@ export type BlockDataProject = {
   overview: {
     getValue(): Promise<
       | {
-          blocks: {
-            id: string;
-            featureFlags?: { requiresModelAPIVersion?: unknown } | undefined;
-          }[];
+          blocks: { id: string }[];
         }
       | undefined
     >;
@@ -167,7 +161,7 @@ function writeSummary(outcome: Extract<WriteOutcome, { kind: "written" }>) {
 /**
  * Writes a block's data, or one plugin's data, whole (D-004, D-007). The steps:
  *
- * 1. the block must be on BlockModelV3 (D-003): a legacy block gets an error, nothing is written;
+ * 1. the block must be in the project;
  * 2. the current value is read from the block's storage; a plugin must be one the block registers;
  * 3. the new value is `data`, or the value of `update` evaluated against the current one;
  * 4. guards: a plain-object value stays a plain object; no top-level key of the current value is
@@ -253,7 +247,6 @@ async function writeNow(
     );
 
   const state = await project.getBlockState(blockId).getValue();
-  if (isLegacy(modelApiVersionOf(block, state.blockStorage))) return refuse(legacyError(blockId));
 
   let rawStorage = state.blockStorage;
   for (let attempt = 0; ; attempt++) {
@@ -286,7 +279,8 @@ async function writeNow(
           ),
         );
       }
-      if (e instanceof ModelAPIVersionMismatchError) return refuse(legacyError(blockId));
+      const unsupported = unsupportedBlockApiResult(e);
+      if (unsupported) return refuse(unsupported);
       throw e;
     }
     return { kind: "written", unchanged: false, changes: diffValues(current, next) };
@@ -502,7 +496,6 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
         "`status`: running, limbo (results from before an upstream changed: it failed, was " +
         "stopped or ran again), up-to-date, ready (can run), blocked (cannot run: invalid " +
         "inputs, an invalid upstream or a missing reference; get_block_state says why). " +
-        "`modelApiVersion` 1 marks a legacy block, which MCP reads but does not write. " +
         "Built from stored state; no block model is run.\n\n" +
         `Result: \`{ label, blocks, totalBlocks, offset, hasMore, notFound? }\`: at most ` +
         `${OVERVIEW_DEFAULT_LIMIT} blocks unless \`limit\` says otherwise; page with \`offset\`, ` +
@@ -538,7 +531,6 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
               id: b.id,
               title: b.title ?? b.label,
               subtitle: b.subtitle,
-              modelApiVersion: modelApiVersionOf(b),
               status: blockStatus(b),
               calculationStatus: b.calculationStatus,
               canRun: b.canRun,
@@ -576,7 +568,7 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
       description:
         "Get one block: its data (the configuration set_block_data writes), the data of its " +
         "plugins, and a summary of its outputs.\n\n" +
-        "Default result: `{ modelApiVersion, dataVersion, data, plugins?, outputs: [{ key, " +
+        "Default result: `{ dataVersion, data, plugins?, outputs: [{ key, " +
         "status, hasValue, tokensEstimate?, error? }], outputsSettled, readiness }`. Output " +
         "`status` is ok, pending (no final value yet) or error, with the error text; " +
         "`outputsSettled` is true when no output is pending. `readiness`: `{ status, blockers: " +
@@ -585,9 +577,7 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
         "or a block above that cannot run; `prerun` says whether the pre-run outputs follow the " +
         "current data (staged) or still show an earlier one. Data over about 6000 tokens comes as " +
         "`dataOutline` (keys, types, sizes); read parts of it with `transform`. Binary data " +
-        "shows as `{bytes: N}`; set_block_data refuses to write that stub back in its place. " +
-        "A legacy block " +
-        "(`legacy: true`) shows its outputs only.\n\n" +
+        "shows as `{bytes: N}`; set_block_data refuses to write that stub back in its place.\n\n" +
         "Transform examples:\n" +
         "- `outputs.logs?.value` — one output value\n" +
         "- `data.settings` — one part of the data\n" +
@@ -615,23 +605,20 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
     },
     async ({ projectId, blockId, transform, transformTimeout }) => {
       return await ctx.withProject(projectId, async (project) => {
-        const { block, error } = await findBlock(project, projectId, blockId);
+        const { error } = await findBlock(project, projectId, blockId);
         if (error) return error;
         const state = await project.getBlockState(blockId).getValue();
         ctx.rememberHandles(projectId, state.outputs);
         if (transform) {
-          const legacy = isLegacy(modelApiVersionOf(block, state.blockStorage));
           const storage = readStorageView(state.blockStorage);
           try {
             const result = await safeEval(
               transform,
               {
-                data: legacy ? undefined : storage.data,
-                plugins: legacy
-                  ? {}
-                  : Object.fromEntries(
-                      Object.entries(storage.plugins).map(([handle, p]) => [handle, p.data]),
-                    ),
+                data: storage.data,
+                plugins: Object.fromEntries(
+                  Object.entries(storage.plugins).map(([handle, p]) => [handle, p.data]),
+                ),
                 outputs: state.outputs,
               },
               transformTimeout,
@@ -645,7 +632,7 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
           }
         }
         return textResult({
-          ...blockView(block, state),
+          ...blockView(state),
           outputsSettled: pendingOutputKeys(state.outputs).length === 0,
           readiness: await readinessOf(project, blockId),
         });
@@ -675,7 +662,7 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
         "`settled` false comes with `pendingOutputs`, `waitingOn` (a running block above) and " +
         "`runningUpstreams`; `readiness` as get_block_state gives it, the block's own messages " +
         "on what keeps it from running; `note` says when the pre-run outputs still show the " +
-        "previous configuration. Blocks on the legacy block API cannot be written.\n\n" +
+        "previous configuration.\n\n" +
         "Files are given to a block as import handles from get_file_handles, written where the " +
         "block's data takes a file. A handle the current data does not hold yet must check out " +
         "(a local file that exists unchanged since the handle was made), or the write is " +

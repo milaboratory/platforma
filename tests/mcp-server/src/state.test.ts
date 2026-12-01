@@ -114,8 +114,7 @@ test("set_block_data and get_block_state", { timeout: 30_000 }, async () => {
     // Read: the block view of a BlockModelV3 block.
     const before = parseResult(
       await client.callTool({ name: "get_block_state", arguments: { projectId, blockId } }),
-    ) as { modelApiVersion: number; dataVersion: string; data: Record<string, unknown> };
-    expect(before.modelApiVersion).toBe(2);
+    ) as { dataVersion: string; data: Record<string, unknown> };
     expect(before.dataVersion).toBe("v3");
     expect(before.data).toEqual({ numbers: [], labels: [], description: "" });
 
@@ -225,11 +224,10 @@ test("get_project_overview carries status and model API version", { timeout: 30_
     const overview = parseResult(
       await client.callTool({ name: "get_project_overview", arguments: { projectId } }),
     ) as {
-      blocks: { modelApiVersion: number; status: string; missingReference: boolean }[];
+      blocks: { status: string; missingReference: boolean }[];
     };
     // No numbers yet: args() throws, so the block cannot run.
     expect(overview.blocks[0]).toMatchObject({
-      modelApiVersion: 2,
       status: "blocked",
       missingReference: false,
     });

@@ -6,6 +6,7 @@ import {
 } from "@milaboratories/pl-errors";
 import type { AddBlockDeps, AddBlockInput } from "./blocks";
 import { addBlock } from "./blocks";
+import { UNSUPPORTED_BLOCK_API_TEXT } from "./block-api";
 
 const devSpec: AddBlockInput["spec"] = { type: "dev-v2", folder: "/blocks/enter-numbers" };
 const resolvedSpec: BlockPackSpecAny = {
@@ -109,7 +110,7 @@ describe("add_block", () => {
     expect(calls).toEqual([]);
   });
 
-  test("reports a block on the legacy block API", async () => {
+  test("refuses a block on block API 1", async () => {
     const { deps } = depsRecording(() => {
       throw new ModelAPIVersionMismatchError("new-block", 2, 1);
     });
@@ -117,8 +118,7 @@ describe("add_block", () => {
     const result = await addBlock(deps, input());
 
     expect(result).toMatchObject({ isError: true });
-    expect(textOf(result)).toContain("legacy block API");
-    expect(textOf(result)).toContain("Nothing was created");
+    expect(textOf(result)).toBe(UNSUPPORTED_BLOCK_API_TEXT);
   });
 
   test("reports params the block does not accept, in the block's words", async () => {
