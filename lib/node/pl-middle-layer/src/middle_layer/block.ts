@@ -21,6 +21,7 @@ import { resourceIdToString } from "@milaboratories/pl-client";
 import { deepFreeze, notEmpty } from "@milaboratories/ts-helpers";
 import { extractCodeWithInfo } from "@platforma-sdk/model";
 import { getDebugFlags } from "../debug";
+import type { BlockId } from "@milaboratories/pl-model-common";
 
 export type BlockParameters = Omit<
   BlockStateInternalV3,
@@ -107,7 +108,7 @@ export function blockOutputs(
  */
 export function blockReadiness(
   projectEntry: PlTreeEntry,
-  blockId: string,
+  blockId: BlockId,
   env: MiddleLayerEnvironment,
 ): Computable<BlockReadiness | undefined> {
   return Computable.make(

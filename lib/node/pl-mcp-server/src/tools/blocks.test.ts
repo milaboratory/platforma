@@ -1,13 +1,12 @@
 import { describe, expect, test } from "vitest";
 import type { AddBlockOps, BlockPackSpecAny } from "@milaboratories/pl-middle-layer";
-import { asProjectId } from "@milaboratories/pl-model-common";
+import { asBlockId, asProjectId } from "@milaboratories/pl-model-common";
 import {
   BlockInitParamsRejectedError,
   ModelAPIVersionMismatchError,
 } from "@milaboratories/pl-errors";
 import type { AddBlockDeps, AddBlockInput } from "./blocks";
 import { addBlock } from "./blocks";
-import { asBlockId } from "./ids";
 import { UNSUPPORTED_BLOCK_API_TEXT } from "./block-api";
 
 const devSpec: AddBlockInput["spec"] = { type: "dev-v2", folder: "/blocks/enter-numbers" };
