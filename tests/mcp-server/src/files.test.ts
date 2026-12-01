@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import path from "node:path";
+import { asProjectHolder } from "@milaboratories/pl-middle-layer";
 import type { Client } from "@modelcontextprotocol/client";
 import { expect, test } from "vitest";
 import { expectToolError, parseResult } from "./tool-call";
@@ -217,6 +218,86 @@ test(
         },
         // Short, so that the test sees the idle time end while the upload runs.
         { projectIdleReleaseMs: 5_000 },
+      );
+    });
+  },
+);
+
+test(
+  "closing the tab does not end an upload the agent started: the server keeps the project",
+  { timeout: 300_000 },
+  async () => {
+    await withTempFolder(async (dir) => {
+      // Reading the block state starts the upload at once, so it must outlast an idle time with
+      // room to spare: 128 MiB takes over a second even on a fast machine.
+      const size = 128 * 1024 * 1024;
+      const file = path.join(dir, "large.bin");
+      await fs.writeFile(file, randomBytes(size));
+      await withMcpServer(
+        async ({ client, ml, log }) => {
+          const { projectId, blockId } = await uploadFileProject(client, "Upload, tab closed");
+          // The user has the project open in a tab of the application.
+          const desktop = asProjectHolder("desktop");
+          const tab = await ml.acquireProject(projectId, desktop);
+          let tabOpen = true;
+          try {
+            const { handles } = await call(client, "get_file_handles", { paths: [file] });
+            await call(client, "set_block_data", {
+              projectId,
+              blockId,
+              update: `({ ...data, inputHandle: ${JSON.stringify(handles[0].handle)} })`,
+            });
+            await call(client, "run_block", { projectId, blockId });
+
+            // The upload has begun and is not over when the tab closes.
+            const deadline = Date.now() + 60_000;
+            let imports = (await call(client, "get_block_state", { projectId, blockId })).imports;
+            while (imports?.total !== 1) {
+              if (Date.now() > deadline) throw new Error("The upload never showed up");
+              await new Promise((r) => setTimeout(r, 200));
+              imports = (await call(client, "get_block_state", { projectId, blockId })).imports;
+            }
+            expect(imports.done).toBe(0);
+            expect(ml.projectHolders(projectId)).toContain(desktop);
+            await tab.release();
+            tabOpen = false;
+          } finally {
+            if (tabOpen) await tab.release();
+          }
+
+          // The tab is gone; the server's own hold keeps the project loaded.
+          const holders = ml.projectHolders(projectId);
+          expect(holders).not.toContain(desktop);
+          expect(holders.some((h) => h.startsWith("mcp:"))).toBe(true);
+          expect(ml.isProjectOpened(projectId)).toBe(true);
+
+          // The agent makes no calls; once the idle time is over the server keeps the project for
+          // the upload instead of letting it go.
+          const quietUntil = Date.now() + 60_000;
+          while (projectLines(log, "mcp-project-keep", projectId).length === 0) {
+            expect(projectLines(log, "mcp-project-release", projectId)).toEqual([]);
+            if (Date.now() > quietUntil) throw new Error("The server never kept the project");
+            await new Promise((r) => setTimeout(r, 200));
+          }
+          expect(projectLines(log, "mcp-project-keep", projectId)[0]).toMatch(
+            /reason=imports pending=1/,
+          );
+          expect(ml.projectHolders(projectId).some((h) => h.startsWith("mcp:"))).toBe(true);
+
+          // The upload finishes, and the block with it.
+          const done = await call(client, "await_block_done", {
+            projectId,
+            blockId,
+            timeout: 150_000,
+            waitForImports: true,
+          });
+          expect(done.status).toBe("Done");
+          expect(done.imports).toMatchObject({ total: 1, done: 1, inProgress: 0, notStarted: 0 });
+          expect(done.imports.bytesTotal).toBe(size);
+          await call(client, "delete_project", { projectId });
+        },
+        // Short, so that the idle time ends while the upload runs.
+        { projectIdleReleaseMs: 500 },
       );
     });
   },
