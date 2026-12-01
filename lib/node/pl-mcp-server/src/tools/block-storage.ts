@@ -63,16 +63,32 @@ export function readStorageView(rawStorage: unknown): StorageView {
   if (!isBlockStorage(rawStorage)) return { dataVersion: undefined, data: rawStorage, plugins: {} };
   const storage = normalizeBlockStorage(rawStorage);
   const stored = new Map<string, unknown>(Object.entries(storage.__plugins ?? {}));
-  const plugins: Record<PluginHandle, PluginStorage> = {};
-  for (const [handle, name] of Object.entries(storage.__pluginRegistry ?? {})) {
-    const entry = stored.get(handle);
-    plugins[asPluginHandle(handle)] = {
-      name: asPluginName(String(name)),
-      dataVersion: dataVersionOf(entry),
-      data: isRecord(entry) ? entry.__data : undefined,
-    };
-  }
+  // `Object.fromEntries` defines own keys, so a handle such as `__proto__` stays a key.
+  const plugins: Record<PluginHandle, PluginStorage> = Object.fromEntries(
+    Object.entries(storage.__pluginRegistry ?? {}).map(([handle, name]) => {
+      const entry = stored.get(handle);
+      const plugin: PluginStorage = {
+        name: asPluginName(String(name)),
+        dataVersion: dataVersionOf(entry),
+        data: isRecord(entry) ? entry.__data : undefined,
+      };
+      return [asPluginHandle(handle), plugin];
+    }),
+  );
   return { dataVersion: dataVersionOf(rawStorage), data: storage.__data, plugins };
+}
+
+/**
+ * `obj[key]` when `key` is a key of `obj` itself; `undefined` for a key it only inherits
+ * (`toString`, `constructor`, `__proto__`), so a name an agent gives never finds one of those.
+ */
+export function ownValue(obj: Record<string, unknown>, key: string): unknown {
+  return Object.hasOwn(obj, key) ? obj[key] : undefined;
+}
+
+/** The plugin `handle` of a block's storage; `undefined` when the block registers no such plugin. */
+export function pluginOf(storage: StorageView, handle: PluginHandle): PluginStorage | undefined {
+  return Object.hasOwn(storage.plugins, handle) ? storage.plugins[handle] : undefined;
 }
 
 /** A data value as a block view gives it: the value itself, or its outline when it is large. */
@@ -156,7 +172,9 @@ export function deepEqual(a: unknown, b: unknown): boolean {
 export function missingTopLevelKeys(before: unknown, after: unknown): string[] {
   if (!isRecord(before)) return [];
   const kept = isRecord(after) ? after : {};
-  return Object.keys(before).filter((k) => before[k] !== undefined && kept[k] === undefined);
+  return Object.keys(before).filter(
+    (k) => before[k] !== undefined && ownValue(kept, k) === undefined,
+  );
 }
 
 /** One changed path of a write. */
@@ -215,7 +233,7 @@ export function diffValues(before: unknown, after: unknown, limit = MAX_CHANGES)
     }
     if (isRecord(a) && isRecord(b)) {
       const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
-      for (const key of keys) walk(childPath(path, key), a[key], b[key]);
+      for (const key of keys) walk(childPath(path, key), ownValue(a, key), ownValue(b, key));
       return;
     }
     push({ path, op: "replace", from: small(a), to: small(b) });

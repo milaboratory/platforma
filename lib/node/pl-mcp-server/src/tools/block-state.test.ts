@@ -250,6 +250,37 @@ describe("set_block_data", () => {
     expect(writes).toEqual([]);
   });
 
+  test.each(["toString", "constructor", "__proto__", "hasOwnProperty"])(
+    "a plugin handle %s that only the prototype has is refused and nothing is written",
+    async (handle) => {
+      const { project, writes } = stubProject(storage({ a: 1 }, { counter: { count: 1 } }));
+      for (const call of [{ data: { count: 2 } }, { update: "({ ...data, count: 2 })" }]) {
+        const result = await setBlockData(
+          project,
+          author,
+          input({ pluginId: asPluginHandle(handle), ...call }),
+        );
+        const text = errorText(result);
+        expect(text).toContain(`no plugin "${handle}"`);
+        expect(text).toContain("counter");
+      }
+      expect(writes).toEqual([]);
+    },
+  );
+
+  test("a plugin whose handle is a prototype key is written as any other", async () => {
+    const { project, writes } = stubProject(storage({ a: 1 }, { constructor: { count: 1 } }));
+    const result = await setBlockData(
+      project,
+      author,
+      input({ pluginId: asPluginHandle("constructor"), data: { count: 2 } }),
+    );
+    expect(json(result)).toMatchObject({ ok: true });
+    expect(writes).toEqual([
+      { operation: "update-plugin-data", pluginId: "constructor", value: { count: 2 } },
+    ]);
+  });
+
   test("a write that finds the data changed is computed again on the new data", async () => {
     // The read says {count: 0}; another write has stored {count: 5, extra: 1} meanwhile.
     let stored = storage({ count: 5, extra: 1 });
