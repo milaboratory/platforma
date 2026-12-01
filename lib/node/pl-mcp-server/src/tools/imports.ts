@@ -1,4 +1,9 @@
-import { getFileNameFromHandle, type ImportFileHandle } from "@milaboratories/pl-model-common";
+import {
+  asBlockId,
+  type BlockId,
+  getFileNameFromHandle,
+  type ImportFileHandle,
+} from "@milaboratories/pl-model-common";
 import { awaitChangeOrWake, withDeadline } from "./settle";
 import { clip } from "./tokens";
 import { isRecord } from "./value-outline";
@@ -202,7 +207,7 @@ export type ImportsProject = {
   overview: {
     getValue(): Promise<{ blocks: { id: string; calculationStatus: string }[] } | undefined>;
   };
-  getBlockState(blockId: string): { getValue(): Promise<{ outputs?: unknown }> };
+  getBlockState(blockId: BlockId): { getValue(): Promise<{ outputs?: unknown }> };
 };
 
 /**
@@ -217,7 +222,7 @@ export async function unfinishedImportsOfProject(project: ImportsProject): Promi
   for (const block of overview?.blocks ?? []) {
     if (block.calculationStatus !== "Running") continue;
     try {
-      const state = await project.getBlockState(block.id).getValue();
+      const state = await project.getBlockState(asBlockId(block.id)).getValue();
       pending += unfinishedImports(importsOf(isRecord(state.outputs) ? state.outputs : undefined));
     } catch {
       // a block removed meanwhile, or outputs that fail as a whole: nothing to wait for here
