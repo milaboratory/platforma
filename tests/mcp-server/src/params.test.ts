@@ -192,20 +192,21 @@ test("before places the new block ahead of an existing one", { timeout: 60_000 }
 });
 
 test(
-  "get_block_contract points to the kind.d.ts of a dev block's kind built before declarations",
+  "get_block_contract returns the kind.d.ts of a dev block's kind",
   { timeout: 60_000 },
   async () => {
     await withMcpServer(async ({ client }) => {
       const contract = (await call(client, "get_block_contract", { spec: enterNumbersSpec })) as {
         kind: string;
-        declarationUrl: string;
-        notes: string[];
+        source: string;
+        declaration: string;
       };
 
       expect(contract.kind).toContain("test-enter-numbers.kind@");
-      expect(contract.declarationUrl).toMatch(/^file:.*\/dist\/kind\.d\.ts$/);
-      expect(contract).not.toHaveProperty("declaration");
-      expect(contract.notes.join(" ")).toContain("Rebuilding the kind package");
+      expect(contract.source).toBe("kind.d.ts");
+      expect(contract.declaration.split("\n")[0]).toBe("// @platforma-kind-declaration v1");
+      expect(contract.declaration).toContain("type BlockParams = {\n  numbers?: number[];\n};");
+      expect(contract.declaration).toContain('"@platforma-sdk/block-kind"');
     });
   },
 );

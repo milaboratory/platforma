@@ -1,6 +1,12 @@
 import { describe, expect, test } from "vitest";
 import { formatKindRef, parseKindRef } from "@milaboratories/pl-model-common";
-import { kindContentPrefix, kindOverviewPath, npmNameToKindPath } from "./schema_kinds";
+import {
+  KindDeclarationMarker,
+  kindContentPrefix,
+  kindDeclarationFormat,
+  kindOverviewPath,
+  npmNameToKindPath,
+} from "./schema_kinds";
 
 /**
  * Seam-2 regression guard: a kind's reference is the FULL npm package name +
@@ -61,5 +67,23 @@ describe("kind reference / path derivation round-trip", () => {
     expect(npmNameToKindPath("@platforma-open/milaboratories.mixcr-clonotyping")).toEqual(
       npmNameToKindPath("@platforma-open/milaboratories.mixcr-clonotyping.kind"),
     );
+  });
+});
+
+describe("kindDeclarationFormat", () => {
+  test("the marker is the line @milaboratories/ts-builder writes", () => {
+    // KIND_DECLARATION_MARKER in tools/ts-builder/src/configs/utils/createRolldownBlockKindConfig.ts
+    expect(KindDeclarationMarker).toBe("// @platforma-kind-declaration v1");
+  });
+
+  test("a kind.d.ts is built when its first line is the marker", () => {
+    const body =
+      'import { PlRef } from "@platforma-sdk/model";\ntype BlockParams = { a?: PlRef };\n';
+    expect(kindDeclarationFormat(`${KindDeclarationMarker}\n${body}`)).toBe("built");
+    expect(kindDeclarationFormat(`${KindDeclarationMarker}\r\n${body}`)).toBe("built");
+    expect(kindDeclarationFormat(KindDeclarationMarker)).toBe("built");
+    expect(kindDeclarationFormat(body)).toBe("legacy");
+    expect(kindDeclarationFormat(`${body}${KindDeclarationMarker}\n`)).toBe("legacy");
+    expect(kindDeclarationFormat("// @platforma-kind-declaration v2\n")).toBe("legacy");
   });
 });
