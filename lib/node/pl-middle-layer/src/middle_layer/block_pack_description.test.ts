@@ -2,29 +2,34 @@ import { createHash, randomUUID } from "node:crypto";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { defaultHttpDispatcher } from "@milaboratories/pl-http";
 import type { BlockConfigContainer, BlockKindReference } from "@milaboratories/pl-model-common";
-import type { FolderReader } from "@platforma-sdk/block-tools";
-import {
-  BlockRegistryV2,
-  FileNotFoundError,
-  RegistryV2Reader,
-  storageByUrl,
-} from "@platforma-sdk/block-tools";
-import { describe, expect, test } from "vitest";
+import { BlockPackManifest } from "@milaboratories/pl-model-middle-layer";
+import { BlockRegistryV2, KindDeclarationMarker, storageByUrl } from "@platforma-sdk/block-tools";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { V2RegistryProvider } from "../block_registry/registry-v2-provider";
 import type { BlockPackSpecAny } from "../model";
-import { extractParamsContract } from "../index";
 import { describeBlockPack } from "./block_pack_description";
 
 const kindName = "@platforma-open/testorg.numbers.kind";
 const kind = `${kindName}@1.0.0` as BlockKindReference;
-const kindDts = Buffer.from(`
-type CompiledBlockKind<P> = { parse: (value: unknown) => P };
-/** Numbers to sum. */
-export type BlockParams = { numbers?: number[]; source?: PlRef };
-export declare const kind: CompiledBlockKind<BlockParams>;
-`);
+const blockId = { organization: "testorg", name: "numbers", version: "1.0.0" };
+
+/** A `kind.d.ts` as kind builds now write it. */
+const builtDts = Buffer.from(
+  `${KindDeclarationMarker}\n` +
+    `import { PlRef } from "@platforma-sdk/model";\n` +
+    `/** Numbers to sum. */\n` +
+    `type BlockParams = { numbers?: number[]; source?: PlRef };\n` +
+    `export declare const kind: import("@platforma-sdk/block-kind").CompiledBlockKind<BlockParams>;\n`,
+);
+/** A `kind.d.ts` built before, with its dependencies inlined. */
+const legacyDts = Buffer.from(
+  `type CompiledBlockKind<P> = { parse: (value: unknown) => P };\n` +
+    `type BlockParams = { numbers?: number[] };\n` +
+    `export declare const kind: CompiledBlockKind<BlockParams>;\n`,
+);
 
 /** The config of a BlockModelV3 block compiled against {@link kind}. */
 const container: BlockConfigContainer = {
@@ -43,113 +48,174 @@ const container: BlockConfigContainer = {
 /** Reads every block as {@link container}. */
 const preparer = { getBlockConfigContainer: async () => container };
 
-describe("describeBlockPack", () => {
-  test("reads the params declaration a registry publishes beside kind.d.ts", async () => {
-    const root = path.join(os.tmpdir(), `ml-describe-${randomUUID()}`);
-    const registryUrl = `file://${root}`;
-    try {
-      await new BlockRegistryV2(storageByUrl(registryUrl)).publishKind(
-        {
-          schema: "v1",
-          kind: { name: kindName, version: "1.0.0" },
-          sourceHash: "0".repeat(64),
-          files: [
-            {
-              name: "kind.d.ts",
-              size: kindDts.length,
-              sha256: createHash("sha256").update(kindDts).digest("hex").toUpperCase(),
-            },
-          ],
-        },
-        async () => kindDts,
-      );
-      const spec: BlockPackSpecAny = {
-        type: "from-registry-v2",
-        registryUrl,
-        id: { organization: "testorg", name: "numbers", version: "1.0.0" },
-      };
+function sha256(bytes: Buffer): string {
+  return createHash("sha256").update(bytes).digest("hex").toUpperCase();
+}
 
-      const described = await describeBlockPack(
-        preparer,
-        new V2RegistryProvider(defaultHttpDispatcher()),
-        spec,
-      );
+let root: string;
+beforeEach(async () => {
+  // The real path: a dev kind package is resolved to one.
+  root = await fsp.realpath(
+    await fsp.mkdtemp(path.join(os.tmpdir(), `ml-describe-${randomUUID()}`)),
+  );
+});
+afterEach(async () => {
+  await fsp.rm(root, { recursive: true, force: true });
+});
 
-      expect(described).toMatchObject({ kind, declaredKind: kind, modelAPIVersion: 2 });
-      expect(described.declaration?.fileName).toBe("params.d.ts");
-      // The published file reads as the cut of kind.d.ts.
-      expect(extractParamsContract(described.declaration!.text)).toEqual(
-        extractParamsContract(kindDts.toString()),
-      );
-    } finally {
-      await fsp.rm(root, { recursive: true, force: true });
-    }
-  });
-
-  /** A registry whose kind files are `files` (a function throws its error); others are absent. */
-  function registryOf(files: Record<string, Buffer | (() => Error)>) {
-    const folder: FolderReader = {
-      rootUrl: new URL("https://registry.invalid/"),
-      relativeReader: () => folder,
-      readFile: async (file) => {
-        const name = file.split("/").at(-1)!;
-        const entry = files[name];
-        if (entry === undefined) throw new FileNotFoundError(`HTTP 404: ${file}`);
-        if (typeof entry === "function") throw entry();
-        return entry;
+describe("describeBlockPack of a registry block", () => {
+  async function publish(kindDts: Buffer, homepage?: string): Promise<BlockPackSpecAny> {
+    const registry = new BlockRegistryV2(storageByUrl(`file://${root}`));
+    await registry.publishKind(
+      {
+        schema: "v1",
+        kind: { name: kindName, version: "1.0.0" },
+        sourceHash: "0".repeat(64),
+        files: [{ name: "kind.d.ts", size: kindDts.length, sha256: sha256(kindDts) }],
       },
-      getContentReader: () => async () => Buffer.alloc(0),
-    };
-    const reader = new RegistryV2Reader(folder);
-    return { getRegistry: () => reader };
+      async () => kindDts,
+    );
+    const model = Buffer.from("{}");
+    await registry.publishPackage(
+      BlockPackManifest.parse({
+        schema: "v2",
+        description: {
+          id: blockId,
+          title: "Numbers",
+          summary: "Test block",
+          kind,
+          components: {
+            workflow: { type: "workflow-v1", main: { type: "relative", path: "model.json" } },
+            model: { type: "relative", path: "model.json" },
+            ui: { type: "relative", path: "model.json" },
+          },
+          meta: {
+            title: "Numbers",
+            description: "Test block",
+            organization: { name: "Test", url: "https://test.com" },
+            ...(homepage !== undefined ? { url: homepage } : {}),
+          },
+        },
+        files: [{ name: "model.json", size: model.length, sha256: sha256(model) }],
+      }),
+      async () => model,
+    );
+    return { type: "from-registry-v2", registryUrl: `file://${root}`, id: blockId };
   }
 
-  const registrySpec: BlockPackSpecAny = {
-    type: "from-registry-v2",
-    registryUrl: "https://registry.invalid/",
-    id: { organization: "testorg", name: "numbers", version: "1.0.0" },
-  };
+  test("reads a built kind.d.ts whole, with its registry URL", async () => {
+    const spec = await publish(builtDts, "https://example.com/numbers");
 
-  test("a params.d.ts that cannot be read, as an S3 403, falls back to kind.d.ts", async () => {
     const described = await describeBlockPack(
       preparer,
-      registryOf({ "params.d.ts": () => new Error("HTTP 403"), "kind.d.ts": kindDts }),
-      registrySpec,
+      new V2RegistryProvider(defaultHttpDispatcher()),
+      spec,
     );
-    expect(described.declaration).toEqual({ fileName: "kind.d.ts", text: kindDts.toString() });
+
+    expect(described).toEqual({
+      kind,
+      modelAPIVersion: 2,
+      declaredKind: kind,
+      declaration: {
+        format: "built",
+        text: builtDts.toString(),
+        url: `file://${root}/kinds/testorg/numbers/1.0.0/kind.d.ts`,
+      },
+    });
   });
 
-  test("a params.d.ts an older generator made is passed over for kind.d.ts", async () => {
-    const older = Buffer.from(
-      `// The init params of block kind ${kind}: \`BlockParams\` and the types it uses.\n` +
-        "// Generated from kind.d.ts by @platforma-sdk/block-tools at publish.\n" +
-        "export type BlockParams = { numbers?: number[] };\n",
-    );
+  test("a legacy kind.d.ts comes with the block's homepage", async () => {
+    const spec = await publish(legacyDts, "https://example.com/numbers");
+
     const described = await describeBlockPack(
       preparer,
-      registryOf({ "params.d.ts": older, "kind.d.ts": kindDts }),
-      registrySpec,
+      new V2RegistryProvider(defaultHttpDispatcher()),
+      spec,
     );
-    expect(described.declaration?.fileName).toBe("kind.d.ts");
+
+    expect(described.declaration?.format).toBe("legacy");
+    expect(described.homepage).toBe("https://example.com/numbers");
   });
 
-  test("a params.d.ts the kind build ships, with no generator stamp, is read", async () => {
-    const shipped = Buffer.from("export interface BlockParams { own: true }\n");
+  test("a kind version without kind.d.ts has no declaration", async () => {
+    const spec: BlockPackSpecAny = {
+      type: "from-registry-v2",
+      registryUrl: `file://${root}`,
+      id: blockId,
+    };
+
     const described = await describeBlockPack(
       preparer,
-      registryOf({ "params.d.ts": shipped, "kind.d.ts": kindDts }),
-      registrySpec,
+      new V2RegistryProvider(defaultHttpDispatcher()),
+      spec,
     );
-    expect(described.declaration).toEqual({ fileName: "params.d.ts", text: shipped.toString() });
+
+    expect(described).toEqual({ kind, modelAPIVersion: 2, declaredKind: kind });
+  });
+});
+
+describe("describeBlockPack of a dev block", () => {
+  /** A block folder depending on a built kind package installed in its node_modules. */
+  async function devBlock(kindDts: Buffer): Promise<{ spec: BlockPackSpecAny; distDir: string }> {
+    const folder = path.join(root, "block");
+    const kindDir = path.join(folder, "node_modules", ...kindName.split("/"));
+    const distDir = path.join(kindDir, "dist");
+    await fsp.mkdir(distDir, { recursive: true });
+    await fsp.writeFile(
+      path.join(folder, "package.json"),
+      JSON.stringify({
+        name: "@platforma-open/testorg.numbers",
+        dependencies: { [kindName]: "*" },
+      }),
+    );
+    await fsp.writeFile(
+      path.join(kindDir, "package.json"),
+      JSON.stringify({ name: kindName, version: "1.1.0" }),
+    );
+    await fsp.writeFile(
+      path.join(distDir, "manifest.json"),
+      JSON.stringify({
+        schema: "v1",
+        kind: { name: kindName, version: "1.1.0" },
+        sourceHash: "0".repeat(64),
+        files: [{ name: "kind.d.ts", size: kindDts.length, sha256: sha256(kindDts) }],
+      }),
+    );
+    await fsp.writeFile(path.join(distDir, "kind.d.ts"), kindDts);
+    return { spec: { type: "dev-v2", folder }, distDir };
+  }
+
+  test("reads the kind.d.ts of the kind package the folder depends on", async () => {
+    const { spec, distDir } = await devBlock(builtDts);
+
+    const described = await describeBlockPack(
+      preparer,
+      new V2RegistryProvider(defaultHttpDispatcher()),
+      spec,
+    );
+
+    expect(described).toEqual({
+      kind,
+      modelAPIVersion: 2,
+      declaredKind: `${kindName}@1.1.0`,
+      declaration: {
+        format: "built",
+        text: builtDts.toString(),
+        url: pathToFileURL(path.join(distDir, "kind.d.ts")).toString(),
+      },
+    });
   });
 
-  test("a kind.d.ts that cannot be read is an error", async () => {
-    await expect(
-      describeBlockPack(
-        preparer,
-        registryOf({ "kind.d.ts": () => new Error("HTTP 403") }),
-        registrySpec,
-      ),
-    ).rejects.toThrow(/kind\.d\.ts from the registry failed: HTTP 403/);
+  test("a legacy kind.d.ts of a folder without block meta has no homepage", async () => {
+    const { spec } = await devBlock(legacyDts);
+
+    const described = await describeBlockPack(
+      preparer,
+      new V2RegistryProvider(defaultHttpDispatcher()),
+      spec,
+    );
+
+    expect(described.declaration?.format).toBe("legacy");
+    expect(described).not.toHaveProperty("homepage");
   });
 });

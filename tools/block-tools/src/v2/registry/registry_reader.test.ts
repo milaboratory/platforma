@@ -112,17 +112,17 @@ test("an absent kind file is taken as absent for a while, then read again", asyn
   });
   const reader = new RegistryV2Reader(folder, { cacheAbsentKindFileFor: 50 });
 
-  expect(await reader.readKindFile(kindRef, "params.d.ts")).toBeUndefined();
-  present = true; // A republish added the file.
-  expect(await reader.readKindFile(kindRef, "params.d.ts")).toBeUndefined();
+  expect(await reader.readKindFile(kindRef, "kind.d.ts")).toBeUndefined();
+  present = true; // The publish of the version uploaded the file.
+  expect(await reader.readKindFile(kindRef, "kind.d.ts")).toBeUndefined();
   expect(reads()).toBe(1);
 
   await new Promise((resolve) => setTimeout(resolve, 80));
-  expect((await reader.readKindFile(kindRef, "params.d.ts"))?.toString()).toBe(
+  expect((await reader.readKindFile(kindRef, "kind.d.ts"))?.toString()).toBe(
     "type BlockParams = {};",
   );
   // A file read is kept.
-  expect((await reader.readKindFile(kindRef, "params.d.ts"))?.toString()).toBe(
+  expect((await reader.readKindFile(kindRef, "kind.d.ts"))?.toString()).toBe(
     "type BlockParams = {};",
   );
   expect(reads()).toBe(2);

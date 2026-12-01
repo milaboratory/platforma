@@ -34,6 +34,7 @@ import { LRUCache } from "lru-cache";
 import * as semver from "semver";
 import { calculateSha256 } from "../../util";
 import { retry, Retry2TimesWithDelay } from "@milaboratories/ts-helpers";
+import { util } from "@platforma-sdk/package-builder-lib";
 
 export type RegistryV2ReaderOps = {
   /** Number of milliseconds to cache retrieved block list for */
@@ -42,8 +43,8 @@ export type RegistryV2ReaderOps = {
   keepStaleBlockListFor: number;
   /**
    * Number of milliseconds a kind file found absent is taken as absent. A file present is cached
-   * for as long as the cache keeps it (kind versions are immutable), but an absent one can be
-   * added later: a republish writes a missing `params.d.ts`.
+   * for as long as the cache keeps it (kind versions are immutable), but an absent one can still
+   * appear: a publish in progress uploads the files of a version one by one.
    */
   cacheAbsentKindFileFor: number;
 };
@@ -121,6 +122,21 @@ async function untilAborted<T>(work: Promise<T>, signal: AbortSignal | undefined
 
 /** Bytes of a kind file, or `undefined` when the kind version has no such file. */
 type KindFileEntry = { bytes: Buffer | undefined };
+
+/**
+ * `{org}/{name}/{version}/{fileName}` under `kinds/` for an exact kind reference.
+ *
+ * @throws when `ref` is not an exact version or `fileName` is not a plain file name
+ */
+function kindFilePath(ref: BlockKindReference, fileName: string): string {
+  if (fileName.length === 0 || fileName.includes("/") || fileName.startsWith("."))
+    throw new Error(`Not a kind file name: ${fileName}`);
+  const { name, version } = parseKindRef(ref);
+  if (semver.valid(version) === null)
+    throw new Error(`A kind file is read for an exact version, got ${ref}`);
+  const { org, name: kindName } = npmNameToKindPath(name);
+  return `${org}/${kindName}/${version}/${fileName}`;
+}
 
 export class RegistryV2Reader {
   private readonly v2RootFolderReader: FolderReader;
@@ -362,7 +378,7 @@ export class RegistryV2Reader {
   /**
    * Kind files by `{name}@{version}/{file}`. Versions are immutable, so a file read is kept; its
    * absence is kept for {@link RegistryV2ReaderOps.cacheAbsentKindFileFor} only, since a
-   * republish can add a file. A fetch is shared by every caller waiting for it, so it takes no
+   * publish can add a file. A fetch is shared by every caller waiting for it, so it takes no
    * caller's signal: each caller stops waiting on its own ({@link readKindFile}).
    */
   private readonly kindFileCache = new LRUCache<string, KindFileEntry, { path: string }>({
@@ -404,19 +420,37 @@ export class RegistryV2Reader {
     fileName: string,
     options?: { signal?: AbortSignal },
   ): Promise<Buffer | undefined> {
-    if (fileName.length === 0 || fileName.includes("/") || fileName.startsWith("."))
-      throw new Error(`Not a kind file name: ${fileName}`);
-    const { name, version } = parseKindRef(ref);
-    if (semver.valid(version) === null)
-      throw new Error(`A kind file is read for an exact version, got ${ref}`);
-    const { org, name: kindName } = npmNameToKindPath(name);
-    const path = `${org}/${kindName}/${version}/${fileName}`;
+    const path = kindFilePath(ref, fileName);
     options?.signal?.throwIfAborted();
     const entry = await untilAborted(
       this.kindFileCache.forceFetch(path, { context: { path } }),
       options?.signal,
     );
     return entry.bytes;
+  }
+
+  /**
+   * The URL of one file of a published kind version, as {@link readKindFile} reads it, without
+   * credentials or query.
+   *
+   * @param ref an exact kind reference, `{name}@{version}`
+   */
+  public kindFileUrl(ref: BlockKindReference, fileName: string): string {
+    return util.redactUrl(new URL(kindFilePath(ref, fileName), this.kindsRootFolderReader.rootUrl));
+  }
+
+  /**
+   * The homepage a published block names in its meta (`url`), `undefined` when it names none.
+   * Reads the block's manifest on every call.
+   */
+  public async getBlockHomepage(id: BlockPackId): Promise<string | undefined> {
+    return await retry(async () => {
+      const manifestContent = await this.v2RootFolderReader.readFile(
+        packageContentPrefixInsideV2(id) + ManifestSuffix,
+      );
+      return BlockPackManifest.parse(JSON.parse(Buffer.from(manifestContent).toString()))
+        .description.meta.url;
+    }, Retry2TimesWithDelay);
   }
 
   /**

@@ -4,7 +4,6 @@ export * from "./build_kind_dist";
 export * from "./publish-block";
 export * from "./kind/resolve-refs";
 export * from "./kind/version-match";
-export * from "./kind/params-contract";
 export * from "./source_package";
 export * from "./resolve_to_registry";
 export * from "./registry";
