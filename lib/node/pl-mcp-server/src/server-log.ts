@@ -46,7 +46,7 @@ const ID_ARGUMENTS: ReadonlySet<string> = new Set(["projectId", "blockId"]);
  * Top-level arguments that hold code. Besides the whole value, every name and string literal in the
  * code is removed from a line: an error quotes the part of the code that failed, not all of it.
  */
-const CODE_ARGUMENTS: ReadonlySet<string> = new Set(["transform", "code"]);
+const CODE_ARGUMENTS: ReadonlySet<string> = new Set(["transform"]);
 
 /** Shortest string removed from a line; a shorter one would hit ordinary words and says little. */
 const MIN_REDACTED_LENGTH = 3;

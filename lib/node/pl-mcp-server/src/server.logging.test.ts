@@ -1,5 +1,3 @@
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, test } from "vitest";
 import type { McpSecret, PlMcpServerCallbacks, PlMcpServerOptions } from "./server";
@@ -115,18 +113,16 @@ describe.each(eras)("a tool call of a $era client", (era) => {
     const { connect, lines } = await startLogged();
     const client = await connect(era);
 
-    const result = await client.callTool({ name: "capture_screenshot", arguments: {} });
+    const result = await client.callTool({ name: "get_app_log", arguments: {} });
 
     expect(result.isError).toBe(true);
     const text = JSON.stringify(result.content);
     const [info, error, ...rest] = callLines({ lines });
     expect(rest).toEqual([]);
-    expect(info?.text).toMatch(/ tool=capture_screenshot argsBytes=\d+ ms=\d+ outcome=error /);
+    expect(info?.text).toMatch(/ tool=get_app_log argsBytes=\d+ ms=\d+ outcome=error /);
     expect(error?.level).toBe("error");
     const [head, ...details] = (error?.text ?? "").split("\n");
-    expect(head).toMatch(
-      /^mcp-call-failed call=\S+ tool=capture_screenshot outcome=error argKeys=/,
-    );
+    expect(head).toMatch(/^mcp-call-failed call=\S+ tool=get_app_log outcome=error argKeys=/);
     expect(text).toContain(JSON.stringify(details.join("\n")).slice(1, -1));
   });
 });
@@ -165,34 +161,6 @@ describe("the arguments of a call", () => {
     for (const value of [password, sampleName, "reads_R1", "pl.example.org", "someone@"])
       expect(written).not.toContain(value);
     expect(written).toContain("argKeys=projectId,blockId,data");
-  });
-});
-
-describe("a screenshot that cannot be saved", () => {
-  test("is reported with the error code, without the path in the result or the log", async () => {
-    const { connect, lines, everything } = await startLogged({
-      captureScreenshot: async () => Buffer.from("not a png").toString("base64"),
-    });
-    const client = await connect();
-    // The folder does not exist, and the path is not in the form the file system reports it in.
-    const folder = join(tmpdir(), `missing-study-${process.pid}-${Date.now()}`);
-    const savePath = `${folder}//patient-4711/./result.png`;
-
-    const result = await client.callTool({ name: "capture_screenshot", arguments: { savePath } });
-
-    expect(result.isError).toBe(true);
-    expect(result.content).toEqual([
-      {
-        type: "text",
-        text: expect.stringMatching(/^Could not save the screenshot \(ENOENT\)\.\n\nHint: /),
-      },
-    ]);
-    expect(callLines({ lines }).map((line) => line.level)).toEqual(["info", "error"]);
-    const written = everything();
-    for (const value of ["missing-study", "patient-4711", "result.png"]) {
-      expect(written).not.toContain(value);
-      expect(JSON.stringify(result.content)).not.toContain(value);
-    }
   });
 });
 
@@ -311,7 +279,7 @@ describe("a logger that throws", () => {
 
     for (const call of [
       { name: "ping", arguments: {} },
-      { name: "capture_screenshot", arguments: {} },
+      { name: "get_app_log", arguments: {} },
       { name: "get_project_overview", arguments: { projectId: "p-1" } },
       { name: "get_project_overview", arguments: { projectId: 5 } },
     ]) {
@@ -332,7 +300,7 @@ describe("a server given no logger", () => {
 
     for (const call of [
       { name: "ping", arguments: {} },
-      { name: "capture_screenshot", arguments: {} },
+      { name: "get_app_log", arguments: {} },
       { name: "get_project_overview", arguments: { projectId: "p-1" } },
     ])
       expect(await without.callTool(call)).toEqual(await withLog.callTool(call));
@@ -372,7 +340,7 @@ describe("the server's own lines", () => {
 
     await client.callTool({ name: "ping", arguments: {} });
     await client.callTool({ name: "get_project_overview", arguments: { projectId: secret } });
-    await client.callTool({ name: "capture_screenshot", arguments: {} });
+    await client.callTool({ name: "get_app_log", arguments: {} });
     await fetch(server.url, { method: "POST", headers: notJson, body: "ping" });
     await fetch(server.url, { method: "GET" });
     await client.close();

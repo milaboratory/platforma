@@ -1,19 +1,16 @@
 # Platforma MCP Server
 
-MCP (Model Context Protocol) server that enables AI assistants to interact with the Platforma Desktop App. It exposes tools for project management, block control, UI interaction, screenshot capture, and data queries through the standardized MCP interface.
+MCP (Model Context Protocol) server that enables AI assistants to interact with the Platforma Desktop App. It exposes tools for project management, block control and data queries through the standardized MCP interface. It does not drive the application window: no screenshots, clicks, typing or JavaScript in the renderer. `select_block` only shows a block to the user.
 
 ## Capabilities
 
-| Tool group         | What it does                                                     |
-| ------------------ | ---------------------------------------------------------------- |
-| **Connection**     | Connect/disconnect to a running Platforma backend server         |
-| **Projects**       | List, open, and manage projects                                  |
-| **Blocks**         | Add blocks, read block state, configure inputs/arguments         |
-| **UI interaction** | Click, type, scroll, and send keyboard events to the desktop app |
-| **Screenshots**    | Capture window screenshots (full composited or per-WebContents)  |
-| **Data query**     | Query PColumn data and result pool contents                      |
-| **Logs**           | Retrieve application logs                                        |
-| **Sandbox**        | Execute JavaScript in the app's renderer process                 |
+| Tool group     | What it does                                             |
+| -------------- | -------------------------------------------------------- |
+| **Connection** | Connect/disconnect to a running Platforma backend server |
+| **Projects**   | List, open, and manage projects                          |
+| **Blocks**     | Add blocks, read block state, configure inputs/arguments |
+| **Data query** | Query PColumn data and result pool contents              |
+| **Logs**       | Retrieve application logs                                |
 
 ## How It Works
 
@@ -76,12 +73,6 @@ Claude Desktop App uses stdio transport, so it cannot connect to the HTTP MCP en
 
 There is a `mcp-desktop-testing` skill for Claude in ecosystem overlay. Should be found and used automatically if overlay enabled.
 
-## Coordinate System
-
-The desktop app uses Electron with potentially multiple WebContents layers. Screenshots are captured in **device pixels** (2x on Retina displays), while input events use **CSS pixels**.
-
-To click on an element visible in a screenshot: divide the screenshot pixel coordinates by the device pixel ratio (typically 2 on macOS Retina).
-
 ## Log
 
 Give the server a logger (`PlMcpServerOptions.logger`, the `MiLogger` of the middle layer) and it writes what it does; without one it writes nothing. Every entry is one string that starts with its kind and continues with `key=value` fields; a value that is not a plain token is written as a JSON string.
@@ -105,7 +96,7 @@ mcp-call call=mcp-1a2b3c4d#57 tool=set_block_data project=NG:0x35B1EB block=0b6d
 - `call`: the id of the server instance (also the author id of the writes it makes) and the number of the call. The other lines about the same call carry the same id.
 - `project`, `block`: the `projectId` and `blockId` arguments, when the call has them.
 - `argsBytes`: the size of the arguments as JSON, in bytes.
-- `resultBytes`: the size of the content of the result: the UTF-8 bytes of its texts plus the length of its base64 data (images, binary resources). The JSON around the content is not counted. 0 when the handler threw.
+- `resultBytes`: the size of the content of the result: the UTF-8 bytes of its texts plus the length of its base64 data (binary resources). The JSON around the content is not counted. 0 when the handler threw.
 - `outcome`: `ok`, `error` (the handler returned `isError: true`) or `thrown`.
 - `inflight`: other calls that were being served when this one started.
 - `txConflictsDuring`: commit conflicts of the backend client between the start and the end of the call. The client counts them for all its work, so calls in flight at the same time report the same conflicts. Absent without a backend.
@@ -117,7 +108,7 @@ mcp-call call=mcp-1a2b3c4d#57 tool=set_block_data project=NG:0x35B1EB block=0b6d
 Argument values are never written: arguments carry passwords, block data, paths and code. A line holds of the arguments only the `projectId` and `blockId`, their size and their top-level names. Error texts quote what they were given, so every argument value is removed from them before they are written, and replaced with `<arg>`:
 
 - every string in the arguments at any depth, values and the keys of nested objects, 3 characters or longer, removed wherever it occurs in the message, the stacks and the causes;
-- for `transform` and `code` (of `execute_js`), also every name and string literal in the code, but the words of JavaScript (`null`, `function`, …);
+- for `transform`, also every name and string literal in the code, but the words of JavaScript (`null`, `function`, …);
 - the longest values first, so a value that contains another is replaced whole, and before the text is cut to the length of a line, so no part of a value is left.
 
 `projectId` and `blockId` are not removed, in their fields or in a text: they are ids, and the log needs them. Stacks are kept, with values removed. The secret of the URL is replaced with `<secret>` the same way, before anything is cut. A call refused before its handler (arguments that do not fit the schema, an unknown tool) writes no line.

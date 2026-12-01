@@ -136,7 +136,7 @@ describe("a call that succeeds", () => {
       ],
     };
 
-    await log.run("capture_screenshot", {}, returning(result));
+    await log.run("read_file", {}, returning(result));
     await log.run("ping", undefined, returning("not a tool result"));
 
     const [first, second] = at("info").map(parse);
@@ -452,7 +452,7 @@ describe("argument values", () => {
     login: "someone@example.org",
     password,
     data: { [nestedKey]: { name: sampleName, files: [path] } },
-    code: `window.reveal("${sampleName}")`,
+    transform: `data.reveal("${sampleName}")`,
   };
 
   test("never reach the log, whatever the outcome", async () => {
@@ -479,7 +479,7 @@ describe("argument values", () => {
     // What is written about the arguments: the two ids, the size and the top-level names.
     expect(written).toContain("project=p-1 block=b-1");
     expect(written).toContain(`argsBytes=${Buffer.byteLength(JSON.stringify(args))}`);
-    expect(written).toContain("argKeys=projectId,blockId,addr,login,password,data,code,wait");
+    expect(written).toContain("argKeys=projectId,blockId,addr,login,password,data,transform,wait");
   });
 
   test("an id that is not a plain token is quoted and cut, so the line stays one line", async () => {
@@ -659,15 +659,15 @@ describe("argument values in the text of a failure", () => {
 
   test("of code are replaced name by name, but the words of JavaScript", async () => {
     const { log, everything, throwing } = logOnManualClock();
-    const code = 'window.revealSample("donor 17 relapse", null)';
+    const transform = 'data.revealSample("donor 17 relapse", null)';
 
     await expect(
       log.run(
-        "execute_js",
-        { code },
+        "get_block_state",
+        { transform },
         throwing(
           new TypeError(
-            "window.revealSample is not a function, called with donor 17 relapse and null",
+            "data.revealSample is not a function, called with donor 17 relapse and null",
           ),
         ),
       ),
@@ -680,17 +680,15 @@ describe("argument values in the text of a failure", () => {
 
   test("that are paths are replaced in the forms a tool turns them into", async () => {
     const { log, everything, throwing } = logOnManualClock();
-    const savePath = "/private-study//patient-4711/./result.png";
+    const path = "/private-study//patient-4711/./result.png";
     const relative = "study-zurich/donor-17.png";
 
     await expect(
       log.run(
-        "capture_screenshot",
-        { savePath, other: relative },
+        "read_file",
+        { path, other: relative },
         throwing(
-          new Error(
-            `EACCES: permission denied, open '${resolve(savePath)}' or '${resolve(relative)}'`,
-          ),
+          new Error(`EACCES: permission denied, open '${resolve(path)}' or '${resolve(relative)}'`),
         ),
       ),
     ).rejects.toThrow();
