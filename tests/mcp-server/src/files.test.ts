@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import path from "node:path";
-import { asProjectHolder } from "@milaboratories/pl-middle-layer";
+import { asProjectHolder, type MiddleLayer, type ProjectId } from "@milaboratories/pl-middle-layer";
 import type { Client } from "@modelcontextprotocol/client";
 import { expect, test } from "vitest";
 import { expectToolError, parseResult } from "./tool-call";
@@ -223,13 +223,73 @@ test(
   },
 );
 
+/** The upload progress in a block's outputs: the first `ImportProgress` found in them. */
+function uploadProgressIn(v: unknown): { done: boolean; bytesTotal?: number } | undefined {
+  if (typeof v !== "object" || v === null) return undefined;
+  if ("done" in v && "isUpload" in v && typeof v.done === "boolean" && v.isUpload === true) {
+    const status = "status" in v ? v.status : undefined;
+    const bytes =
+      typeof status === "object" && status !== null && "bytesTotal" in status
+        ? status.bytesTotal
+        : undefined;
+    return { done: v.done, bytesTotal: typeof bytes === "number" ? bytes : undefined };
+  }
+  for (const inner of Object.values(v)) {
+    const found = uploadProgressIn(inner);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+/** What {@link watchUpload} saw at one change of the block's upload. */
+type UploadSeen = {
+  done: boolean;
+  /** The size of the upload, as the upload of this middle layer reports it. */
+  bytesTotal?: number;
+  /** Read before the state: the project had a holder of the server then. */
+  heldByServer: boolean;
+  /** Read before the state: release lines of the project logged by then. */
+  releasesBefore: number;
+};
+
+/**
+ * Follows the upload of a block on the middle layer, with no MCP call (a call would restart the
+ * server's idle time), until it is done or `signal` aborts. Holders and log are read before each
+ * state: a state still uploading then proves the upload was not done at the time they were read.
+ */
+async function watchUpload(
+  ml: MiddleLayer,
+  projectId: ProjectId,
+  blockId: string,
+  log: LoggedLine[],
+  signal: AbortSignal,
+): Promise<UploadSeen[]> {
+  const seen: UploadSeen[] = [];
+  try {
+    const state = ml.getOpenedProject(projectId).getBlockState(blockId);
+    while (!signal.aborted) {
+      const heldByServer = ml.projectHolders(projectId).some((h) => h.startsWith("mcp:"));
+      const releasesBefore = projectLines(log, "mcp-project-release", projectId).length;
+      const full = await state.getFullValue();
+      const progress = uploadProgressIn(full.value.outputs);
+      if (progress !== undefined) {
+        seen.push({ ...progress, heldByServer, releasesBefore });
+        if (progress.done) break;
+      }
+      await state.awaitChange(signal, full.uTag);
+    }
+  } catch {
+    // Aborted by the test, or the project was unloaded under the watch: what was seen is the
+    // answer, and the test checks that it ends with the upload done.
+  }
+  return seen;
+}
+
 test(
   "closing the tab does not end an upload the agent started: the server keeps the project",
   { timeout: 300_000 },
   async () => {
     await withTempFolder(async (dir) => {
-      // Reading the block state starts the upload at once, so it must outlast an idle time with
-      // room to spare: 128 MiB takes over a second even on a fast machine.
       const size = 128 * 1024 * 1024;
       const file = path.join(dir, "large.bin");
       await fs.writeFile(file, randomBytes(size));
@@ -240,63 +300,106 @@ test(
           const desktop = asProjectHolder("desktop");
           const tab = await ml.acquireProject(projectId, desktop);
           let tabOpen = true;
+          const stopWatch = new AbortController();
+          let watch: Promise<UploadSeen[]> | undefined;
           try {
-            const { handles } = await call(client, "get_file_handles", { paths: [file] });
-            await call(client, "set_block_data", {
+            try {
+              const { handles } = await call(client, "get_file_handles", { paths: [file] });
+              await call(client, "set_block_data", {
+                projectId,
+                blockId,
+                update: `({ ...data, inputHandle: ${JSON.stringify(handles[0].handle)} })`,
+              });
+              await call(client, "run_block", { projectId, blockId });
+
+              // The upload has begun and is not over when the tab closes.
+              const deadline = Date.now() + 60_000;
+              let imports = (await call(client, "get_block_state", { projectId, blockId })).imports;
+              while (imports?.total !== 1) {
+                if (Date.now() > deadline) throw new Error("The upload never showed up");
+                await new Promise((r) => setTimeout(r, 200));
+                imports = (await call(client, "get_block_state", { projectId, blockId })).imports;
+              }
+              expect(imports.done).toBe(0);
+              expect(ml.projectHolders(projectId)).toContain(desktop);
+              watch = watchUpload(ml, projectId, blockId, log, stopWatch.signal);
+              await tab.release();
+              tabOpen = false;
+            } finally {
+              if (tabOpen) await tab.release();
+            }
+
+            // The tab is gone; the server's own hold keeps the project loaded.
+            const holders = ml.projectHolders(projectId);
+            expect(holders).not.toContain(desktop);
+            expect(holders.some((h) => h.startsWith("mcp:"))).toBe(true);
+            expect(ml.isProjectOpened(projectId)).toBe(true);
+
+            // The agent makes no calls, until the idle time is over once: the server either keeps
+            // the project for the upload, or, when the upload is already done, releases it.
+            const quietUntil = Date.now() + 60_000;
+            const idleEnded = () =>
+              log
+                .map((l) => l.text)
+                .find(
+                  (t) =>
+                    (t.startsWith("mcp-project-keep ") || t.startsWith("mcp-project-release ")) &&
+                    t.includes(`project=${projectId}`),
+                );
+            let first = idleEnded();
+            while (first === undefined) {
+              if (Date.now() > quietUntil) throw new Error("The idle time never ended");
+              await new Promise((r) => setTimeout(r, 100));
+              first = idleEnded();
+            }
+            // Kept: the idle time ended while the upload ran, and the server still holds the
+            // project. Released: the upload was over before the idle time, so the release is for
+            // idleness and the watch saw the upload end first.
+            const kept = first.startsWith("mcp-project-keep ");
+            const idleOutcome = kept
+              ? {
+                  line: /reason=\S+ pending=\d+/.exec(first)?.[0],
+                  held: ml.projectHolders(projectId).some((h) => h.startsWith("mcp:")),
+                }
+              : { line: /reason=\S+/.exec(first)?.[0], uploadDone: (await watch)?.at(-1)?.done };
+            expect(idleOutcome).toEqual(
+              kept
+                ? { line: "reason=imports pending=1", held: true }
+                : { line: "reason=idle", uploadDone: true },
+            );
+
+            // The upload finishes, and the block with it.
+            const done = await call(client, "await_block_done", {
               projectId,
               blockId,
-              update: `({ ...data, inputHandle: ${JSON.stringify(handles[0].handle)} })`,
+              timeout: 150_000,
+              waitForImports: true,
             });
-            await call(client, "run_block", { projectId, blockId });
+            expect(done.status).toBe("Done");
+            expect(done.imports).toMatchObject({ total: 1, done: 1, inProgress: 0, notStarted: 0 });
 
-            // The upload has begun and is not over when the tab closes.
-            const deadline = Date.now() + 60_000;
-            let imports = (await call(client, "get_block_state", { projectId, blockId })).imports;
-            while (imports?.total !== 1) {
-              if (Date.now() > deadline) throw new Error("The upload never showed up");
-              await new Promise((r) => setTimeout(r, 200));
-              imports = (await call(client, "get_block_state", { projectId, blockId })).imports;
+            // While the upload ran, the server held the project and never released it, and the
+            // upload of the whole file finished. (Seen by the watch: a project loaded again after a
+            // release reports a finished upload without its size.) Done by now, so the watch ends at once; bounded, so that a watch that missed the end
+            // fails the check below instead of the test's time.
+            setTimeout(() => stopWatch.abort(), 30_000).unref();
+            const seen = (await watch) ?? [];
+            console.info(
+              `Closed tab: the idle time ended with ${kept ? "a keep" : "a release"}; the watch saw ${seen.length} upload state(s)`,
+            );
+            expect(seen.length).toBeGreaterThan(0);
+            expect(seen.at(-1)).toMatchObject({ done: true, bytesTotal: size });
+            for (const s of seen.filter((s) => !s.done)) {
+              expect(s.heldByServer).toBe(true);
+              expect(s.releasesBefore).toBe(0);
             }
-            expect(imports.done).toBe(0);
-            expect(ml.projectHolders(projectId)).toContain(desktop);
-            await tab.release();
-            tabOpen = false;
+            await call(client, "delete_project", { projectId });
           } finally {
-            if (tabOpen) await tab.release();
+            stopWatch.abort();
+            await watch;
           }
-
-          // The tab is gone; the server's own hold keeps the project loaded.
-          const holders = ml.projectHolders(projectId);
-          expect(holders).not.toContain(desktop);
-          expect(holders.some((h) => h.startsWith("mcp:"))).toBe(true);
-          expect(ml.isProjectOpened(projectId)).toBe(true);
-
-          // The agent makes no calls; once the idle time is over the server keeps the project for
-          // the upload instead of letting it go.
-          const quietUntil = Date.now() + 60_000;
-          while (projectLines(log, "mcp-project-keep", projectId).length === 0) {
-            expect(projectLines(log, "mcp-project-release", projectId)).toEqual([]);
-            if (Date.now() > quietUntil) throw new Error("The server never kept the project");
-            await new Promise((r) => setTimeout(r, 200));
-          }
-          expect(projectLines(log, "mcp-project-keep", projectId)[0]).toMatch(
-            /reason=imports pending=1/,
-          );
-          expect(ml.projectHolders(projectId).some((h) => h.startsWith("mcp:"))).toBe(true);
-
-          // The upload finishes, and the block with it.
-          const done = await call(client, "await_block_done", {
-            projectId,
-            blockId,
-            timeout: 150_000,
-            waitForImports: true,
-          });
-          expect(done.status).toBe("Done");
-          expect(done.imports).toMatchObject({ total: 1, done: 1, inProgress: 0, notStarted: 0 });
-          expect(done.imports.bytesTotal).toBe(size);
-          await call(client, "delete_project", { projectId });
         },
-        // Short, so that the idle time ends while the upload runs.
+        // Short, so that the idle time can end while the upload runs.
         { projectIdleReleaseMs: 500 },
       );
     });
