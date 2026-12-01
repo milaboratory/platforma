@@ -3,6 +3,7 @@ import {
   EXPERIMENT_DESIGN_ID_DOMAIN,
   designAnalyses,
   designFactors,
+  designGroupName,
   designLabelTag,
   designPositionKey,
   designTensor,
@@ -386,5 +387,45 @@ describe("designTensor", () => {
   test("names every tensor the design lists", () => {
     const found = designTensorIds(design, data).map((id) => designTensor(data, id)?.type);
     expect(found).toEqual(["trajectory", "trajectory", "panel"]);
+  });
+});
+
+describe("designGroupName", () => {
+  const axis = (cols: string[], values: (string[] | null)[]) => ({
+    axes: [{ cols, values }],
+    mixed: [],
+    within: [],
+    constant: [] as [string, string][],
+  });
+
+  test("names a group by its axis values", () => {
+    expect(designGroupName(axis(["Antigen"], [["PSMA"], ["none"]]), 1)).toBe("none");
+  });
+
+  test("shows a bare number with the column it came from", () => {
+    // "2" alone says nothing in a row the design graph is not beside
+    expect(designGroupName(axis(["selection"], [["1"], ["2"]]), 1)).toBe("selection 2");
+    expect(designGroupName(axis(["conc"], [["2.5"]]), 0)).toBe("conc 2.5");
+    expect(designGroupName(axis(["round"], [["R1"]]), 0)).toBe("R1");
+  });
+
+  test("joins one axis's columns by space, and separate axes by a dot", () => {
+    expect(designGroupName(axis(["Antigen", "conc"], [["PSMA", "5"]]), 0)).toBe("PSMA conc 5");
+    const confounded = {
+      ...axis(["Antigen"], [["PSMA"]]),
+      axes: [
+        { cols: ["Antigen"], values: [["PSMA"]] },
+        { cols: ["Arm"], values: [["left"]] },
+      ],
+    };
+    expect(designGroupName(confounded, 0)).toBe("PSMA \u00b7 left");
+  });
+
+  test("is undefined when nothing names the group, so a caller can fall back", () => {
+    expect(designGroupName(undefined, 0)).toBeUndefined();
+    expect(designGroupName({ axes: [], mixed: [], within: [], constant: [] }, 0)).toBeUndefined();
+    expect(designGroupName(axis(["Antigen"], [null]), 0)).toBeUndefined();
+    expect(designGroupName(axis(["Antigen"], [[""]]), 0)).toBeUndefined();
+    expect(designGroupName(axis(["Antigen"], [["PSMA"]]), 7)).toBeUndefined();
   });
 });

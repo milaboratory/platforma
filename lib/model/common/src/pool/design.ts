@@ -354,6 +354,33 @@ export function designAnalyses(design: string, data: ExperimentDesignData): Desi
 }
 
 /**
+ * What a design calls group `group` of one tensor: the values of every axis at that group.
+ *
+ * A value that is a bare number does not name itself, so it is shown with the column it came
+ * from ("selection 2"): a results row reading "2" says nothing. Columns read together as one
+ * axis are joined by spaces, and separate axes by a middle dot, so a confound reads as two
+ * names rather than one. Undefined when the tensor has no axis, or the group no values, and a
+ * caller then falls back to the sample labels.
+ */
+export function designGroupName(
+  label: DesignTensorLabel | undefined,
+  group: number,
+): string | undefined {
+  if (label === undefined || label.axes.length === 0) return undefined;
+  const named = label.axes
+    .map((axis) =>
+      (axis.values[group] ?? [])
+        .map((value, at) =>
+          value === "" ? "" : /^-?\d+(\.\d+)?$/.test(value) ? `${axis.cols[at]} ${value}` : value,
+        )
+        .filter((value) => value !== "")
+        .join(" "),
+    )
+    .filter((value) => value !== "");
+  return named.length > 0 ? named.join(" · ") : undefined;
+}
+
+/**
  * One column set of a label as a single tag: what the columns are called, and every value they
  * took over the tensor, each once. A set that varies inside a tensor says several things at
  * once, and this is how it reads as one.
