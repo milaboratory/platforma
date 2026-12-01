@@ -87,7 +87,6 @@ type Candidate = {
   level: string;
   spec: unknown;
   compatibility: string;
-  incompatibleFlags?: { flag: string; required: number | boolean }[];
   blockApi?: string;
 };
 type Listed = {
@@ -290,8 +289,9 @@ describe("block updates", () => {
               version: "2.0.0",
               level: "major",
               compatibility: "needs-newer-app",
-              incompatibleFlags: [{ flag: "requiresPFramesVersion", required: tooNew }],
             });
+            // Which requirement fails is not named.
+            expect(JSON.stringify(listed)).not.toContain("requiresPFramesVersion");
             expect(listed?.available.map((c) => `${c.level} ${c.compatibility}`)).toEqual([
               "major needs-newer-app",
               "patch unknown",
@@ -305,7 +305,9 @@ describe("block updates", () => {
             ) as Updated;
             expect(refused).toMatchObject({ done: 0, failed: 1 });
             expect(refused.blocks[0]).toMatchObject({ status: "failed", to: { version: "2.0.0" } });
-            expect(refused.blocks[0].reason).toContain(`requiresPFramesVersion: ${tooNew}`);
+            expect(refused.blocks[0].reason).toBe(
+              "This version needs a newer version of the application; nothing was changed.",
+            );
             const after = await listUpdates(client, { projectId, blockIds: [blockId] });
             expect(after.blocks[0].current).toMatchObject({ version: "1.0.0" });
 

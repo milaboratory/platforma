@@ -68,13 +68,10 @@ export type PackSource =
   | { source: "dev"; folder: string }
   | { source: "pack"; packUrl: string };
 
-/** A requirement of a block pack the application does not meet, and the value the pack requires. */
-export type IncompatibleFlag = { flag: string; required: number | boolean };
-
 /**
  * Whether the application can run a block pack, by the pack's feature flags:
  * - `ok`: it meets every requirement of the pack;
- * - `needs-newer-app`: it does not meet `incompatibleFlags`, and refuses the pack;
+ * - `needs-newer-app`: it does not meet every requirement, and refuses the pack;
  * - `unknown`: the flags are not known without downloading the pack (the registry's listing
  *   gives them only for the newest version of each channel; a pack from a folder has none there).
  */
@@ -83,8 +80,6 @@ export type Compatibility = "ok" | "needs-newer-app" | "unknown";
 /** What is known of whether a block pack can be updated to, before it is downloaded. */
 export type CandidateCheck = {
   compatibility: Compatibility;
-  /** With `needs-newer-app`: the requirements the application does not meet. */
-  incompatibleFlags?: IncompatibleFlag[];
   /**
    * `unsupported`: the pack is on block API 1, which this server refuses to write (the
    * application itself may still run it). Only stated where the flags are known.
@@ -216,63 +211,40 @@ export type PackFlagsLookup = (
   spec: BlockPackSpecAny,
 ) => Promise<BlockCodeFeatureFlags | undefined>;
 
-/** The requirements among `flags` the application does not meet; empty when it meets them all. */
-export type IncompatibleFlagsOf = (flags: BlockCodeFeatureFlags) => IncompatibleFlag[];
+/** Whether the application meets every requirement among `flags`. */
+export type RunsFlags = (flags: BlockCodeFeatureFlags) => boolean;
 
 /** Checks a block pack before it is downloaded: see {@link CandidateCheck}. */
 export type CandidateChecker = (spec: BlockPackSpecAny) => Promise<CandidateCheck>;
 
 /**
- * The requirements the middle layer does not meet, by its own check
+ * Whether the middle layer runs a pack with these flags, by its own check
  * (`MiddleLayer.checkBlockCompatibility`): the capabilities it enforces when it loads a pack,
- * those the application added included. The check answers yes or no for a whole set of flags and
- * weighs each requirement on its own, so asking it of each requirement alone names the ones it
- * fails.
+ * those the application added included.
  */
-export function mlIncompatibleFlags(
-  ml: Pick<MiddleLayer, "checkBlockCompatibility">,
-): IncompatibleFlagsOf {
-  return (flags) => {
-    if (ml.checkBlockCompatibility(flags)) return [];
-    const incompatible: IncompatibleFlag[] = [];
-    for (const [flag, required] of Object.entries(flags)) {
-      if (!flag.startsWith("requires") || required === undefined) continue;
-      const one: BlockCodeFeatureFlags = { [flag]: required };
-      if (!ml.checkBlockCompatibility(one)) incompatible.push({ flag, required });
-    }
-    return incompatible;
-  };
+export function mlRunsFlags(ml: Pick<MiddleLayer, "checkBlockCompatibility">): RunsFlags {
+  return (flags) => ml.checkBlockCompatibility(flags);
 }
 
-/** A {@link CandidateChecker} from the flags `flagsOf` knows and what `incompatibleOf` makes of them. */
-export function candidateChecker(
-  flagsOf: PackFlagsLookup,
-  incompatibleOf: IncompatibleFlagsOf,
-): CandidateChecker {
+/** A {@link CandidateChecker} from the flags `flagsOf` knows and whether `runs` meets them. */
+export function candidateChecker(flagsOf: PackFlagsLookup, runs: RunsFlags): CandidateChecker {
   return async (spec) => {
     const flags = await flagsOf(spec);
     if (flags === undefined) return { compatibility: "unknown" };
-    const incompatibleFlags = incompatibleOf(flags);
     return {
-      ...(incompatibleFlags.length === 0
-        ? { compatibility: "ok" }
-        : { compatibility: "needs-newer-app", incompatibleFlags }),
+      compatibility: runs(flags) ? "ok" : "needs-newer-app",
       ...(isOnSupportedBlockApi(flags) ? {} : { blockApi: "unsupported" }),
     };
   };
 }
 
+/** The refusal of an update to a version the application cannot run. */
+export const NEEDS_NEWER_APP_TEXT =
+  "This version needs a newer version of the application; nothing was changed.";
+
 /** Why an update to a pack with `check` is refused; `undefined` when it is not. */
 export function refusalOf(check: CandidateCheck): string | undefined {
-  if (check.compatibility === "needs-newer-app") {
-    const flags = (check.incompatibleFlags ?? [])
-      .map(({ flag, required }) => `${flag}: ${String(required)}`)
-      .join(", ");
-    return (
-      `This version needs a newer application: it requires ${flags}, which this application ` +
-      "does not support. Nothing was changed."
-    );
-  }
+  if (check.compatibility === "needs-newer-app") return NEEDS_NEWER_APP_TEXT;
   if (check.blockApi === "unsupported") return UNSUPPORTED_BLOCK_API_TEXT;
   return undefined;
 }
@@ -779,7 +751,7 @@ export function countProgressReporter(
 function mlCandidateChecker(
   ml: Pick<MiddleLayer, "blockRegistryProvider" | "checkBlockCompatibility">,
 ): CandidateChecker {
-  return candidateChecker(registryFlagsLookup(ml), mlIncompatibleFlags(ml));
+  return candidateChecker(registryFlagsLookup(ml), mlRunsFlags(ml));
 }
 
 const updateTargetInput = z.union([
@@ -802,7 +774,7 @@ export function registerBlockUpdateTools(server: ToolRegistrar, ctx: ToolContext
         '`level: "rebuilt"` for a block from a local folder that holds a newer build). ' +
         "`incompatible: true`: the block's current version does not work with this application. " +
         "Each candidate has `compatibility`: `ok`, `needs-newer-app` (the application cannot run " +
-        "that version; `incompatibleFlags` lists `{ flag, required }`) or `unknown` (the " +
+        "that version: it needs a newer version of the application) or `unknown` (the " +
         "registry tells it only for the newest version of each channel). " +
         '`blockApi: "unsupported"` marks a version on block API 1, which the update tools ' +
         "refuse though the application may run it. update_blocks refuses both. Facts only: " +

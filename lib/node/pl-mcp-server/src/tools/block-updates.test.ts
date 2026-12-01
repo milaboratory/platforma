@@ -13,7 +13,8 @@ import {
   candidateChecker,
   countProgressReporter,
   listBlockUpdates,
-  mlIncompatibleFlags,
+  mlRunsFlags,
+  NEEDS_NEWER_APP_TEXT,
   type PackFlagsLookup,
   type UpdateBlocksInput,
   type UpdateBlocksOptions,
@@ -168,7 +169,7 @@ async function until(condition: () => boolean): Promise<void> {
 /** No pack's flags are known. */
 const unknownCheck = candidateChecker(
   async () => undefined,
-  () => [],
+  () => true,
 );
 
 /** The flags of a block that runs here: BlockModelV3, the PFrames and UI API this app has. */
@@ -193,7 +194,7 @@ function fakeCapabilities() {
     .addSupportedRequirement("requiresUIAPIVersion", 3)
     .addSupportedRequirement("requiresPFramesVersion", 4)
     .addSupportedRequirement("requiresArgsIssues");
-  return mlIncompatibleFlags({
+  return mlRunsFlags({
     checkBlockCompatibility: (flags) => caps.checkCompatibility(flags),
   });
 }
@@ -312,29 +313,30 @@ describe("list_block_updates", () => {
     ]);
   });
 
-  test("a candidate that needs a newer PFrames or UI API names the flags", async () => {
+  test("a candidate that needs a newer PFrames or UI API needs a newer app, flags unnamed", async () => {
     const b = await listed(
       checkerOf({ "2.0.0": NEWER_PFRAMES, "1.1.0": { ...RUNNABLE, requiresUIAPIVersion: 4 } }),
     );
     // The recommended update stays what the middle layer recommends, and says it cannot run.
-    expect(b.recommended).toMatchObject({
+    expect(b.recommended).toEqual({
       version: "2.0.0",
+      level: "major",
+      spec: registrySpec("2.0.0"),
       compatibility: "needs-newer-app",
-      incompatibleFlags: [{ flag: "requiresPFramesVersion", required: 5 }],
     });
-    expect(b.available[1]).toMatchObject({
+    expect(b.available[1]).toEqual({
       version: "1.1.0",
+      level: "minor",
+      spec: registrySpec("1.1.0"),
       compatibility: "needs-newer-app",
-      incompatibleFlags: [{ flag: "requiresUIAPIVersion", required: 4 }],
     });
-    expect(b.available[2].incompatibleFlags).toBeUndefined();
+    expect(JSON.stringify(b)).not.toContain("requires");
   });
 
   test("a requirement the application has never heard of is incompatible too", async () => {
     const b = await listed(checkerOf({ "2.0.0": { ...RUNNABLE, requiresTimeTravel: true } }));
-    expect(b.recommended.incompatibleFlags).toEqual([
-      { flag: "requiresTimeTravel", required: true },
-    ]);
+    expect(b.recommended.compatibility).toBe("needs-newer-app");
+    expect(JSON.stringify(b)).not.toContain("requiresTimeTravel");
   });
 
   test("block API 1 is unsupported by this server though the application runs it", async () => {
@@ -453,8 +455,7 @@ describe("update_blocks", () => {
       status: "failed",
       to: { version: "2.0.0" },
     });
-    expect(answer.blocks[0].reason).toContain("needs a newer application");
-    expect(answer.blocks[0].reason).toContain("requiresPFramesVersion: 5");
+    expect(answer.blocks[0].reason).toBe(NEEDS_NEWER_APP_TEXT);
     expect(answer.blocks[0].readiness).toBeUndefined();
     expect(answer.blocks[1]).toMatchObject({ blockId: "b", status: "done" });
     // A spec given explicitly is checked the same way.
