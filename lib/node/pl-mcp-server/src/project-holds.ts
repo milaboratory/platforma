@@ -84,9 +84,14 @@ type Kept<P> = {
  * time, as long as the work makes progress: after
  * {@link ProjectHoldsOptions.maxIdleWithoutProgress} idle times in a row without any, it is given
  * back.
+ *
+ * Every call in flight is counted per project ({@link callsInFlight}), so a delete can tell that
+ * another call of this server still works on the project.
  */
 export class ProjectHolds<P> {
   private readonly kept = new Map<ProjectId, Kept<P>>();
+  /** The calls running on each project, from before their acquire until their hold is let go. */
+  private readonly running = new Map<ProjectId, number>();
   /** Counts {@link releaseAll}: a call that started before the last one keeps nothing. */
   private generation = 0;
 
@@ -95,13 +100,25 @@ export class ProjectHolds<P> {
   /** Runs `fn` on the project while holding it. */
   async use<T>(source: HoldSource<P>, id: ProjectId, fn: (project: P) => Promise<T>): Promise<T> {
     const generation = this.generation;
-    const hold = await source.acquireProject(id, this.options.holder);
+    this.running.set(id, (this.running.get(id) ?? 0) + 1);
     try {
-      return await fn(hold.project);
+      const hold = await source.acquireProject(id, this.options.holder);
+      try {
+        return await fn(hold.project);
+      } finally {
+        if (generation === this.generation) this.keep(source, id, hold);
+        else void hold.release();
+      }
     } finally {
-      if (generation === this.generation) this.keep(source, id, hold);
-      else void hold.release();
+      const left = (this.running.get(id) ?? 1) - 1;
+      if (left > 0) this.running.set(id, left);
+      else this.running.delete(id);
     }
+  }
+
+  /** How many calls of {@link use} are running on the project, those still acquiring included. */
+  callsInFlight(id: ProjectId): number {
+    return this.running.get(id) ?? 0;
   }
 
   /**

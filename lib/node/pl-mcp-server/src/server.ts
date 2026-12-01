@@ -186,6 +186,7 @@ export class PlMcpServer {
         this.handleOwners.record(projectId, handlesIn(outputs)),
       withHandleProject: (handle, fn) => this.withHandleProject(handle, fn),
       projectHolder,
+      callsInFlight: (projectId) => this.holds.callsInFlight(projectId),
       callbacks: this.callbacks,
       getAuthorMarker: authorMarkerSource(instanceId),
     };

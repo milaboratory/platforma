@@ -333,4 +333,32 @@ describe("ProjectHolds", () => {
       expect(released).toEqual([[P1, "release-all"]]);
     });
   });
+
+  describe("calls in flight", () => {
+    test("are counted per project from before the acquire until the call ends", async () => {
+      const gate = deferred();
+      const call = holds.use(source, P1, () => gate.promise);
+      expect(holds.callsInFlight(P1)).toBe(1);
+      expect(holds.callsInFlight(P2)).toBe(0);
+      const second = holds.use(source, P1, async () => {});
+      expect(holds.callsInFlight(P1)).toBe(2);
+      await second;
+      expect(holds.callsInFlight(P1)).toBe(1);
+      gate.resolve();
+      await call;
+      // The kept hold is no call.
+      expect(holds.callsInFlight(P1)).toBe(0);
+      expect(source.holds(P1)).toBe(1);
+    });
+
+    test("a call whose acquire fails is no longer counted", async () => {
+      const failing: HoldSource<FakeProject> = {
+        acquireProject: async () => {
+          throw new Error("not found");
+        },
+      };
+      await expect(holds.use(failing, P1, async () => {})).rejects.toThrow("not found");
+      expect(holds.callsInFlight(P1)).toBe(0);
+    });
+  });
 });
