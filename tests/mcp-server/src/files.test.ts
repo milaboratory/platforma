@@ -2,8 +2,9 @@ import { randomBytes } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Client } from "@modelcontextprotocol/client";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { expectToolError, parseResult } from "./tool-call";
 import { type LoggedLine, withMcpServer } from "./with-mcp";
 
@@ -17,6 +18,20 @@ const uploadFileBlock = {
     "etc",
     "blocks",
     "upload-file",
+    "block",
+  ),
+};
+
+const downloadFileBlock = {
+  type: "dev-v2",
+  folder: path.resolve(
+    import.meta.dirname,
+    "..",
+    "..",
+    "..",
+    "etc",
+    "blocks",
+    "download-file",
     "block",
   ),
 };
@@ -217,6 +232,78 @@ test(
         },
         // Short, so that the test sees the idle time end while the upload runs.
         { projectIdleReleaseMs: 5_000 },
+      );
+    });
+  },
+);
+
+test(
+  "a block's output blob is read with read_file, and each read holds the block's project",
+  { timeout: 240_000 },
+  async () => {
+    const IDLE_MS = 5_000;
+    const content = "line of the block's file\n".repeat(200);
+    await withTempFolder(async (dir) => {
+      const file = path.join(dir, "made-by-block.txt");
+      await fs.writeFile(file, content);
+      await withMcpServer(
+        async ({ client, ml }) => {
+          const { projectId } = await call(client, "create_project", { label: "Output blob" });
+          const { blockId } = await call(client, "add_block", {
+            projectId,
+            label: "Download File",
+            spec: downloadFileBlock,
+          });
+          const { handles } = await call(client, "get_file_handles", { paths: [file] });
+          await call(client, "set_block_data", {
+            projectId,
+            blockId,
+            update: `({ ...data, inputHandle: ${JSON.stringify(handles[0].handle)} })`,
+          });
+          await call(client, "run_block", { projectId, blockId });
+          const done = await call(client, "await_block_done", {
+            projectId,
+            blockId,
+            timeout: 150_000,
+            waitForImports: true,
+          });
+          expect(done.status).toBe("Done");
+
+          // The outputs give the handles, and record the project as their owner.
+          const outputs = await call(client, "get_block_outputs", {
+            projectId,
+            blockId,
+            keys: ["downloadedBlobContent", "onDemandBlobContent"],
+          });
+          const local: string = outputs.downloadedBlobContent.handle;
+          const remote: string = outputs.onDemandBlobContent.handle;
+          expect(local.startsWith("blob+local://")).toBe(true);
+          expect(remote.startsWith("blob+remote://")).toBe(true);
+
+          // Paged reads of the block's file, each a call on its project: the idle time restarts.
+          await sleep(IDLE_MS * 0.6);
+          const first = await call(client, "read_file", { handle: local, length: 100 });
+          expect(first).toMatchObject({ source: "blob", size: content.length, nextOffset: 100 });
+          expect(first.text).toBe(content.slice(0, 100));
+          await sleep(IDLE_MS * 0.6);
+          const next = await call(client, "read_file", { handle: remote, offset: 100, length: 50 });
+          expect(next.text).toBe(content.slice(100, 150));
+          await sleep(IDLE_MS * 0.6);
+          // Without the reads, the project would have been let go by now.
+          expect(ml.isProjectOpened(projectId)).toBe(true);
+
+          // Let go once idle: a read of a blob does not load the project again, it would not
+          // bring the block's file back.
+          await vi.waitFor(() => expect(ml.isProjectOpened(projectId)).toBe(false), {
+            timeout: IDLE_MS * 2,
+            interval: 100,
+          });
+          await client.callTool({ name: "read_file", arguments: { handle: remote, length: 10 } });
+          expect(ml.isProjectOpened(projectId)).toBe(false);
+
+          await call(client, "delete_project", { projectId });
+        },
+        { projectIdleReleaseMs: IDLE_MS },
       );
     });
   },

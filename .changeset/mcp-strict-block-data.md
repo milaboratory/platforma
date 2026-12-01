@@ -16,7 +16,7 @@ Readiness and bounded waits for outputs to settle.
 - `set_block_data` waits for the block's outputs to settle on the new data (`wait`, default true; `timeout`, default 30000, 1000–120000, ended early by the request's cancellation) and returns `settled`, `waitedMs`, `readiness`, an output summary, `superseded` when a later write replaced this one, and a `note` when the pre-run outputs still show the previous configuration. A wait whose outputs wait for a running block above returns at once with `waitingOn`.
 - `add_block` returns `blockId` with `readiness` and an output summary; `wait: true` waits for the outputs as `set_block_data` does.
 - Breaking: `await_block_done` waits 50 s by default (at most 600000 ms), stops when the request is cancelled and sends progress notifications when the request carries a `progressToken`. A block that was never run, or is in limbo, is a result with a `note`, not an error; a wait that runs out is a `timedOut` result with `pendingOutputs`, `waitingOn` and `runningUpstreams`. Only the outputs of the block itself are waited for.
-- `get_block_outputs` gives each PFrame or PTable summary once; a later output holding the same handle shows `{sameAs: "<output key>"}`.
+- `get_block_outputs` gives each PFrame or PTable summary once; a later place holding the same handle shows `{sameAs: "<path>"}`, the path to the first summary (`main.table`, `list[0]`).
 - Every tool that takes a block id answers an unknown one with an error naming the block and pointing to `get_project_overview` (before, `run_block` threw a `TypeError`).
 
 Concurrent writes, large lists and progress of quiet waits.
