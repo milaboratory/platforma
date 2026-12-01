@@ -1,8 +1,8 @@
 import type { BlockId } from "@milaboratories/pl-model-common";
 
 /**
- * How long a queued change may hold up the ones queued after it, in milliseconds. A change that
- * takes longer keeps running, but the next one starts: one stuck write must not stop every later
+ * How long a queued change may hold up the ones queued after it, in milliseconds, counted from
+ * the moment it starts. A change that takes longer keeps running, but the next one starts: one stuck write must not stop every later
  * write to its block for good. The writes of block data keep their precondition (Q-018), so a
  * write that starts early still does not overwrite a newer value unseen.
  */
@@ -30,8 +30,12 @@ export class WriteQueue {
       scope === "project"
         ? [this.projectTail, ...this.blockTails.values()]
         : [this.projectTail, this.blockTails.get(scope.blockId) ?? Promise.resolve()];
-    const run = Promise.all(before).then(fn);
-    const tail = this.bounded(run);
+    // `before` never fails (see bounded), so `started` settles exactly when this change starts.
+    const started = Promise.all(before);
+    const run = started.then(fn);
+    // The change's turn is counted from its start, not from its queueing: time spent waiting for
+    // the changes before it must not shorten it and let the next change run beside it.
+    const tail = started.then(() => this.bounded(run));
     if (scope === "project") {
       // Every change of a block queued from now on waits for this one, and this one for every
       // change of a block queued before.
@@ -46,7 +50,10 @@ export class WriteQueue {
     return await run;
   }
 
-  /** Settles when `run` does, or after {@link taskTimeoutMs}, whichever comes first; never fails. */
+  /**
+   * Settles when `run` does, or {@link taskTimeoutMs} after this call, whichever comes first;
+   * never fails. Called when `run` starts.
+   */
   private bounded(run: Promise<unknown>): Promise<void> {
     return new Promise<void>((resolve) => {
       const timer = setTimeout(resolve, this.taskTimeoutMs);

@@ -1,6 +1,6 @@
 import { asBlockId } from "@milaboratories/pl-model-common";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { WriteQueue } from "./write-queue";
+import { QUEUED_TASK_TIMEOUT_MS, WriteQueue } from "./write-queue";
 
 function deferred<T = void>() {
   let resolve: (value: T) => void = () => {};
@@ -101,5 +101,31 @@ describe("WriteQueue", () => {
     next.finish();
     expect(await r).toBe("next");
     stuck.finish();
+  });
+
+  test("a change's turn starts when it starts, not when it is queued", async () => {
+    vi.useFakeTimers();
+    const queue = new WriteQueue();
+    const minute = 60_000;
+    expect(QUEUED_TASK_TIMEOUT_MS).toBe(5 * minute);
+    const log: string[] = [];
+    const first = change(log, "first");
+    const second = change(log, "second");
+    const third = change(log, "third");
+    const r1 = queue.run({ blockId: asBlockId("a") }, first.fn);
+    const r2 = queue.run({ blockId: asBlockId("a") }, second.fn);
+    const r3 = queue.run({ blockId: asBlockId("a") }, third.fn);
+    await vi.advanceTimersByTimeAsync(4 * minute);
+    first.finish();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(log).toEqual(["first start", "first end", "second start"]);
+    // The second change has had four minutes of waiting; it still gets its full five-minute turn.
+    await vi.advanceTimersByTimeAsync(5 * minute - 1);
+    expect(log).toEqual(["first start", "first end", "second start"]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(log).toEqual(["first start", "first end", "second start", "third start"]);
+    second.finish();
+    third.finish();
+    expect(await Promise.all([r1, r2, r3])).toEqual(["first", "second", "third"]);
   });
 });
