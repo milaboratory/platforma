@@ -151,26 +151,42 @@ async function resolveHandlesInValue(
 
 /**
  * Replaces every PFrame or PTable summary of `outputs` (output key → resolved value) whose handle
- * an earlier one already summed up with `{ sameAs: "<output key>" }`, the key of the output that
- * carries the summary. Outputs are walked in their order, values depth-first. A block often gives
- * the same table in two outputs (D-025): each summary is then given once.
+ * an earlier one already summed up with `{ sameAs: "<path>" }`, the path to that first summary in
+ * `outputs`, written as a JavaScript accessor: `main.table`, `list[0]`, `["a key"].x`. Outputs are
+ * walked in their order, values depth-first. A block often gives the same table in two outputs
+ * (D-025): each summary is then given once, and every repeat names the one it repeats.
  */
 export function dedupeHandleSummaries(outputs: Record<string, unknown>): Record<string, unknown> {
   const firstSeen = new Map<string, string>();
-  const walk = (value: unknown, outputKey: string): unknown => {
+  const walk = (value: unknown, path: string): unknown => {
     if (typeof value !== "object" || value === null) return value;
-    if (Array.isArray(value)) return value.map((v) => walk(v, outputKey));
+    if (Array.isArray(value)) return value.map((v, i) => walk(v, `${path}[${i}]`));
     const record: Record<string, unknown> = Object.fromEntries(Object.entries(value));
     const handle = record.handle;
     if ((record._type === "PTable" || record._type === "PFrame") && typeof handle === "string") {
       const first = firstSeen.get(handle);
       if (first !== undefined) return { sameAs: first };
-      firstSeen.set(handle, outputKey);
+      firstSeen.set(handle, path);
       return record;
     }
-    return Object.fromEntries(Object.entries(record).map(([k, v]) => [k, walk(v, outputKey)]));
+    return Object.fromEntries(
+      Object.entries(record).map(([k, v]) => [k, walk(v, `${path}${propertyAccessor(k)}`)]),
+    );
   };
-  return Object.fromEntries(Object.entries(outputs).map(([key, v]) => [key, walk(v, key)]));
+  return Object.fromEntries(
+    Object.entries(outputs).map(([key, v]) => [
+      key,
+      walk(v, JS_IDENTIFIER.test(key) ? key : propertyAccessor(key)),
+    ]),
+  );
+}
+
+/** A name JavaScript accepts after a dot. */
+const JS_IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
+
+/** How JavaScript reads property `key`: `.key`, or `["key"]` for a key that is not a plain name. */
+function propertyAccessor(key: string): string {
+  return JS_IDENTIFIER.test(key) ? `.${key}` : `[${JSON.stringify(key)}]`;
 }
 
 /** Converts a PTableVector column to a JSON-serializable array using the SDK helper. */
@@ -591,7 +607,8 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
         "Get block output values as a JSON map, output key → value. " +
         "PFrame/PTable handles are resolved inline to summaries with column specs (with " +
         "`columnId`, for get_column_values) and row counts; " +
-        'a handle already summed up in an earlier output appears as `{ sameAs: "<output key>" }`. ' +
+        'a handle already summed up earlier appears as `{ sameAs: "<path>" }`, the path to its summary ' +
+        "in this result written as a JS accessor (`main.table`, `list[0]`). " +
         "An output that failed or has no value gives `{ ok, status, error? }` instead: status " +
         "error with the error text, or pending. " +
         "Use this to discover block results and available data before querying tables.",

@@ -370,7 +370,7 @@ describe("get_block_outputs", () => {
       name: "pl7.app/vdj/sequence",
     });
     expect(r.table.a.columns[1]).toMatchObject({ columnId: asPObjectId("c1"), index: 1 });
-    expect(r.table.b).toEqual({ sameAs: "table" });
+    expect(r.table.b).toEqual({ sameAs: "table.a" });
     expect(r.broken).toEqual({ ok: false, status: "error", error: "upstream failed" });
     expect(r.empty).toEqual({ ok: true, status: "ok" });
   });

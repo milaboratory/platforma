@@ -1,3 +1,5 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, test } from "vitest";
 import type { McpSecret, PlMcpServerCallbacks, PlMcpServerOptions } from "./server";
@@ -163,6 +165,34 @@ describe("the arguments of a call", () => {
     for (const value of [password, sampleName, "reads_R1", "pl.example.org", "someone@"])
       expect(written).not.toContain(value);
     expect(written).toContain("argKeys=projectId,blockId,data");
+  });
+});
+
+describe("a screenshot that cannot be saved", () => {
+  test("is reported with the error code, without the path in the result or the log", async () => {
+    const { connect, lines, everything } = await startLogged({
+      captureScreenshot: async () => Buffer.from("not a png").toString("base64"),
+    });
+    const client = await connect();
+    // The folder does not exist, and the path is not in the form the file system reports it in.
+    const folder = join(tmpdir(), `missing-study-${process.pid}-${Date.now()}`);
+    const savePath = `${folder}//patient-4711/./result.png`;
+
+    const result = await client.callTool({ name: "capture_screenshot", arguments: { savePath } });
+
+    expect(result.isError).toBe(true);
+    expect(result.content).toEqual([
+      {
+        type: "text",
+        text: expect.stringMatching(/^Could not save the screenshot \(ENOENT\)\.\n\nHint: /),
+      },
+    ]);
+    expect(callLines({ lines }).map((line) => line.level)).toEqual(["info", "error"]);
+    const written = everything();
+    for (const value of ["missing-study", "patient-4711", "result.png"]) {
+      expect(written).not.toContain(value);
+      expect(JSON.stringify(result.content)).not.toContain(value);
+    }
   });
 });
 
