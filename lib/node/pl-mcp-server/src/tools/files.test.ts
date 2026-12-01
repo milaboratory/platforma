@@ -362,6 +362,38 @@ describe("read_file", () => {
     expect(Buffer.from(b64.base64, "base64")).toEqual(Buffer.from([1, 2, 0, 3]));
   });
 
+  test("leading bytes of a file are never dropped", async () => {
+    const h = uploadHandle("/data/u.bin");
+    const { ls } = fakeLs({}, { [h]: Buffer.from([0x80, 0x41]) });
+    const text = out(await readFileResult(ls, noBlob, { handle: h }, signal));
+    expect(text).toEqual({
+      source: "upload",
+      size: 2,
+      offset: 0,
+      bytesRead: 2,
+      eof: true,
+      encoding: "binary",
+    });
+    const b64 = out(await readFileResult(ls, noBlob, { handle: h, base64: true }, signal));
+    expect(b64).toMatchObject({ offset: 0, bytesRead: 2, eof: true, encoding: "binary" });
+    expect(Buffer.from(b64.base64, "base64")).toEqual(Buffer.from([0x80, 0x41]));
+  });
+
+  test("a base64 read starts exactly at its offset, inside a character or not", async () => {
+    const h = uploadHandle("/data/u.txt");
+    const { ls } = fakeLs({}, { [h]: Buffer.from("aé z") }); // 61 c3 a9 20 7a
+    const r = out(await readFileResult(ls, noBlob, { handle: h, offset: 2, base64: true }, signal));
+    expect(r).toMatchObject({ offset: 2, bytesRead: 3, eof: true, encoding: "binary" });
+    expect(Buffer.from(r.base64, "base64")).toEqual(Buffer.from([0xa9, 0x20, 0x7a]));
+  });
+
+  test("a text read inside a run of stray continuation bytes skips none", async () => {
+    const h = uploadHandle("/data/u.bin");
+    const { ls } = fakeLs({}, { [h]: Buffer.from([0x41, 0x80, 0x80, 0x41]) });
+    const r = out(await readFileResult(ls, noBlob, { handle: h, offset: 2 }, signal));
+    expect(r).toMatchObject({ offset: 2, bytesRead: 2, encoding: "binary" });
+  });
+
   test("text reads a byte at a time walk the file to its end", async () => {
     const h = uploadHandle("/data/u.txt");
     const content = Buffer.from("aé z😀!");
@@ -462,14 +494,54 @@ describe("decoding", () => {
 
   test("a range that starts inside a character starts after it", () => {
     const bytes = Buffer.from("é z"); // c3 a9 20 7a
-    expect(decodeContent(bytes.subarray(1), 1)).toEqual({
+    expect(decodeContent(bytes.subarray(1), 1, bytes.subarray(0, 1))).toEqual({
       encoding: "utf-8",
       text: " ",
       skippedBytes: 1,
       usedBytes: 1,
     });
     const emoji = Buffer.from("😀x"); // f0 9f 98 80 78
-    expect(decodeContent(emoji.subarray(1), 1)).toMatchObject({ text: "x", skippedBytes: 3 });
+    expect(decodeContent(emoji.subarray(1), 1, emoji.subarray(0, 1))).toMatchObject({
+      text: "x",
+      skippedBytes: 3,
+    });
+    expect(decodeContent(emoji.subarray(3), 1, emoji.subarray(0, 3))).toMatchObject({
+      text: "x",
+      skippedBytes: 1,
+    });
+  });
+
+  test("leading continuation bytes are skipped only when the bytes before begin their character", () => {
+    // At the start of the file: nothing before, nothing skipped; not UTF-8, so binary.
+    expect(decodeContent(Buffer.from([0x80, 0x41]))).toEqual({ encoding: "binary", usedBytes: 2 });
+    // Before them is no character they finish: binary, none skipped.
+    expect(decodeContent(Buffer.from([0x80, 0x41]), 2, Buffer.from([0x41]))).toEqual({
+      encoding: "binary",
+      usedBytes: 2,
+    });
+    // A lead byte whose character would be longer than the bytes there.
+    expect(decodeContent(Buffer.from([0xa9, 0x80, 0x41]), 3, Buffer.from([0xc3]))).toEqual({
+      encoding: "binary",
+      usedBytes: 3,
+    });
+    // An invalid sequence (an overlong form) is not a character to finish.
+    expect(decodeContent(Buffer.from([0x80, 0x41]), 2, Buffer.from([0xc0]))).toEqual({
+      encoding: "binary",
+      usedBytes: 2,
+    });
+  });
+
+  test("a range end extends only to finish a valid character", () => {
+    // 0xc3 then a non-continuation byte: nothing to finish, invalid, binary of the asked bytes.
+    expect(decodeContent(Buffer.from([0x61, 0xc3, 0x41]), 2)).toEqual({
+      encoding: "binary",
+      usedBytes: 2,
+    });
+    // ed a0 80 is a surrogate, not a character: not extended into, binary.
+    expect(decodeContent(Buffer.from([0x61, 0xed, 0xa0, 0x80]), 2)).toEqual({
+      encoding: "binary",
+      usedBytes: 2,
+    });
   });
 
   test("NUL bytes or invalid UTF-8 make it binary", () => {
