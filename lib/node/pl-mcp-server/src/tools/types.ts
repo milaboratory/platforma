@@ -2,6 +2,7 @@ import type {
   AuthorMarker,
   MiddleLayer,
   Project,
+  ProjectHolder,
   ProjectId,
   ProjectListEntry,
 } from "@milaboratories/pl-middle-layer";
@@ -13,7 +14,8 @@ import type {
   ToolAnnotations,
   ToolCallback,
 } from "@modelcontextprotocol/server";
-import type { PlMcpServerCallbacks } from "../server";
+import type { TableHandle } from "../handle-owners";
+import type { McpInstanceId, PlMcpServerCallbacks } from "../server";
 import { errorClassOf, SandboxError, THROWN_VALUE } from "./sandbox";
 import { jsonChars, outlineValue, stripBytes } from "./value-outline";
 
@@ -22,26 +24,26 @@ export type { AuthorMarker };
 export interface ToolContext {
   getMl: () => MiddleLayer | null;
   requireMl: () => MiddleLayer;
-  resolveProject: (projectId: string) => Promise<ProjectListEntry>;
+  resolveProject: (projectId: ProjectId) => Promise<ProjectListEntry>;
   /**
    * Runs `fn` on the project, loading it when it is not loaded. The server holds the project
    * while `fn` runs, so neither the application nor anyone else can unload it under the call.
    */
-  withProject: <T>(projectId: string, fn: (project: Project) => Promise<T>) => Promise<T>;
+  withProject: <T>(projectId: ProjectId, fn: (project: Project) => Promise<T>) => Promise<T>;
   /**
    * Records the project as an owner of every PFrame or PTable handle in `outputs`, the outputs of
    * one of its blocks. Tools that return block outputs call it, so a later read of a handle can
    * hold a project it came from.
    */
-  rememberHandles: (projectId: string, outputs: unknown) => void;
+  rememberHandles: (projectId: ProjectId, outputs: unknown) => void;
   /**
    * Runs `fn`, a read of a PFrame or PTable handle, holding a loaded project the handle was
    * recorded for by {@link rememberHandles}. With no owner loaded `fn` runs holding nothing (no
    * project is loaded for it), and the driver alone decides whether the handle still works.
    */
-  withHandleProject: <T>(handle: string, fn: () => Promise<T>) => Promise<T>;
-  /** The label of this server's holds, as the middle layer's `projectHolders` lists them. */
-  projectHolder: string;
+  withHandleProject: <T>(handle: TableHandle, fn: () => Promise<T>) => Promise<T>;
+  /** The holder of this server's holds, as the middle layer's `projectHolders` lists them. */
+  projectHolder: ProjectHolder;
   /** How many tool calls of this server are working on the project now. */
   callsInFlight: (projectId: ProjectId) => number;
   callbacks: PlMcpServerCallbacks;
@@ -82,7 +84,7 @@ export interface ToolRegistrar {
  * Makes the author markers of one writer: every call returns a marker with `authorId` and the next
  * `localVersion`, counted from 1.
  */
-export function authorMarkerSource(authorId: string): () => AuthorMarker {
+export function authorMarkerSource(authorId: McpInstanceId): () => AuthorMarker {
   let localVersion = 0;
   return () => ({ authorId, localVersion: ++localVersion });
 }

@@ -1,3 +1,4 @@
+import { type BlockCodeFeatureFlags, checkBlockFlag } from "@milaboratories/pl-model-common";
 import { BLOCK_STORAGE_FACADE_VERSION } from "@platforma-sdk/model";
 import { isModelApiVersionMismatchError } from "./errors";
 import { errorResult } from "./types";
@@ -19,4 +20,20 @@ export const UNSUPPORTED_BLOCK_API_TEXT =
  */
 export function unsupportedBlockApiResult(e: unknown) {
   return isModelApiVersionMismatchError(e) ? errorResult(UNSUPPORTED_BLOCK_API_TEXT) : undefined;
+}
+
+/**
+ * The same guard asked before a write is planned, from the block's entry in the project overview:
+ * the error result when its feature flags put it on another block API, `undefined` when they put
+ * it on {@link SUPPORTED_BLOCK_API}. A block whose pack is not loaded yet has no flags; it is not
+ * refused here, and the middle layer's own check decides at the write.
+ *
+ * So a block on block API 1 is told it is not supported, rather than being refused for whatever
+ * its storage, which looks nothing like BlockModelV3 data, fails first.
+ */
+export function blockApiGuardResult(block: { featureFlags: BlockCodeFeatureFlags | undefined }) {
+  if (block.featureFlags === undefined) return undefined;
+  return checkBlockFlag(block.featureFlags, "requiresModelAPIVersion", SUPPORTED_BLOCK_API)
+    ? undefined
+    : errorResult(UNSUPPORTED_BLOCK_API_TEXT);
 }

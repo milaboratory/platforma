@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { asBlockId } from "./ids";
 import { WriteQueue } from "./write-queue";
 
 function deferred<T = void>() {
@@ -36,9 +37,9 @@ describe("WriteQueue", () => {
     const a1 = change(log, "a1");
     const a2 = change(log, "a2");
     const b1 = change(log, "b1");
-    const r1 = queue.run({ blockId: "a" }, a1.fn);
-    const r2 = queue.run({ blockId: "a" }, a2.fn);
-    const r3 = queue.run({ blockId: "b" }, b1.fn);
+    const r1 = queue.run({ blockId: asBlockId("a") }, a1.fn);
+    const r2 = queue.run({ blockId: asBlockId("a") }, a2.fn);
+    const r3 = queue.run({ blockId: asBlockId("b") }, b1.fn);
     await flush();
     expect(log).toEqual(["a1 start", "b1 start"]);
     a1.finish();
@@ -56,10 +57,10 @@ describe("WriteQueue", () => {
     const b = change(log, "b");
     const reorder = change(log, "reorder");
     const after = change(log, "a-after");
-    void queue.run({ blockId: "a" }, a.fn);
-    void queue.run({ blockId: "b" }, b.fn);
+    void queue.run({ blockId: asBlockId("a") }, a.fn);
+    void queue.run({ blockId: asBlockId("b") }, b.fn);
     const r = queue.run("project", reorder.fn);
-    void queue.run({ blockId: "a" }, after.fn);
+    void queue.run({ blockId: asBlockId("a") }, after.fn);
     await flush();
     expect(log).toEqual(["a start", "b start"]);
     a.finish();
@@ -78,11 +79,11 @@ describe("WriteQueue", () => {
   test("a failed change does not stop the next one", async () => {
     const queue = new WriteQueue();
     await expect(
-      queue.run({ blockId: "a" }, async () => {
+      queue.run({ blockId: asBlockId("a") }, async () => {
         throw new Error("boom");
       }),
     ).rejects.toThrow("boom");
-    expect(await queue.run({ blockId: "a" }, async () => "next")).toBe("next");
+    expect(await queue.run({ blockId: asBlockId("a") }, async () => "next")).toBe("next");
   });
 
   test("a change stuck past the timeout lets the next one start", async () => {
@@ -91,8 +92,8 @@ describe("WriteQueue", () => {
     const log: string[] = [];
     const stuck = change(log, "stuck");
     const next = change(log, "next");
-    void queue.run({ blockId: "a" }, stuck.fn);
-    const r = queue.run({ blockId: "a" }, next.fn);
+    void queue.run({ blockId: asBlockId("a") }, stuck.fn);
+    const r = queue.run({ blockId: asBlockId("a") }, next.fn);
     await vi.advanceTimersByTimeAsync(999);
     expect(log).toEqual(["stuck start"]);
     await vi.advanceTimersByTimeAsync(1);

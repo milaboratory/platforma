@@ -1,3 +1,5 @@
+import type { BlockId } from "./ids";
+
 /**
  * How long a queued change may hold up the ones queued after it, in milliseconds. A change that
  * takes longer keeps running, but the next one starts: one stuck write must not stop every later
@@ -7,7 +9,7 @@
 export const QUEUED_TASK_TIMEOUT_MS = 300_000;
 
 /** What a change is queued under: one block of the project, or the project's block list. */
-export type WriteScope = { blockId: string } | "project";
+export type WriteScope = { blockId: BlockId } | "project";
 
 /**
  * The changes this server makes to one project, one at a time where they touch the same thing
@@ -18,7 +20,7 @@ export type WriteScope = { blockId: string } | "project";
  */
 export class WriteQueue {
   private projectTail: Promise<void> = Promise.resolve();
-  private readonly blockTails = new Map<string, Promise<void>>();
+  private readonly blockTails = new Map<BlockId, Promise<void>>();
 
   constructor(private readonly taskTimeoutMs: number = QUEUED_TASK_TIMEOUT_MS) {}
 

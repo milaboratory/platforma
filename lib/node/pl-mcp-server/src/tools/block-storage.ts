@@ -1,3 +1,4 @@
+import type { PluginHandle, PluginName } from "@platforma-sdk/model";
 import { isBlockStorage, normalizeBlockStorage } from "@platforma-sdk/model";
 import { importsOf, type ImportsSummary } from "./imports";
 import { estimateTokens, summarizeOutputs, type OutputSummary } from "./tokens";
@@ -9,6 +10,7 @@ import {
   outlineValue,
   type ValueOutline,
 } from "./value-outline";
+import { asPluginHandle, asPluginName } from "./ids";
 
 export { outlineValue };
 
@@ -38,7 +40,7 @@ function dataVersionOf(entry: unknown): DataVersion {
 /** The data of one plugin of a block. */
 export type PluginStorage = {
   /** The plugin type (its globally unique name). */
-  name: string;
+  name: PluginName;
   dataVersion: DataVersion;
   data: unknown;
 };
@@ -48,7 +50,7 @@ export type StorageView = {
   dataVersion: DataVersion;
   data: unknown;
   /** Plugin handle → its data; plugins the block registers, nothing else. */
-  plugins: Record<string, PluginStorage>;
+  plugins: Record<PluginHandle, PluginStorage>;
 };
 
 /**
@@ -61,11 +63,11 @@ export function readStorageView(rawStorage: unknown): StorageView {
   if (!isBlockStorage(rawStorage)) return { dataVersion: undefined, data: rawStorage, plugins: {} };
   const storage = normalizeBlockStorage(rawStorage);
   const stored = new Map<string, unknown>(Object.entries(storage.__plugins ?? {}));
-  const plugins: Record<string, PluginStorage> = {};
+  const plugins: Record<PluginHandle, PluginStorage> = {};
   for (const [handle, name] of Object.entries(storage.__pluginRegistry ?? {})) {
     const entry = stored.get(handle);
-    plugins[handle] = {
-      name: String(name),
+    plugins[asPluginHandle(handle)] = {
+      name: asPluginName(String(name)),
       dataVersion: dataVersionOf(entry),
       data: isRecord(entry) ? entry.__data : undefined,
     };
@@ -112,11 +114,10 @@ export function blockView(state: { blockStorage: unknown; outputs?: unknown }): 
     outputs,
     ...(imports !== undefined ? { imports } : {}),
   };
-  const handles = Object.keys(storage.plugins);
-  if (handles.length > 0)
+  const plugins = Object.entries(storage.plugins);
+  if (plugins.length > 0)
     view.plugins = Object.fromEntries(
-      handles.map((handle) => {
-        const p = storage.plugins[handle];
+      plugins.map(([handle, p]) => {
         return [
           handle,
           {

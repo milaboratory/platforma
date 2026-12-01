@@ -1,6 +1,7 @@
 import type { ProjectId } from "@milaboratories/pl-middle-layer";
 import { isProjectInUseError } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
+import { projectIdInput } from "./ids";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, textResult } from "./types";
 import { page, pagingArgs } from "./paging";
@@ -12,7 +13,7 @@ export const LIST_PROJECTS_MAX_LIMIT = 500;
 
 /** What {@link deleteProject} needs: the middle layer's delete and this server's holds. */
 export type DeleteProjectDeps = {
-  resolveProject: (projectId: string) => Promise<{ id: ProjectId }>;
+  resolveProject: (projectId: ProjectId) => Promise<{ id: ProjectId }>;
   deleteProject: (
     id: ProjectId,
     ops: { refuseIfHeldBy: (holder: string) => boolean },
@@ -21,7 +22,7 @@ export type DeleteProjectDeps = {
   projectHolder: string;
   /** How many calls of this server are in flight on the project (the delete is not one). */
   callsInFlight: (id: ProjectId) => number;
-  onDeleted?: (projectId: string) => void | Promise<void>;
+  onDeleted?: (projectId: ProjectId) => void | Promise<void>;
 };
 
 /**
@@ -31,7 +32,7 @@ export type DeleteProjectDeps = {
  * delete. The check of this server's calls is made inside the middle layer's check, where no
  * acquire comes in between, and once before it for a call that has not got its hold yet.
  */
-export async function deleteProject(deps: DeleteProjectDeps, projectId: string) {
+export async function deleteProject(deps: DeleteProjectDeps, projectId: ProjectId) {
   const entry = await deps.resolveProject(projectId);
   const inUse = () =>
     errorResult(
@@ -122,7 +123,7 @@ export function registerProjectTools(server: ToolRegistrar, ctx: ToolContext): v
         "Delete a project permanently, with all its blocks and results. Refused while the project " +
         "is in use by another agent (another call working on it, through this server or " +
         "another) or by the user in the application.",
-      inputSchema: z.object({ projectId: z.string().describe("Project ID") }),
+      inputSchema: z.object({ projectId: projectIdInput.describe("Project ID") }),
     },
     async ({ projectId }) => {
       const ml = ctx.requireMl();

@@ -4,6 +4,7 @@ import type { BlockKindReference } from "@platforma-sdk/model";
 import { z } from "zod";
 import { blockSpecInput, centralBlockRegistryUrl } from "./blocks";
 import { sdkTypesOf } from "./sdk-types";
+import { projectIdInput, blockIdInput } from "./ids";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { expressionTimeoutText, safeEval } from "./sandbox";
 import { errorResult, hints, textResult, transformFailedResult } from "./types";
@@ -193,8 +194,8 @@ export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext
         "Returns `{ kind, params }`. `kind` is absent for a block that declares none. Read " +
         "part of large params with `transform`, e.g. `params.settings`.",
       inputSchema: z.object({
-        projectId: z.string().describe("Project ID"),
-        blockId: z.string().describe("Block ID"),
+        projectId: projectIdInput.describe("Project ID"),
+        blockId: blockIdInput.describe("Block ID"),
         transform: z
           .string()
           .optional()

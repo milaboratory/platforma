@@ -1,17 +1,21 @@
 import { describe, expect, test } from "vitest";
+import type { ProjectId } from "@milaboratories/pl-model-common";
+import type { TableHandle } from "./handle-owners";
 import { HandleOwners, handlesIn } from "./handle-owners";
 
-const H1 = "1".repeat(64);
-const H2 = "2".repeat(64);
-const H3 = "3".repeat(64);
+const H1 = "1".repeat(64) as TableHandle;
+const H2 = "2".repeat(64) as TableHandle;
+const H3 = "3".repeat(64) as TableHandle;
+const A = "A" as ProjectId;
+const B = "B" as ProjectId;
 
 /** The projects that exist, for {@link HandleOwners.ownerToRead}. */
-function listed(...ids: string[]): () => Promise<readonly string[]> {
+function listed(...ids: ProjectId[]): () => Promise<readonly ProjectId[]> {
   return async () => ids;
 }
 
 /** Loaded: the given projects. */
-function loaded(...ids: string[]): (id: string) => boolean {
+function loaded(...ids: ProjectId[]): (id: ProjectId) => boolean {
   return (id) => ids.includes(id);
 }
 
@@ -34,28 +38,28 @@ describe("handlesIn", () => {
 describe("HandleOwners", () => {
   test("a handle returned by two projects keeps both, and reads prefer a loaded one", async () => {
     const owners = new HandleOwners(10);
-    owners.record("A", [H1]);
-    owners.record("B", [H1]);
+    owners.record(A, [H1]);
+    owners.record(B, [H1]);
 
     // Nothing loaded: the most recent owner.
-    expect(await owners.ownerToRead(H1, listed("A", "B"), nothingLoaded)).toBe("B");
+    expect(await owners.ownerToRead(H1, listed(A, B), nothingLoaded)).toBe("B");
     // A loaded owner wins over a more recent one that is not loaded.
-    expect(await owners.ownerToRead(H1, listed("A", "B"), loaded("A"))).toBe("A");
+    expect(await owners.ownerToRead(H1, listed(A, B), loaded(A))).toBe("A");
     // A sighting in A again does not take the handle from B; it makes A the most recent.
-    owners.record("A", [H1]);
-    expect(await owners.ownerToRead(H1, listed("A", "B"), nothingLoaded)).toBe("A");
-    expect(await owners.ownerToRead(H1, listed("A", "B"), loaded("B"))).toBe("B");
+    owners.record(A, [H1]);
+    expect(await owners.ownerToRead(H1, listed(A, B), nothingLoaded)).toBe("A");
+    expect(await owners.ownerToRead(H1, listed(A, B), loaded(B))).toBe("B");
   });
 
   test("a deleted owner is skipped and forgotten; the other keeps the handle", async () => {
     const owners = new HandleOwners(10);
-    owners.record("A", [H1]);
-    owners.record("B", [H1]);
+    owners.record(A, [H1]);
+    owners.record(B, [H1]);
 
     // B was deleted: A is read.
-    expect(await owners.ownerToRead(H1, listed("A"), nothingLoaded)).toBe("A");
+    expect(await owners.ownerToRead(H1, listed(A), nothingLoaded)).toBe("A");
     // B is gone for good, even if a project list showed it again.
-    expect(await owners.ownerToRead(H1, listed("A", "B"), nothingLoaded)).toBe("A");
+    expect(await owners.ownerToRead(H1, listed(A, B), nothingLoaded)).toBe("A");
 
     // Every owner deleted: no owner, and the handle is forgotten.
     expect(await owners.ownerToRead(H1, listed(), nothingLoaded)).toBeUndefined();
@@ -69,7 +73,7 @@ describe("HandleOwners", () => {
       H1,
       async () => {
         listings++;
-        return ["A"];
+        return [A];
       },
       nothingLoaded,
     );
@@ -79,47 +83,47 @@ describe("HandleOwners", () => {
 
   test("the least recently used handle is forgotten first, and a read counts as a use", async () => {
     const owners = new HandleOwners(2);
-    owners.record("A", [H1]);
-    owners.record("A", [H2]);
+    owners.record(A, [H1]);
+    owners.record(A, [H2]);
     // Reading H1 makes H2 the least recently used.
-    expect(await owners.ownerToRead(H1, listed("A"), nothingLoaded)).toBe("A");
-    owners.record("A", [H3]);
+    expect(await owners.ownerToRead(H1, listed(A), nothingLoaded)).toBe("A");
+    owners.record(A, [H3]);
 
     expect(owners.size).toBe(2);
-    expect(await owners.ownerToRead(H1, listed("A"), nothingLoaded)).toBe("A");
-    expect(await owners.ownerToRead(H3, listed("A"), nothingLoaded)).toBe("A");
+    expect(await owners.ownerToRead(H1, listed(A), nothingLoaded)).toBe("A");
+    expect(await owners.ownerToRead(H3, listed(A), nothingLoaded)).toBe("A");
     // Evicted: no owner, so the read goes to the driver with no project held.
-    expect(await owners.ownerToRead(H2, listed("A"), nothingLoaded)).toBeUndefined();
+    expect(await owners.ownerToRead(H2, listed(A), nothingLoaded)).toBeUndefined();
   });
 
   test("recording a handle again counts as a use", async () => {
     const owners = new HandleOwners(2);
-    owners.record("A", [H1]);
-    owners.record("A", [H2]);
-    owners.record("B", [H1]);
-    owners.record("A", [H3]);
+    owners.record(A, [H1]);
+    owners.record(A, [H2]);
+    owners.record(B, [H1]);
+    owners.record(A, [H3]);
 
-    expect(await owners.ownerToRead(H1, listed("A", "B"), nothingLoaded)).toBe("B");
-    expect(await owners.ownerToRead(H2, listed("A", "B"), nothingLoaded)).toBeUndefined();
+    expect(await owners.ownerToRead(H1, listed(A, B), nothingLoaded)).toBe("B");
+    expect(await owners.ownerToRead(H2, listed(A, B), nothingLoaded)).toBeUndefined();
   });
 
   test("clear forgets every handle", async () => {
     const owners = new HandleOwners(10);
-    owners.record("A", [H1, H2]);
+    owners.record(A, [H1, H2]);
     owners.clear();
     expect(owners.size).toBe(0);
-    expect(await owners.ownerToRead(H1, listed("A"), nothingLoaded)).toBeUndefined();
+    expect(await owners.ownerToRead(H1, listed(A), nothingLoaded)).toBeUndefined();
   });
 });
 
 describe("withLoadedOwner", () => {
   /** Reads `handle` with `loadedIds` loaded; says which project was held, if any. */
-  async function read(owners: HandleOwners, handle: string, ...loadedIds: string[]) {
-    const held: string[] = [];
+  async function read(owners: HandleOwners, handle: TableHandle, ...loadedIds: ProjectId[]) {
+    const held: ProjectId[] = [];
     const answer = await owners.withLoadedOwner(
       handle,
       {
-        listed: listed("A", "B"),
+        listed: listed(A, B),
         isLoaded: loaded(...loadedIds),
         hold: async (id, fn) => {
           held.push(id);
@@ -133,15 +137,15 @@ describe("withLoadedOwner", () => {
 
   test("holds a loaded owner while the handle is read", async () => {
     const owners = new HandleOwners(10);
-    owners.record("A", [H1]);
-    owners.record("B", [H1]);
-    expect(await read(owners, H1, "A")).toEqual({ answer: "read", held: ["A"] });
+    owners.record(A, [H1]);
+    owners.record(B, [H1]);
+    expect(await read(owners, H1, A)).toEqual({ answer: "read", held: ["A"] });
   });
 
   test("loads no project for a handle whose owners are not loaded: the read goes on unheld", async () => {
     const owners = new HandleOwners(10);
-    owners.record("A", [H1]);
+    owners.record(A, [H1]);
     expect(await read(owners, H1)).toEqual({ answer: "read", held: [] });
-    expect(await read(owners, H2, "A")).toEqual({ answer: "read", held: [] });
+    expect(await read(owners, H2, A)).toEqual({ answer: "read", held: [] });
   });
 });

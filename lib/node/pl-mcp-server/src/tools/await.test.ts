@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { BlockCalculationStatus } from "@milaboratories/pl-middle-layer";
+import { asProjectId } from "@milaboratories/pl-model-common";
 import type { AwaitBlockState, AwaitInput, AwaitOverviewBlock, AwaitProject } from "./await";
 import { awaitBlockDone } from "./await";
+import { asBlockId } from "./ids";
 import type { WaitContext } from "./settle";
 
 /** A block of the overview, with neutral defaults. */
@@ -82,7 +84,7 @@ function fakeProject(initial: {
 }
 
 function input(overrides: Partial<AwaitInput> = {}): AwaitInput {
-  return { projectId: "p", blockId: "b", timeout: 60_000, ...overrides };
+  return { projectId: asProjectId("p"), blockId: asBlockId("b"), timeout: 60_000, ...overrides };
 }
 
 type Result = { content: { text: string }[]; isError?: boolean };

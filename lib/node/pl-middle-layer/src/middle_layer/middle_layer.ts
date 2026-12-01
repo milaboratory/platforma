@@ -137,8 +137,8 @@ import { HmacSha256Signer } from "@milaboratories/ts-helpers";
 import type { Computable, ComputableStableDefined } from "@milaboratories/computable";
 import { WatchableValue } from "@milaboratories/computable";
 import { Project } from "./project";
-import type { ProjectHandle } from "./project_holds";
-import { ProjectSlots } from "./project_holds";
+import type { ProjectHandle, ProjectHolder } from "./project_holds";
+import { asProjectHolder, ProjectSlots } from "./project_holds";
 import { LegacyProjectHolds } from "./legacy_project_holds";
 import type { MiddleLayerOps, MiddleLayerOpsConstructor } from "./ops";
 import { DefaultMiddleLayerOpsPaths, DefaultMiddleLayerOpsSettings } from "./ops";
@@ -182,6 +182,9 @@ import { TreeSnapshotStore } from "./tree_snapshot_store";
  *  enough for a ten-megabyte encode and write on ordinary storage, short enough that a wedged
  *  filesystem does not hold the quit open. */
 const SNAPSHOT_DRAIN_TIMEOUT_MS = 5_000;
+
+/** The holder of the holds {@link MiddleLayer.openProject} takes. */
+const LEGACY_HOLDER = asProjectHolder("legacy");
 
 export interface MiddleLayerEnvironment {
   dispose(): Promise<void>;
@@ -1170,7 +1173,7 @@ export class MiddleLayer {
    */
   public async deleteProject(
     id: ProjectId,
-    options: { refuseIfHeldBy?: (holder: string) => boolean } = {},
+    options: { refuseIfHeldBy?: (holder: ProjectHolder) => boolean } = {},
   ): Promise<void> {
     await this.projectSlots.delete(
       id,
@@ -1821,7 +1824,7 @@ export class MiddleLayer {
 
   /** The holds taken by {@link openProject}, one per project, released by {@link closeProject}. */
   private readonly legacyHolds = new LegacyProjectHolds<ProjectId, ProjectHandle>(
-    (id) => this.projectSlots.acquire(id, "legacy"),
+    (id) => this.projectSlots.acquire(id, LEGACY_HOLDER),
     (msg) => this.env.logger.info(msg),
   );
 
@@ -1867,7 +1870,7 @@ export class MiddleLayer {
    * @throws when the project is not in the project list, its load fails, or the middle layer is
    *   closed
    */
-  public async acquireProject(id: ProjectId, holder: string): Promise<ProjectHandle> {
+  public async acquireProject(id: ProjectId, holder: ProjectHolder): Promise<ProjectHandle> {
     return await this.projectSlots.acquire(id, holder);
   }
 
@@ -1885,7 +1888,7 @@ export class MiddleLayer {
    * Labels of the holds on a project: one per live hold and one per acquire still loading it.
    * Empty when nobody holds or acquires it.
    */
-  public projectHolders(id: ProjectId): string[] {
+  public projectHolders(id: ProjectId): ProjectHolder[] {
     return this.projectSlots.holders(id);
   }
 

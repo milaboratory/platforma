@@ -1,6 +1,7 @@
 import { isAnyLogHandle } from "@milaboratories/pl-model-common";
 import type { AnyLogHandle } from "@milaboratories/pl-model-common";
 import { z } from "zod";
+import { projectIdInput, blockIdInput } from "./ids";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, textResult } from "./types";
 import { findBlock } from "./readiness";
@@ -87,8 +88,8 @@ export function registerLogTools(server: ToolRegistrar, ctx: ToolContext): void 
         "`logs` keyed `<output key>/<sample or run id>` (the output key alone for an output " +
         "that is one log); page with `offset` and `limit`.",
       inputSchema: z.object({
-        projectId: z.string().describe("Project ID"),
-        blockId: z.string().describe("Block ID"),
+        projectId: projectIdInput.describe("Project ID"),
+        blockId: blockIdInput.describe("Block ID"),
         lines: z.number().optional().default(100).describe("Number of lines per log (default 100)"),
         sampleId: z
           .string()

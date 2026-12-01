@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { projectIdInput, blockIdInput } from "./ids";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, textResult } from "./types";
 
@@ -151,12 +152,10 @@ export function registerUIInteractionTools(server: ToolRegistrar, ctx: ToolConte
         "Execute JavaScript in a renderer and return the result. By default runs in the topmost webContents (main app / topmost modal). Pass projectId + blockId to run inside that block's webview, where `window.platforma` is exposed. The block must already be open — call `select_block` first if needed. Not needed for files: list_files, get_file_handles and read_file find, hand over and read them without the window.",
       inputSchema: z.object({
         code: z.string().describe("JavaScript code to execute"),
-        projectId: z
-          .string()
+        projectId: projectIdInput
           .optional()
           .describe("Target project ID. Must be paired with blockId."),
-        blockId: z
-          .string()
+        blockId: blockIdInput
           .optional()
           .describe(
             "Target block ID. When provided with projectId, JS runs in that block's webview (where `window.platforma` is available).",

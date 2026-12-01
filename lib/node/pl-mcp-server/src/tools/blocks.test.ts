@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { AddBlockOps, BlockPackSpecAny } from "@milaboratories/pl-middle-layer";
+import { asProjectId } from "@milaboratories/pl-model-common";
 import {
   BlockInitParamsRejectedError,
   ModelAPIVersionMismatchError,
@@ -9,6 +10,10 @@ import type { AddBlockDeps, AddBlockInput, RunProject, UpdateProject } from "./b
 import { addBlock, runBlockResult, updateBlockResult } from "./blocks";
 import type { ReadinessOverviewBlock } from "./readiness";
 import { UNSUPPORTED_BLOCK_API_TEXT } from "./block-api";
+import { asBlockId } from "./ids";
+
+/** The project of the run and update tests. */
+const P = asProjectId("p");
 
 const devSpec: AddBlockInput["spec"] = { type: "dev-v2", folder: "/blocks/enter-numbers" };
 const resolvedSpec: BlockPackSpecAny = {
@@ -45,7 +50,7 @@ function depsRecording(outcome: () => string, resolved: BlockPackSpecAny = resol
 }
 
 function input(overrides: Partial<AddBlockInput> = {}): Omit<AddBlockInput, "wait" | "timeout"> {
-  return { projectId: "project", label: "Block", spec: devSpec, ...overrides };
+  return { projectId: asProjectId("project"), label: "Block", spec: devSpec, ...overrides };
 }
 
 function textOf(result: Awaited<ReturnType<typeof addBlock>>): string {
@@ -74,7 +79,11 @@ describe("add_block", () => {
 
     await addBlock(
       deps,
-      input({ params: { numbers: [1] }, blockIds: { alias: "real" }, before: "other" }),
+      input({
+        params: { numbers: [1] },
+        blockIds: { alias: asBlockId("real") },
+        before: asBlockId("other"),
+      }),
     );
 
     expect(calls[0].before).toBe("other");
@@ -187,14 +196,14 @@ type Result = { content: { text: string }[]; isError?: boolean };
 describe("run_block", () => {
   test("names the blocks the run started", async () => {
     const { project, runs } = runProject({ started: ["up", "b"] });
-    const result: Result = await runBlockResult(project, "p", "b");
+    const result: Result = await runBlockResult(project, P, asBlockId("b"));
     expect(JSON.parse(result.content[0].text)).toEqual({ ok: true, started: ["up", "b"] });
     expect(runs).toEqual(["b"]);
   });
 
   test("says when there was nothing to run", async () => {
     const { project } = runProject({ started: [] });
-    const result = JSON.parse((await runBlockResult(project, "p", "b")).content[0].text);
+    const result = JSON.parse((await runBlockResult(project, P, asBlockId("b"))).content[0].text);
     expect(result).toMatchObject({ ok: true, nothingToRun: true });
   });
 
@@ -204,10 +213,12 @@ describe("run_block", () => {
       started: undefined,
     });
     expect(
-      JSON.parse((await runBlockResult(done.project, "p", "b")).content[0].text),
+      JSON.parse((await runBlockResult(done.project, P, asBlockId("b"))).content[0].text),
     ).toMatchObject({ nothingToRun: true });
     const ready = runProject({ started: undefined });
-    expect(JSON.parse((await runBlockResult(ready.project, "p", "b")).content[0].text)).toEqual({
+    expect(
+      JSON.parse((await runBlockResult(ready.project, P, asBlockId("b"))).content[0].text),
+    ).toEqual({
       ok: true,
       started: true,
     });
@@ -224,7 +235,7 @@ describe("run_block", () => {
         args: { type: "absent", error: "Sources are required" },
       },
     });
-    const result: Result = await runBlockResult(project, "p", "b");
+    const result: Result = await runBlockResult(project, P, asBlockId("b"));
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain("nothing was started");
     expect(result.content[0].text).toContain("[args] Sources are required");
@@ -234,7 +245,7 @@ describe("run_block", () => {
 
   test("an unknown block is refused", async () => {
     const { project, runs } = runProject({});
-    const result: Result = await runBlockResult(project, "p", "nope");
+    const result: Result = await runBlockResult(project, P, asBlockId("nope"));
     expect(result.isError).toBe(true);
     expect(runs).toEqual([]);
   });
@@ -252,7 +263,7 @@ describe("update_block", () => {
     };
     return { project, calls };
   }
-  const update = { projectId: "p", blockId: "b", spec: resolvedSpec };
+  const update = { projectId: P, blockId: asBlockId("b"), spec: resolvedSpec };
   const author = { authorId: "test", localVersion: 1 };
 
   test("asks for a pack on the current block API", async () => {

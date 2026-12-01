@@ -1,4 +1,4 @@
-import type { ProjectId } from "@milaboratories/pl-middle-layer";
+import type { ProjectHolder, ProjectId } from "@milaboratories/pl-middle-layer";
 
 /** A hold on a loaded project, as {@link ProjectHolds} uses it: the middle layer's `ProjectHandle`. */
 export interface Hold<P> {
@@ -10,7 +10,7 @@ export interface Hold<P> {
 
 /** Where holds come from: the middle layer, or a fake of it in tests. */
 export interface HoldSource<P> {
-  acquireProject(id: ProjectId, holder: string): Promise<Hold<P>>;
+  acquireProject(id: ProjectId, holder: ProjectHolder): Promise<Hold<P>>;
 }
 
 /**
@@ -32,8 +32,8 @@ export type PendingWork = {
 export const DEFAULT_MAX_IDLE_WITHOUT_PROGRESS = 5;
 
 export interface ProjectHoldsOptions<P = unknown> {
-  /** The holder label every hold is taken under. */
-  holder: string;
+  /** The holder every hold is taken under. */
+  holder: ProjectHolder;
   /** How long a project stays held after the last call on it ended. */
   idleMs: number;
   /** Told about every kept hold given back. */

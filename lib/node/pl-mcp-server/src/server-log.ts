@@ -1,4 +1,6 @@
 import type { MiLogger } from "@milaboratories/helpers";
+import type { ProjectId } from "@milaboratories/pl-model-common";
+import type { McpInstanceId } from "./server";
 import type { ToolRegistrar } from "./tools/types";
 import { isTimedOutResult, transformFailureClass } from "./tools/types";
 
@@ -88,7 +90,7 @@ export type ServerLogOptions = {
   /** Where the lines go. */
   logger: MiLogger;
   /** Id of the server instance, the first part of every call id: `mcp-<8 hex>`. */
-  instanceId: string;
+  instanceId: McpInstanceId;
   /** Reads the counters of the connected backend client; `undefined` when there is none. */
   txCounters?: () => TxCounters | undefined;
   /** Strings that must not reach the log. An occurrence in a line is replaced with `<secret>`. */
@@ -134,7 +136,7 @@ type Finish = { thrown: false; result: unknown } | { thrown: true; error: unknow
  */
 export class ServerLog {
   private readonly logger: MiLogger;
-  private readonly instanceId: string;
+  private readonly instanceId: McpInstanceId;
   private readonly txCounters: () => TxCounters | undefined;
   /** Removes the secrets from a text; for the lines and fields that are not about a call's arguments. */
   private readonly secrets: Redactor;
@@ -222,7 +224,7 @@ export class ServerLog {
   }
 
   /** The server gave back its hold on a project it had kept loaded between calls. */
-  projectReleased(projectId: string, reason: string): void {
+  projectReleased(projectId: ProjectId, reason: string): void {
     this.write(
       "info",
       () => `mcp-project-release ${fields({ id: this.instanceId, project: projectId, reason })}`,
@@ -233,7 +235,7 @@ export class ServerLog {
    * The server kept its hold on a project past the idle time: the project has `pending` pieces of
    * work that need it loaded (`reason`: `imports`, files still uploading).
    */
-  projectKept(projectId: string, reason: string, pending: number): void {
+  projectKept(projectId: ProjectId, reason: string, pending: number): void {
     this.write(
       "info",
       () =>

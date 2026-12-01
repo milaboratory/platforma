@@ -1,5 +1,7 @@
+import type { ProjectId } from "@milaboratories/pl-model-common";
 import type { BlockReadiness, BlockStateOverview } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
+import { type BlockId, blockIdInput, projectIdInput } from "./ids";
 import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
 import { blockView, readStorageView } from "./block-storage";
 import { readinessOf } from "./block-state";
@@ -65,16 +67,16 @@ export type AwaitBlockState = {
 /** What `await_block_done` needs of a project; a middle-layer `Project` has it. */
 export type AwaitProject = {
   overview: { getValue(): Promise<{ blocks: AwaitOverviewBlock[] } | undefined> };
-  getBlockState(blockId: string): SettleStateComputable<AwaitBlockState> & {
+  getBlockState(blockId: BlockId): SettleStateComputable<AwaitBlockState> & {
     getValue(): Promise<AwaitBlockState>;
   };
-  getBlockReadiness(blockId: string): { getValue(): Promise<BlockReadiness | undefined> };
+  getBlockReadiness(blockId: BlockId): { getValue(): Promise<BlockReadiness | undefined> };
 };
 
 /** Input of {@link awaitBlockDone}: the arguments of `await_block_done`. */
 export type AwaitInput = {
-  projectId: string;
-  blockId: string;
+  projectId: ProjectId;
+  blockId: BlockId;
   timeout?: number;
   transform?: string;
   transformTimeout?: number;
@@ -96,8 +98,8 @@ function blockInfo(block: AwaitOverviewBlock) {
 /** The answer for a block whose status ends the wait without results: not calculated, in limbo. */
 async function stoppedAnswer(
   project: AwaitProject,
-  projectId: string,
-  blockId: string,
+  projectId: ProjectId,
+  blockId: BlockId,
   status: "NotCalculated" | "Limbo",
   waitedMs: number,
 ) {
@@ -270,8 +272,8 @@ export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): voi
         "`waitForImports` also waits for the files the block imports (its `imports` summary), " +
         "for a block that has not run too: its pre-run uploads the files its data names.",
       inputSchema: z.object({
-        projectId: z.string().describe("Project ID"),
-        blockId: z.string().describe("Block ID to wait for"),
+        projectId: projectIdInput.describe("Project ID"),
+        blockId: blockIdInput.describe("Block ID to wait for"),
         timeout: z
           .number()
           .optional()

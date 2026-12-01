@@ -1,3 +1,5 @@
+import type { ProjectId } from "@milaboratories/pl-model-common";
+
 /** The middle layer's project list, as {@link findListedProject} reads it. */
 export type ProjectList<E extends { id: string }> = {
   /** The list as last read from the backend; kept fresh by the middle layer's own polling. */
@@ -14,7 +16,7 @@ export type ProjectList<E extends { id: string }> = {
  */
 export async function findListedProject<E extends { id: string }>(
   list: ProjectList<E>,
-  projectId: string,
+  projectId: ProjectId,
 ): Promise<E | undefined> {
   const cached = (await list.awaitStableValue()).find((p) => p.id === projectId);
   if (cached !== undefined) return cached;

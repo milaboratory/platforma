@@ -1,7 +1,9 @@
+import type { ProjectId } from "@milaboratories/pl-model-common";
 import type { BlockPackSpecAny, Project } from "@milaboratories/pl-middle-layer";
 import { BlockKindRef, CentralBlockRegistry } from "@milaboratories/pl-middle-layer";
 import type { BlockKindReference } from "@platforma-sdk/model";
 import { z } from "zod";
+import { asBlockId, type BlockId, projectIdInput, blockIdInput } from "./ids";
 import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, textResult } from "./types";
 import {
@@ -70,7 +72,7 @@ export const blockSpecInput = z.union([
 ]);
 
 const addBlockInput = z.object({
-  projectId: z.string().describe("Project ID"),
+  projectId: projectIdInput.describe("Project ID"),
   label: z.string().describe("Block label"),
   spec: blockSpecInput.describe("Which block to add"),
   params: z
@@ -78,14 +80,13 @@ const addBlockInput = z.object({
     .optional()
     .describe("Initialization params of the block's kind. Omit for the default state."),
   blockIds: z
-    .record(z.string(), z.string())
+    .record(z.string(), blockIdInput)
     .optional()
     .describe(
       "Ids used inside `params` in place of block ids, each mapped to a block id of this " +
         "project. Needed only when `params` do not already hold ids of this project.",
     ),
-  before: z
-    .string()
+  before: blockIdInput
     .optional()
     .describe("ID of the block to insert the new block before (default: add at the end)"),
   wait: z
@@ -132,7 +133,7 @@ export async function addBlock(deps: AddBlockDeps, input: Omit<AddBlockInput, "w
 export async function addNewBlock(
   deps: AddBlockDeps,
   input: Omit<AddBlockInput, "wait" | "timeout">,
-): Promise<{ blockId: string } | { result: ReturnType<typeof errorResult> }> {
+): Promise<{ blockId: BlockId } | { result: ReturnType<typeof errorResult> }> {
   const { label, spec, params, blockIds, before } = input;
   const refuse = (message: string, hint: string) => ({ result: errorResult(message, hint) });
 
@@ -167,7 +168,7 @@ export async function addNewBlock(
         requireModelAPIVersion: SUPPORTED_BLOCK_API,
       },
     );
-    return { blockId };
+    return { blockId: asBlockId(blockId) };
   } catch (e: unknown) {
     const unsupported = unsupportedBlockApiResult(e);
     if (unsupported) return { result: unsupported };
@@ -187,7 +188,7 @@ export type RunProject = ReadinessProject & {
    * Starts the block and the stale blocks above it; the middle layer answers with the ids of the
    * blocks it started (older middle layers answer nothing).
    */
-  runBlock(blockId: string): Promise<readonly string[] | void>;
+  runBlock(blockId: BlockId): Promise<readonly string[] | void>;
 };
 
 /**
@@ -195,7 +196,7 @@ export type RunProject = ReadinessProject & {
  * is refused with them, nothing started. The result names the blocks started, or says there was
  * nothing to run (the block and the blocks above it are up to date).
  */
-export async function runBlockResult(project: RunProject, projectId: string, blockId: string) {
+export async function runBlockResult(project: RunProject, projectId: ProjectId, blockId: BlockId) {
   const { block, error } = await findBlock(project, projectId, blockId, { nothingChanged: true });
   if (error) return error;
   const readiness = await readinessOf(project, blockId);
@@ -232,7 +233,7 @@ export type UpdateProject = BlockLookupProject<{ id: string }> & Pick<Project, "
  */
 export async function updateBlockResult(
   project: UpdateProject,
-  input: { projectId: string; blockId: string; spec: BlockPackSpecAny; resetArgs?: boolean },
+  input: { projectId: ProjectId; blockId: BlockId; spec: BlockPackSpecAny; resetArgs?: boolean },
   author: AuthorMarker,
 ) {
   const { projectId, blockId } = input;
@@ -335,8 +336,8 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
         "rebuilding a dev block to pick up changes without removing/re-adding it. Only block " +
         "packs on the current block API are taken; on any error nothing is changed.",
       inputSchema: z.object({
-        projectId: z.string().describe("Project ID"),
-        blockId: z.string().describe("Block ID to update"),
+        projectId: projectIdInput.describe("Project ID"),
+        blockId: blockIdInput.describe("Block ID to update"),
         spec: z
           .union([
             z.object({
@@ -382,8 +383,8 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
       description:
         "Remove a block from a project, with its configuration and results. Blocks below that refer to it are left with a missing reference.",
       inputSchema: z.object({
-        projectId: z.string().describe("Project ID"),
-        blockId: z.string().describe("Block ID to remove"),
+        projectId: projectIdInput.describe("Project ID"),
+        blockId: blockIdInput.describe("Block ID to remove"),
       }),
     },
     async ({ projectId, blockId }) => {
@@ -413,8 +414,8 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
         "`true` when the application does not say which), or `{ ok, nothingToRun: true }` when " +
         "the block and the blocks above it are up to date. await_block_done waits for the run.",
       inputSchema: z.object({
-        projectId: z.string().describe("Project ID"),
-        blockId: z.string().describe("Block ID to run"),
+        projectId: projectIdInput.describe("Project ID"),
+        blockId: blockIdInput.describe("Block ID to run"),
       }),
     },
     async ({ projectId, blockId }) => {
@@ -431,8 +432,8 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
       annotations: hints.destructive,
       description: "Stop the computation of a running block. Use run_block to start it again.",
       inputSchema: z.object({
-        projectId: z.string().describe("Project ID"),
-        blockId: z.string().describe("Block ID to stop"),
+        projectId: projectIdInput.describe("Project ID"),
+        blockId: blockIdInput.describe("Block ID to stop"),
       }),
     },
     async ({ projectId, blockId }) => {
@@ -452,8 +453,8 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
       annotations: hints.destructive,
       description: "Reorder blocks in a project. Must provide ALL block IDs in the desired order.",
       inputSchema: z.object({
-        projectId: z.string().describe("Project ID"),
-        blockIds: z.array(z.string()).describe("All block IDs in the desired order"),
+        projectId: projectIdInput.describe("Project ID"),
+        blockIds: z.array(blockIdInput).describe("All block IDs in the desired order"),
       }),
     },
     async ({ projectId, blockIds }) => {
@@ -563,8 +564,8 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
         "Show a block to the user in the application: the application's window opens the block. " +
         "Use it only when the user asks to be shown something; working with blocks does not need it.",
       inputSchema: z.object({
-        projectId: z.string().describe("Project ID"),
-        blockId: z.string().describe("Block ID to display"),
+        projectId: projectIdInput.describe("Project ID"),
+        blockId: blockIdInput.describe("Block ID to display"),
       }),
     },
     async ({ projectId, blockId }) => {

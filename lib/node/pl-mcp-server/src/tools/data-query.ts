@@ -24,6 +24,13 @@ import {
   type UniqueValuesResponse,
 } from "@milaboratories/pl-model-common";
 import { z } from "zod";
+import {
+  blockIdInput,
+  columnIdInput,
+  pFrameHandleInput,
+  projectIdInput,
+  pTableHandleInput,
+} from "./ids";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { expressionTimeoutText, safeEval } from "./sandbox";
 import { errorResult, hints, textResult, transformFailedResult } from "./types";
@@ -228,21 +235,6 @@ export type DataQueryDriver = Pick<PFrameDriver, "getSpec" | "listColumns" | "ge
   ): Promise<PTableVector[]>;
 };
 
-/** A PFrame handle string as the driver takes it. */
-export function asPFrameHandle(s: string): PFrameHandle {
-  return s as PFrameHandle;
-}
-
-/** A PTable handle string as the driver takes it. */
-export function asPTableHandle(s: string): PTableHandle {
-  return s as PTableHandle;
-}
-
-/** A column id string, as `list_columns` gives it, as the driver takes it. */
-export function asPObjectId(s: string): PObjectId {
-  return s as PObjectId;
-}
-
 /** The signal of one driver call: the tool call's, and {@link DATA_QUERY_TIMEOUT_MS}. */
 export function querySignal(callSignal: AbortSignal | undefined): AbortSignal {
   const timeout = AbortSignal.timeout(DATA_QUERY_TIMEOUT_MS);
@@ -269,12 +261,12 @@ export type ListColumnsOptions = {
 /** The columns of a PFrame, filtered and paged (`list_columns`). */
 export async function listColumnsResult(
   driver: DataQueryDriver,
-  pFrameHandle: string,
+  pFrameHandle: PFrameHandle,
   options: ListColumnsOptions,
 ) {
   let columns: PColumnIdAndSpec[];
   try {
-    columns = await driver.listColumns(asPFrameHandle(pFrameHandle));
+    columns = await driver.listColumns(pFrameHandle);
   } catch (err) {
     if (isUnknownHandleError(err)) return staleHandleResult("PFrame", pFrameHandle, err);
     throw err;
@@ -329,8 +321,8 @@ export async function listColumnsResult(
 
 /** Input of {@link columnValuesResult}. */
 export type ColumnValuesInput = {
-  pFrameHandle: string;
-  columnId: string;
+  pFrameHandle: PFrameHandle;
+  columnId: PObjectId;
   /** An axis of the column, by index or name: its values instead of the column's. */
   axis?: number | string;
   /** Case-insensitive substring the values must contain (string values only). */
@@ -344,8 +336,8 @@ export async function columnValuesResult(
   input: ColumnValuesInput,
   signal?: AbortSignal,
 ) {
-  const handle = asPFrameHandle(input.pFrameHandle);
-  const columnId = asPObjectId(input.columnId);
+  const handle = input.pFrameHandle;
+  const columnId = input.columnId;
   let spec: PColumnSpec | null;
   try {
     spec = await driver.getColumnSpec(handle, columnId);
@@ -431,7 +423,7 @@ export async function columnValuesResult(
 
 /** Input of {@link queryTableResult}. */
 export type QueryTableInput = {
-  pTableHandle: string;
+  pTableHandle: PTableHandle;
   columns?: number[];
   offset: number;
   limit: number;
@@ -447,7 +439,7 @@ export async function queryTableResult(
   signal?: AbortSignal,
 ) {
   const { pTableHandle, columns, transform, transformTimeout } = input;
-  const handle = asPTableHandle(pTableHandle);
+  const handle = pTableHandle;
 
   let spec: PTableColumnSpec[];
   let totalRows: number;
@@ -655,8 +647,8 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
         "error with the error text, or pending. " +
         "Use this to discover block results and available data before querying tables.",
       inputSchema: z.object({
-        projectId: z.string().describe("Project ID"),
-        blockId: z.string().describe("Block ID"),
+        projectId: projectIdInput.describe("Project ID"),
+        blockId: blockIdInput.describe("Block ID"),
         keys: z
           .array(z.string())
           .optional()
@@ -708,9 +700,9 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
         "adds domains, annotations and axis specs. Use get_block_outputs first to find the " +
         "PFrame handle; get_column_values reads a column's values by its `columnId`.",
       inputSchema: z.object({
-        pFrameHandle: z
-          .string()
-          .describe("PFrame handle (64-char hex hash from get_block_outputs)"),
+        pFrameHandle: pFrameHandleInput.describe(
+          "PFrame handle (64-char hex hash from get_block_outputs)",
+        ),
         name: z
           .string()
           .optional()
@@ -758,10 +750,10 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
         "means there are more than `limit` values. Missing values (NA) are left out. Column ids " +
         "come from list_columns or the PFrame summaries of get_block_outputs.",
       inputSchema: z.object({
-        pFrameHandle: z
-          .string()
-          .describe("PFrame handle (64-char hex hash from get_block_outputs)"),
-        columnId: z.string().describe("Column id, from list_columns."),
+        pFrameHandle: pFrameHandleInput.describe(
+          "PFrame handle (64-char hex hash from get_block_outputs)",
+        ),
+        columnId: columnIdInput.describe("Column id, from list_columns."),
         axis: z
           .union([z.number(), z.string()])
           .optional()
@@ -797,9 +789,9 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
         `${QUERY_MAX_ROWS} rows per call. Use get_block_outputs first to find the PTable handle. ` +
         "Use `transform` to process results server-side and return only what you need.",
       inputSchema: z.object({
-        pTableHandle: z
-          .string()
-          .describe("PTable handle (64-char hex hash from get_block_outputs)"),
+        pTableHandle: pTableHandleInput.describe(
+          "PTable handle (64-char hex hash from get_block_outputs)",
+        ),
         columns: z
           .array(z.number())
           .optional()

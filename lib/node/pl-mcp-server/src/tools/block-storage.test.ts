@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { asPluginHandle } from "./ids";
 import {
   blockView,
   deepEqual,
@@ -43,7 +44,7 @@ describe("readStorageView", () => {
     });
     expect(view.dataVersion).toBe(1);
     expect(view.data).toEqual({ a: 1 });
-    expect(view.plugins.counter).toEqual({
+    expect(view.plugins[asPluginHandle("counter")]).toEqual({
       name: "counterPlugin",
       dataVersion: 2,
       data: { count: 1 },
