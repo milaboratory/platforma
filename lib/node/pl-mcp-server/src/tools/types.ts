@@ -2,6 +2,7 @@ import type {
   AuthorMarker,
   MiddleLayer,
   Project,
+  ProjectId,
   ProjectListEntry,
 } from "@milaboratories/pl-middle-layer";
 import type {
@@ -20,8 +21,8 @@ export type { AuthorMarker };
 export interface ToolContext {
   getMl: () => MiddleLayer | null;
   requireMl: () => MiddleLayer;
-  resolveProject: (projectId: string) => Promise<ProjectListEntry>;
-  getOpenedProject: (projectId: string) => Promise<Project>;
+  resolveProject: (projectId: ProjectId) => Promise<ProjectListEntry>;
+  getOpenedProject: (projectId: ProjectId) => Promise<Project>;
   callbacks: PlMcpServerCallbacks;
   /**
    * Returns the marker for the next write made through MCP. All writes of one server instance carry

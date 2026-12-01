@@ -11,6 +11,7 @@ import {
   PFrameDriver,
 } from "@milaboratories/pl-model-common";
 import { z } from "zod";
+import { projectIdInput, blockIdInput } from "./ids";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { safeEval } from "./sandbox";
 import { errorResult, hints, textResult, transformFailedResult } from "./types";
@@ -128,8 +129,8 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
         "PFrame/PTable handles are resolved inline to summaries with column specs and row counts. " +
         "Use this to discover block results and available data before querying tables.",
       inputSchema: z.object({
-        projectId: z.string().describe("Project ID"),
-        blockId: z.string().describe("Block ID"),
+        projectId: projectIdInput.describe("Project ID"),
+        blockId: blockIdInput.describe("Block ID"),
         maxColumns: z
           .number()
           .optional()

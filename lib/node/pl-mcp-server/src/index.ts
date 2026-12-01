@@ -5,3 +5,4 @@ export type {
   ServerConnection,
   McpSecret,
 } from "./server";
+export type { BlockId } from "./tools/ids";
