@@ -1,5 +1,6 @@
 import type { MiLogger } from "@milaboratories/helpers";
 import type { ProjectId } from "@milaboratories/pl-model-common";
+import { normalize, resolve } from "node:path";
 import type { McpInstanceId } from "./server";
 import type { ToolRegistrar } from "./tools/types";
 import { isTimedOutResult, transformFailureClass } from "./tools/types";
@@ -460,14 +461,17 @@ function contentBytes(result: unknown): number | undefined {
 /**
  * The strings of the arguments of a call that must not reach a line: every string in them, as a
  * key of a nested object or as a value, at any depth; for the arguments that hold code also every
- * name and string literal in it (see {@link CODE_ARGUMENTS}). The top-level `projectId` and
- * `blockId` are left out: they are written as ids. Shorter strings than
+ * name and string literal in it (see {@link CODE_ARGUMENTS}). A string that may be a path also
+ * gives the forms a tool may turn it into before an error quotes it (see {@link pathForms}). The
+ * top-level `projectId` and `blockId` are left out: they are written as ids. Shorter strings than
  * {@link MIN_REDACTED_LENGTH} are left out too.
  */
 function argumentValues(args: unknown): Set<string> {
   const values = new Set<string>();
   const add = (text: string) => {
-    if (text.length >= MIN_REDACTED_LENGTH) values.add(text);
+    if (text.length < MIN_REDACTED_LENGTH) return;
+    values.add(text);
+    for (const form of pathForms(text)) if (form.length >= MIN_REDACTED_LENGTH) values.add(form);
   };
   const seen = new Set<object>();
   const visit = (value: unknown): void => {
@@ -496,6 +500,20 @@ function argumentValues(args: unknown): Set<string> {
       for (const token of codeTokens(value)) add(token);
   }
   return values;
+}
+
+/** A separator of a path, of POSIX or of Windows: a string without one is not taken for a path. */
+const PATH_SEPARATOR = /[\\/]/;
+
+/**
+ * The forms a tool may turn a path argument into before using it: normalized (`a//b/../c` is
+ * `a/c`) and resolved against the working directory. An error of the file system quotes the path
+ * it was given, not the argument, so these are removed from a line too. Empty for a string with no
+ * separator in it.
+ */
+function pathForms(text: string): string[] {
+  if (!PATH_SEPARATOR.test(text)) return [];
+  return [normalize(text), resolve(text)].filter((form) => form !== text);
 }
 
 /** A name in code: an identifier, a property name. */

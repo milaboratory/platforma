@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import {
   clampRange,
   decodeContent,
+  type BlobOwnerHold,
   type FileBlobDriver,
   fileHandlesResult,
   type FileLsDriver,
@@ -468,6 +469,35 @@ describe("read_file", () => {
       await readFileResult(ls, blob, { handle: "blob+local://download/x#sig" }, signal),
     );
     expect(r).toMatchObject({ source: "blob", size: 9, text: "notes.txt" });
+  });
+
+  test("a blob is read holding the project that gave it; a path or an upload is not", async () => {
+    const holds: string[] = [];
+    let holding = false;
+    const hold: BlobOwnerHold = async (handle, read) => {
+      holds.push(handle);
+      holding = true;
+      try {
+        return await read();
+      } finally {
+        holding = false;
+      }
+    };
+    const blob: FileBlobDriver = {
+      getLocalPath: () => "",
+      getContent: async (_h, { range }) => {
+        // The whole read, every range of it, happens inside the hold.
+        if (!holding) throw new Error("read outside the hold");
+        return new Uint8Array((range?.to ?? 0) - (range?.from ?? 0)).fill(66);
+      },
+    };
+    const { ls } = fakeLs();
+    const handle = "blob+remote://download/PlBlob/1/42/sig/10#signature";
+
+    const r = out(await readFileResult(ls, blob, { handle, length: 4 }, signal, hold));
+    expect(r).toMatchObject({ source: "blob", bytesRead: 4, text: "BBBB" });
+    out(await readFileResult(ls, noBlob, { path: path.join(dir, "notes.txt") }, signal, hold));
+    expect(holds).toEqual([handle]);
   });
 
   test("other strings and both or neither of path and handle are errors", async () => {
