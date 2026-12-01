@@ -87,7 +87,7 @@ import {
   type DerivedArgs,
   type ArgsErrorsFieldChange,
 } from "../model/args_derivation";
-import type { ArgsIssue } from "@milaboratories/pl-model-common";
+import type { ArgsIssue, BlockId } from "@milaboratories/pl-model-common";
 import {
   extractConfig,
   UiError,
@@ -630,7 +630,7 @@ export class ProjectMutator {
    * @returns `params` is undefined when the block has no storage yet
    * @throws when the project has no such block, or the block's model fails to project its params
    */
-  public getBlockInitializationParams(blockId: string): {
+  public getBlockInitializationParams(blockId: BlockId): {
     kind: BlockKindReference | undefined;
     params: unknown;
   } {

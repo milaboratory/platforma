@@ -71,7 +71,7 @@ import type {
   BlockSettings,
   BlockStateInternalV3,
 } from "@milaboratories/pl-model-middle-layer";
-import type { ColumnLink } from "@milaboratories/pl-model-common";
+import type { BlockId, ColumnLink } from "@milaboratories/pl-model-common";
 import { activeConfigs } from "./active_cfg";
 import { NavigationStates } from "./navigation_states";
 import {
@@ -148,7 +148,7 @@ export type AddBlockOps = {
      * project. The block's model replaces them in every reference it recognizes. An id that is
      * not listed is left as it is, so params that already hold real block ids need no map.
      */
-    blockIds?: Readonly<Record<string, string>>;
+    blockIds?: Readonly<Record<string, BlockId>>;
   };
   /** Refuse to add a block whose model API version differs from this one. */
   requireModelAPIVersion?: number;
@@ -856,7 +856,7 @@ export class Project {
    * @throws when the project has no such block, or the block's model fails to project its params
    */
   public async getBlockInitializationParams(
-    blockId: string,
+    blockId: BlockId,
   ): Promise<{ kind: BlockKindReference | undefined; params: unknown }> {
     return await withProject(
       this.env.projectHelper,
