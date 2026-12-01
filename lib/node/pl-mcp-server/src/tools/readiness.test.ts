@@ -191,7 +191,7 @@ describe("findBlock", () => {
 describe("dedupeHandleSummaries", () => {
   const table = (handle: string) => ({ _type: "PTable", handle, rows: 3, columns: [{ index: 0 }] });
 
-  test("a handle summed up in an earlier output is given by the output's key", () => {
+  test("a repeated handle is given by the path to its first summary", () => {
     expect(
       dedupeHandleSummaries({
         main: { table: table("h1") },
@@ -201,9 +201,24 @@ describe("dedupeHandleSummaries", () => {
       }),
     ).toEqual({
       main: { table: table("h1") },
-      alsoMain: { sameAs: "main" },
-      list: [table("h2"), { sameAs: "main" }, { sameAs: "list" }],
+      alsoMain: { sameAs: "main.table" },
+      list: [table("h2"), { sameAs: "main.table" }, { sameAs: "list[0]" }],
       plain: "h1",
+    });
+  });
+
+  test("two tables of one output, each repeated, stay told apart", () => {
+    expect(
+      dedupeHandleSummaries({
+        "the tables": { counts: table("h1"), "per sample": [table("h2")] },
+        again: [table("h2"), { nested: table("h1") }],
+      }),
+    ).toEqual({
+      "the tables": { counts: table("h1"), "per sample": [table("h2")] },
+      again: [
+        { sameAs: '["the tables"]["per sample"][0]' },
+        { nested: { sameAs: '["the tables"].counts' } },
+      ],
     });
   });
 });
