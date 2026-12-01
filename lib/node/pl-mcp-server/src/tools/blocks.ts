@@ -9,12 +9,14 @@ import { z } from "zod";
 import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, textResult } from "./types";
 import {
+  readinessOf,
+  type ReadinessProject,
   settleAfterChange,
   WRITE_WAIT_DEFAULT_MS,
   WRITE_WAIT_MAX_MS,
   WRITE_WAIT_MIN_MS,
 } from "./block-state";
-import { findBlock, unknownBlockResult } from "./readiness";
+import { blockStatus, findBlock, unknownBlockResult } from "./readiness";
 import { clampWait } from "./settle";
 import { page, pagingArgs } from "./paging";
 import { writeQueueOf } from "./write-queue";
@@ -185,6 +187,48 @@ export async function addNewBlock(
   }
 }
 
+/** What `run_block` needs of a project; a middle-layer `Project` has it. */
+export type RunProject = ReadinessProject & {
+  /**
+   * Starts the block and the stale blocks above it; the middle layer answers with the ids of the
+   * blocks it started (older middle layers answer nothing).
+   */
+  runBlock(blockId: string): Promise<readonly string[] | void>;
+};
+
+/**
+ * Runs a block, unless it cannot run: the readiness is computed first, and a block with blockers
+ * is refused with them, nothing started. The result names the blocks started, or says there was
+ * nothing to run (the block and the blocks above it are up to date).
+ */
+export async function runBlockResult(project: RunProject, projectId: string, blockId: string) {
+  const { block, error } = await findBlock(project, projectId, blockId, { nothingChanged: true });
+  if (error) return error;
+  const readiness = await readinessOf(project, blockId);
+  if (readiness !== undefined && readiness.blockers.length > 0)
+    return errorResult(
+      `Block ${blockId} cannot run; nothing was started. ` +
+        readiness.blockers
+          .map((b) => `[${b.kind}${b.blockId !== undefined ? ` ${b.blockId}` : ""}] ${b.message}`)
+          .join(" "),
+      "Fix what the blockers name: set_block_data changes the block's data; get_block_state " +
+        "shows its readiness. A blocker of a block above is fixed on that block.",
+    );
+  const started = await project.runBlock(blockId);
+  const nothingToRun = Array.isArray(started)
+    ? started.length === 0
+    : blockStatus(block) === "up-to-date";
+  if (nothingToRun)
+    return textResult({
+      ok: true,
+      nothingToRun: true,
+      note:
+        "The block and the blocks above it are up to date: nothing was started. Its results " +
+        "follow its current data; get_block_outputs reads them.",
+    });
+  return textResult(Array.isArray(started) ? { ok: true, started } : { ok: true, started: true });
+}
+
 export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): void {
   server.registerTool(
     "add_block",
@@ -336,19 +380,22 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
       // Starts work like an additive tool, but replaces results and stops blocks computing below.
       annotations: { ...hints.additive, destructiveHint: true },
       description:
-        "Run a block. Stale upstream blocks are started automatically. A run replaces the previous results of each block it starts; downstream blocks that are still computing are stopped and their unfinished work is lost.",
+        "Run a block. Stale upstream blocks are started automatically. A run replaces the " +
+        "previous results of each block it starts; downstream blocks that are still computing " +
+        "are stopped and their unfinished work is lost.\n\n" +
+        "A block that cannot run (its readiness has blockers) is refused with the blockers, and " +
+        "nothing is started. Result: `{ ok, started }`, the ids of the blocks started (or " +
+        "`true` when the application does not say which), or `{ ok, nothingToRun: true }` when " +
+        "the block and the blocks above it are up to date. await_block_done waits for the run.",
       inputSchema: z.object({
         projectId: z.string().describe("Project ID"),
         blockId: z.string().describe("Block ID to run"),
       }),
     },
     async ({ projectId, blockId }) => {
-      return await ctx.withProject(projectId, async (project) => {
-        const { error } = await findBlock(project, projectId, blockId, { nothingChanged: true });
-        if (error) return error;
-        await project.runBlock(blockId);
-        return textResult({ ok: true });
-      });
+      return await ctx.withProject(projectId, (project) =>
+        runBlockResult(project, projectId, blockId),
+      );
     },
   );
 

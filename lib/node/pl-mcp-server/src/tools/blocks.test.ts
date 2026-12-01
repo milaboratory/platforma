@@ -4,8 +4,10 @@ import {
   BlockInitParamsRejectedError,
   ModelAPIVersionMismatchError,
 } from "@milaboratories/pl-errors";
-import type { AddBlockDeps, AddBlockInput } from "./blocks";
-import { addBlock } from "./blocks";
+import type { BlockReadiness } from "@milaboratories/pl-middle-layer";
+import type { AddBlockDeps, AddBlockInput, RunProject } from "./blocks";
+import { addBlock, runBlockResult } from "./blocks";
+import type { ReadinessOverviewBlock } from "./readiness";
 
 const devSpec: AddBlockInput["spec"] = { type: "dev-v2", folder: "/blocks/enter-numbers" };
 const resolvedSpec: BlockPackSpecAny = {
@@ -139,5 +141,101 @@ describe("add_block", () => {
     });
 
     await expect(addBlock(deps, input())).rejects.toThrow("backend is down");
+  });
+});
+
+/** A block of the overview, with neutral defaults. */
+function overviewBlock(overrides: Partial<ReadinessOverviewBlock> = {}): ReadinessOverviewBlock {
+  return {
+    id: "b",
+    title: "Block",
+    calculationStatus: "NotCalculated",
+    stale: true,
+    canRun: true,
+    missingReference: false,
+    upstreams: [],
+    ...overrides,
+  };
+}
+
+const runnable: BlockReadiness = {
+  args: { type: "runnable", issues: [] },
+  prerun: { type: "staged", issues: [] },
+  missingReferences: [],
+};
+
+/** A project with `blocks` whose block `b` reads as `readiness`; `runBlock` answers `started`. */
+function runProject(options: {
+  blocks?: ReadinessOverviewBlock[];
+  readiness?: BlockReadiness;
+  started?: readonly string[] | void;
+}) {
+  const runs: string[] = [];
+  const project: RunProject = {
+    overview: { getValue: async () => ({ blocks: options.blocks ?? [overviewBlock()] }) },
+    getBlockReadiness: () => ({ getValue: async () => options.readiness ?? runnable }),
+    runBlock: async (blockId) => {
+      runs.push(blockId);
+      return options.started;
+    },
+  };
+  return { project, runs };
+}
+
+type Result = { content: { text: string }[]; isError?: boolean };
+
+describe("run_block", () => {
+  test("names the blocks the run started", async () => {
+    const { project, runs } = runProject({ started: ["up", "b"] });
+    const result: Result = await runBlockResult(project, "p", "b");
+    expect(JSON.parse(result.content[0].text)).toEqual({ ok: true, started: ["up", "b"] });
+    expect(runs).toEqual(["b"]);
+  });
+
+  test("says when there was nothing to run", async () => {
+    const { project } = runProject({ started: [] });
+    const result = JSON.parse((await runBlockResult(project, "p", "b")).content[0].text);
+    expect(result).toMatchObject({ ok: true, nothingToRun: true });
+  });
+
+  test("with a middle layer that does not say what it started, reads the status", async () => {
+    const done = runProject({
+      blocks: [overviewBlock({ calculationStatus: "Done", stale: false })],
+      started: undefined,
+    });
+    expect(
+      JSON.parse((await runBlockResult(done.project, "p", "b")).content[0].text),
+    ).toMatchObject({ nothingToRun: true });
+    const ready = runProject({ started: undefined });
+    expect(JSON.parse((await runBlockResult(ready.project, "p", "b")).content[0].text)).toEqual({
+      ok: true,
+      started: true,
+    });
+  });
+
+  test("a block that cannot run is refused with its blockers; nothing is started", async () => {
+    const { project, runs } = runProject({
+      blocks: [
+        overviewBlock({ id: "up", title: "Upstream", canRun: false }),
+        overviewBlock({ upstreams: ["up"] }),
+      ],
+      readiness: {
+        ...runnable,
+        args: { type: "absent", error: "Sources are required" },
+      },
+    });
+    const result: Result = await runBlockResult(project, "p", "b");
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("nothing was started");
+    expect(result.content[0].text).toContain("[args] Sources are required");
+    expect(result.content[0].text).toContain("[upstream up]");
+    expect(runs).toEqual([]);
+  });
+
+  test("an unknown block is refused", async () => {
+    const { project, runs } = runProject({});
+    const result: Result = await runBlockResult(project, "p", "nope");
+    expect(result.isError).toBe(true);
+    expect(runs).toEqual([]);
   });
 });

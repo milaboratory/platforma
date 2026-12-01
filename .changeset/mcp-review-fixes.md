@@ -1,5 +1,6 @@
 ---
 "@milaboratories/pl-mcp-server": patch
+"@milaboratories/pl-middle-layer": patch
 ---
 
 MCP: fixes from the final review.
@@ -13,3 +14,4 @@ MCP: fixes from the final review.
 - The server's own changes of one block (data writes, `update_block`, `remove_block`) run one at a time, and changes of the block list (`add_block`, `reorder_blocks`) run alone; a change stuck for 5 minutes no longer holds up the next. `reorder_blocks` marks its change as the server's.
 - `delete_project` is refused while another call of the same server works on the project (two agents on one application), with the same message as for other holders.
 - `get_block_logs` finds a log that is an output's value or sits at any depth, keys each log by its output (`<output key>/<sample id>`) so logs of one sample in two outputs no longer overwrite each other, and no longer fails on outputs whose `data` is not a list.
+- `run_block` refuses a block that cannot run, naming its blockers, and starts nothing; it answers with the blocks it started, or `nothingToRun: true` when everything is up to date. `Project.runBlock` returns the ids of the blocks it started.

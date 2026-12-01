@@ -701,16 +701,20 @@ export class Project {
    * Renders production part of the block starting all connected heavy computations.
    * Upstream blocks of the specified block will be started automatically if in
    * stale state.
+   *
+   * @returns the ids of the blocks whose production was started, in project order; empty when
+   *   the block and the blocks above it were up to date and nothing was started
    * */
-  public async runBlock(blockId: string): Promise<void> {
-    await withProject(
+  public async runBlock(blockId: string): Promise<string[]> {
+    const started = await withProject(
       this.env.projectHelper,
       this.env.pl,
       this.rid,
-      (mut) => mut.renderProduction([blockId], true),
+      (mut) => [...mut.renderProduction([blockId], true)],
       { name: "runBlock", lockId: this.projectLockId },
     );
     await this.refreshAfterWrite();
+    return started;
   }
 
   /**
