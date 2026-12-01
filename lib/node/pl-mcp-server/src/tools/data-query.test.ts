@@ -442,6 +442,20 @@ describe("get_block_outputs", () => {
     expect(signals.every((s) => s === signal)).toBe(true);
   });
 
+  test("keeps `__proto__` and `constructor` keys of an output's value", async () => {
+    const { driver } = fakeDriver();
+    const value: unknown = JSON.parse('{"__proto__": {"a": 1}, "constructor": 2}');
+    const r = out(
+      await blockOutputsResult({ data: { ok: true, value } }, driver, {
+        block,
+        maxColumns: 2,
+        resolveHandles: "full",
+      }),
+    ).outputs;
+    expect(Object.keys(r.data)).toEqual(["__proto__", "constructor"]);
+    expect(JSON.stringify(r.data)).toBe('{"__proto__":{"a":1},"constructor":2}');
+  });
+
   test("`resolveHandles: none` leaves handles as they are", async () => {
     const { driver } = fakeDriver();
     const r = out(

@@ -1,12 +1,13 @@
 import { describe, expect, test } from "vitest";
-import { asPluginHandle } from "./ids";
 import {
   blockView,
   deepEqual,
   diffValues,
   missingTopLevelKeys,
+  pluginOf,
   readStorageView,
 } from "./block-storage";
+import { asPluginHandle } from "./ids";
 import { outlineValue, stripBytes } from "./value-outline";
 
 /** Raw block storage of a BlockModelV3 block, in the format the SDK writes. */
@@ -57,6 +58,28 @@ describe("readStorageView", () => {
     ).toEqual({});
   });
 
+  test("a plugin handle that is a prototype key is a plugin like any other", () => {
+    const raw = JSON.parse(
+      '{"__pl_a7f3e2b9__":"v1","__dataVersion":"v3","__data":{},' +
+        '"__pluginRegistry":{"__proto__":"protoPlugin","toString":"strPlugin"},' +
+        '"__plugins":{"__proto__":{"__dataVersion":"v1","__data":{"n":1}}}}',
+    );
+    const view = readStorageView(raw);
+    expect(Object.keys(view.plugins)).toEqual(["__proto__", "toString"]);
+    expect(pluginOf(view, asPluginHandle("__proto__"))).toEqual({
+      name: "protoPlugin",
+      dataVersion: "v1",
+      data: { n: 1 },
+    });
+    // `__plugins` has no `toString` entry of its own: its data is not the inherited function.
+    expect(pluginOf(view, asPluginHandle("toString"))).toEqual({
+      name: "strPlugin",
+      dataVersion: undefined,
+      data: undefined,
+    });
+    expect(pluginOf(view, asPluginHandle("constructor"))).toBeUndefined();
+  });
+
   test("storage in another format is the data itself", () => {
     expect(readStorageView({ x: 1 })).toEqual({
       dataVersion: undefined,
@@ -104,6 +127,13 @@ describe("deepEqual and missingTopLevelKeys", () => {
     expect(missingTopLevelKeys({ a: 1 }, { a: 2, d: 4 })).toEqual([]);
     expect(missingTopLevelKeys(undefined, { a: 1 })).toEqual([]);
   });
+
+  test("a dropped key named like a prototype key is still dropped", () => {
+    expect(missingTopLevelKeys({ toString: 1, constructor: 2, a: 3 }, { a: 3 })).toEqual([
+      "toString",
+      "constructor",
+    ]);
+  });
 });
 
 describe("diffValues", () => {
@@ -137,6 +167,15 @@ describe("diffValues", () => {
     const diff = diffValues(before, after);
     expect(diff.changes).toHaveLength(50);
     expect(diff.moreChanges).toBe(30);
+  });
+
+  test("a key named like a prototype key is compared as its own value only", () => {
+    expect(diffValues({ a: 1 }, { a: 1, constructor: 1 })).toEqual({
+      changes: [{ path: "constructor", op: "add", to: 1 }],
+    });
+    expect(diffValues({ toString: "x" }, {})).toEqual({
+      changes: [{ path: "toString", op: "remove", from: "x" }],
+    });
   });
 
   test("a whole replaced value is the root path", () => {
@@ -176,6 +215,19 @@ describe("stripBytes", () => {
     };
     expect(stripBytes(value)).toBe(value);
   });
+
+  test("keeps `__proto__` and `constructor` keys in the copy", () => {
+    const value: unknown = JSON.parse(
+      '{"__proto__": {"a": 1, "blob": {"type": "Buffer", "data": [1, 2]}}, "constructor": 2}',
+    );
+    const stripped = stripBytes(value);
+    expect(stripped).not.toBe(value);
+    expect(Object.keys(stripped as object)).toEqual(["__proto__", "constructor"]);
+    expect(Object.getPrototypeOf(stripped)).toBe(Object.prototype);
+    expect(JSON.stringify(stripped)).toBe(
+      '{"__proto__":{"a":1,"blob":{"bytes":2}},"constructor":2}',
+    );
+  });
 });
 
 describe("outlineValue", () => {
@@ -201,5 +253,17 @@ describe("outlineValue", () => {
     const wide = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`k${i}`, i]));
     const outline = outlineValue(wide, { maxKeys: 10 });
     expect(outline).toMatchObject({ type: "object", keys: 100, moreKeys: 90 });
+  });
+
+  test("keeps `__proto__` and `constructor` keys among the fields", () => {
+    const outline = outlineValue(JSON.parse('{"__proto__": {"a": 1}, "constructor": 2}'));
+    expect(outline.type).toBe("object");
+    const fields = outline.type === "object" ? outline.fields : undefined;
+    expect(Object.keys(fields ?? {})).toEqual(["__proto__", "constructor"]);
+    expect(Object.getPrototypeOf(fields)).toBe(Object.prototype);
+    expect(JSON.stringify(fields)).toBe(
+      '{"__proto__":{"type":"object","chars":7,"keys":1,"fields":{"a":{"type":"number","chars":1}}},' +
+        '"constructor":{"type":"number","chars":1}}',
+    );
   });
 });
