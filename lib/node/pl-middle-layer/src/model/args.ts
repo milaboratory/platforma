@@ -1,6 +1,6 @@
 import { assertNever } from "@milaboratories/ts-helpers";
 import type { PlRef } from "@platforma-sdk/model";
-import { peelJsonLayers } from "@milaboratories/pl-model-common";
+import { asBlockId, peelJsonLayers } from "@milaboratories/pl-model-common";
 import type { MissingBlockReference } from "./args_derivation";
 
 export function outputRef(blockId: string, name: string, requireEnrichments?: boolean): PlRef {
@@ -116,7 +116,7 @@ export function missingBlockReferences(
   for (const referenced of inferAllReferencedBlocks(args).upstreams) {
     if (above.has(referenced)) continue;
     missing.push({
-      blockId: referenced,
+      blockId: asBlockId(referenced),
       reason: known.has(referenced) ? "not-above" : "unknown-block",
     });
   }

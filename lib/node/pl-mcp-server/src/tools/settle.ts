@@ -1,4 +1,4 @@
-import type { BlockId } from "./ids";
+import { asBlockId, type BlockId } from "@milaboratories/pl-model-common";
 import type { AuthorMarker } from "./types";
 
 /** What {@link awaitBlockSettled} reads of a block state. */
@@ -79,11 +79,11 @@ export type SettleResult<S extends SettleBlockState> = {
    * The upstream block the pending outputs wait for, when the block state names it and that
    * block is running or has not run (see `waitingOnStatus`).
    */
-  waitingOn?: string;
+  waitingOn?: BlockId;
   /** The calculation status of the `waitingOn` block. */
   waitingOnStatus?: string;
   /** The blocks above that are running. */
-  runningUpstreams: string[];
+  runningUpstreams: BlockId[];
   /** A later write replaced the one the wait was for; the outputs are those of the later one. */
   superseded?: true;
 };
@@ -185,7 +185,9 @@ async function settleLoop<S extends SettleBlockState>(
       blocks.filter((b) => b.calculationStatus === "Running").map((b) => b.id),
     );
     const pendingOutputs = pendingOutputKeys(full.value.outputs);
-    const runningUpstreams = (block?.upstreams ?? []).filter((id) => running.has(id));
+    const runningUpstreams = (block?.upstreams ?? [])
+      .filter((id) => running.has(id))
+      .map(asBlockId);
     const markerUpstream = upstreamOfMarker(full.unstableMarker);
     const markerStatus = blocks.find((b) => b.id === markerUpstream)?.calculationStatus;
     const upstreamHalt =
@@ -265,10 +267,11 @@ export function pendingOutputKeys(outputs: Record<string, unknown> | undefined):
  * The upstream block an unstable marker of the result pool names: `prod_not_locked:<id>` (the
  * block's results are not final yet) or `no_data:<id>:<export>` (an export of it has no data yet).
  */
-export function upstreamOfMarker(marker: string | undefined): string | undefined {
+export function upstreamOfMarker(marker: string | undefined): BlockId | undefined {
   if (marker === undefined) return undefined;
   const match = /^(?:prod_not_locked:(.+)|no_data:([^:]+):)/.exec(marker);
-  return match?.[1] ?? match?.[2];
+  const id = match?.[1] ?? match?.[2];
+  return id === undefined ? undefined : asBlockId(id);
 }
 
 /**

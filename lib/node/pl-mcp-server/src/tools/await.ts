@@ -1,7 +1,7 @@
-import type { ProjectId } from "@milaboratories/pl-model-common";
+import type { BlockId, ProjectId } from "@milaboratories/pl-model-common";
 import type { BlockReadiness, BlockStateOverview } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
-import { type BlockId, blockIdInput, projectIdInput } from "./ids";
+import { blockIdInput, projectIdInput } from "./ids";
 import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
 import { blockView, readStorageView } from "./block-storage";
 import { readinessOf } from "./block-state";

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import type { BlockCodeFeatureFlags } from "@milaboratories/pl-model-common";
+import { asBlockId, type BlockCodeFeatureFlags } from "@milaboratories/pl-model-common";
 import { ModelAPIVersionMismatchError } from "@milaboratories/pl-errors";
 import type { MutateBlockStorageOps } from "@milaboratories/pl-middle-layer";
 import { BlockStorageChangedError } from "@milaboratories/pl-middle-layer";
@@ -13,7 +13,7 @@ import {
 } from "./block-state";
 import { RESULT_CHAR_LIMIT, textResult } from "./types";
 import { UNSUPPORTED_BLOCK_API_TEXT } from "./block-api";
-import { asBlockId, asPluginHandle } from "./ids";
+import { asPluginHandle } from "./ids";
 
 type Payload = { operation: string; value: unknown; pluginId?: string };
 
@@ -256,7 +256,7 @@ describe("set_block_data", () => {
     const { project, writes } = stubProject(storage({ count: 0 }), {
       mutate: (payload, ops) => {
         if (ops?.precondition !== undefined && !ops.precondition(stored))
-          throw new BlockStorageChangedError("b1", stored);
+          throw new BlockStorageChangedError(asBlockId("b1"), stored);
         stored = storage(payload.value);
       },
     });
@@ -283,7 +283,7 @@ describe("set_block_data", () => {
     const { project } = stubProject(storage({ a: 1 }), {
       mutate: (_payload, ops) => {
         if (ops?.precondition !== undefined && !ops.precondition(stored))
-          throw new BlockStorageChangedError("b1", stored);
+          throw new BlockStorageChangedError(asBlockId("b1"), stored);
       },
     });
     const result = await setBlockData(project, author, input({ data: { a: 2 } }));
@@ -295,7 +295,7 @@ describe("set_block_data", () => {
     const { project } = stubProject(storage({ n: 0 }), {
       mutate: () => {
         tries++;
-        throw new BlockStorageChangedError("b1", storage({ n: tries }));
+        throw new BlockStorageChangedError(asBlockId("b1"), storage({ n: tries }));
       },
     });
     const result = await setBlockData(project, author, input({ update: "({ n: data.n + 1 })" }));
@@ -310,7 +310,7 @@ describe("set_block_data", () => {
     const { project } = stubProject(storage({ count: 0 }), {
       mutate: (payload, ops) => {
         if (ops?.precondition !== undefined && !ops.precondition(stored))
-          throw new BlockStorageChangedError("b1", stored);
+          throw new BlockStorageChangedError(asBlockId("b1"), stored);
         stored = storage(payload.value);
       },
     });

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { AddBlockOps, BlockPackSpecAny } from "@milaboratories/pl-middle-layer";
-import { asProjectId } from "@milaboratories/pl-model-common";
+import { asBlockId, asProjectId } from "@milaboratories/pl-model-common";
 import {
   BlockInitParamsRejectedError,
   ModelAPIVersionMismatchError,
@@ -10,7 +10,6 @@ import type { AddBlockDeps, AddBlockInput, RunProject, UpdateProject } from "./b
 import { addBlock, runBlockResult, updateBlockResult } from "./blocks";
 import type { ReadinessOverviewBlock } from "./readiness";
 import { UNSUPPORTED_BLOCK_API_TEXT } from "./block-api";
-import { asBlockId } from "./ids";
 
 /** The project of the run and update tests. */
 const P = asProjectId("p");

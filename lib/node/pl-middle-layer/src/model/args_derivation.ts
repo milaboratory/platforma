@@ -1,4 +1,4 @@
-import { parseArgsIssues, type ArgsIssue } from "@milaboratories/pl-model-common";
+import { parseArgsIssues, type ArgsIssue, type BlockId } from "@milaboratories/pl-model-common";
 import { cachedDeserialize, canonicalJsonBytes } from "@milaboratories/ts-helpers";
 import { isString } from "es-toolkit";
 import { createHash } from "node:crypto";
@@ -44,7 +44,7 @@ export type DerivedPrerunArgs =
 /** A reference in a block's args to a block it cannot read from. */
 export type MissingBlockReference = {
   /** The block the reference names. */
-  readonly blockId: string;
+  readonly blockId: BlockId;
   /**
    * `unknown-block`: the project has no such block; `not-above`: the block is the referring block
    * itself or below it.

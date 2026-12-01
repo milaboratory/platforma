@@ -1,4 +1,9 @@
-import { getFileNameFromHandle, type ImportFileHandle } from "@milaboratories/pl-model-common";
+import {
+  asBlockId,
+  type BlockId,
+  getFileNameFromHandle,
+  type ImportFileHandle,
+} from "@milaboratories/pl-model-common";
 import { awaitChangeOrWake, withDeadline } from "./settle";
 import { clip } from "./tokens";
 import { isRecord } from "./value-outline";
@@ -200,7 +205,7 @@ export function unfinishedImports(summary: ImportsSummary | undefined): number {
 /** What {@link pendingUploadsOfProject} reads of a project; a middle-layer `Project` has it. */
 export type ImportsProject = {
   overview: { getValue(): Promise<{ blocks: { id: string }[] } | undefined> };
-  getBlockState(blockId: string): { getValue(): Promise<{ outputs?: unknown }> };
+  getBlockState(blockId: BlockId): { getValue(): Promise<{ outputs?: unknown }> };
 };
 
 /**
@@ -233,7 +238,7 @@ export async function pendingUploadsOfProject(project: ImportsProject): Promise<
   const pending: PendingUploads = { count: 0, bytesProcessed: 0 };
   for (const block of overview?.blocks ?? []) {
     try {
-      const state = await project.getBlockState(block.id).getValue();
+      const state = await project.getBlockState(asBlockId(block.id)).getValue();
       const uploads = collectImports(isRecord(state.outputs) ? state.outputs : undefined).filter(
         (e) => e.isUpload,
       );

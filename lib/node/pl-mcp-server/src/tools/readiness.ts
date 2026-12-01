@@ -1,5 +1,4 @@
-import type { ProjectId } from "@milaboratories/pl-model-common";
-import type { BlockId } from "./ids";
+import { asBlockId, type BlockId, type ProjectId } from "@milaboratories/pl-model-common";
 import type { BlockReadiness, BlockStateOverview } from "@milaboratories/pl-middle-layer";
 import { clip } from "./tokens";
 import { errorResult } from "./types";
@@ -52,7 +51,7 @@ export type ReadinessBlocker = {
   kind: "args" | "missing-reference" | "upstream";
   message: string;
   /** The block a `missing-reference` or `upstream` blocker is about. */
-  blockId?: string;
+  blockId?: BlockId;
 };
 
 /**
@@ -136,7 +135,7 @@ export function buildReadiness(
     if (upstream !== undefined && blockStatus(upstream) === "blocked")
       blockers.push({
         kind: "upstream",
-        blockId: id,
+        blockId: asBlockId(id),
         message: `Block ${name(id)} above cannot run; get_block_state on it says why.`,
       });
   }

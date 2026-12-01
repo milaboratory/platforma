@@ -1,9 +1,9 @@
-import type { ProjectId } from "@milaboratories/pl-model-common";
+import { asBlockId, type BlockId, type ProjectId } from "@milaboratories/pl-model-common";
 import type { BlockPackSpecAny, Project } from "@milaboratories/pl-middle-layer";
 import { BlockKindRef, CentralBlockRegistry } from "@milaboratories/pl-middle-layer";
 import type { BlockKindReference } from "@platforma-sdk/model";
 import { z } from "zod";
-import { asBlockId, type BlockId, projectIdInput, blockIdInput } from "./ids";
+import { projectIdInput, blockIdInput } from "./ids";
 import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, textResult } from "./types";
 import {
