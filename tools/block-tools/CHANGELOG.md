@@ -1,5 +1,14 @@
 # @platforma-sdk/block-tools
 
+## 2.22.2
+
+### Patch Changes
+
+- Updated dependencies [a8e8cbd]
+  - @milaboratories/pl-model-common@1.58.0
+  - @milaboratories/pl-model-middle-layer@1.41.2
+  - @milaboratories/pl-model-backend@1.4.55
+
 ## 2.22.1
 
 ### Patch Changes

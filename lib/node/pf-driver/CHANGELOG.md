@@ -1,5 +1,14 @@
 # @milaboratories/pf-driver
 
+## 1.9.22
+
+### Patch Changes
+
+- Updated dependencies [a8e8cbd]
+  - @milaboratories/pl-model-common@1.58.0
+  - @milaboratories/pl-model-middle-layer@1.41.2
+  - @milaboratories/pf-spec@1.1.4
+
 ## 1.9.21
 
 ### Patch Changes
