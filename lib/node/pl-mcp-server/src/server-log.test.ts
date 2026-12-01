@@ -1,5 +1,6 @@
 import type { MiLogger } from "@milaboratories/helpers";
 import { describe, expect, test } from "vitest";
+import type { McpInstanceId } from "./server";
 import type { ServerLogOptions, TxCounters } from "./server-log";
 import { describeError, fields, ServerLog } from "./server-log";
 import { recordingLogger } from "./test/recording-logger";
@@ -13,7 +14,7 @@ import {
   transformFailureClass,
 } from "./tools/types";
 
-const instanceId = "mcp-1a2b3c4d";
+const instanceId = "mcp-1a2b3c4d" as McpInstanceId;
 
 /** A log writing to a recording logger, on a clock the test moves by hand. */
 function logOnManualClock(options: Partial<ServerLogOptions> = {}) {

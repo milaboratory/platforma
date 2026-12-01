@@ -86,6 +86,17 @@ export interface ServerConnection {
 /** Branded type for the MCP server URL secret path segment. */
 export type McpSecret = Branded<string, "McpSecret">;
 
+/**
+ * Id of one server instance, `mcp-<8 hex>`: the author id of every write the instance makes and the
+ * first part of every call id in its log.
+ */
+export type McpInstanceId = Branded<string, "McpInstanceId">;
+
+/** Makes the id of a new server instance. */
+function newMcpInstanceId(): McpInstanceId {
+  return `mcp-${randomUUID().slice(0, 8)}` as McpInstanceId;
+}
+
 export interface PlMcpServerOptions {
   /** MiddleLayer instance providing access to projects, blocks, etc. Optional — server can start without it. */
   middleLayer?: MiddleLayer;
@@ -126,7 +137,7 @@ export class PlMcpServer {
     this.callbacks = options.callbacks ?? {};
     // Also the first part of every call id in the log, which ties a logged call to the writes it
     // made.
-    const instanceId = `mcp-${randomUUID().slice(0, 8)}`;
+    const instanceId = newMcpInstanceId();
     this.log = options.logger
       ? new ServerLog({
           logger: options.logger,

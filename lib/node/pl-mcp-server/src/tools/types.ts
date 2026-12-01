@@ -13,7 +13,7 @@ import type {
   ToolAnnotations,
   ToolCallback,
 } from "@modelcontextprotocol/server";
-import type { PlMcpServerCallbacks } from "../server";
+import type { McpInstanceId, PlMcpServerCallbacks } from "../server";
 import { errorClassOf, SandboxError, THROWN_VALUE } from "./sandbox";
 
 export type { AuthorMarker };
@@ -61,7 +61,7 @@ export interface ToolRegistrar {
  * Makes the author markers of one writer: every call returns a marker with `authorId` and the next
  * `localVersion`, counted from 1.
  */
-export function authorMarkerSource(authorId: string): () => AuthorMarker {
+export function authorMarkerSource(authorId: McpInstanceId): () => AuthorMarker {
   let localVersion = 0;
   return () => ({ authorId, localVersion: ++localVersion });
 }
