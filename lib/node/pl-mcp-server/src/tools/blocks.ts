@@ -224,8 +224,55 @@ export async function runBlockResult(project: RunProject, projectId: ProjectId, 
   return textResult(Array.isArray(started) ? { ok: true, started } : { ok: true, started: true });
 }
 
+/** The block packs `update_block` and `update_blocks` move a block to: a registry block or a dev folder. */
+export const updateBlockSpecInput = z.union([
+  z.object({
+    type: z.literal("from-registry-v2"),
+    registryUrl: z.string().describe("Registry URL"),
+    id: z.object({
+      organization: z.string(),
+      name: z.string(),
+      version: z.string(),
+    }),
+  }),
+  z.object({
+    type: z.literal("dev-v2"),
+    folder: z.string().describe("Path to block folder"),
+  }),
+]);
+
+/** What {@link applyBlockPack} needs of a project; a middle-layer `Project` has it. */
+export type BlockPackProject = Pick<Project, "updateBlockPack">;
+
+/**
+ * The one way this server moves a block to another block pack (`update_block`, `update_blocks`):
+ * in the block's turn of the project's write queue, asking the middle layer for a pack on the
+ * current block API. Answers the error result of the shared block API guard when the pack is
+ * refused for its block API (nothing is changed), `undefined` when the block was moved; any other
+ * failure is thrown.
+ */
+export async function applyBlockPack(
+  project: BlockPackProject,
+  blockId: BlockId,
+  spec: BlockPackSpecAny,
+  options: { resetArgs: boolean; author: AuthorMarker },
+): Promise<ReturnType<typeof errorResult> | undefined> {
+  try {
+    await writeQueueOf(project).run({ blockId }, () =>
+      project.updateBlockPack(blockId, spec, options.resetArgs, options.author, {
+        requireModelAPIVersion: SUPPORTED_BLOCK_API,
+      }),
+    );
+  } catch (e: unknown) {
+    const unsupported = unsupportedBlockApiResult(e);
+    if (unsupported) return unsupported;
+    throw e;
+  }
+  return undefined;
+}
+
 /** What `update_block` needs of a project; a middle-layer `Project` has it. */
-export type UpdateProject = BlockLookupProject<{ id: string }> & Pick<Project, "updateBlockPack">;
+export type UpdateProject = BlockLookupProject<{ id: string }> & BlockPackProject;
 
 /**
  * Moves a block to another block pack. Nothing is changed when the block is not in the project or
@@ -239,18 +286,11 @@ export async function updateBlockResult(
   const { projectId, blockId } = input;
   const { error } = await findBlock(project, projectId, blockId, { nothingChanged: true });
   if (error) return error;
-  try {
-    await writeQueueOf(project).run({ blockId }, () =>
-      project.updateBlockPack(blockId, input.spec, input.resetArgs ?? false, author, {
-        requireModelAPIVersion: SUPPORTED_BLOCK_API,
-      }),
-    );
-  } catch (e: unknown) {
-    const unsupported = unsupportedBlockApiResult(e);
-    if (unsupported) return unsupported;
-    throw e;
-  }
-  return textResult({ ok: true });
+  const refused = await applyBlockPack(project, blockId, input.spec, {
+    resetArgs: input.resetArgs ?? false,
+    author,
+  });
+  return refused ?? textResult({ ok: true });
 }
 
 export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): void {
@@ -337,27 +377,12 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
       description:
         "Update an existing block's pack (reload from registry or dev folder). Use after " +
         "rebuilding a dev block to pick up changes without removing/re-adding it. Only block " +
-        "packs on the current block API are taken; on any error nothing is changed.",
+        "packs on the current block API are taken; on any error nothing is changed. To upgrade " +
+        "the blocks of a project to newer versions, use list_block_updates and update_blocks.",
       inputSchema: z.object({
         projectId: projectIdInput.describe("Project ID"),
         blockId: blockIdInput.describe("Block ID to update"),
-        spec: z
-          .union([
-            z.object({
-              type: z.literal("from-registry-v2"),
-              registryUrl: z.string().describe("Registry URL"),
-              id: z.object({
-                organization: z.string(),
-                name: z.string(),
-                version: z.string(),
-              }),
-            }),
-            z.object({
-              type: z.literal("dev-v2"),
-              folder: z.string().describe("Path to block folder"),
-            }),
-          ])
-          .describe("Block pack specification"),
+        spec: updateBlockSpecInput.describe("Block pack specification"),
         resetArgs: z
           .boolean()
           .optional()

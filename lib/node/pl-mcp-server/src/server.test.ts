@@ -156,6 +156,7 @@ describe.each(eras)("to a $era client", (era) => {
         "get_pool_column",
         "get_project_overview",
         "list_available_blocks",
+        "list_block_updates",
         "list_columns",
         "list_connections",
         "list_files",
@@ -180,6 +181,7 @@ describe.each(eras)("to a $era client", (era) => {
         "stop_block",
         "type_text",
         "update_block",
+        "update_blocks",
       ]);
     });
 
@@ -218,6 +220,7 @@ describe.each(eras)("to a $era client", (era) => {
       "get_pool_column",
       "get_project_overview",
       "list_available_blocks",
+      "list_block_updates",
       "list_columns",
       "list_connections",
       "list_files",
@@ -236,6 +239,7 @@ describe.each(eras)("to a $era client", (era) => {
       "stop_block",
       "type_text",
       "update_block",
+      "update_blocks",
     ]);
   });
 

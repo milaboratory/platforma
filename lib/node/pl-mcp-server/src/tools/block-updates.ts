@@ -1,0 +1,632 @@
+import {
+  asBlockId,
+  type BlockCodeFeatureFlags,
+  type BlockId,
+  type ProjectId,
+} from "@milaboratories/pl-model-common";
+import type {
+  BlockPackSpec,
+  BlockPackSpecAny,
+  BlockStateOverview,
+  MiddleLayer,
+  VersionLock,
+} from "@milaboratories/pl-middle-layer";
+import { z } from "zod";
+import { AWAIT_DEFAULT_MS, AWAIT_MAX_MS, AWAIT_MIN_MS } from "./await";
+import { isOnSupportedBlockApi } from "./block-api";
+import { readinessOf, type ReadinessProject } from "./block-state";
+import { applyBlockPack, type BlockPackProject, updateBlockSpecInput } from "./blocks";
+import { blockIdInput, projectIdInput } from "./ids";
+import { page, pagingArgs } from "./paging";
+import { type Readiness, unknownBlockResult } from "./readiness";
+import { clampWait, type WaitContext } from "./settle";
+import { clip } from "./tokens";
+import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
+import { errorResult, hints, textResult } from "./types";
+
+/** How many blocks list_block_updates returns when the caller does not say. */
+export const BLOCK_UPDATES_DEFAULT_LIMIT = 50;
+/** The most blocks one list_block_updates call returns. */
+export const BLOCK_UPDATES_MAX_LIMIT = 200;
+
+/** The most characters of the reason a block failed to update. */
+export const UPDATE_REASON_CHARS = 500;
+
+/** The release line of an update the registry offers, against the block's current version. */
+export type UpdateLevel = "major" | "minor" | "patch";
+
+/**
+ * Where a block pack comes from: a registry (with the version), a local dev folder, or a block
+ * pack folder of an installed package.
+ */
+export type PackSource =
+  | { source: "registry"; registry: string; version: string; channel?: string }
+  | { source: "dev"; folder: string }
+  | { source: "pack"; packUrl: string };
+
+/** One version a block can be updated to. */
+export type UpdateCandidate = {
+  version: string;
+  level: UpdateLevel;
+  /** The block pack spec to update to, as update_block takes it. */
+  spec: BlockPackSpec;
+  /**
+   * `unsupported`: the version is on another block API, and the update tools refuse it. Only
+   * stated where the registry's listing tells it without downloading the pack.
+   */
+  blockApi?: "unsupported";
+};
+
+/**
+ * The update the application recommends: the newest the block's `versionLock` allows, or for a
+ * block from a local folder, the newer build in that folder (`rebuilt`).
+ */
+export type RecommendedUpdate =
+  | UpdateCandidate
+  | { level: "rebuilt"; spec: BlockPackSpec; blockApi?: "unsupported" };
+
+/** The updates of one block, as list_block_updates gives them. */
+export type BlockUpdates = {
+  blockId: BlockId;
+  label: string | undefined;
+  /** Where the block's pack comes from now; absent while the pack is not loaded. */
+  current?: PackSource;
+  recommended?: RecommendedUpdate;
+  /** Every update the registry offers, newest release line first. */
+  available: UpdateCandidate[];
+  versionLock?: VersionLock;
+  /** Updates up to this version are not recommended (the user skipped them). */
+  skipVersion?: string;
+  /** The block does not work with this application version. */
+  incompatible?: true;
+};
+
+/** What the update tools read of a block of the project overview. */
+export type UpdatesOverviewBlock = Pick<
+  BlockStateOverview,
+  | "id"
+  | "title"
+  | "label"
+  | "currentBlockPack"
+  | "updatedBlockPack"
+  | "updateSuggestions"
+  | "settings"
+  | "isIncompatibleWithRuntime"
+>;
+
+/** What the update tools read of a project. */
+export type UpdatesProject = {
+  overview: { getValue(): Promise<{ blocks: UpdatesOverviewBlock[] } | undefined> };
+};
+
+/** Where `spec` comes from. */
+export function packSource(spec: BlockPackSpec): PackSource {
+  switch (spec.type) {
+    case "from-registry-v2":
+      return {
+        source: "registry",
+        registry: spec.registryUrl,
+        version: spec.id.version,
+        ...(spec.channel !== undefined ? { channel: spec.channel } : {}),
+      };
+    case "from-registry-v1":
+      return { source: "registry", registry: spec.registryUrl, version: spec.id.version };
+    case "dev-v1":
+    case "dev-v2":
+      return { source: "dev", folder: spec.folder };
+    case "from-pack-v2":
+      return { source: "pack", packUrl: spec.packUrl };
+  }
+}
+
+/** The version of a registry pack; `undefined` for a pack from a folder. */
+function versionOf(spec: BlockPackSpec): string | undefined {
+  return spec.type === "from-registry-v1" || spec.type === "from-registry-v2"
+    ? spec.id.version
+    : undefined;
+}
+
+/** The updates of one block, from its overview entry alone. */
+export function blockUpdatesOf(block: UpdatesOverviewBlock): BlockUpdates {
+  const available: UpdateCandidate[] = [];
+  for (const { type, update } of block.updateSuggestions) {
+    const version = versionOf(update);
+    if (version !== undefined) available.push({ version, level: type, spec: update });
+  }
+
+  let recommended: RecommendedUpdate | undefined;
+  const main = block.updatedBlockPack;
+  if (main !== undefined) {
+    const version = versionOf(main);
+    const level = available.find((c) => c.version === version)?.level;
+    recommended =
+      version !== undefined && level !== undefined
+        ? { version, level, spec: main }
+        : { level: "rebuilt", spec: main };
+  }
+
+  const { versionLock, skipVersion } = block.settings;
+  return {
+    blockId: asBlockId(block.id),
+    label: block.title ?? block.label,
+    ...(block.currentBlockPack !== undefined
+      ? { current: packSource(block.currentBlockPack) }
+      : {}),
+    ...(recommended !== undefined ? { recommended } : {}),
+    available,
+    ...(versionLock !== undefined ? { versionLock } : {}),
+    ...(skipVersion !== undefined ? { skipVersion } : {}),
+    ...(block.isIncompatibleWithRuntime === true ? { incompatible: true } : {}),
+  };
+}
+
+/** Whether the block has anything to update to. */
+function hasUpdate(updates: BlockUpdates): boolean {
+  return updates.recommended !== undefined || updates.available.length > 0;
+}
+
+/**
+ * The feature flags of a block pack, when they are known without downloading the pack;
+ * `undefined` otherwise.
+ */
+export type PackFlagsLookup = (spec: BlockPackSpec) => Promise<BlockCodeFeatureFlags | undefined>;
+
+/**
+ * Marks the candidates of `updates` whose pack is on another block API (`blockApi:
+ * "unsupported"`), where `flagsOf` knows their flags.
+ */
+async function markBlockApi(
+  updates: BlockUpdates,
+  flagsOf: PackFlagsLookup,
+): Promise<BlockUpdates> {
+  const mark = async <C extends { spec: BlockPackSpec }>(candidate: C): Promise<C> => {
+    const flags = await flagsOf(candidate.spec);
+    return flags !== undefined && !isOnSupportedBlockApi(flags)
+      ? { ...candidate, blockApi: "unsupported" }
+      : candidate;
+  };
+  const available = await Promise.all(updates.available.map(mark));
+  const recommended =
+    updates.recommended === undefined ? undefined : await mark(updates.recommended);
+  return { ...updates, available, ...(recommended !== undefined ? { recommended } : {}) };
+}
+
+/** The input of list_block_updates. */
+export type ListBlockUpdatesInput = {
+  projectId: ProjectId;
+  blockIds?: BlockId[];
+  all?: boolean;
+  limit?: number;
+  offset?: number;
+};
+
+/** The blocks of a project with their updates, filtered and paged (list_block_updates). */
+export async function listBlockUpdates(
+  project: UpdatesProject,
+  input: ListBlockUpdatesInput,
+  flagsOf: PackFlagsLookup,
+) {
+  const overview = await project.overview.getValue();
+  if (overview === undefined) return errorResult("Project overview not available yet. Try again.");
+  const wanted = input.blockIds === undefined ? undefined : new Set<string>(input.blockIds);
+  const known = new Set(overview.blocks.map((b) => b.id));
+  const notFound = (input.blockIds ?? []).filter((id) => !known.has(id));
+  const selected = overview.blocks
+    .filter((b) => wanted === undefined || wanted.has(b.id))
+    .map(blockUpdatesOf)
+    .filter((u) => input.all === true || hasUpdate(u));
+  const { items, ...paging } = page(
+    selected,
+    input.offset,
+    input.limit ?? BLOCK_UPDATES_DEFAULT_LIMIT,
+  );
+  const blocks = await Promise.all(items.map((u) => markBlockApi(u, flagsOf)));
+  return textResult(
+    { blocks, ...paging, ...(notFound.length > 0 ? { notFound } : {}) },
+    {
+      hint:
+        "Ask for fewer blocks: a smaller `limit` with `offset` to page, or `blockIds` for the " +
+        "blocks you need.",
+    },
+  );
+}
+
+/**
+ * The flags of registry packs from the registry's block listing (the listing the application's
+ * update check reads, cached by the registry reader): known for a version that is the newest of
+ * one of the registry's channels, `undefined` for any other version, a pack from a folder, or a
+ * registry that cannot be read. Listings are read once per registry for one lookup function.
+ */
+export function registryFlagsLookup(
+  ml: Pick<MiddleLayer, "blockRegistryProvider">,
+): PackFlagsLookup {
+  const listings = new Map<string, Promise<RegistryListing | undefined>>();
+  const listingOf = (registryUrl: string) => {
+    let listing = listings.get(registryUrl);
+    if (listing === undefined) {
+      listing = ml.blockRegistryProvider
+        .getRegistry(registryUrl)
+        .listBlockPacks()
+        .catch(() => undefined);
+      listings.set(registryUrl, listing);
+    }
+    return listing;
+  };
+  return async (spec) => {
+    if (spec.type !== "from-registry-v2") return undefined;
+    const listing = await listingOf(spec.registryUrl);
+    const pack = listing?.find(
+      (p) => p.id.organization === spec.id.organization && p.id.name === spec.id.name,
+    );
+    if (pack === undefined) return undefined;
+    for (const latest of Object.values(pack.latestByChannel))
+      if (latest.id.version === spec.id.version) return latest.featureFlags;
+    return undefined;
+  };
+}
+
+type RegistryListing = Awaited<
+  ReturnType<ReturnType<MiddleLayer["blockRegistryProvider"]["getRegistry"]>["listBlockPacks"]>
+>;
+
+/** The pack spec an update target names explicitly. */
+export type UpdateSpec = z.infer<typeof updateBlockSpecInput>;
+
+/** What a block is updated to: the recommended update, the newest of a release line, or a pack. */
+export type UpdateTarget = "recommended" | UpdateLevel | UpdateSpec;
+
+/** How the update of one block ended. */
+export type UpdateStatus = "done" | "failed" | "skipped" | "unchanged";
+
+/** The outcome of one block of update_blocks. */
+export type BlockUpdateOutcome = {
+  blockId: BlockId;
+  label: string | undefined;
+  from?: PackSource;
+  to?: PackSource;
+  status: UpdateStatus;
+  reason?: string;
+  /** The block's readiness after the update: a new version may need its data changed. */
+  readiness?: Readiness;
+};
+
+/** The input of update_blocks. */
+export type UpdateBlocksInput = {
+  projectId: ProjectId;
+  updates?: { blockId: BlockId; to: UpdateTarget }[];
+  all?: "recommended";
+};
+
+/** What update_blocks needs of a project; a middle-layer `Project` has it. */
+export type UpdateBlocksProject = UpdatesProject & BlockPackProject & ReadinessProject;
+
+/** How update_blocks runs. */
+export type UpdateBlocksOptions = {
+  /** The marker of the next write; one per block updated. */
+  author: () => AuthorMarker;
+  /** No block starts updating after this long; the one under way finishes. */
+  timeoutMs: number;
+  /** The call was cancelled: no block starts updating after it. */
+  signal?: AbortSignal;
+  /** Called after each block with how many of the `total` blocks are over. */
+  onProgress?: (done: number, total: number, message: string) => void;
+};
+
+/** One block of the plan of update_blocks. */
+type PlannedUpdate = {
+  outcome: BlockUpdateOutcome;
+  /** The pack to move to; `undefined` once the outcome is decided without an update. */
+  spec?: BlockPackSpecAny;
+};
+
+/**
+ * Updates blocks of a project, one at a time, top to bottom, each through {@link applyBlockPack}.
+ * Each target is resolved from the project overview first; a target the block does not have
+ * fails that block only. Stops starting blocks on `signal` or after `timeoutMs`: the blocks still
+ * waiting are `skipped`. Runs nothing.
+ */
+export async function updateBlocks(
+  project: UpdateBlocksProject,
+  input: UpdateBlocksInput,
+  options: UpdateBlocksOptions,
+) {
+  const start = Date.now();
+  const { projectId, updates, all } = input;
+  if ((updates === undefined) === (all === undefined))
+    return errorResult(
+      "Give either `updates` or `all`, not both and not neither. Nothing was changed.",
+      'updates: [{ blockId, to }] names the blocks; all: "recommended" takes every block with ' +
+        "a recommended update.",
+    );
+  if (updates !== undefined) {
+    if (updates.length === 0)
+      return errorResult("`updates` is empty. Nothing was changed.", "Name at least one block.");
+    const seen = new Set<string>();
+    for (const { blockId } of updates) {
+      if (seen.has(blockId))
+        return errorResult(
+          `Block ${blockId} is named twice in \`updates\`. Nothing was changed.`,
+          "Name each block once, with the one version to update it to.",
+        );
+      seen.add(blockId);
+    }
+  }
+
+  const overview = await project.overview.getValue();
+  if (overview === undefined) return errorResult("Project overview not available yet. Try again.");
+  const known = new Set(overview.blocks.map((b) => b.id));
+  const unknown = updates?.find((u) => !known.has(u.blockId));
+  if (unknown !== undefined) return unknownBlockResult(projectId, unknown.blockId, true);
+
+  const targets = new Map<string, UpdateTarget>(
+    updates !== undefined
+      ? updates.map((u) => [u.blockId, u.to])
+      : overview.blocks
+          .filter((b) => b.updatedBlockPack !== undefined)
+          .map((b) => [b.id, "recommended"]),
+  );
+  // Top to bottom, whatever order the caller named the blocks in.
+  const plan = overview.blocks.flatMap((b): PlannedUpdate[] => {
+    const to = targets.get(b.id);
+    return to === undefined ? [] : [planUpdate(b, to)];
+  });
+
+  const total = plan.length;
+  let over = 0;
+  const report = (message: string) => options.onProgress?.(++over, total, message);
+  let stoppedBy: "timeout" | "aborted" | undefined;
+  for (const step of plan) {
+    const { outcome, spec } = step;
+    if (spec === undefined) {
+      report(`${nameOf(outcome)}: ${outcome.status}`);
+      continue;
+    }
+    stoppedBy ??= options.signal?.aborted
+      ? "aborted"
+      : Date.now() - start >= options.timeoutMs
+        ? "timeout"
+        : undefined;
+    if (stoppedBy !== undefined) {
+      outcome.status = "skipped";
+      outcome.reason =
+        stoppedBy === "aborted"
+          ? "The call was cancelled before this block's turn."
+          : "The time ran out before this block's turn; call update_blocks again for it.";
+      report(`${nameOf(outcome)}: skipped`);
+      continue;
+    }
+    try {
+      const refused = await applyBlockPack(project, outcome.blockId, spec, {
+        resetArgs: false,
+        author: options.author(),
+      });
+      if (refused !== undefined) {
+        outcome.status = "failed";
+        outcome.reason = refused.content[0].text;
+      } else {
+        outcome.status = "done";
+      }
+    } catch (e: unknown) {
+      outcome.status = "failed";
+      outcome.reason = clip(
+        `The block was not updated: ${e instanceof Error ? e.message : String(e)}`,
+        UPDATE_REASON_CHARS,
+      );
+    }
+    if (outcome.status === "done") {
+      // The block is updated by now: a failure to read it afterwards only leaves the readiness out.
+      const readiness = await readinessOf(project, outcome.blockId).catch(() => undefined);
+      if (readiness !== undefined) outcome.readiness = readiness;
+    }
+    report(`${nameOf(outcome)}: ${outcome.status}`);
+  }
+
+  const outcomes = plan.map((s) => s.outcome);
+  const count = (status: UpdateStatus) => outcomes.filter((o) => o.status === status).length;
+  return textResult({
+    blocks: outcomes,
+    done: count("done"),
+    failed: count("failed"),
+    skipped: count("skipped"),
+    unchanged: count("unchanged"),
+    ...(stoppedBy !== undefined ? { stoppedBy } : {}),
+    ...(total === 0 ? { note: "No block of the project has a recommended update." } : {}),
+  });
+}
+
+function nameOf(outcome: BlockUpdateOutcome): string {
+  return outcome.label === undefined ? outcome.blockId : `"${outcome.label}" (${outcome.blockId})`;
+}
+
+/** Resolves what one block is updated to, from its overview entry. */
+function planUpdate(block: UpdatesOverviewBlock, to: UpdateTarget): PlannedUpdate {
+  const updates = blockUpdatesOf(block);
+  const outcome: BlockUpdateOutcome = {
+    blockId: updates.blockId,
+    label: updates.label,
+    ...(updates.current !== undefined ? { from: updates.current } : {}),
+    status: "skipped",
+  };
+  const offered = () =>
+    updates.available.length === 0
+      ? "The registry offers no update for it."
+      : `Available: ${updates.available.map((c) => `${c.level} ${c.version}`).join(", ")}.`;
+
+  let spec: BlockPackSpecAny;
+  if (to === "recommended") {
+    if (updates.recommended === undefined) {
+      outcome.status = "unchanged";
+      outcome.reason =
+        "The block has no recommended update" +
+        (updates.versionLock !== undefined ? ` (its versionLock is ${updates.versionLock})` : "") +
+        `. ${offered()}`;
+      return { outcome };
+    }
+    spec = updates.recommended.spec;
+  } else if (typeof to === "string") {
+    const candidate = updates.available.find((c) => c.level === to);
+    if (candidate === undefined) {
+      outcome.status = "failed";
+      outcome.reason = `No ${to} update is available for this block. ${offered()}`;
+      return { outcome };
+    }
+    spec = candidate.spec;
+  } else {
+    spec = to;
+  }
+
+  const target = packSource(spec);
+  outcome.to = target;
+  if (isSameRegistryPack(block.currentBlockPack, spec)) {
+    outcome.status = "unchanged";
+    outcome.reason = "The block is already on this version.";
+    return { outcome };
+  }
+  return { outcome, spec };
+}
+
+/** Whether two specs name the same version of the same registry block. */
+function isSameRegistryPack(current: BlockPackSpec | undefined, target: BlockPackSpecAny): boolean {
+  if (current?.type !== "from-registry-v2" || target.type !== "from-registry-v2") return false;
+  return (
+    current.registryUrl === target.registryUrl &&
+    current.id.organization === target.id.organization &&
+    current.id.name === target.id.name &&
+    current.id.version === target.id.version
+  );
+}
+
+/**
+ * A progress callback for {@link UpdateBlocksOptions.onProgress} that sends a progress
+ * notification for every count it is given, when the request asked for progress (carries a
+ * `progressToken`); `undefined` otherwise. A count that is not above the last one sent sends
+ * nothing, so the progress a client sees only grows.
+ */
+export function countProgressReporter(
+  ctx: WaitContext | undefined,
+): ((done: number, total: number, message: string) => void) | undefined {
+  const token = ctx?.mcpReq._meta?.progressToken;
+  if (ctx === undefined || token === undefined) return undefined;
+  let lastSent = -1;
+  return (done, total, message) => {
+    if (done <= lastSent) return;
+    lastSent = done;
+    ctx.mcpReq
+      .notify({
+        method: "notifications/progress",
+        params: { progressToken: token, progress: done, total, message },
+      })
+      .catch(() => {
+        // the client went away; the call ends on the abort signal
+      });
+  };
+}
+
+const updateTargetInput = z.union([
+  z.enum(["recommended", "patch", "minor", "major"]),
+  updateBlockSpecInput,
+]);
+
+export function registerBlockUpdateTools(server: ToolRegistrar, ctx: ToolContext): void {
+  server.registerTool(
+    "list_block_updates",
+    {
+      title: "List Block Updates",
+      annotations: hints.read,
+      description:
+        "List the updates of a project's blocks, to upgrade a project. Per block: `current` " +
+        "(where its pack comes from: registry and version, or a local folder), `available` " +
+        "(every update its registry offers: the newest patch, minor and major version, each " +
+        "with the `spec` update_block takes) and `recommended` (the update the application " +
+        "suggests: the newest the block's `versionLock` allows, unless the user skipped it; " +
+        '`level: "rebuilt"` for a block from a local folder that holds a newer build). ' +
+        "`incompatible: true`: the block does not work with this application version. " +
+        '`blockApi: "unsupported"` marks a version on block API 1, which the update tools ' +
+        "refuse; stated only where the registry's listing tells it. Facts only: nothing is " +
+        "changed and no block is downloaded.\n\n" +
+        "By default only blocks with an update are listed; `all: true` lists every block. " +
+        "update_blocks applies updates to a project's blocks; update_block moves one block to " +
+        "a given pack (a dev block after a rebuild, too).\n\n" +
+        "Result: `{ blocks, total, offset, hasMore, notFound? }`, blocks in project order.",
+      inputSchema: z.object({
+        projectId: projectIdInput.describe("Project ID"),
+        blockIds: z
+          .array(blockIdInput)
+          .optional()
+          .describe("Only these blocks; `notFound` lists the ids the project lacks."),
+        all: z
+          .boolean()
+          .optional()
+          .describe("Also list blocks with nothing to update (default false)."),
+        ...pagingArgs("blocks", BLOCK_UPDATES_DEFAULT_LIMIT, BLOCK_UPDATES_MAX_LIMIT),
+      }),
+    },
+    async (input) => {
+      const flagsOf = registryFlagsLookup(ctx.requireMl());
+      return await ctx.withProject(input.projectId, (project) =>
+        listBlockUpdates(project, input, flagsOf),
+      );
+    },
+  );
+
+  server.registerTool(
+    "update_blocks",
+    {
+      title: "Update Blocks",
+      annotations: { ...hints.destructive, idempotentHint: false },
+      description:
+        "Upgrade blocks of a project to newer versions. `updates` names the blocks and what " +
+        "to move each to: `recommended`, the newest `patch`, `minor` or `major` version " +
+        '(list_block_updates shows them), or a block pack spec; or `all: "recommended"` takes ' +
+        "every block with a recommended update. Blocks are updated one at a time, top to " +
+        "bottom, the same way update_block updates one; their data is kept and migrated by the " +
+        "new version. A block whose target is not available, or whose new pack is refused, " +
+        "fails with the reason, and the others go on.\n\n" +
+        "Updates run nothing: results of the old version stay until the block runs again. " +
+        "Each updated block comes back with its readiness: a new version may need data " +
+        "changes, and the readiness says what to fix (set_block_data) before run_block. The " +
+        "application's open views of an updated block reload.\n\n" +
+        `The call stops at \`timeout\` (default ${AWAIT_DEFAULT_MS} ms, at most ${AWAIT_MAX_MS}) ` +
+        "or when cancelled: the block being updated finishes, the blocks still waiting are " +
+        "`skipped`; call again for them. Progress notifications count the blocks.\n\n" +
+        "Result: `{ blocks: [{ blockId, label, from, to, status, reason?, readiness? }], done, " +
+        "failed, skipped, unchanged, stoppedBy? }`; status is done, failed, skipped or " +
+        "unchanged (already on that version, or nothing recommended).",
+      inputSchema: z.object({
+        projectId: projectIdInput.describe("Project ID"),
+        updates: z
+          .array(
+            z.object({
+              blockId: blockIdInput.describe("Block ID"),
+              to: updateTargetInput.describe(
+                'What to update to: "recommended", "patch", "minor", "major", or a block pack spec.',
+              ),
+            }),
+          )
+          .optional()
+          .describe("The blocks to update, each once. Give this or `all`."),
+        all: z
+          .literal("recommended")
+          .optional()
+          .describe("Update every block that has a recommended update. Give this or `updates`."),
+        timeout: z
+          .number()
+          .optional()
+          .describe(
+            `No block starts updating after this many ms (default ${AWAIT_DEFAULT_MS}, at most ` +
+              `${AWAIT_MAX_MS}).`,
+          ),
+      }),
+    },
+    async ({ timeout, ...input }, call) => {
+      return await ctx.withProject(input.projectId, (project) =>
+        updateBlocks(project, input, {
+          author: ctx.getAuthorMarker,
+          timeoutMs: clampWait(timeout, AWAIT_DEFAULT_MS, AWAIT_MIN_MS, AWAIT_MAX_MS),
+          signal: call.mcpReq.signal,
+          onProgress: countProgressReporter(call),
+        }),
+      );
+    },
+  );
+}

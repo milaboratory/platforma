@@ -4422,6 +4422,9 @@ importers:
       '@milaboratories/ts-configs':
         specifier: workspace:*
         version: link:../../tools/ts-configs
+      '@platforma-sdk/block-tools':
+        specifier: workspace:*
+        version: link:../../tools/block-tools
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.2
