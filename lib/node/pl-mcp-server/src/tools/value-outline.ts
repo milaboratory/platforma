@@ -44,6 +44,27 @@ function hasToJson(v: object): boolean {
 }
 
 /**
+ * The size in bytes of `v` when it is binary data as {@link stripBytes} recognizes it: a typed array
+ * or Buffer, an `ArrayBuffer`, a Buffer's `{type: "Buffer", data: [...]}` or a typed array's
+ * `{"0": …, "1": …}` of at least 16 bytes. `undefined` for any other value.
+ */
+export function bytesLength(v: unknown): number | undefined {
+  if (v === null || typeof v !== "object") return undefined;
+  if (ArrayBuffer.isView(v)) return v.byteLength;
+  if (v instanceof ArrayBuffer) return v.byteLength;
+  if (!isRecord(v) || hasToJson(v)) return undefined;
+  if (isBufferJson(v)) return v.data.length;
+  return indexKeyedBytesLength(v);
+}
+
+/** Whether `v` has exactly the shape binary data is shown as: `{bytes: <number>}`. */
+export function isBytesStub(v: unknown): v is BytesStub {
+  if (!isRecord(v)) return false;
+  const keys = Object.keys(v);
+  return keys.length === 1 && keys[0] === "bytes" && typeof v.bytes === "number";
+}
+
+/**
  * Returns `value` with every piece of binary data replaced by `{bytes: N}`: typed arrays and
  * Buffers, `ArrayBuffer`s, and the JSON forms such data takes after it went through JSON (a Buffer's
  * `{type: "Buffer", data: [...]}`, a typed array's `{"0": …, "1": …}` of at least 16 bytes). Plain
@@ -55,8 +76,8 @@ export function stripBytes(value: unknown): unknown {
 
   function walk(v: unknown): unknown {
     if (v === null || typeof v !== "object") return v;
-    if (ArrayBuffer.isView(v)) return { bytes: v.byteLength } satisfies BytesStub;
-    if (v instanceof ArrayBuffer) return { bytes: v.byteLength } satisfies BytesStub;
+    const bytes = bytesLength(v);
+    if (bytes !== undefined) return { bytes } satisfies BytesStub;
     if (hasToJson(v)) return v;
     // A cycle cannot be serialized anyway; leave it for JSON.stringify to report.
     if (inProgress.has(v)) return v;
@@ -75,9 +96,6 @@ export function stripBytes(value: unknown): unknown {
       }
       if (!isRecord(v)) return v;
       const record = v;
-      if (isBufferJson(record)) return { bytes: record.data.length } satisfies BytesStub;
-      const indexed = indexKeyedBytesLength(record);
-      if (indexed !== undefined) return { bytes: indexed } satisfies BytesStub;
       let out: Record<string, unknown> | undefined;
       for (const [key, item] of Object.entries(record)) {
         const next = walk(item);
