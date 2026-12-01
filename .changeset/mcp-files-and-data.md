@@ -16,3 +16,5 @@ Files and bounded data queries.
 - `get_block_outputs` takes `keys` and `resolveHandles` (`full`, the default, or `none`); PFrame and PTable summaries give each column's `columnId`; an output that failed or has no value gives `{ok, status, error?}`.
 - `execute_js` no longer points to a `lsDriver.getLocalFileHandle` that does not exist; it points to the file tools. The server instructions name the file tools and `get_column_values`.
 - Driver reads of `get_column_values` and `query_table` (its shape read included) are ended by the request's cancellation or after 60 s.
+- `get_block_info` takes `registryId`, the registry id `list_available_blocks` returns. `registryUrl` is a deprecated alias accepted for one release; when both are given, `registryId` is used.
+- `set_block_data` refuses a write that puts `{bytes: N}`, the stub tool results show binary data as, where the stored value holds binary data, for `data`, `update` and plugin data alike, naming the paths. Write such values with `update`, which runs on the stored value.

@@ -72,9 +72,12 @@ export interface PlMcpServerCallbacks {
   }>;
   /** Disconnect from current server. */
   disconnect?: () => Promise<void>;
-  /** Get detailed info about a specific block package. */
+  /**
+   * Get detailed info about a specific block package. `registry` is what the agent gave: the
+   * `registryId` list_available_blocks returns, or the address of a remote registry.
+   */
   getBlockInfo?: (
-    registryUrl: string,
+    registry: string,
     organization: string,
     name: string,
     version: string,

@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
 import {
   blockView,
+  bytesStubsWrittenBack,
   deepEqual,
   diffValues,
   isLegacy,
@@ -170,7 +171,8 @@ function writeSummary(outcome: Extract<WriteOutcome, { kind: "written" }>) {
  * 2. the current value is read from the block's storage; a plugin must be one the block registers;
  * 3. the new value is `data`, or the value of `update` evaluated against the current one;
  * 4. guards: a plain-object value stays a plain object; no top-level key of the current value is
- *    dropped unless it is named in `removeKeys`;
+ *    dropped unless it is named in `removeKeys`; no binary data of the current value is replaced
+ *    by the `{bytes: N}` stub tool results show it as (see {@link bytesStubsWrittenBack});
  * 5. with `importHandles`, the import handles of the new value that the current one does not have
  *    must check out (see {@link invalidNewImportHandles});
  * 6. a value equal to the current one is not written: `unchanged: true`;
@@ -375,6 +377,21 @@ async function planWrite(
       ),
     );
 
+  const stubs = bytesStubsWrittenBack(current, next);
+  if (stubs.paths.length > 0) {
+    const named =
+      stubs.paths.join(", ") + (stubs.morePaths > 0 ? ` and ${stubs.morePaths} more` : "");
+    return refuse(
+      errorResult(
+        `The new data puts \`{bytes: N}\` where the current data holds binary data: ${named}. ` +
+          "Nothing was changed.",
+        "The value was read with binary data shown as `{bytes: N}`; writing it back would " +
+          "replace the data with that stub. Write with `update` (which runs on the stored " +
+          "value) or leave that field out of the change.",
+      ),
+    );
+  }
+
   // A value equal to the current one has no new handles: nothing is checked.
   if (importHandles !== undefined) {
     const invalid = await invalidNewImportHandles(importHandles, current, next);
@@ -567,7 +584,9 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
         "cannot run, in the words of the block's own model (kind args), or a missing reference " +
         "or a block above that cannot run; `prerun` says whether the pre-run outputs follow the " +
         "current data (staged) or still show an earlier one. Data over about 6000 tokens comes as " +
-        "`dataOutline` (keys, types, sizes); read parts of it with `transform`. A legacy block " +
+        "`dataOutline` (keys, types, sizes); read parts of it with `transform`. Binary data " +
+        "shows as `{bytes: N}`; set_block_data refuses to write that stub back in its place. " +
+        "A legacy block " +
         "(`legacy: true`) shows its outputs only.\n\n" +
         "Transform examples:\n" +
         "- `outputs.logs?.value` — one output value\n" +
@@ -645,7 +664,9 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
         "back as `data`; or send `update`, an expression the server evaluates against the " +
         "current data. Not a patch: a write that leaves out a top-level key of the current data " +
         "is refused unless the key is named in `removeKeys`. A write equal to the current data " +
-        "is skipped (`unchanged: true`). The write re-derives the block's args; the block's " +
+        "is skipped (`unchanged: true`). Binary data reads as `{bytes: N}`; a write that puts " +
+        "that stub where the current data holds binary data is refused: use `update`, which " +
+        "runs on the stored value. The write re-derives the block's args; the block's " +
         "results, and those of blocks below it, become stale until they run again.\n\n" +
         "By default the call then waits (up to `timeout`) for the block's outputs to settle on " +
         "the new data: the pre-run outputs (option lists, previews) recompute without run_block.\n\n" +
