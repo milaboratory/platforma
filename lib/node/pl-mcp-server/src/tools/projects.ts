@@ -1,4 +1,4 @@
-import type { ProjectId } from "@milaboratories/pl-middle-layer";
+import type { ProjectHolder, ProjectId } from "@milaboratories/pl-middle-layer";
 import { isProjectInUseError } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
 import { projectIdInput } from "./ids";
@@ -16,10 +16,10 @@ export type DeleteProjectDeps = {
   resolveProject: (projectId: ProjectId) => Promise<{ id: ProjectId }>;
   deleteProject: (
     id: ProjectId,
-    ops: { refuseIfHeldBy: (holder: string) => boolean },
+    ops: { refuseIfHeldBy: (holder: ProjectHolder) => boolean },
   ) => Promise<void>;
-  /** The label of this server's holds. */
-  projectHolder: string;
+  /** The holder of this server's holds. */
+  projectHolder: ProjectHolder;
   /** How many calls of this server are in flight on the project (the delete is not one). */
   callsInFlight: (id: ProjectId) => number;
   onDeleted?: (projectId: ProjectId) => void | Promise<void>;
