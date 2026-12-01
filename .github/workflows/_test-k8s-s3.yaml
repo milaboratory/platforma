@@ -103,7 +103,7 @@ jobs:
             --set "app.extraArgs[2]=--k8s-job-name-prefix=${HELM_RELEASE_NAME}-" \
             --set storage.main.s3.prefix="${HELM_RELEASE_NAME}" \
             --atomic \
-            --timeout 5m0s \
+            --timeout 10m0s \
             --namespace "${NAMESPACE}"
 
       - name: Wait for backend
