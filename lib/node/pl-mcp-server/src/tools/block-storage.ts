@@ -1,6 +1,5 @@
-import { BLOCK_STORAGE_FACADE_VERSION, isBlockStorage } from "@platforma-sdk/model";
+import { isBlockStorage } from "@platforma-sdk/model";
 import { estimateTokens, summarizeOutputs, type OutputSummary } from "./tokens";
-import { errorResult } from "./types";
 import { isRecord, jsonChars, outlineValue, type ValueOutline } from "./value-outline";
 
 export { outlineValue };
@@ -13,45 +12,6 @@ export const MAX_CHANGES = 50;
 
 /** The most characters of a value a reported change carries; a larger one is given by its size. */
 const CHANGE_VALUE_CHARS = 200;
-
-/** The feature flags of a block, as the project overview gives them. */
-type BlockWithFlags = { featureFlags?: { requiresModelAPIVersion?: unknown } | undefined };
-
-/**
- * The model API version of a block: 2 for BlockModelV3, 1 for the legacy block API.
- *
- * The rule of Desktop's `getBlockModelApiVersion`: the block's `requiresModelAPIVersion` feature
- * flag, 1 when the flag is absent. While the block pack is not materialized the overview has no
- * feature flags; then the stored data decides (only BlockModelV3 blocks keep it in the block
- * storage format), and with no storage either the version is not known: `undefined`.
- */
-export function modelApiVersionOf(
-  block: BlockWithFlags | undefined,
-  rawStorage?: unknown,
-): number | undefined {
-  const flags = block?.featureFlags;
-  if (flags !== undefined) {
-    const version = flags.requiresModelAPIVersion;
-    return typeof version === "number" ? version : 1;
-  }
-  if (isBlockStorage(rawStorage)) return BLOCK_STORAGE_FACADE_VERSION;
-  return undefined;
-}
-
-/** Whether a block of `version` is on the legacy block API. An unknown version is not legacy. */
-export function isLegacy(version: number | undefined): boolean {
-  return version !== undefined && version !== BLOCK_STORAGE_FACADE_VERSION;
-}
-
-/** The error of a write to a block on the legacy block API (D-003). */
-export function legacyError(blockId: string) {
-  return errorResult(
-    `Block ${blockId} is built on the legacy block API, which MCP does not write to. ` +
-      "Nothing was changed.",
-    "Its outputs can still be read and it can still be run. To configure it through MCP, " +
-      "replace it with a newer version of the block.",
-  );
-}
 
 /** The data of one plugin of a block. */
 export type PluginStorage = {
@@ -111,46 +71,23 @@ export function boundData(data: unknown, hint: string): BoundedData {
   };
 }
 
-/** One block as every block tool shows it (D-003 for legacy blocks). */
-export type BlockView =
-  | ({
-      modelApiVersion: number | undefined;
-      dataVersion: string | undefined;
-      plugins?: Record<string, { name: string; dataVersion: string | undefined } & BoundedData>;
-      outputs: OutputSummary[];
-    } & BoundedData)
-  | {
-      modelApiVersion: number;
-      legacy: true;
-      note: string;
-      outputs: OutputSummary[];
-    };
+/** One block as every block tool shows it. */
+export type BlockView = {
+  dataVersion: string | undefined;
+  plugins?: Record<string, { name: string; dataVersion: string | undefined } & BoundedData>;
+  outputs: OutputSummary[];
+} & BoundedData;
 
 /**
- * The shared block view: model API version, data (or its outline), plugin data and the output
- * summary. A legacy block shows its outputs only. Built from stored fields; nothing is run.
+ * The shared block view: data (or its outline), plugin data and the output summary. Built from
+ * stored fields; nothing is run.
  *
- * @param block the block's entry in the project overview (for its feature flags)
  * @param state the block state: its raw storage and outputs
  */
-export function blockView(
-  block: BlockWithFlags | undefined,
-  state: { blockStorage: unknown; outputs?: unknown },
-): BlockView {
+export function blockView(state: { blockStorage: unknown; outputs?: unknown }): BlockView {
   const outputs = summarizeOutputs(isRecord(state.outputs) ? state.outputs : undefined);
-  const modelApiVersion = modelApiVersionOf(block, state.blockStorage);
-  if (modelApiVersion !== undefined && isLegacy(modelApiVersion))
-    return {
-      modelApiVersion,
-      legacy: true,
-      note:
-        "The block is built on the legacy block API: MCP shows its outputs, does not show " +
-        "or write its data. It can still be run.",
-      outputs,
-    };
   const storage = readStorageView(state.blockStorage);
   const view: BlockView = {
-    modelApiVersion,
     dataVersion: storage.dataVersion,
     ...boundData(storage.data, "Use get_block_state with `transform`, e.g. `data.someKey`."),
     outputs,

@@ -1,7 +1,7 @@
 import type { BlockStateOverview, Project } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
 import type { ToolContext, ToolRegistrar } from "./types";
-import { blockView, isLegacy, modelApiVersionOf, readStorageView } from "./block-storage";
+import { blockView, readStorageView } from "./block-storage";
 import { readinessOf } from "./block-state";
 import { findBlock } from "./readiness";
 import { safeEval } from "./sandbox";
@@ -57,7 +57,7 @@ async function stoppedAnswer(
     note: status === "Limbo" ? LIMBO_NOTE : NOT_CALCULATED_NOTE,
     block: blockInfo(block),
     readiness: await readinessOf(project, blockId),
-    ...blockView(block, state),
+    ...blockView(state),
     outputsSettled: pendingOutputKeys(state.outputs).length === 0,
   });
 }
@@ -154,12 +154,11 @@ export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): voi
         const info = blockInfo(block);
 
         if (transform) {
-          const legacy = isLegacy(modelApiVersionOf(block, state.blockStorage));
           try {
             const result = await safeEval(
               transform,
               {
-                data: legacy ? undefined : readStorageView(state.blockStorage).data,
+                data: readStorageView(state.blockStorage).data,
                 outputs: state.outputs,
                 block: info,
               },
@@ -179,7 +178,7 @@ export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): voi
           block: info,
           waitedMs: settle.waitedMs,
           readiness: await readinessOf(project, blockId),
-          ...blockView(block, state),
+          ...blockView(state),
         });
       });
     },

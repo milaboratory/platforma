@@ -53,7 +53,7 @@ export type Readiness = {
    * Whether the block's pre-run (the part of the workflow that runs on every change of the data,
    * before run_block) runs on the current data: `staged`; `skipped` (the model gives no pre-run
    * args), `blocked` (the model found errors) or `failed` (the model threw) mean the pre-run
-   * outputs still show an earlier configuration. Absent for a block on the legacy block API.
+   * outputs still show an earlier configuration. Absent when the block has no model readiness.
    */
   prerun?: "staged" | "skipped" | "blocked" | "failed";
   /** Why the pre-run does not run on the current data, in the model's words where it has them. */
@@ -71,7 +71,7 @@ export type ReadinessOverviewBlock = Pick<
 /**
  * Builds the readiness of `block` from its overview entry, the overview entries of the blocks
  * above, and what its model makes of its current data (`model`, from the middle layer's
- * `getBlockReadiness`; `undefined` for a legacy block).
+ * `getBlockReadiness`; `undefined` while it has none).
  */
 export function buildReadiness(
   block: ReadinessOverviewBlock,
