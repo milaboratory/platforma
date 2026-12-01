@@ -14,26 +14,25 @@ MCP (Model Context Protocol) server that enables AI assistants to interact with 
 
 ## How It Works
 
-The MCP server runs as a worker process inside the Platforma Desktop App (Electron). It communicates with the main process via IPC and exposes tools over the MCP protocol (stdio transport by default, HTTP also supported).
+The MCP server runs in the worker process of the Platforma Desktop App (Electron), next to the middle layer, and serves MCP over Streamable HTTP on `127.0.0.1` at a secret path (protocol revision 2026-07-28; 2025-era clients are served statelessly). Projects are reached through the middle layer, shared with the app's tabs; for what the app owns (connections, block listing, the app log, showing a block) the server calls callbacks the app provides.
 
 ```
-Claude Code  ──MCP──▶  pl-mcp-server (worker)  ──IPC──▶  Desktop App (main process)
-                                                           ├── Main window
-                                                           ├── Block view
-                                                           └── Modals
+Claude Code  ──MCP over HTTP──▶  pl-mcp-server (worker)  ──▶  middle layer  ──▶  Platforma backend
+                                          │
+                                          └──callbacks──▶  Desktop App: connections, block listing, app log, select_block
 ```
 
 ## Connecting From Claude Code
 
 1. **Start the Platforma Desktop App and enable MCP** — the MCP server feature marked as Alpha for now. To enable it open Settings, scroll down to the bottom, enable checkbox "Enable MCP Server". Then copy MCP Server URL.
 
-2. **Add the MCP server to Claude Code** by creating or editing `.claude/settings.json` (don't forget to change the MCP URL):
+2. **Add the MCP server to Claude Code** with `claude mcp add --transport http pl <MCP Server URL>`, or in `.mcp.json` at the project root (keep the URL's token out of version control):
 
    ```json
    {
      "mcpServers": {
        "pl": {
-         "type": "sse",
+         "type": "http",
          "url": "http://127.0.0.1:4200/<!!CHANGE ME!!>/mcp"
        }
      }
