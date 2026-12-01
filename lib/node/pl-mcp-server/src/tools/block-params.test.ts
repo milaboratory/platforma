@@ -2,7 +2,8 @@ import { describe, expect, test } from "vitest";
 import type { BlockPackSpecAny, DescribedBlockPack } from "@milaboratories/pl-middle-layer";
 import type { BlockKindReference } from "@platforma-sdk/model";
 import type { GetBlockContractDeps, GetBlockContractInput } from "./block-params";
-import { DECLARATION_CAP_BYTES, getBlockContract } from "./block-params";
+import { blockParamsResult, DECLARATION_CAP_BYTES, getBlockContract } from "./block-params";
+import { transformFailureClass } from "./types";
 
 const kind = "@platforma-open/org.numbers.kind@1.0.0" as BlockKindReference;
 const resolvedSpec: BlockPackSpecAny = {
@@ -233,5 +234,31 @@ describe("get_block_contract", () => {
       ).text,
     );
     expect(noFiles).toEqual({ kind, notes: [`No declaration is published with kind ${kind}.`] });
+  });
+});
+
+describe("get_block_params", () => {
+  const initialization = { kind, params: { numbers: [1, 2, 3], title: "Sum" } };
+
+  test("without transform, returns the kind and the params", async () => {
+    const result = await blockParamsResult(initialization, undefined, 5000);
+    expect("isError" in result).toBe(false);
+    expect(JSON.parse(result.content[0].text)).toEqual(initialization);
+  });
+
+  test("transform reads part of the params, and the kind", async () => {
+    const part = await blockParamsResult(initialization, "params.numbers", 5000);
+    expect(JSON.parse(part.content[0].text)).toEqual([1, 2, 3]);
+
+    const both = await blockParamsResult(initialization, "({ kind, title: params.title })", 5000);
+    expect(JSON.parse(both.content[0].text)).toEqual({ kind, title: "Sum" });
+  });
+
+  test("a failed transform is an error result with a hint", async () => {
+    const result = await blockParamsResult(initialization, "params.numbers.foo.bar", 5000);
+    expect("isError" in result && result.isError).toBe(true);
+    expect(result.content[0].text).toContain("Transform failed: TypeError");
+    expect(result.content[0].text).toContain("Available variables: kind, params.");
+    expect(transformFailureClass(result)).toBe("TypeError");
   });
 });

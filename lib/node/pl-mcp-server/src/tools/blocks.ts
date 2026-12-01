@@ -488,8 +488,10 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
     async ({ query, limit, offset }) => {
       if (!ctx.callbacks.listAvailableBlocks) {
         return errorResult(
-          "Block registry is not available.",
-          "This usually means the desktop app encounters a problem connecting block registry. Check Settings > Override Main Registry find which registry really in use and check connection.",
+          "Block listing is not available in this environment.",
+          "The block list comes from the registries of the desktop application, and the " +
+            "application running this server did not provide block listing. add_block with a " +
+            "`kind` spec, and get_block_contract, resolve blocks without it.",
         );
       }
       const blocks = await ctx.callbacks.listAvailableBlocks(query);

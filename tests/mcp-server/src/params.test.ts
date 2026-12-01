@@ -53,6 +53,13 @@ test("add_block with params starts the block from them", { timeout: 60_000 }, as
     };
     expect(exported.params).toEqual({ numbers: [3, 1, 2] });
     expect(exported.kind).toContain("test-enter-numbers.kind@");
+
+    const numbers = await call(client, "get_block_params", {
+      projectId,
+      blockId,
+      transform: "params.numbers",
+    });
+    expect(numbers).toEqual([3, 1, 2]);
   });
 });
 

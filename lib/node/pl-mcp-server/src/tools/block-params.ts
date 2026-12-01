@@ -5,7 +5,8 @@ import { z } from "zod";
 import { blockSpecInput, centralBlockRegistryUrl } from "./blocks";
 import { sdkTypesOf } from "./sdk-types";
 import type { ToolContext, ToolRegistrar } from "./types";
-import { errorResult, hints, textResult } from "./types";
+import { expressionTimeoutText, safeEval } from "./sandbox";
+import { errorResult, hints, textResult, transformFailedResult } from "./types";
 import { findBlock } from "./readiness";
 
 const getBlockContractInput = z.object({
@@ -152,6 +153,39 @@ export async function getBlockContract(deps: GetBlockContractDeps, input: GetBlo
   });
 }
 
+/** Default timeout of a `transform` of `get_block_params`, in milliseconds. */
+const DEFAULT_TRANSFORM_TIMEOUT = 5000;
+
+/**
+ * The answer of `get_block_params`: the block's kind and params, or, with `transform`, the value
+ * of that expression evaluated in the sandbox against them (variables `kind` and `params`).
+ */
+export async function blockParamsResult(
+  initialization: { kind: BlockKindReference | undefined; params: unknown },
+  transform: string | undefined,
+  transformTimeout: number,
+) {
+  if (!transform)
+    return textResult(initialization, {
+      hint: "Read part of the params with `transform`, e.g. `params.<key>`.",
+    });
+  try {
+    return textResult(
+      await safeEval(
+        transform,
+        { kind: initialization.kind, params: initialization.params },
+        transformTimeout,
+        { narrow: ["params"] },
+      ),
+    );
+  } catch (e: unknown) {
+    return transformFailedResult(
+      e,
+      "Check your JS expression syntax. Available variables: kind, params.",
+    );
+  }
+}
+
 export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext): void {
   server.registerTool(
     "get_block_params",
@@ -164,17 +198,34 @@ export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext
         "Pass the result as `params` of add_block, with a block of the same kind, to create a " +
         "block configured the same way. Read-only: params usually leave out view state, so to " +
         "change an existing block use get_block_state and set_block_data.\n\n" +
-        "Returns `{ kind, params }`. `kind` is absent for a block that declares none.",
+        "Returns `{ kind, params }`. `kind` is absent for a block that declares none. Read " +
+        "part of large params with `transform`, e.g. `params.settings`.",
       inputSchema: z.object({
         projectId: z.string().describe("Project ID"),
         blockId: z.string().describe("Block ID"),
+        transform: z
+          .string()
+          .optional()
+          .describe(
+            "JS expression evaluated server-side against the params. Available variables: " +
+              "`kind` (the block's kind), `params` (its params). Omit for `{ kind, params }`.",
+          ),
+        transformTimeout: z
+          .number()
+          .optional()
+          .default(DEFAULT_TRANSFORM_TIMEOUT)
+          .describe(expressionTimeoutText("transform evaluation", DEFAULT_TRANSFORM_TIMEOUT)),
       }),
     },
-    async ({ projectId, blockId }) => {
+    async ({ projectId, blockId, transform, transformTimeout }) => {
       return await ctx.withProject(projectId, async (project) => {
         const { error } = await findBlock(project, projectId, blockId);
         if (error) return error;
-        return textResult(await project.getBlockInitializationParams(blockId));
+        return await blockParamsResult(
+          await project.getBlockInitializationParams(blockId),
+          transform,
+          transformTimeout,
+        );
       });
     },
   );
