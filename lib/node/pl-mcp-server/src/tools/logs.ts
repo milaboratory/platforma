@@ -5,11 +5,74 @@ import type { ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, textResult } from "./types";
 import { findBlock } from "./readiness";
 import { page, pagingArgs } from "./paging";
+import { isRecord } from "./value-outline";
 
 /** How many logs get_block_logs reads when the caller does not say. */
 export const LOGS_DEFAULT_LIMIT = 10;
 /** The most logs one get_block_logs call reads. */
 export const LOGS_MAX_LIMIT = 100;
+
+/** How deep into an output value log handles are looked for. */
+const MAX_DEPTH = 8;
+
+/** The most nodes of all outputs of one block walked when looking for log handles. */
+const MAX_NODES = 20_000;
+
+/** One log a block's outputs carry. */
+export type LogEntry = {
+  /** The output that carries the log handle. */
+  outputKey: string;
+  /**
+   * Where in the output's value: the key of a `{ data: [{ key, value }] }` entry (a sample, a
+   * run), or the keys and indices leading to the handle; empty for a handle that is the value.
+   */
+  path: string[];
+  handle: AnyLogHandle;
+};
+
+/** The key a log is given in the result: the output key, then its path, joined by `/`. */
+export function logKey(entry: Pick<LogEntry, "outputKey" | "path">): string {
+  return [entry.outputKey, ...entry.path].join("/");
+}
+
+/**
+ * Finds every log handle in a block's outputs (output key → `{ok, value}`), in output order:
+ * the value itself, an entry of a `{ data: [{ key, value }] }` map (named by its key), or any
+ * other place in arrays and objects. Failed outputs, entries that are not objects and keys that
+ * are not arrays are passed over. The walk stops at {@link MAX_DEPTH} and {@link MAX_NODES}.
+ */
+export function collectLogHandles(outputs: Record<string, unknown>): LogEntry[] {
+  const found: LogEntry[] = [];
+  let nodes = 0;
+
+  const walk = (outputKey: string, v: unknown, path: string[], depth: number): void => {
+    if (++nodes > MAX_NODES || depth > MAX_DEPTH) return;
+    if (isAnyLogHandle(v)) {
+      found.push({ outputKey, path, handle: v });
+      return;
+    }
+    if (Array.isArray(v)) {
+      v.forEach((item, i) => walk(outputKey, item, [...path, String(i)], depth + 1));
+      return;
+    }
+    if (!isRecord(v)) return;
+    for (const [key, item] of Object.entries(v)) {
+      if (key === "data" && Array.isArray(item)) {
+        item.forEach((entry, i) => {
+          if (isRecord(entry) && Array.isArray(entry.key))
+            walk(outputKey, entry.value, [...path, ...entry.key.map(String)], depth + 1);
+          else walk(outputKey, entry, [...path, "data", String(i)], depth + 1);
+        });
+      } else walk(outputKey, item, [...path, key], depth + 1);
+    }
+  };
+
+  for (const [outputKey, output] of Object.entries(outputs)) {
+    if (!isRecord(output) || output.ok !== true) continue;
+    walk(outputKey, output.value, [], 0);
+  }
+  return found;
+}
 
 export function registerLogTools(server: ToolRegistrar, ctx: ToolContext): void {
   server.registerTool(
@@ -18,9 +81,11 @@ export function registerLogTools(server: ToolRegistrar, ctx: ToolContext): void 
       title: "Get Block Logs",
       annotations: hints.read,
       description:
-        "Read execution logs for a block. Extracts log handles from block outputs and reads log " +
-        `content, ${LOGS_DEFAULT_LIMIT} logs at a time. Result: \`{ logs, total, offset, ` +
-        "hasMore }`, `logs` keyed by sample/run ID; page with `offset` and `limit`.",
+        "Read execution logs for a block. Finds the log handles in the block's outputs (an " +
+        "output that is a log, or holds logs per sample or run, at any depth) and reads them, " +
+        `${LOGS_DEFAULT_LIMIT} logs at a time. Result: \`{ logs, total, offset, hasMore }\`, ` +
+        "`logs` keyed `<output key>/<sample or run id>` (the output key alone for an output " +
+        "that is one log); page with `offset` and `limit`.",
       inputSchema: z.object({
         projectId: z.string().describe("Project ID"),
         blockId: z.string().describe("Block ID"),
@@ -28,7 +93,9 @@ export function registerLogTools(server: ToolRegistrar, ctx: ToolContext): void 
         sampleId: z
           .string()
           .optional()
-          .describe("Specific sample/key to read logs for (reads all if omitted)"),
+          .describe(
+            "Only the logs of this sample or run id, or of this output key (reads all if omitted)",
+          ),
         ...pagingArgs("logs", LOGS_DEFAULT_LIMIT, LOGS_MAX_LIMIT),
       }),
     },
@@ -44,19 +111,7 @@ export function registerLogTools(server: ToolRegistrar, ctx: ToolContext): void 
           );
 
         // Scan all outputs for log handles (log+ready:// or log+live://)
-        const outputs = state.outputs as Record<
-          string,
-          { ok?: boolean; value?: { data?: { key: string[]; value: unknown }[] } }
-        >;
-        const logEntries: { outputKey: string; key: string[]; handle: AnyLogHandle }[] = [];
-        for (const [outputKey, output] of Object.entries(outputs)) {
-          if (!output?.ok || !output.value?.data) continue;
-          for (const entry of output.value.data) {
-            if (isAnyLogHandle(entry.value)) {
-              logEntries.push({ outputKey, key: entry.key, handle: entry.value });
-            }
-          }
-        }
+        const logEntries = collectLogHandles(state.outputs);
 
         if (logEntries.length === 0) {
           return errorResult(
@@ -68,13 +123,15 @@ export function registerLogTools(server: ToolRegistrar, ctx: ToolContext): void 
         const logDriver = ctx.requireMl().driverKit.logDriver;
         const results: Record<string, string> = {};
         const { items, ...paging } = page(
-          sampleId ? logEntries.filter((e) => e.key.includes(sampleId)) : logEntries,
+          sampleId
+            ? logEntries.filter((e) => e.path.includes(sampleId) || e.outputKey === sampleId)
+            : logEntries,
           offset,
           limit ?? LOGS_DEFAULT_LIMIT,
         );
 
         for (const entry of items) {
-          const key = entry.key.join("/");
+          const key = logKey(entry);
           try {
             const response = await logDriver.lastLines(entry.handle, lines);
             if (response.shouldUpdateHandle) {
