@@ -392,19 +392,6 @@ export function designLabelTag(column: DesignLabelColumn): [string, string] {
   return [column.cols.join("+"), [...values].join(" · ")];
 }
 
-/** One value per label column for one tensor: what it holds throughout, mixes, and ends on. */
-function labelTags(label: DesignTensorLabel): Map<string, string> {
-  const tags = new Map<string, string>();
-  for (const [column, value] of label.constant) tags.set(column, value);
-  for (const column of label.mixed) {
-    const [name, value] = designLabelTag(column);
-    tags.set(name, value);
-  }
-  // where a tensor ends beats what it passed through, since that is what names it
-  for (const [column, value] of label.end ?? []) tags.set(column, value);
-  return tags;
-}
-
 /**
  * What a design calls one of its tensors, or undefined when the id names one it does not have.
  * Saves every reader the switch over the four sections.
@@ -421,19 +408,73 @@ export function designTensorLabel(
 }
 
 /**
- * The columns that tell the members of one analysis apart: the ones they do not all agree on.
+ * What a trajectory's label says `column` holds at each position: undefined where it differs
+ * inside one position, null where a position has no reads, '' where it is blank.
+ */
+function columnAlong(
+  label: DesignTensorLabel,
+  column: string,
+  positions: number,
+): (string | null | undefined)[] {
+  if (label.within.includes(column)) return Array<undefined>(positions).fill(undefined);
+  const constant = label.constant.find(([name]) => name === column);
+  if (constant !== undefined) return Array<string>(positions).fill(constant[1]);
+  const set = [...label.axes, ...label.mixed].find((one) => one.cols.includes(column));
+  if (set === undefined) return Array<string>(positions).fill("");
+  const at = set.cols.indexOf(column);
+  return Array.from({ length: positions }, (_, i) => set.values[i]?.[at] ?? null);
+}
+
+/** The one value a column holds over some positions, or undefined when it changes along them. */
+function heldOver(values: (string | null | undefined)[]): string | undefined {
+  const read = values.filter((value) => value !== null);
+  if (read.length === 0 || read.includes(undefined)) return undefined;
+  return new Set(read).size === 1 ? read[0] : undefined;
+}
+
+/**
+ * The columns that tell the trajectories of one analysis apart: each holds one value along every
+ * trajectory past the point they part, and not the same one on all of them.
  *
- * A column is a factor only against an analysis, never on its own. One the whole analysis shares
- * says nothing about which member you are reading, so it is left out, and the same column is a
- * factor in a design that varies it. An analysis of one member has nothing to tell apart.
+ * The trunk they share agrees with itself, so it is left out. A column that changes along a
+ * trajectory, such as a round, says where on it you are rather than which one it is. Where no
+ * column holds still that long, the first position past the fork names them, as it does for a
+ * panel's arms. The panel itself is not compared: it is shaped differently from the trajectories
+ * through it and would make them look apart on columns they agree on. An analysis with fewer than
+ * two trajectories has nothing to tell apart.
  */
 export function designFactors(data: ExperimentDesignData, analysis: DesignAnalysis): string[] {
-  const tags = analysis.tensors
-    .map((id) => designTensorLabel(data, id))
-    .filter((label): label is DesignTensorLabel => label !== undefined)
-    .map(labelTags);
-  const first = tags[0];
-  if (first === undefined || tags.length < 2) return [];
-  const columns = new Set(tags.flatMap((one) => [...one.keys()]));
-  return [...columns].filter((column) => tags.some((one) => one.get(column) !== first.get(column)));
+  const members = analysis.tensors.flatMap((id) => {
+    const key = parseDesignTensorId(id);
+    if (key.type !== "trajectory") return [];
+    const trajectory = data.trajectories[key.tensor];
+    const label = data.labels.trajectories[key.tensor];
+    if (trajectory === undefined || label === undefined) return [];
+    return [{ positions: trajectory.positions.map(designPositionKey), label }];
+  });
+  const first = members[0];
+  if (first === undefined || members.length < 2) return [];
+  let fork = 0;
+  while (
+    members.every(
+      ({ positions }) => fork < positions.length && positions[fork] === first.positions[fork],
+    )
+  )
+    fork++;
+  const columns = new Set(
+    members.flatMap(({ label }) => [
+      ...label.constant.map(([column]) => column),
+      ...[...label.axes, ...label.mixed].flatMap((set) => set.cols),
+      ...label.within,
+    ]),
+  );
+  const tellApart = (end: (length: number) => number) =>
+    [...columns].filter((column) => {
+      const held = members.map(({ positions, label }) =>
+        heldOver(columnAlong(label, column, positions.length).slice(fork, end(positions.length))),
+      );
+      return held.every((value) => value !== undefined) && new Set(held).size > 1;
+    });
+  const whole = tellApart((length) => length);
+  return whole.length > 0 ? whole : tellApart(() => fork + 1);
 }
