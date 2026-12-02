@@ -1,5 +1,13 @@
 # @milaboratories/pl-drivers
 
+## 2.1.1
+
+### Patch Changes
+
+- Updated dependencies [2bcfded]
+  - @milaboratories/pl-client@3.28.0
+  - @milaboratories/pl-tree@1.18.10
+
 ## 2.1.0
 
 ### Minor Changes
