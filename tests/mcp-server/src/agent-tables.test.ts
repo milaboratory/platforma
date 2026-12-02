@@ -19,13 +19,14 @@ async function callError(client: Client, name: string, args: Record<string, unkn
 type PoolEntry = { columnId: string; name: string; producedBy: { blockId: string } };
 
 test(
-  "a table of columns of two blocks: built with a filter and a sort, read, dropped",
+  "a table of pool columns: built with a filter and a sort, read, dropped",
   { timeout: 240_000 },
   async () => {
     await withMcpServer(async ({ client }) => {
       const { projectId } = await call(client, "create_project", { label: "Agent tables" });
       // Two blocks that export the same columns over the same `name` axis (values A..E: 10..50,
-      // scores 1.5, 2.7, 3.1, 4.8, 5.0).
+      // scores 1.5, 2.7, 3.1, 4.8, 5.0). Their specs are equal, so the pool, as a block model
+      // sees it, holds them once: as columns of the first block.
       const blocks: string[] = [];
       for (const label of ["Table A", "Table B"]) {
         const { blockId } = await call(client, "add_block", {
@@ -53,12 +54,12 @@ test(
         if (found === undefined) throw new Error(`No column ${name} of block ${blockId}`);
         return found.columnId;
       };
+      expect(pool.columns.some((c: PoolEntry) => c.producedBy.blockId === blocks[1])).toBe(false);
       const value = find(blocks[0], "value");
-      const score = find(blocks[1], "score");
-      const description = find(blocks[1], "description");
+      const score = find(blocks[0], "score");
+      const description = find(blocks[0], "description");
 
-      // Value of the first block, score of the second, joined on `name`; value over 25, the
-      // largest first.
+      // Value and score joined on `name`; value over 25, the largest first.
       const table = await call(client, "create_table", {
         projectId,
         columns: [value, score],
@@ -106,6 +107,12 @@ test(
         columns: [JSON.stringify({ __isRef: true, blockId: blocks[0], name: "nothing" })],
       });
       expect(unknown).toMatch(/No column .* in the result pool[\s\S]*list_pool_columns/);
+      // So is a column of the second block that the pool holds as the first block's.
+      const hidden = await callError(client, "create_table", {
+        projectId,
+        columns: [JSON.stringify({ __isRef: true, blockId: blocks[1], name: "tableFrame.score" })],
+      });
+      expect(hidden).toMatch(/No column .* in the result pool[\s\S]*list_pool_columns/);
 
       // Dropped: a read says so and how to get it back; a second drop is not an error.
       expect(await call(client, "drop_table", { pTableHandle: table.pTableHandle })).toEqual({
