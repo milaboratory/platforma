@@ -102,7 +102,7 @@ for (const tc of cases) {
 }
 
 tplTest.concurrent(
-  "custom metric (invalid): a template that writes a float fails the job, naming the metric",
+  "custom metric (invalid): a template that writes a negative number fails the job, naming the metric",
   async ({ helper, expect, driverKit }) => {
     const handle = await fixtureHandle(driverKit);
     await expect(async () => {
@@ -117,7 +117,52 @@ tplTest.concurrent(
         }),
       );
       await result.computeOutput("limits", (a) => a?.getDataAsString()).awaitStableValue();
-    }).rejects.toThrow(/custom metric "lines": the template wrote 1\.5/);
+    }).rejects.toThrow(/custom metric "lines": the template wrote -1\.5/);
   },
   180_000,
+);
+
+/**
+ * Custom metrics stay out of the exec's identity: the same job rendered with another metric
+ * value, or with no custom metrics at all, deduplicates to the first render and reads back the
+ * RAM that one was granted. A fresh nonce shows the other value is really computed.
+ * See exec.metrics.custom_metric_cid.
+ */
+tplTest.concurrent(
+  "custom metric (cid): metric values and their presence do not change the exec's identity",
+  async ({ helper, expect, driverKit }) => {
+    const handle = await fixtureHandle(driverKit);
+    const ramOf = async (variant: string, nonce: string) => {
+      const result = await helper.renderTemplate(
+        false,
+        "exec.metrics.custom_metric_cid",
+        ["limits"],
+        (tx) => ({
+          file: json(tx, handle),
+          variant: json(tx, variant),
+          nonce: json(tx, nonce),
+        }),
+      );
+      const limits = await result
+        .computeOutput("limits", (a) => a?.getDataAsString())
+        .awaitStableValue();
+      return Number(limits!.split(",")[0]);
+    };
+
+    const nonce = randomUUID();
+    const one = await ramOf("one", nonce);
+    const two = await ramOf("two", nonce);
+    const fixed = await ramOf("static", nonce);
+    const twoAlone = await ramOf("two", randomUUID());
+    // eslint-disable-next-line no-console
+    console.log(`[custom-metric cid] one=${one} two=${two} static=${fixed} two(fresh)=${twoAlone}`);
+
+    expect(one).toBe(512 * MIB + FIXTURE_NEWLINES * MIB);
+    // the same job: deduplicated to the first render, whatever its metrics
+    expect(two).toBe(one);
+    expect(fixed).toBe(one);
+    // control: on its own, the second variant computes its own value
+    expect(twoAlone).toBe(512 * MIB + 2 * FIXTURE_NEWLINES * MIB);
+  },
+  300_000,
 );

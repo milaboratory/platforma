@@ -11,7 +11,7 @@
  *   "tag"      - the metrics read the job's own files under tag "reads" (one fixture)
  *   "explicit" - the metrics read files they were given (the fixture twice), the job stages none
  *   "single"   - one metric whose template writes a bare integer
- *   "invalid"  - the template writes a float; the run fails naming the metric
+ *   "invalid"  - the template writes a negative number; the run fails naming the metric
  *   "fallback" - the root exits 2; its SoftwareError plan is the one sized by the metrics
  * inputs.nonce: string - keeps the renders from deduplicating against earlier runs
  */

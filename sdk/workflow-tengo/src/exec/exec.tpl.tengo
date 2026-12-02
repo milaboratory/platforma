@@ -99,7 +99,7 @@ inputSchema[execConstants.META_INPUT_CPU_FORMULA + ",?"] = "any"
 inputSchema[execConstants.META_INPUT_GPU_FORMULA + ",?"] = "any"
 inputSchema[execConstants.META_INPUT_SCRATCH_FORMULA + ",?"] = "any"
 inputSchema[execConstants.REGULAR_INPUT_LINE_COUNT + ",?"] = "any"
-inputSchema[execConstants.REGULAR_INPUT_CUSTOM_METRICS + ",?"] = "any"
+inputSchema[execConstants.META_INPUT_CUSTOM_METRICS + ",?"] = "any"
 inputSchema[execConstants.META_INPUT_FORCE_RUN_COMMAND_V2 + ",?"] = "any"
 inputSchema[execConstants.META_INPUT_FORCE_WORKDIR_SAVE_V1 + ",?"] = "any"
 
@@ -113,7 +113,11 @@ inputSchema["runPlan,?"] = "string"
 self.validateInputs(inputSchema)
 
 self.body(func(inputs) {
-	impl := prepare.implInputs(inputs, self.rawInputs())
+	// Custom metric outputs come as a meta field: passed on to exec-impl unread, so they stay out
+	// of this render's identity (exec.prepare). On a backend without service fields they are a
+	// regular input, waited for like the line counts, and evaluated here.
+	customMetricsField := self.rawMetaInputs()[execConstants.META_INPUT_CUSTOM_METRICS]
+	impl := prepare.implInputs(inputs, self.rawInputs(), undefined, customMetricsField)
 
 	// With fallbacks, every streamed file is a StreamCollection/1 that follows the running attempt
 	// (spec §13); the attempts write its fields. Without them the streams are the attempt's own

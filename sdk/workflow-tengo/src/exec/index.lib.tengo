@@ -547,9 +547,14 @@ _planOf := func(st) {
 	if !is_undefined(resolvedGpu) { metaExecInputs[execConstants.META_INPUT_GPU_FORMULA] = smart.createJsonResource(resolvedGpu) }
 	if !is_undefined(resolvedScratch) { metaExecInputs[execConstants.META_INPUT_SCRATCH_FORMULA] = smart.createJsonResource(resolvedScratch) }
 	if !is_undefined(lineCountMapResource) { pureExecInputs[execConstants.REGULAR_INPUT_LINE_COUNT] = lineCountMapResource }
-	// The custom metric template outputs (__metric_custom__) ride the regular rail for the same reason: they
-	// are computed and must be final before the formula reads them.
-	if !is_undefined(customMetricsMapResource) { pureExecInputs[execConstants.REGULAR_INPUT_CUSTOM_METRICS] = customMetricsMapResource }
+	// The custom metric template outputs (__metric_custom__) ride the META rail: unlike the line
+	// counts they are not a function of the files alone (the template is the block's own, and which
+	// metrics are attached depends on the formula the block picked), so on the regular rail they
+	// would change the exec's identity and a finished job would run again. exec.exec passes them on
+	// unread; exec-impl, an ephemeral template, waits for them and evaluates the formulas that read
+	// them (exec.prepare). On a backend without service fields render.lib attaches them as regular
+	// inputs, as it does the formula ASTs.
+	if !is_undefined(customMetricsMapResource) { metaExecInputs[execConstants.META_INPUT_CUSTOM_METRICS] = customMetricsMapResource }
 
 	// We add monetization only if it's enabled
 	// to not break a deduplication of exec's

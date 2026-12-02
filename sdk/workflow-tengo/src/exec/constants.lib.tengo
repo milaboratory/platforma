@@ -30,9 +30,14 @@ META_INPUT_CPU_FORMULA := "__cpuFormula__"
 META_INPUT_GPU_FORMULA := "__gpuFormula__"
 META_INPUT_SCRATCH_FORMULA := "__scratchFormula__"
 REGULAR_INPUT_LINE_COUNT := "__metric_lineCount__"
-// Collector name -> content resource with the JSON object of metrics that custom metric
-// collector wrote (exec.formula.collector). A REGULAR input, like the line counts.
-REGULAR_INPUT_CUSTOM_METRICS := "__metric_custom__"
+// Custom metric source key -> the output of its template (exec.formula.customMetric). A META
+// input of exec.exec and exec-impl, so the metric values are not part of the exec's identity:
+// exec.exec passes it on unread, and exec-impl, which can wait for it, evaluates the formulas
+// that read it.
+META_INPUT_CUSTOM_METRICS := "__metric_custom__"
+// Meta input of exec-impl: { ram?, cpu?, gpu?, scratch? } resolved formulas that read custom
+// metrics, their built-in metrics already bound (exec.formula.bindBuiltinMetrics).
+META_INPUT_PENDING_FORMULAS := "__pendingFormulas__"
 // Meta input of exec.exec / exec-impl set by the exec builder's _forceRunCommandV2() test seam:
 // render as on a backend without RunCommand v3.
 META_INPUT_FORCE_RUN_COMMAND_V2 := "__forceRunCommandV2__"
@@ -76,7 +81,8 @@ export ll.toStrict({
 	META_INPUT_GPU_FORMULA: META_INPUT_GPU_FORMULA,
 	META_INPUT_SCRATCH_FORMULA: META_INPUT_SCRATCH_FORMULA,
 	REGULAR_INPUT_LINE_COUNT: REGULAR_INPUT_LINE_COUNT,
-	REGULAR_INPUT_CUSTOM_METRICS: REGULAR_INPUT_CUSTOM_METRICS,
+	META_INPUT_CUSTOM_METRICS: META_INPUT_CUSTOM_METRICS,
+	META_INPUT_PENDING_FORMULAS: META_INPUT_PENDING_FORMULAS,
 	META_INPUT_FORCE_RUN_COMMAND_V2: META_INPUT_FORCE_RUN_COMMAND_V2,
 	META_INPUT_FORCE_WORKDIR_SAVE_V1: META_INPUT_FORCE_WORKDIR_SAVE_V1,
 

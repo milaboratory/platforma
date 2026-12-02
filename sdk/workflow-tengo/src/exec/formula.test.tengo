@@ -496,6 +496,11 @@ TestParseMetricOutput := func() {
 		f.parseMetricOutput(["reads", "longestRead"], bytes("{\"reads\": 12, \"longestRead\": 0}")))
 	// one metric may read a bare integer
 	test.isEqual({ values: { reads: 42 } }, f.parseMetricOutput(["reads"], bytes("42\n")))
+	// tools and jq print whole numbers as floats: a non-negative float is floored
+	test.isEqual({ values: { reads: 12, longestRead: 1200000 } },
+		f.parseMetricOutput(["reads", "longestRead"], bytes("{\"reads\": 12.0, \"longestRead\": 1.2e6}")))
+	test.isEqual({ values: { reads: 1 } }, f.parseMetricOutput(["reads"], bytes("{\"reads\": 1.5}")))
+	test.isEqual({ values: { reads: 42 } }, f.parseMetricOutput(["reads"], bytes("42.9")))
 
 	bad := func(names, data) {
 		res := f.parseMetricOutput(names, bytes(data))
@@ -506,9 +511,27 @@ TestParseMetricOutput := func() {
 	test.isTrue(text.contains(bad(["reads", "longestRead"], "12"), "JSON object"))
 	test.isTrue(text.contains(bad(["reads"], ""), "JSON object"))
 	test.isTrue(text.contains(bad(["reads"], "{\"other\": 12}"), "did not write it"))
-	test.isTrue(text.contains(bad(["reads"], "{\"reads\": 1.5}"), "non-negative integer"))
-	test.isTrue(text.contains(bad(["reads"], "1.5"), "JSON object"))
-	test.isTrue(text.contains(bad(["reads"], "{\"reads\": -1}"), "non-negative integer"))
-	test.isTrue(text.contains(bad(["reads"], "-1"), "non-negative integer"))
-	test.isTrue(text.contains(bad(["reads"], "{\"reads\": \"12\"}"), "non-negative integer"))
+	test.isTrue(text.contains(bad(["reads"], "{\"reads\": -1}"), "non-negative number"))
+	test.isTrue(text.contains(bad(["reads"], "{\"reads\": -0.5}"), "non-negative number"))
+	test.isTrue(text.contains(bad(["reads"], "-1"), "non-negative number"))
+	test.isTrue(text.contains(bad(["reads"], "{\"reads\": \"12\"}"), "non-negative number"))
+}
+
+TestBindBuiltinMetricsKeepsCustomMetrics := func() {
+	formula := f.size("reads").plus(f.customMetric("longestRead", "reads", _statsTpl)).times(2)
+	resolved := f.resolveAst(formula, { "reads": ["r1.fq"] }, ["r1.fq"])
+	test.isTrue(f.hasCustomMetrics(resolved))
+	test.isFalse(f.hasCustomMetrics(f.resolveAst(f.size("reads").times(2), { "reads": ["r1.fq"] }, ["r1.fq"])))
+	bound := f.bindBuiltinMetrics(resolved, { size: func(files) { return 100 } })
+	test.isEqual({ op: "const", value: 100 }, bound.a.a)
+	test.isEqual("custom", bound.a.b.op)
+	// what exec-impl then evaluates: only the custom metric is left to read
+	test.isEqual(2 * (100 + 7), f._internal.evaluate(bound, { custom: func(node) { return 7 } }))
+}
+
+TestEvaluateWith := func() {
+	reads := f.customMetric("reads", "reads", _statsTpl)
+	formula := f.size("reads").plus(reads.times(f.lineCount("reads")))
+	test.isEqual(10 + 3 * 4, f.evaluateWith(formula, { size: 10, lineCount: 4, reads: 3 }))
+	test.isEqual(f.astOf(f.gib(1)).value, f.evaluateWith(formula.atLeast(f.gib(1)), { size: 10, lineCount: 4, reads: 3 }))
 }

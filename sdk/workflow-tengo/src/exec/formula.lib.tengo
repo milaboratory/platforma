@@ -53,6 +53,8 @@ sets := import(":sets")
 units := import(":units")
 fmt := import("fmt")
 json := import("json")
+assets := import(":assets")
+smart := import(":smart")
 
 // ---- AST node shapes -------------------------------------------------------
 // const:      { op: "const", value: <int> }
@@ -376,11 +378,11 @@ referencedSources := func(resolvedNode) {
 // parseMetricOutput reads what a custom metric template wrote, for the metrics `names` that
 // read it: a JSON object with a non-negative integer under each of those names (other keys are
 // allowed: a template may compute more than one formula uses), or, when one metric reads it, a
-// bare non-negative integer. Returns { values: { <name>: <int> } } or { err } naming the metric.
+// bare non-negative integer. A non-negative float is floored. Returns { values: { <name>: <int> } } or { err } naming the metric.
 parseMetricOutput := func(names, data) {
 	label := len(names) == 1 ? fmt.sprintf("custom metric %q", names[0]) : fmt.sprintf("custom metrics %s", text.join(names, ", "))
 	v := json.decode(data)
-	if is_int(v) && len(names) == 1 {
+	if (is_int(v) || is_float(v)) && len(names) == 1 {
 		single := {}
 		single[names[0]] = v
 		v = single
@@ -395,12 +397,52 @@ parseMetricOutput := func(names, data) {
 		if is_undefined(x) {
 			return { err: fmt.sprintf("exec.formula: custom metric %q: the template did not write it (wrote: %s)", k, text.join(slices.quickSort(maps.getKeys(v)), ", ")) }
 		}
-		if !is_int(x) || x < 0 {
-			return { err: fmt.sprintf("exec.formula: custom metric %q: the template wrote %v; a metric is one non-negative integer", k, x) }
+		if (!is_int(x) && !is_float(x)) || x < 0 {
+			return { err: fmt.sprintf("exec.formula: custom metric %q: the template wrote %v; a metric is one non-negative number", k, x) }
 		}
-		values[k] = x
+		// tools and jq print whole numbers as 12.0 or 1.2e6: a non-negative float is floored
+		values[k] = int(x)
 	}
 	return { values: values }
+}
+
+// bindBuiltinMetrics replaces the built-in metrics (size, lineCount) of a resolved formula with
+// their values from `resolver` and keeps its custom metrics. The pure exec.tpl binds what it can
+// read there and leaves the custom metrics, whose outputs it may not wait for, to exec-impl.
+bindBuiltinMetrics := undefined
+bindBuiltinMetrics = func(resolvedNode, resolver) {
+	resolvedNode = _unwrap(resolvedNode)
+	if resolvedNode.op == "metricSum" {
+		fn := resolver[resolvedNode.metric]
+		ll.assert(!is_undefined(fn), "exec.formula.bindBuiltinMetrics: no resolver for metric %q", resolvedNode.metric)
+		return { op: "const", value: fn(resolvedNode.files) }
+	}
+	return maps.mapValues(resolvedNode, func(v) {
+		return is_map(v) && !is_undefined(v.op) ? bindBuiltinMetrics(v, resolver) : v
+	})
+}
+
+// hasCustomMetrics is true when a resolved formula reads a custom metric.
+hasCustomMetrics := func(resolvedNode) {
+	return len(referencedSources(resolvedNode)) > 0
+}
+
+// evaluateWith evaluates a formula with the given metric values, for tests of the formulas a
+// block builds: { size: <int>, lineCount: <int>, <custom metric name>: <int> }. Every metric
+// the formula reads must have a value; which files it reads does not matter.
+evaluateWith := func(formula, values) {
+	bind := undefined
+	bind = func(n) {
+		if n.op == "metric" {
+			key := n.metric == "custom" ? n.name : n.metric
+			ll.assert(!is_undefined(values[key]), "exec.formula.evaluateWith: no value for metric %q", key)
+			return { op: "const", value: values[key] }
+		}
+		return maps.mapValues(n, func(v) {
+			return is_map(v) && !is_undefined(v.op) ? bind(v) : v
+		})
+	}
+	return evaluate(bind(_unwrap(formula)), {})
 }
 
 // applyFormulaFallback resolves the static ram/cpu/gpu/scratch to use when the backend
@@ -558,13 +600,17 @@ _NAME_RE := "^[A-Za-z][A-Za-z0-9_]*$"
 
 // _sourceKey identifies the job a custom metric needs: its template and the files it reads.
 // Two metrics with the same key are computed by one run of the template.
-// The template is keyed by its resource id. assets.importTemplate returns a smart resource, a
-// strict map (is_map is false for it), and string() of a map is not stable, so a map is only
-// ever keyed by its id.
+// The template is keyed by its name (assets.importTemplate records it), which is the same in
+// every project; a template it does not know is keyed by its resource id. assets.importTemplate
+// returns a smart resource, a strict map (is_map is false for it), and string() of a map is not
+// stable, so a map is only ever keyed by its name or id.
 _sourceKey := func(tpl, input) {
-	tplId := ll.isMap(tpl) && maps.containsKey(tpl, "id") ? tpl.id : tpl
-	ll.assert(!ll.isMap(tplId), "exec.formula.customMetric: the template must be assets.importTemplate(...), got %v", tpl)
-	tplKey := string(tplId)
+	tplKey := smart.isResource(tpl) ? assets.templateName(tpl) : undefined
+	if is_undefined(tplKey) {
+		tplId := ll.isMap(tpl) && maps.containsKey(tpl, "id") ? tpl.id : tpl
+		ll.assert(!ll.isMap(tplId), "exec.formula.customMetric: the template must be one imported with assets.importTemplate, got %v", tpl)
+		tplKey = string(tplId)
+	}
 	if is_undefined(input) { return tplKey + "|all" }
 	if is_string(input) { return tplKey + "|tag:" + input }
 	return tplKey + "|files:" + text.join(slices.quickSort(maps.getKeys(input)), ",")
@@ -585,6 +631,10 @@ _sourceKey := func(tpl, input) {
  * bound) it needs. A malformed output fails the sized job with the metric's name.
  *
  * Metrics computed by one template over the same files share one run of it.
+ *
+ * The metric values are not part of the sized job's identity, nor is which formula a block picks:
+ * a job rendered again with other metric values, or with a static request instead, reuses the
+ * finished one. The template's own run is deduplicated like any other.
  *
  * @param name: string - the metric, and its key in the template's JSON; not a built-in name
  * @param input: string | map | undefined - the files to read: the exec's files under this
@@ -668,6 +718,9 @@ export {
 	referencedMetricFiles: referencedMetricFiles,
 	referencedSources:     referencedSources,
 	parseMetricOutput:     parseMetricOutput,
+	bindBuiltinMetrics:    bindBuiltinMetrics,
+	hasCustomMetrics:      hasCustomMetrics,
+	evaluateWith:          evaluateWith,
 	applyFormulaFallback:  applyFormulaFallback,
 
 	// _internal: SDK-internal entry points, NOT part of the block-author API.
