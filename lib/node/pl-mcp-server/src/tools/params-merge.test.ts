@@ -1,3 +1,8 @@
+import {
+  createColumnDiscoveredId,
+  createColumnValueId,
+  createGlobalPObjectId,
+} from "@milaboratories/pl-model-common";
 import { describe, expect, test } from "vitest";
 import { mergeThreeWay } from "./params-merge";
 
@@ -242,5 +247,28 @@ describe("what stays as it is", () => {
       parse('{"__proto__": {"a": 1}, "v": 1}'),
     );
     expect(JSON.stringify(result)).toBe('{"__proto__":{"a":2},"v":1}');
+  });
+});
+
+describe("column ids pass through as written (D-042)", () => {
+  const leaf = createGlobalPObjectId("block1", "clones");
+  const discovered = createColumnDiscoveredId({
+    column: leaf,
+    path: [{ type: "linker", column: createGlobalPObjectId("block2", "linker") }],
+  });
+  const ids = {
+    column: discovered,
+    picked: [createColumnValueId({ column: discovered, value: "s1" })],
+    input: { __isRef: true, blockId: "block1", name: "clones", requireEnrichments: true },
+  };
+
+  test("ids the new params write are taken byte for byte, never narrowed to their leaf", () => {
+    const result = merged({ ids: null, view: 1 }, { ids, view: 1 }, { ids: null, view: 2 });
+    expect(JSON.stringify(result)).toBe(JSON.stringify({ ids, view: 2 }));
+  });
+
+  test("ids the block holds stay byte for byte when the params change something else", () => {
+    const result = merged({ ids, n: 1 }, { ids, n: 2 }, { ids, n: 1, view: 3 });
+    expect(JSON.stringify(result)).toBe(JSON.stringify({ ids, n: 2, view: 3 }));
   });
 });
