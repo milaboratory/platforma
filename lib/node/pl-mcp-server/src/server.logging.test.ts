@@ -203,15 +203,27 @@ describe("the tools of the server", () => {
     required?: string[];
   }): Record<string, unknown> {
     const samples: Record<string, unknown> = { string: "x", number: 1, integer: 1, boolean: false };
-    const args: Record<string, unknown> = {};
-    for (const name of schema.required ?? []) {
-      const property = schema.properties?.[name];
-      const type =
-        typeof property === "object" && property !== null && "type" in property
-          ? property.type
+    const typeOf = (property: unknown): unknown =>
+      typeof property === "object" && property !== null && "type" in property
+        ? property.type
+        : undefined;
+    /** A plain sample of the property, or of the first plain option of an `anyOf`. */
+    const sampleOf = (property: unknown): unknown => {
+      const type = typeOf(property);
+      if (typeof type === "string" && type in samples) return samples[type];
+      const options =
+        typeof property === "object" && property !== null && "anyOf" in property
+          ? property.anyOf
           : undefined;
-      args[name] = typeof type === "string" && type in samples ? samples[type] : {};
-    }
+      if (!Array.isArray(options)) return {};
+      for (const option of options) {
+        const optionType = typeOf(option);
+        if (typeof optionType === "string" && optionType in samples) return samples[optionType];
+      }
+      return {};
+    };
+    const args: Record<string, unknown> = {};
+    for (const name of schema.required ?? []) args[name] = sampleOf(schema.properties?.[name]);
     return args;
   }
 

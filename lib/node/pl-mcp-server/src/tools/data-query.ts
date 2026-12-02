@@ -14,9 +14,9 @@ import {
   readAnnotation,
   type AxisSpec,
   type PColumnIdAndSpec,
-  type PColumnSpec,
   type PFrameDriver,
-  type PObjectId,
+  createColumnValueIds,
+  isColumnUniversalId,
   type PTableRecordFilter,
   type PTableShape,
   type TableRange,
@@ -26,7 +26,8 @@ import {
 import { z } from "zod";
 import {
   blockIdInput,
-  columnIdInput,
+  frameColumnIdInput,
+  parseColumnId,
   pFrameHandleInput,
   projectIdInput,
   pTableHandleInput,
@@ -237,7 +238,7 @@ export const DATA_QUERY_TIMEOUT_MS = 60_000;
  * What the data query tools use of the PFrame driver: the public methods, and the internal
  * driver's `signal` on the ones that take it.
  */
-export type DataQueryDriver = Pick<PFrameDriver, "getSpec" | "listColumns" | "getColumnSpec"> & {
+export type DataQueryDriver = Pick<PFrameDriver, "getSpec" | "listColumns"> & {
   getShape(handle: PTableHandle, signal?: AbortSignal): Promise<PTableShape>;
   getUniqueValues(
     handle: PFrameHandle,
@@ -339,13 +340,30 @@ export async function listColumnsResult(
 /** Input of {@link columnValuesResult}. */
 export type ColumnValuesInput = {
   pFrameHandle: PFrameHandle;
-  columnId: PObjectId;
+  /** The column's id as the agent wrote it: as listed, or any written form of the same id. */
+  columnId: string;
   /** An axis of the column, by index or name: its values instead of the column's. */
   axis?: number | string;
   /** Case-insensitive substring the values must contain (string values only). */
   search?: string;
   limit?: number;
 };
+
+/**
+ * The column of a PFrame an agent's column id names: listed under exactly that id, or under the
+ * same id written another way (escaped, other spacing or key order, a PlRef for a global id).
+ * Ids of older block APIs are not `ColumnUniversalId`s: they match only as listed.
+ */
+function findFrameColumn(
+  listed: readonly PColumnIdAndSpec[],
+  written: string,
+): PColumnIdAndSpec | undefined {
+  const exact = listed.find((c) => c.columnId === written);
+  if (exact !== undefined) return exact;
+  const canonical = parseColumnId(written);
+  if (canonical === undefined) return undefined;
+  return listed.find((c) => parseColumnId(c.columnId) === canonical);
+}
 
 /** The distinct values of a column, or of one of its axes, in a PFrame (`get_column_values`). */
 export async function columnValuesResult(
@@ -354,19 +372,21 @@ export async function columnValuesResult(
   signal?: AbortSignal,
 ) {
   const handle = input.pFrameHandle;
-  const columnId = input.columnId;
-  let spec: PColumnSpec | null;
+  let listed: PColumnIdAndSpec[];
   try {
-    spec = await driver.getColumnSpec(handle, columnId);
+    listed = await driver.listColumns(handle);
   } catch (err) {
     if (isUnknownHandleError(err)) return staleHandleResult("PFrame", input.pFrameHandle, err);
     throw err;
   }
-  if (spec === null)
+  const column = findFrameColumn(listed, input.columnId);
+  if (column === undefined)
     return errorResult(
       `Column ${input.columnId} is not in PFrame ${input.pFrameHandle}.`,
-      "list_columns on the PFrame gives the ids of its columns.",
+      "list_columns on the PFrame gives the ids of its columns; ids can change when a block " +
+        "runs again: list again.",
     );
+  const { columnId, spec } = column;
 
   let axisSpec: AxisSpec | undefined;
   if (input.axis !== undefined) {
@@ -424,15 +444,21 @@ export async function columnValuesResult(
     if (v === null) naDropped++;
     else values.push(v);
   }
+  // A picked value is named by its ColumnValueId; only a column's own values have one.
+  const valueIds =
+    axisSpec === undefined && isColumnUniversalId(columnId)
+      ? createColumnValueIds({ column: columnId, values: values.map(String) })
+      : undefined;
   return textResult(
     {
-      columnId: input.columnId,
+      columnId,
       ...(axisSpec !== undefined ? { axis: axisSpec.name } : {}),
       valueType,
       count: values.length,
       overflow: response.overflow,
       ...(naDropped > 0 ? { naDropped } : {}),
       values,
+      ...(valueIds !== undefined ? { valueIds } : {}),
     },
     { hint: "Ask for fewer values: a smaller `limit`, or `search`." },
   );
@@ -519,6 +545,7 @@ export async function queryTableResult(
     return {
       index: idx,
       type: s.type,
+      ...(s.type === "column" ? { columnId: s.id } : {}),
       name: s.spec.name,
       label: readAnnotation(s.spec, Annotation.Label),
     };
@@ -715,8 +742,9 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
         "List the columns of a PFrame, a page at a time: `{ total, offset, hasMore, " +
         "nextOffset?, columns: [{ columnId, name, valueType, label, axes }] }`. Filter by " +
         '`name` (part of the name or label), `valueType` or `annotations`; `detail: "full"` ' +
-        "adds domains, annotations and axis specs. Use get_block_outputs first to find the " +
-        "PFrame handle; get_column_values reads a column's values by its `columnId`.",
+        "adds domains, annotations and axis specs. `columnId` is the column's id as a block or " +
+        "table refers to it. Use get_block_outputs first to find the PFrame handle; " +
+        "get_column_values reads a column's values and their `valueIds` by its `columnId`.",
       inputSchema: z.object({
         pFrameHandle: pFrameHandleInput.describe(
           "PFrame handle (64-char hex hash from get_block_outputs)",
@@ -764,14 +792,16 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
       description:
         "Get the distinct values of a column of a PFrame, or of one of its axes: the choices a " +
         "block offers for a value of its data (a sample, a chain, a gene…). Result: `{ " +
-        "columnId, axis?, valueType, count, overflow, naDropped?, values }`; `overflow: true` " +
-        "means there are more than `limit` values. Missing values (NA) are left out. Column ids " +
-        "come from list_columns or the PFrame summaries of get_block_outputs.",
+        "columnId, axis?, valueType, count, overflow, naDropped?, values, valueIds? }`; " +
+        "`valueIds` holds the ColumnValueId of each value, in the same order: copy it into a " +
+        "block that picks values. `overflow: true` means there are more than `limit` values. " +
+        "Missing values (NA) are left out. Column ids come from list_columns or the PFrame " +
+        "summaries of get_block_outputs.",
       inputSchema: z.object({
         pFrameHandle: pFrameHandleInput.describe(
           "PFrame handle (64-char hex hash from get_block_outputs)",
         ),
-        columnId: columnIdInput.describe("Column id, from list_columns."),
+        columnId: frameColumnIdInput.describe("Column id, from list_columns."),
         axis: z
           .union([z.number(), z.string()])
           .optional()
@@ -802,7 +832,8 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
       title: "Query Table",
       annotations: hints.read,
       description:
-        "Query data from a PTable. Returns rows as arrays of values, with `totalRows`, " +
+        "Query data from a PTable. Returns rows as arrays of values, with `columns: [{ index, " +
+        "type, columnId?, name, label }]` (`columnId` on columns, not axes), `totalRows`, " +
         "`hasMore` and `nextOffset` for the next page. At most " +
         `${QUERY_MAX_ROWS} rows per call. Use get_block_outputs first to find the PTable handle. ` +
         "Use `transform` to process results server-side and return only what you need.",
