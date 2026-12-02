@@ -126,6 +126,18 @@ describe("get_block_contract", () => {
     expect(types.ColumnUniversalId).not.toContain("discovered");
   });
 
+  test("DatasetSelection declares each enrichment's id and label and says where to copy one", () => {
+    const types = sdkTypesOf('import { DatasetSelection } from "@platforma-sdk/model";\n');
+
+    expect(Object.keys(types).sort()).toEqual(["ColumnUniversalId", "DatasetSelection", "PlRef"]);
+    expect(types.DatasetSelection).toContain(
+      "readonly enrichments?: readonly { readonly id: ColumnUniversalId; readonly label: string }[]",
+    );
+    expect(types.DatasetSelection).not.toContain("unknown[]");
+    expect(types.DatasetSelection).toContain("copy each from `enrichments`");
+    expect(types.DatasetSelection).toContain("never build one");
+  });
+
   test("a declaration over the cap is its size and URL, not its text", async () => {
     const big = builtDts + `/** ${"x".repeat(DECLARATION_CAP_BYTES)} */\n`;
     const { deps: d } = deps(async () => ({
