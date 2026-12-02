@@ -108,6 +108,18 @@ describe.each(eras)("to a $era client", (era) => {
       expect(said).not.toMatch(/open_project|close_project|\bopened\b|must be open/i);
     });
 
+    // A pool column's leaf id fits a block field of that form; a discovered id is not offered.
+    test("the result pool is not ruled out for configuring a block", () => {
+      const pool = tools.find((tool) => tool.name === "list_pool_columns")?.description ?? "";
+      for (const said of [client.getInstructions() ?? "", pool]) {
+        expect(said).not.toMatch(/not to configure a block|To configure a block/);
+        expect(said).toContain("own option outputs");
+        expect(said).toMatch(
+          /`?ref`?, or its `?columnId`? when it has a `?ref`?, fits a block field/,
+        );
+      }
+    });
+
     test("says its set of tools does not change", () => {
       expect(client.getServerCapabilities()?.tools).toEqual({ listChanged: false });
     });

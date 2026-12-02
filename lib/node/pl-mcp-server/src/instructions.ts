@@ -20,7 +20,7 @@ Order of work:
 5. Check and run: the readiness (get_block_state and both writes) says whether a block can run and, if not, why, in the block's own words. get_project_overview shows the status of every block. run_block starts a block together with the stale blocks above it; await_block_done waits for it.
 6. Results: get_block_outputs, then list_columns and query_table for tables, get_block_logs for logs. select_block shows a block to the user, only when they ask.
 
-Result pool: the columns blocks export for the blocks below them. list_pool_columns lists them with their specs, as one block sees them or for the whole project, and tests a column selector of a block's model against them; get_pool_column gives one whole spec. Use them to see what data a project has or to write a block's selector, not to configure a block: its choices are in its option outputs.
+Result pool: the columns blocks export for the blocks below them. list_pool_columns lists them with their specs, as one block sees them or for the whole project, and tests a column selector of a block's model against them; get_pool_column gives one whole spec. A block's choices are in its own option outputs; a pool column's \`ref\`, or its \`columnId\` when it has a \`ref\`, fits a block field of that form (get_block_contract).
 To filter or join large results (columns of many blocks), create_table makes a temporary table of pool columns for query_table; drop_table frees it.
 
 Rules:

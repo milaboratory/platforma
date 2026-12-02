@@ -138,6 +138,7 @@ describe("list_pool_columns", () => {
     expect(first.columns[0]).toEqual({
       columnId: createGlobalPObjectId(UPPER, "aa"),
       ref: { __isRef: true, blockId: UPPER, name: "aa" },
+      exportName: "aa",
       producedBy: { blockId: UPPER, label: "Upper" },
       name: "pl7.app/vdj/sequence",
       label: "CDR3 aa",
@@ -168,8 +169,24 @@ describe("list_pool_columns", () => {
     const linked = discoveredColumn(LOWER, "tableFrame.score", linker, COLUMNS[2].spec);
     const anchored = fakeProject({ columns: [linked] }).project;
     const [entry] = out(await listPoolColumnsResult(anchored, PROJECT, {})).columns;
-    expect(entry).toMatchObject({ columnId: linked.columnId, path: [linker] });
+    // Its export name is shown too: the `text` filter matches it.
+    expect(entry).toMatchObject({
+      columnId: linked.columnId,
+      path: [linker],
+      exportName: "tableFrame.score",
+    });
     expect(entry).not.toHaveProperty("ref");
+    const byExport = out(await listPoolColumnsResult(anchored, PROJECT, { text: "tableFrame" }));
+    expect(byExport.columns.map((c: { columnId: string }) => c.columnId)).toEqual([
+      linked.columnId,
+    ]);
+    expect(
+      out(await poolColumnResult(anchored, PROJECT, { columnId: linked.columnId })),
+    ).toMatchObject({
+      columnId: linked.columnId,
+      path: [linker],
+      exportName: "tableFrame.score",
+    });
   });
 
   test("full detail adds annotations of the column and its axes", async () => {
@@ -276,6 +293,7 @@ describe("get_pool_column", () => {
     expect(res).toEqual({
       columnId: id,
       ref: { __isRef: true, blockId: UPPER, name: "reads" },
+      exportName: "reads",
       producedBy: { blockId: UPPER, label: "Upper" },
       spec: COLUMNS[1].spec,
     });
@@ -339,10 +357,10 @@ describe("get_pool_column", () => {
     const res = out(
       await poolColumnResult(project, PROJECT, {
         columnId: id,
-        transform: "({ columnId, name: ref.name, by: producedBy.label })",
+        transform: "({ columnId, name: ref.name, exportName, by: producedBy.label })",
       }),
     );
-    expect(res).toEqual({ columnId: id, name: "reads", by: "Upper" });
+    expect(res).toEqual({ columnId: id, name: "reads", exportName: "reads", by: "Upper" });
   });
 
   test("a failed `transform` names the variables", async () => {
@@ -352,7 +370,7 @@ describe("get_pool_column", () => {
       await poolColumnResult(project, PROJECT, { columnId: id, transform: "nope.x" }),
     );
     expect(res).toMatch(/^ERROR: Transform failed: ReferenceError/);
-    expect(res).toMatch(/`spec`, `columnId`, `ref`, `path`, `producedBy`/);
+    expect(res).toMatch(/`spec`, `columnId`, `ref`, `path`, `exportName`, `producedBy`/);
   });
 });
 

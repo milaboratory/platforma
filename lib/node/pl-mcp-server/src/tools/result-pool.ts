@@ -261,6 +261,7 @@ export function poolColumnEntry(c: PoolColumn, titles: Map<string, string>, full
     columnId: c.columnId,
     ...(c.ref !== undefined ? { ref: c.ref } : {}),
     ...(c.path !== undefined ? { path: c.path } : {}),
+    exportName: c.exportName,
     producedBy: { blockId: c.producedBy, ...(title !== undefined ? { label: title } : {}) },
     name: spec.name,
     ...(label !== undefined ? { label } : {}),
@@ -341,12 +342,13 @@ export async function listPoolColumnsResult(
 /** Default timeout of a `transform` of `get_pool_column`, in milliseconds. */
 const DEFAULT_TRANSFORM_TIMEOUT = 5000;
 
-const POOL_COLUMN_TRANSFORM_VARIABLES = "`spec`, `columnId`, `ref`, `path`, `producedBy`";
+const POOL_COLUMN_TRANSFORM_VARIABLES =
+  "`spec`, `columnId`, `ref`, `path`, `exportName`, `producedBy`";
 
 /**
  * One column of the result pool with its whole spec (`get_pool_column`), or, with `transform`, the
  * value of that expression evaluated in the sandbox against it (variables `spec`, `columnId`, `ref`,
- * `path` and `producedBy`).
+ * `path`, `exportName` and `producedBy`).
  */
 export async function poolColumnResult(
   project: PoolProject,
@@ -390,6 +392,7 @@ export async function poolColumnResult(
             columnId: column.columnId,
             ref: column.ref,
             path: column.path,
+            exportName: column.exportName,
             producedBy,
           },
           input.transformTimeout ?? DEFAULT_TRANSFORM_TIMEOUT,
@@ -408,6 +411,7 @@ export async function poolColumnResult(
       columnId: column.columnId,
       ...(column.ref !== undefined ? { ref: column.ref } : {}),
       ...(column.path !== undefined ? { path: column.path } : {}),
+      exportName: column.exportName,
       producedBy,
       ...(pool.isComplete ? {} : { isComplete: false, note: POOL_NOT_COMPLETE_NOTE }),
       spec: column.spec,
@@ -434,8 +438,9 @@ export function registerResultPoolTools(server: ToolRegistrar, ctx: ToolContext)
       annotations: hints.read,
       description:
         `${WHAT_THE_POOL_IS} List those columns with their specs, a page at a time: \`{ total, ` +
-        "offset, hasMore, nextOffset?, isComplete?, columns: [{ columnId, ref?, path?, producedBy: { " +
-        "blockId, label? }, name, label?, valueType, axes: [{ name, type, domain?, label? }], " +
+        "offset, hasMore, nextOffset?, isComplete?, columns: [{ columnId, ref?, path?, " +
+        "exportName, producedBy: { blockId, label? }, name, label?, valueType, axes: [{ name, " +
+        "type, domain?, label? }], " +
         'domain?, contextDomain?, annotations? }] }` (annotations with `detail: "full"`). ' +
         "With `blockId`, the pool as that block sees it; without, every block's columns. " +
         "Use it to see what data a project has, and to write or check the column selector of a " +
@@ -444,9 +449,10 @@ export function registerResultPoolTools(server: ToolRegistrar, ctx: ToolContext)
         "or an array of them, as `resultPool.getOptions(…)` takes them; the result is what the " +
         "selector matches here. `anchors` lists the columns reachable from those columns, through " +
         "linker columns too, with discovered ids and the linker ids in `path`; `ref` is the " +
-        "object form of a leaf's `columnId`. " +
-        "Specs only, no values. To configure a block, use the choices in its own option outputs " +
-        "(get_block_outputs), not this list.",
+        "object form of a leaf's `columnId`; `exportName` is the name its block exports the " +
+        "column under. Specs only, no values. A block's choices are in its own option outputs " +
+        "(get_block_outputs); a column's `ref`, or its `columnId` when it has a `ref`, fits a " +
+        "block field of that form (get_block_contract).",
       inputSchema: z.object({
         projectId: projectIdInput.describe("Project ID"),
         blockId: blockIdInput
@@ -536,9 +542,9 @@ export function registerResultPoolTools(server: ToolRegistrar, ctx: ToolContext)
       annotations: hints.read,
       description:
         "Get one column of the result pool with its whole spec: `{ columnId, ref?, path?, " +
-        "producedBy: { blockId, label? }, isComplete?, spec }`, the spec with every domain and " +
-        "annotation of the column and its axes. Column ids come from list_pool_columns. Specs " +
-        "only, no values: get_column_values reads them. " +
+        "exportName, producedBy: { blockId, label? }, isComplete?, spec }`, the spec with every " +
+        "domain and annotation of the column and its axes. Column ids come from " +
+        "list_pool_columns. Specs only, no values: get_column_values reads them. " +
         "Read part of a large spec with `transform`, e.g. `spec.annotations`.",
       inputSchema: z.object({
         projectId: projectIdInput.describe("Project ID"),
