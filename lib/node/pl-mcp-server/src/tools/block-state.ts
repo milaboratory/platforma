@@ -13,7 +13,7 @@ import {
   pluginOf,
   readStorageView,
 } from "./block-storage";
-import { clip, summarizeOutputs } from "./tokens";
+import { clip, outputsView } from "./tokens";
 import {
   blockStatus,
   buildReadiness,
@@ -571,7 +571,7 @@ async function settleNow(
           runningUpstreams: settle.runningUpstreams,
         }),
     readiness,
-    outputs: summarizeOutputs(settle.state.outputs),
+    ...outputsView(settle.state.outputs),
     ...(imports !== undefined ? { imports } : {}),
     ...(notes.length > 0 ? { note: notes.join(" ") } : {}),
   };
@@ -661,8 +661,9 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
         "Get one block: its data (the configuration set_block_data writes), the data of its " +
         "plugins, and a summary of its outputs.\n\n" +
         "Default result: `{ dataVersion, data, plugins?, outputs: [{ key, " +
-        "status, hasValue, tokensEstimate?, error? }], outputsSettled, readiness }`. Output " +
-        "`status` is ok, pending (no final value yet) or error, with the error text; " +
+        "status, hasValue, tokensEstimate? }], outputsNote?, outputsSettled, readiness }`. " +
+        "Output `status` is ok, pending (no final value yet) or error; `outputsNote` says how " +
+        "to read an error. " +
         "`outputsSettled` is true when no output is pending. `readiness`: `{ status, blockers: " +
         "[{ kind, message, blockId? }], warnings, prerun, prerunReason? }`, why the block can or " +
         "cannot run, in the words of the block's own model (kind args), or a missing reference " +
@@ -756,7 +757,7 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
         "By default the call then waits (up to `timeout`) for the block's outputs to settle on " +
         "the new data: the pre-run outputs (option lists, previews) recompute without run_block.\n\n" +
         "Result: `{ ok, unchanged?, changes: [{ path, op, from?, to? }], moreChanges?, settled, " +
-        "waitedMs, readiness, outputs, superseded?, note? }`: at most 50 changed paths; " +
+        "waitedMs, readiness, outputs, outputsNote?, superseded?, note? }`: at most 50 changed paths; " +
         "`settled` false comes with `pendingOutputs`, `waitingOn` (a block above that is running " +
         "or has not run) and `runningUpstreams`, or with `settleError` when the block could not " +
         "be read after the write (the write was made: do not repeat it); `readiness` as get_block_state gives it, the block's own messages " +
