@@ -25,25 +25,28 @@ const columnSpec: PObjectSpec = { kind: "PColumn", name: "pl7.app/abundance" };
 /** One pool entry: its spec, plus its content or the error its export failed with. */
 type Entry = { ref: PlRef; obj: PObjectSpec; data?: unknown };
 
-/** The pool as a block model sees it: specs by ref, the whole list, and the data with errors. */
+/**
+ * The pool as a block model sees it: specs by ref and the whole list, and each block's ctx to
+ * read one export's data from. No pool-wide data read, so a call to one fails the test.
+ */
 function pool(entries: Entry[]) {
-  const withData = entries
-    .filter((entry) => entry.data !== undefined)
-    .map((entry) => ({
-      ref: entry.ref,
-      obj: {
-        spec: entry.obj,
-        data:
-          entry.data instanceof Error
-            ? { ok: false, error: entry.data }
-            : { ok: true, value: JSON.stringify(entry.data) },
-      },
-    }));
   (globalThis as { cfgRenderCtx?: unknown }).cfgRenderCtx = {
     getSpecsFromResultPool: () => ({ entries, isComplete: true }),
     getSpecFromResultPoolByRef: (blockId: string, name: string) =>
       entries.find((entry) => entry.ref.blockId === blockId && entry.ref.name === name)?.obj,
-    getDataWithErrorsFromResultPool: () => ({ entries: withData, isComplete: true }),
+    getUpstreamBlockCtx: () =>
+      [...new Set(entries.map((entry) => entry.ref.blockId))].map((blockId) => ({
+        blockId,
+        prodCtx: blockId,
+      })),
+    // a traversal throws a field's error and is undefined for a field not set yet
+    resolveWithCommon: (blockId: string, _: unknown, step: { field: string }) => {
+      const data = entries.find(
+        (entry) => entry.ref.blockId === blockId && `${entry.ref.name}.data` === step.field,
+      )?.data;
+      if (data instanceof Error) throw data;
+      return data === undefined ? undefined : JSON.stringify(data);
+    },
     // the accessor over a ready export: its handle here is the JSON itself
     getIsReadyOrError: () => true,
     getError: () => undefined,
@@ -145,6 +148,14 @@ describe("ExperimentDesign.getData", () => {
       { ref: ref("design.d1"), obj: designSpec("Campaign 1"), data: new Error("export failed") },
     ]);
     expect(read).toThrow("export failed");
+  });
+
+  test("is undefined while the publishing block has no ctx yet", () => {
+    pool([{ ref: ref("design.d1"), obj: designSpec("Campaign 1"), data: emptyDesign }]);
+    const ctx = (globalThis as { cfgRenderCtx: { getUpstreamBlockCtx: () => unknown[] } })
+      .cfgRenderCtx;
+    ctx.getUpstreamBlockCtx = () => [{ blockId: "b1" }];
+    expect(read()).toBeUndefined();
   });
 
   test("throws when the content is a design of a schema version this SDK does not know", () => {

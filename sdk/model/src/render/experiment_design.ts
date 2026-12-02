@@ -3,7 +3,8 @@
 // A design is published as one pool object per design, not as a column, so the column access
 // API does not see it: it drops exports that are not columns. These accessors therefore go to
 // the render ctx primitives directly rather than through `ResultPool`, whose class is
-// deprecated and whose `ctx.*` successors do not exist yet.
+// deprecated and whose `ctx.*` successors do not exist yet. Data is read one export at a time
+// off its block's ctx, as `columns/data_column.ts` reads `<name>.data`.
 import type {
   ExperimentDesignData,
   ExperimentDesignSpec,
@@ -36,14 +37,18 @@ export type ExperimentDesign = {
 };
 
 function readData(ref: PlRef): ExperimentDesignData | undefined {
-  // Read through the collection that keeps errors: the by-ref read turns a failed export into
-  // undefined, which a caller cannot tell from one that is still being computed.
-  const entry = getCfgRenderCtx()
-    .getDataWithErrorsFromResultPool()
-    .entries.find((e) => e.ref.blockId === ref.blockId && e.ref.name === ref.name);
-  if (entry === undefined) return undefined;
-  if (!entry.obj.data.ok) throw entry.obj.data.error;
-  const accessor = new TreeNodeAccessor(entry.obj.data.value, [ref.blockId, ref.name]);
+  // The by-ref pool read turns a failed export into undefined, which a caller cannot tell from
+  // one still being computed. A traversal keeps the field's error and throws it.
+  const block = getCfgRenderCtx()
+    .getUpstreamBlockCtx()
+    .find((b) => b.blockId === ref.blockId);
+  if (block?.prodCtx === undefined) return undefined;
+  const accessor = new TreeNodeAccessor(block.prodCtx, [ref.blockId, "prodCtx"]).traverse({
+    field: `${ref.name}.data`,
+    assertFieldType: "Input",
+    allowPermanentAbsence: true,
+  });
+  if (accessor === undefined) return undefined;
   const data = accessor.getDataAsJsonOrUndefined<ExperimentDesignData>();
   if (data === undefined) return undefined;
   if (data.schemaVersion !== EXPERIMENT_DESIGN_SCHEMA_VERSION) {
