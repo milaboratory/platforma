@@ -1,7 +1,7 @@
 import type { PluginHandle, PluginName } from "@platforma-sdk/model";
 import { isBlockStorage } from "@platforma-sdk/model";
 import { importsOf, type ImportsSummary } from "./imports";
-import { estimateTokens, summarizeOutputs, type OutputSummary } from "./tokens";
+import { estimateTokens, outputsView, type OutputsView } from "./tokens";
 import {
   bytesLength,
   isBytesStub,
@@ -101,10 +101,10 @@ export function boundData(data: unknown, hint: string): BoundedData {
 export type BlockView = {
   dataVersion: string | undefined;
   plugins?: Record<string, { name: string; dataVersion: string | undefined } & BoundedData>;
-  outputs: OutputSummary[];
   /** The files the block imports, when its outputs carry import progress. */
   imports?: ImportsSummary;
-} & BoundedData;
+} & OutputsView &
+  BoundedData;
 
 /**
  * The shared block view: data (or its outline), plugin data, the output summary and, when the
@@ -114,13 +114,13 @@ export type BlockView = {
  */
 export function blockView(state: { blockStorage: unknown; outputs?: unknown }): BlockView {
   const rawOutputs = isRecord(state.outputs) ? state.outputs : undefined;
-  const outputs = summarizeOutputs(rawOutputs);
+  const outputs = outputsView(rawOutputs);
   const imports = importsOf(rawOutputs);
   const storage = readStorageView(state.blockStorage);
   const view: BlockView = {
     dataVersion: storage.dataVersion,
     ...boundData(storage.data, "Use get_block_state with `transform`, e.g. `data.someKey`."),
-    outputs,
+    ...outputs,
     ...(imports !== undefined ? { imports } : {}),
   };
   const plugins = Object.entries(storage.plugins);

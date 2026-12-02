@@ -512,7 +512,8 @@ export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext
         "does not.\n\n" +
         "By default the call then waits (up to `timeout`) for the block's outputs to settle on " +
         "the new data, as set_block_data does.\n\n" +
-        "Result: `{ ok, unchanged?, settled, waitedMs, readiness, outputs, superseded?, note? }`, " +
+        "Result: `{ ok, unchanged?, settled, waitedMs, readiness, outputs, outputsNote?, superseded?, " +
+        "note? }`, " +
         "as set_block_data gives them, without the changed paths.",
       inputSchema: setBlockParamsInput,
     },
