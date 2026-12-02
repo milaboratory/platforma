@@ -22,6 +22,7 @@ import {
   QUERY_MAX_ROWS,
   queryTableResult,
 } from "./data-query";
+import { NAMED_OUTPUT_ERRORS_CHARS, OUTPUT_ERROR_CHARS } from "./tokens";
 
 /** The JSON of a tool result, or its error text prefixed with `ERROR: `. */
 function out(result: { content: { text: string }[]; isError?: boolean }): any {
@@ -520,6 +521,47 @@ describe("get_block_outputs", () => {
     ).outputs;
     expect(Object.keys(r.data)).toEqual(["__proto__", "constructor"]);
     expect(JSON.stringify(r.data)).toBe('{"__proto__":{"a":1},"constructor":2}');
+  });
+
+  test("an output named in `keys` gives its error whole; unnamed, it is cut short", async () => {
+    const { driver } = fakeDriver();
+    const chain = `${"run failed in a step above\n".repeat(40)}caused by: out of memory`;
+    const failed = { ok: false, errors: [{ message: chain }] };
+    const named = out(
+      await blockOutputsResult({ main: failed, other: failed }, driver, {
+        block,
+        keys: ["main"],
+        maxColumns: 2,
+        resolveHandles: "full",
+      }),
+    ).outputs;
+    expect(named).toEqual({ main: { ok: false, status: "error", error: chain } });
+    const all = out(
+      await blockOutputsResult({ main: failed, other: failed }, driver, {
+        block,
+        maxColumns: 2,
+        resolveHandles: "full",
+      }),
+    ).outputs;
+    expect(all.main.error).toHaveLength(OUTPUT_ERROR_CHARS);
+    expect(all.main.error).not.toContain("out of memory");
+  });
+
+  test("named errors over the budget share it, each keeping its end", async () => {
+    const { driver } = fakeDriver();
+    const long = { ok: false, errors: [{ message: `${"x".repeat(30_000)} root cause` }] };
+    const r = out(
+      await blockOutputsResult({ a: long, b: long }, driver, {
+        block,
+        keys: ["a", "b"],
+        maxColumns: 2,
+        resolveHandles: "full",
+      }),
+    ).outputs;
+    for (const key of ["a", "b"]) {
+      expect(r[key].error).toHaveLength(NAMED_OUTPUT_ERRORS_CHARS / 2);
+      expect(r[key].error.endsWith("x root cause")).toBe(true);
+    }
   });
 
   test("`resolveHandles: none` leaves handles as they are", async () => {

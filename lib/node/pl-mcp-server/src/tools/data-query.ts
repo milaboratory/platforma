@@ -36,7 +36,16 @@ import type { ToolContext, ToolRegistrar } from "./types";
 import { expressionTimeoutText, safeEval } from "./sandbox";
 import { errorResult, hints, textResult, transformFailedResult } from "./types";
 import { findBlock, STALE_RESULTS_NOTE } from "./readiness";
-import { summarizeOutputs } from "./tokens";
+import {
+  clip,
+  clipMiddle,
+  NAMED_OUTPUT_ERRORS_CHARS,
+  OUTPUT_ERROR_CHARS,
+  OUTPUT_ERROR_TEXTS,
+  outputErrorText,
+  summarizeOutputs,
+  type OutputSummary,
+} from "./tokens";
 import { isRecord } from "./value-outline";
 
 const HEX_HASH_RE = /^[a-f0-9]{64}$/;
@@ -608,10 +617,33 @@ export type BlockOutputsOptions = {
 };
 
 /**
+ * The error texts of the failed outputs among `selected`, by output key. Outputs the caller named
+ * give theirs whole, unless together they pass {@link NAMED_OUTPUT_ERRORS_CHARS}: then each is cut
+ * in the middle to its share, keeping the root cause at the end. Otherwise the first
+ * {@link OUTPUT_ERROR_TEXTS} give theirs cut at {@link OUTPUT_ERROR_CHARS}.
+ */
+function outputErrors(
+  selected: Record<string, unknown>,
+  summaries: Map<string, OutputSummary>,
+  named: boolean,
+): Map<string, string> {
+  const texts: [string, string][] = [];
+  for (const [key, output] of Object.entries(selected)) {
+    if (summaries.get(key)?.status !== "error") continue;
+    if (!named && texts.length >= OUTPUT_ERROR_TEXTS) break;
+    const text = outputErrorText(output);
+    if (text !== undefined) texts.push([key, text]);
+  }
+  if (!named) return new Map(texts.map(([key, text]) => [key, clip(text, OUTPUT_ERROR_CHARS)]));
+  const share = Math.floor(NAMED_OUTPUT_ERRORS_CHARS / Math.max(1, texts.length));
+  return new Map(texts.map(([key, text]) => [key, clipMiddle(text, share)]));
+}
+
+/**
  * The outputs of a block for `get_block_outputs`: `{ calculationStatus, stale, note?, outputs }`,
  * `outputs` output key → value, PFrame and PTable handles summed up (once per handle). An output
- * that failed, or has no value, gives its `status` and the error text instead. `note` says when
- * the results are from an earlier configuration.
+ * that failed, or has no value, gives its `status` and the error text instead
+ * ({@link outputErrors}). `note` says when the results are from an earlier configuration.
  */
 export async function blockOutputsResult(
   outputs: Record<string, unknown>,
@@ -632,6 +664,7 @@ export async function blockOutputsResult(
   const selected = Object.fromEntries(keys.map((k) => [k, outputs[k]]));
   const summaries = new Map(summarizeOutputs(selected).map((s) => [s.key, s]));
   const cache = new Map<string, unknown>();
+  const errorOf = outputErrors(selected, summaries, options.keys !== undefined);
 
   const result: Record<string, unknown> = {};
   for (const key of keys) {
@@ -639,10 +672,11 @@ export async function blockOutputsResult(
     const value = isRecord(output) ? output.value : undefined;
     const summary = summaries.get(key);
     if (summary === undefined || !summary.hasValue) {
+      const error = errorOf.get(key);
       result[key] = {
         ok: summary?.ok ?? false,
         status: summary?.status ?? "error",
-        ...(summary?.error !== undefined ? { error: summary.error } : {}),
+        ...(error !== undefined ? { error } : {}),
       };
       continue;
     }
@@ -693,7 +727,8 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
         'a handle already summed up earlier appears as `{ sameAs: "<path>" }`, the path to its summary ' +
         "in this result written as a JS accessor (`main.table`, `list[0]`). " +
         "An output that failed or has no value gives `{ ok, status, error? }` instead: status " +
-        "error with the error text, or pending. " +
+        "error with the error text (whole for an output named in `keys`, else cut short), or " +
+        "pending. " +
         "Use this to discover block results and available data before querying tables.",
       inputSchema: z.object({
         projectId: projectIdInput.describe("Project ID"),
