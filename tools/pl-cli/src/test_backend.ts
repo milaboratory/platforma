@@ -7,6 +7,8 @@ export interface FakeLoginMethod {
   id: string;
   title: string;
   description: string;
+  /** SSO methods only. */
+  issuer?: string;
 }
 
 /** State of the fake Backend at one address. */
@@ -23,14 +25,16 @@ export interface FakeBackend {
   calls: string[];
   /** Instance ID that the full connection reports, when it differs from the ping answer. */
   instanceIdAfterInit?: string;
-  /** Issuer to write into the tokens that this Backend issues. Default: its instance ID. */
-  tokenIssuer?: string;
+  /** Issuer to write into the tokens that this Backend issues. Default: its instance ID.
+   * `null`: no issuer (a Backend older than v3.6.0). */
+  tokenIssuer?: string | null;
 }
 
 /** Makes an unsigned JWT with the claims that the Backend writes. */
 export function fakeToken(
   login: string,
-  iss: string,
+  /** `undefined`: no `iss` claim, as Backends older than v3.6.0 issue. */
+  iss: string | undefined,
   opts: { iat?: number; exp?: number } = {},
 ): string {
   const now = Math.floor(Date.now() / 1000);
@@ -70,7 +74,8 @@ function backendAt(address: string): FakeBackend {
 }
 
 function issue(b: FakeBackend, login: string): { jwtToken: string } {
-  return { jwtToken: fakeToken(login, b.tokenIssuer ?? b.instanceId) };
+  const iss = b.tokenIssuer === null ? undefined : (b.tokenIssuer ?? b.instanceId);
+  return { jwtToken: fakeToken(login, iss) };
 }
 
 /** Module factory for `vi.mock("@milaboratories/pl-client", ...)`. */

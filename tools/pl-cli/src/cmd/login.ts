@@ -6,9 +6,9 @@ import {
   type UnauthenticatedPlClient,
 } from "@milaboratories/pl-client";
 import { addOptions, AddressOptions } from "../cmd-opts";
-import { probeInstance } from "../connection";
+import { OldBackendMessage, MinSessionBackendVersion, probeInstance } from "../connection";
 import { parsePlToken } from "../jwt";
-import { outputText } from "../output";
+import { formatTable, outputJson, outputText } from "../output";
 import { promptLine } from "../prompt";
 import { SessionStore, type SessionLoginKind } from "../session_store";
 import { openInBrowser, runOidcLogin, sanitizeForTerminal } from "../sso";
@@ -16,24 +16,36 @@ import { openInBrowser, runOidcLogin, sanitizeForTerminal } from "../sso";
 export default function loginCommand(): Command {
   const cmd = new Command("login").description(
     "Sign in to a Backend and store the session. Later commands to the same Backend instance use " +
-      "the stored session. The default method is SSO when the Backend offers it; give --user " +
-      "(and --password) to sign in with a login and password instead.",
+      "the stored session. Select the login method with --method <id>; see the IDs with " +
+      `--list-methods. Needs Backend v${MinSessionBackendVersion} or newer.`,
   );
 
   addOptions(cmd, AddressOptions());
   cmd.addOption(
-    new Option("-u, --user <user>", "Sign in with this login and a password").env("PL_USER"),
+    new Option(
+      "--method <id>",
+      "ID of the login method (SSO provider, password or token method). Required to sign in",
+    ),
+  );
+  cmd.addOption(
+    new Option("--list-methods", "Show the login methods of the Backend and exit; do not sign in"),
+  );
+  cmd.addOption(
+    new Option("-f, --format <format>", "Output format of --list-methods")
+      .choices(["text", "json"])
+      .default("text"),
+  );
+  cmd.addOption(
+    new Option("-u, --user <user>", "Login for a password method. Asked for when not given").env(
+      "PL_USER",
+    ),
   );
   cmd.addOption(
     new Option(
       "-p, --password <password>",
-      "Password (or access token) for --user. Asked for when not given",
+      "Password, or the token for a token method. Asked for when not given",
     ).env("PL_PASSWORD"),
   );
-  cmd.addOption(
-    new Option("--method <id>", "ID of the login method to use, as the Backend advertises it"),
-  );
-  cmd.addOption(new Option("--sso", "Use the SSO login method even when --user is given"));
   cmd.addOption(
     new Option("--no-browser", "Do not open a browser for SSO; only print the sign-in URL"),
   );
@@ -48,7 +60,8 @@ export default function loginCommand(): Command {
   );
 
   cmd.action(async (flags) => {
-    await login(flags);
+    if (flags.listMethods) await listMethods(flags);
+    else await login(flags);
   });
 
   return cmd;
@@ -59,9 +72,44 @@ export interface LoginFlags {
   user?: string;
   password?: string;
   method?: string;
-  sso?: boolean;
   browser?: boolean;
   timeout?: number;
+}
+
+/** Formats login methods as a table: ID, KIND, TITLE, ISSUER (SSO only). */
+export function formatLoginMethods(methods: LoginMethod[]): string {
+  if (methods.length === 0) return "The Backend advertises no login methods.";
+  return formatTable(
+    ["ID", "KIND", "TITLE", "ISSUER"],
+    methods.map((m) => [
+      sanitizeForTerminal(m.id),
+      m.kind,
+      sanitizeForTerminal(m.title),
+      m.kind === "sso" ? sanitizeForTerminal(m.issuer) : "",
+    ]),
+  );
+}
+
+/** Prints the login methods of the Backend at `flags.address`. Does not sign in. */
+export async function listMethods(flags: {
+  address: string;
+  format?: "text" | "json";
+}): Promise<void> {
+  const { unauth } = await probeInstance(plAddressToConfig(flags.address));
+  try {
+    const methods = unauth.loginMethods();
+    if (flags.format === "json")
+      outputJson(
+        methods.map((m) =>
+          m.kind === "sso"
+            ? { id: m.id, kind: m.kind, title: m.title, issuer: m.issuer }
+            : { id: m.id, kind: m.kind, title: m.title },
+        ),
+      );
+    else outputText(formatLoginMethods(methods));
+  } finally {
+    await unauth.ll.close();
+  }
 }
 
 /** Signs in to the Backend at `flags.address` and stores the session. */
@@ -90,9 +138,10 @@ export async function login(
     const claims = parsePlToken(token);
     // Sessions are keyed by the instance ID from the ping answer. A token of another instance
     // would be stored under the wrong key, so store nothing.
+    if (claims.issuer === undefined) throw new Error(OldBackendMessage);
     if (claims.issuer !== instanceId)
       throw new Error(
-        `The token is for instance ${claims.issuer ?? "(none)"}, but the ping answer names ` +
+        `The token is for instance ${claims.issuer}, but the ping answer names ` +
           `instance ${instanceId}. No session was stored. Make sure that one Backend answers at ` +
           `${flags.address} and try again.`,
       );
@@ -118,34 +167,29 @@ export async function login(
   }
 }
 
-/** Selects the login method: `--method` by ID; `--sso`; a password method when `--user` or
- * `--password` is given; else SSO when the Backend offers it, else a password method.
- * Returns undefined for an old Backend that advertises no methods (password sign-in). */
+/** Selects the login method named by `--method`. The method is never chosen implicitly, so
+ * the user always knows which identity provider gets the sign-in.
+ *
+ * Exception: an old Backend that requires authentication but advertises no method that pl-cli
+ * can use (no auth:v2). Without `--method`, this returns undefined, and the caller signs in with
+ * login and password on the legacy path. */
 function pickMethod(unauth: UnauthenticatedPlClient, flags: LoginFlags): LoginMethod | undefined {
   const methods = unauth.loginMethods();
-  const describe = () =>
-    methods.length === 0
-      ? "The Backend advertises no login methods."
-      : `Login methods of the Backend: ${methods.map((m) => `${m.id} (${m.kind})`).join(", ")}.`;
-
-  if (flags.method !== undefined) {
-    const found = methods.find((m) => m.id === flags.method);
-    if (found === undefined)
-      throw new Error(`The Backend has no login method "${flags.method}". ${describe()}`);
-    return found;
+  if (flags.method === undefined) {
+    if (methods.length === 0) return undefined;
+    throw new Error(
+      `Select a login method with --method <id>. Login methods of the Backend:\n\n` +
+        `${formatLoginMethods(methods)}\n\n` +
+        `Run: pl-cli login -a ${flags.address} --method <id>`,
+    );
   }
-  const sso = methods.find((m) => m.kind === "sso");
-  const password = methods.find((m) => m.kind === "basic" || m.kind === "token");
-  if (flags.sso) {
-    if (sso === undefined) throw new Error(`The Backend offers no SSO login. ${describe()}`);
-    return sso;
-  }
-  if (flags.user !== undefined || flags.password !== undefined) {
-    if (password === undefined && methods.length > 0)
-      throw new Error(`The Backend offers no password login. ${describe()}`);
-    return password;
-  }
-  return sso ?? password;
+  const found = methods.find((m) => m.id === flags.method);
+  if (found === undefined)
+    throw new Error(
+      `The Backend has no login method "${flags.method}". Login methods of the Backend:\n\n` +
+        formatLoginMethods(methods),
+    );
+  return found;
 }
 
 async function passwordLogin(

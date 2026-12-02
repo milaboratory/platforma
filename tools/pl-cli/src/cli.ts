@@ -38,7 +38,8 @@ Credentials in the address URL (http://user:password@host) count as --user/--pas
 Environment variables count as the flags: a PL_USER or PL_ADMIN_USER in your shell
 selects that login's stored session, and PL_USER with PL_PASSWORD bypasses the
 stored sessions. pl-cli prints a note when it takes credentials from the environment.
-Sign in once with "pl-cli login". Sessions are keyed by the instance ID from the
+Sign in once with "pl-cli login" (needs Backend v3.6.0 or newer; on older Backends
+give --user/--password with each command). Sessions are keyed by the instance ID from the
 ping answer of the Backend, not by its address. They are stored in
 ~/.platforma/pl-cli.sessions (override with PL_CLI_SESSIONS_FILE).`,
   );

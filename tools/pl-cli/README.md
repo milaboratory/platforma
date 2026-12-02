@@ -14,10 +14,30 @@ Give the Backend address with `-a, --address` or `PL_ADDRESS`.
 Sign in one time with `pl-cli login`. pl-cli stores the session. Later commands to the same Backend
 use the stored session and do not ask for credentials.
 
+`pl-cli login` and stored sessions need **Backend v3.6.0 or newer**. Older Backends issue tokens
+without the instance ID; pl-cli then stops with a message. On older Backends, give `--user` and
+`--password` with each command.
+
+You always select the login method (identity provider, password or token method) by its ID.
+pl-cli never selects one for you. First show the methods of the Backend:
+
 ```sh
-pl-cli login -a https://platforma.example.com     # SSO, when the Backend offers it
-pl-cli login -a localhost:6345 -u alice           # login and password; pl-cli asks for the password
-pl-cli project list -a localhost:6345             # uses the stored session
+pl-cli login -a https://platforma.example.com --list-methods
+```
+
+```
+ID           KIND   TITLE          ISSUER
+-----------  -----  -------------  ------------------------
+corp-sso     sso    Corporate SSO  https://corp.example.com
+ldap         basic  LDAP
+```
+
+Then sign in with one of them:
+
+```sh
+pl-cli login -a https://platforma.example.com --method corp-sso   # SSO in the browser
+pl-cli login -a localhost:6345 --method ldap -u alice             # pl-cli asks for the password
+pl-cli project list -a localhost:6345                             # uses the stored session
 ```
 
 ### SSO
@@ -39,15 +59,23 @@ remote host over SSH, forward that port (for example `ssh -L 8085:127.0.0.1:8085
 
 `pl-cli login` waits 300 seconds for the sign-in. Change this with `--timeout <seconds>`.
 
-### Other Login Methods
+### Login Options
 
-| Option                      | Result                                                                                         |
-| --------------------------- | ---------------------------------------------------------------------------------------------- |
-| (none)                      | SSO if the Backend offers it, else login and password                                          |
-| `-u, --user <login>`        | Login and password (static user list, LDAP). pl-cli asks for the password if `-p` is not given |
-| `-p, --password <password>` | Password, or the access token for a token login method                                         |
-| `--sso`                     | SSO, also when `--user` is given                                                               |
-| `--method <id>`             | The login method with this ID. The error message lists the IDs of the Backend                  |
+| Option                      | Result                                                                                      |
+| --------------------------- | ------------------------------------------------------------------------------------------- |
+| `--method <id>`             | Required. The login method with this ID. Without it, pl-cli shows the methods and stops     |
+| `--list-methods`            | Shows ID, kind, title and SSO issuer of each method (`-f json` for JSON), then stops        |
+| `-u, --user <login>`        | Login for a password method (static user list, LDAP). pl-cli asks for it if it is not given |
+| `-p, --password <password>` | Password, or the token of a token method. pl-cli asks for it (hidden input) if not given    |
+| `--no-browser`              | SSO: only print the sign-in URL                                                             |
+| `--timeout <seconds>`       | SSO: how long to wait for the sign-in (default 300)                                         |
+
+`--user` and `--password` do not select the method; they only give the credentials for the
+selected password or token method.
+
+If the Backend needs no authentication, `pl-cli login` says so and stores nothing. If an old
+Backend advertises no login method that pl-cli can use, `pl-cli login` without `--method` signs in
+with login and password.
 
 ## Credential Precedence
 

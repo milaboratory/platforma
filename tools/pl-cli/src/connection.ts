@@ -141,6 +141,15 @@ export async function createAdminPlConnection(opts: AdminConnectionOptions): Pro
   return pl;
 }
 
+/** Minimum Backend version for `pl-cli login` and stored sessions: since this version the
+ * Backend writes its instance ID into the `iss` claim of the tokens it issues. */
+export const MinSessionBackendVersion = "3.6.0";
+
+/** Message for a token without `iss`: the Backend is too old for stored sessions. */
+export const OldBackendMessage =
+  `This Backend is older than v${MinSessionBackendVersion}; pl-cli login and stored sessions ` +
+  `need v${MinSessionBackendVersion} or newer; use --user/--password per command.`;
+
 /** Message for a Backend that refused or expired a stored session. */
 export function sessionRefusedMessage(s: UsedSession, reason: "expired" | "refused"): string {
   const what =
@@ -161,9 +170,10 @@ function pickSession(
     // The Backend accepts only tokens that it issued, but do not send a token of another
     // Backend to this one at all.
     const { issuer } = parsePlToken(stored.token);
+    if (issuer === undefined) throw new SessionRequiredError(OldBackendMessage);
     if (issuer !== instanceId)
       throw new SessionRequiredError(
-        `The stored session of "${stored.login}" holds a token of instance ${issuer ?? "(none)"}, ` +
+        `The stored session of "${stored.login}" holds a token of instance ${issuer}, ` +
           `not of instance ${instanceId}. It was not sent. Run "pl-cli login" to sign in again.`,
       );
     return stored;

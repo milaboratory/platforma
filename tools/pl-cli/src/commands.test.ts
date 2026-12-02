@@ -7,7 +7,8 @@ import { backends, fakeToken, initCalls, mockPlClient, newFakeBackend } from "./
 vi.mock("@milaboratories/pl-client", (importOriginal) => mockPlClient(importOriginal));
 
 const sso = vi.hoisted(() => ({ runs: [] as { nonce: string; clientSecret?: string }[] }));
-vi.mock("./sso", () => ({
+vi.mock("./sso", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   openInBrowser: async () => true,
   runOidcLogin: async (args: {
     nonce: string;
@@ -67,10 +68,28 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+const twoSso = [
+  {
+    kind: "sso" as const,
+    id: "corp-sso",
+    title: "Corporate SSO",
+    description: "",
+    issuer: "https://corp.example.com",
+  },
+  { kind: "basic" as const, id: "ldap", title: "LDAP", description: "" },
+  {
+    kind: "sso" as const,
+    id: "partner-sso",
+    title: "Partner SSO",
+    description: "",
+    issuer: "https://partner.example.com",
+  },
+];
+
 describe("login", () => {
   test("password login stores only the Backend token, keyed by instance ID", async () => {
     backends.set(ADDR, newFakeBackend("inst-A"));
-    await cli("login", "-a", ADDR, "-u", "alice", "-p", "secret");
+    await cli("login", "-a", ADDR, "--method", "htpasswd", "-u", "alice", "-p", "secret");
 
     const s = store.get("inst-A");
     expect(s?.login).toBe("alice");
@@ -80,47 +99,85 @@ describe("login", () => {
     expect(out.join("\n")).toMatch(/Signed in .* as "alice"/);
   });
 
-  test("SSO is the default when advertised; passes the client secret; stores no IdP tokens", async () => {
-    backends.set(
-      ADDR,
-      newFakeBackend("inst-A", {
-        methods: [
-          { kind: "basic", id: "htpasswd", title: "Password", description: "" },
-          { kind: "sso", id: "corp-sso", title: "Corporate SSO", description: "" },
-        ],
-      }),
-    );
-    await cli("login", "-a", ADDR, "--no-browser");
+  test("SSO with --method: passes the client secret; stores no IdP tokens", async () => {
+    backends.set(ADDR, newFakeBackend("inst-A", { methods: twoSso }));
+    await cli("login", "-a", ADDR, "--method", "partner-sso", "--no-browser");
 
     expect(sso.runs).toEqual([{ nonce: "n-1", clientSecret: "cs" }]);
-    expect(backends.get(ADDR)?.calls).toContain("loginSSO:idp-token-response:corp-sso");
+    expect(backends.get(ADDR)?.calls).toContain("beginSSO:partner-sso");
+    expect(backends.get(ADDR)?.calls).toContain("loginSSO:idp-token-response:partner-sso");
     expect(store.get("inst-A")?.login).toBe("sso-user");
-    expect(store.get("inst-A")?.loginMethod).toEqual({ id: "corp-sso", kind: "sso" });
+    expect(store.get("inst-A")?.loginMethod).toEqual({ id: "partner-sso", kind: "sso" });
     expect(JSON.stringify(store.read())).not.toContain("idp-token-response");
   });
 
-  test("--user selects password login even when SSO is advertised; --method picks by ID", async () => {
-    backends.set(
-      ADDR,
-      newFakeBackend("inst-A", {
-        methods: [
-          { kind: "sso", id: "corp-sso", title: "SSO", description: "" },
-          { kind: "basic", id: "ldap", title: "LDAP", description: "" },
-        ],
-      }),
-    );
-    await cli("login", "-a", ADDR, "-u", "alice", "-p", "secret");
+  test("--method is required: no implicit choice, the error shows the methods", async () => {
+    backends.set(ADDR, newFakeBackend("inst-A", { methods: twoSso }));
+    // Credentials do not select a method either.
+    for (const args of [[], ["-u", "alice", "-p", "secret"]])
+      await expect(cli("login", "-a", ADDR, ...args)).rejects.toThrow(
+        /Select a login method with --method <id>[\s\S]*corp-sso\s+sso\s+Corporate SSO\s+https:\/\/corp\.example\.com[\s\S]*ldap\s+basic\s+LDAP[\s\S]*Run: pl-cli login -a 127\.0\.0\.1:16345 --method <id>/,
+      );
     expect(sso.runs).toHaveLength(0);
-    expect(backends.get(ADDR)?.calls).toContain("login:alice:ldap");
+    expect(backends.get(ADDR)?.calls.filter((c) => c.startsWith("login"))).toEqual([]);
 
     await expect(cli("login", "-a", ADDR, "--method", "nope")).rejects.toThrow(
-      /no login method "nope".*corp-sso \(sso\), ldap \(basic\)/,
+      /no login method "nope"[\s\S]*partner-sso/,
+    );
+    const loginOptions = buildProgram()
+      .commands.find((c) => c.name() === "login")
+      ?.options.map((o) => o.long);
+    expect(loginOptions).toContain("--method");
+    expect(loginOptions).not.toContain("--sso");
+  });
+
+  test("--user/--password fill in the credentials of the selected password method", async () => {
+    backends.set(ADDR, newFakeBackend("inst-A", { methods: twoSso }));
+    await cli("login", "-a", ADDR, "--method", "ldap", "-u", "alice", "-p", "secret");
+    expect(sso.runs).toHaveLength(0);
+    expect(backends.get(ADDR)?.calls).toContain("login:alice:ldap");
+    expect(store.get("inst-A")?.loginMethod).toEqual({ id: "ldap", kind: "basic" });
+  });
+
+  test("--list-methods prints the methods and does not sign in", async () => {
+    backends.set(ADDR, newFakeBackend("inst-A", { methods: twoSso }));
+    await cli("login", "-a", ADDR, "--list-methods");
+    const text = out.join("\n");
+    expect(text).toMatch(/ID\s+KIND\s+TITLE\s+ISSUER/);
+    expect(text).toMatch(/partner-sso\s+sso\s+Partner SSO\s+https:\/\/partner\.example\.com/);
+    expect(text).toMatch(/ldap\s+basic\s+LDAP/);
+
+    out.length = 0;
+    await cli("login", "-a", ADDR, "--list-methods", "-f", "json");
+    expect(JSON.parse(out.join("\n"))).toEqual([
+      { id: "corp-sso", kind: "sso", title: "Corporate SSO", issuer: "https://corp.example.com" },
+      { id: "ldap", kind: "basic", title: "LDAP" },
+      {
+        id: "partner-sso",
+        kind: "sso",
+        title: "Partner SSO",
+        issuer: "https://partner.example.com",
+      },
+    ]);
+    expect(store.list()).toEqual([]);
+    expect(backends.get(ADDR)?.calls.filter((c) => c !== "ping")).toEqual([]);
+  });
+
+  test("old Backend with no usable methods: password login without --method", async () => {
+    backends.set(ADDR, newFakeBackend("inst-A", { methods: [] }));
+    await cli("login", "-a", ADDR, "-u", "alice", "-p", "secret");
+    expect(store.get("inst-A")?.loginMethod).toBeUndefined();
+    expect(store.get("inst-A")?.login).toBe("alice");
+    await expect(cli("login", "-a", ADDR, "--method", "htpasswd")).rejects.toThrow(
+      /no login method "htpasswd"[\s\S]*advertises no login methods/,
     );
   });
 
   test("wrong password stores nothing", async () => {
     backends.set(ADDR, newFakeBackend("inst-A"));
-    await expect(cli("login", "-a", ADDR, "-u", "alice", "-p", "bad")).rejects.toThrow();
+    await expect(
+      cli("login", "-a", ADDR, "--method", "htpasswd", "-u", "alice", "-p", "bad"),
+    ).rejects.toThrow();
     expect(store.list()).toEqual([]);
   });
 });
@@ -128,7 +185,7 @@ describe("login", () => {
 describe("commands use the stored session of the instance at the address", () => {
   test("picks the session by the instance ID from the ping answer, not by address", async () => {
     backends.set(ADDR, newFakeBackend("inst-A"));
-    await cli("login", "-a", ADDR, "-u", "alice", "-p", "secret");
+    await cli("login", "-a", ADDR, "--method", "htpasswd", "-u", "alice", "-p", "secret");
     const tokenA = store.get("inst-A")?.token;
 
     // Another Backend answers at the same address now.
@@ -136,7 +193,7 @@ describe("commands use the stored session of the instance at the address", () =>
     await expect(createPlConnection({ address: ADDR, sessionStore: store })).rejects.toThrow(
       /no stored session for its instance inst-B/,
     );
-    await cli("login", "-a", ADDR, "-u", "bob", "-p", "pw");
+    await cli("login", "-a", ADDR, "--method", "htpasswd", "-u", "bob", "-p", "pw");
     const tokenB = store.get("inst-B")?.token;
 
     await createPlConnection({ address: ADDR, sessionStore: store });
@@ -147,8 +204,8 @@ describe("commands use the stored session of the instance at the address", () =>
 
   test("precedence: user+password over session; --user alone selects that login's session", async () => {
     backends.set(ADDR, newFakeBackend("inst-A", { passwords: { alice: "secret", bob: "pw" } }));
-    await cli("login", "-a", ADDR, "-u", "alice", "-p", "secret");
-    await cli("login", "-a", ADDR, "-u", "bob", "-p", "pw");
+    await cli("login", "-a", ADDR, "--method", "htpasswd", "-u", "alice", "-p", "secret");
+    await cli("login", "-a", ADDR, "--method", "htpasswd", "-u", "bob", "-p", "pw");
     const calls = backends.get(ADDR)?.calls ?? [];
 
     calls.length = 0;
@@ -169,8 +226,8 @@ describe("commands use the stored session of the instance at the address", () =>
 
   test("admin commands: --admin-user alone selects a session; no flags use the current one", async () => {
     backends.set(ADDR, newFakeBackend("inst-A", { passwords: { alice: "secret", root: "r" } }));
-    await cli("login", "-a", ADDR, "-u", "root", "-p", "r");
-    await cli("login", "-a", ADDR, "-u", "alice", "-p", "secret");
+    await cli("login", "-a", ADDR, "--method", "htpasswd", "-u", "root", "-p", "r");
+    await cli("login", "-a", ADDR, "--method", "htpasswd", "-u", "alice", "-p", "secret");
 
     await connectClient({ address: ADDR, adminUser: "root" });
     await connectClient({ address: ADDR });
@@ -246,8 +303,8 @@ describe("expiry and renewal", () => {
 describe("logout and session commands", () => {
   test("logout removes the current session of the instance at the address", async () => {
     backends.set(ADDR, newFakeBackend("inst-A", { passwords: { alice: "secret", bob: "pw" } }));
-    await cli("login", "-a", ADDR, "-u", "alice", "-p", "secret");
-    await cli("login", "-a", ADDR, "-u", "bob", "-p", "pw");
+    await cli("login", "-a", ADDR, "--method", "htpasswd", "-u", "alice", "-p", "secret");
+    await cli("login", "-a", ADDR, "--method", "htpasswd", "-u", "bob", "-p", "pw");
 
     await cli("logout", "-a", ADDR);
     expect(store.logins("inst-A")).toEqual(["alice"]);
@@ -262,8 +319,8 @@ describe("logout and session commands", () => {
 
   test("session list never prints tokens; select and remove work by instance", async () => {
     backends.set(ADDR, newFakeBackend("inst-A", { passwords: { alice: "secret", bob: "pw" } }));
-    await cli("login", "-a", ADDR, "-u", "alice", "-p", "secret");
-    await cli("login", "-a", ADDR, "-u", "bob", "-p", "pw");
+    await cli("login", "-a", ADDR, "--method", "htpasswd", "-u", "alice", "-p", "secret");
+    await cli("login", "-a", ADDR, "--method", "htpasswd", "-u", "bob", "-p", "pw");
     const tokens = store.list().map((r) => r.session.token);
 
     out.length = 0;
@@ -299,14 +356,14 @@ describe("review fixes", () => {
     expect(backends.get(ADDR)?.calls).toContain("login:alice:");
     expect(store.list()).toEqual([]);
     // A user in the URL without a password selects that login's stored session.
-    await cli("login", "-a", ADDR, "-u", "alice", "-p", "secret");
+    await cli("login", "-a", ADDR, "--method", "htpasswd", "-u", "alice", "-p", "secret");
     await createPlConnection({ address: `http://alice@${ADDR}` });
     expect(initCalls.at(-1)?.jwtToken).toBe(store.get("inst-A", "alice")?.token);
   });
 
   test("sessionStore: null does not read stored sessions", async () => {
     backends.set(ADDR, newFakeBackend("inst-A"));
-    await cli("login", "-a", ADDR, "-u", "alice", "-p", "secret");
+    await cli("login", "-a", ADDR, "--method", "htpasswd", "-u", "alice", "-p", "secret");
     await expect(createPlConnection({ address: ADDR, sessionStore: null })).rejects.toThrow(
       /no credentials provided/,
     );
@@ -320,9 +377,9 @@ describe("review fixes", () => {
 
   test("login stores nothing when the token issuer differs from the ping answer", async () => {
     backends.set(ADDR, newFakeBackend("inst-A", { tokenIssuer: "inst-OTHER" }));
-    await expect(cli("login", "-a", ADDR, "-u", "alice", "-p", "secret")).rejects.toThrow(
-      /token is for instance inst-OTHER.*No session was stored/,
-    );
+    await expect(
+      cli("login", "-a", ADDR, "--method", "htpasswd", "-u", "alice", "-p", "secret"),
+    ).rejects.toThrow(/token is for instance inst-OTHER.*No session was stored/);
     expect(store.list()).toEqual([]);
   });
 
@@ -344,7 +401,7 @@ describe("review fixes", () => {
 
   test("a different instance after init is refused", async () => {
     backends.set(ADDR, newFakeBackend("inst-A", { instanceIdAfterInit: "inst-B" }));
-    await cli("login", "-a", ADDR, "-u", "alice", "-p", "secret");
+    await cli("login", "-a", ADDR, "--method", "htpasswd", "-u", "alice", "-p", "secret");
     await expect(createPlConnection({ address: ADDR })).rejects.toThrow(
       /changed from inst-A to inst-B/,
     );
@@ -361,7 +418,7 @@ describe("review fixes", () => {
     expect(withPassword.projectListRid).toBe("list-of-alice");
     expect(backends.get(ADDR)?.calls).toContain("login:root:");
 
-    await cli("login", "-a", ADDR, "-u", "root", "-p", "r");
+    await cli("login", "-a", ADDR, "--method", "htpasswd", "-u", "root", "-p", "r");
     const withSession = await connect({ address: ADDR, targetUser: "alice" });
     expect(withSession.projectListRid).toBe("list-of-alice");
     expect(initCalls.at(-1)?.jwtToken).toBe(store.get("inst-A", "root")?.token);
@@ -374,7 +431,7 @@ describe("review fixes", () => {
 
   test("a token that the client renews during a command is saved (onUpdate)", async () => {
     backends.set(ADDR, newFakeBackend("inst-A"));
-    await cli("login", "-a", ADDR, "-u", "alice", "-p", "secret");
+    await cli("login", "-a", ADDR, "--method", "htpasswd", "-u", "alice", "-p", "secret");
     await createPlConnection({ address: ADDR });
     const renewed = fakeToken("alice", "inst-A", { iat: Math.floor(Date.now() / 1000) + 5 });
     initCalls.at(-1)?.onUpdate?.({ jwtToken: renewed });
@@ -390,9 +447,34 @@ describe("review fixes", () => {
       written.push(String(chunk));
       return true;
     });
-    await cli("login", "-a", ADDR);
+    await cli("login", "-a", ADDR, "--method", "htpasswd");
     expect(written.join("")).toContain(
       "note: using credentials from the environment: PL_USER, PL_PASSWORD",
     );
+  });
+
+  test("Backend older than v3.6.0 (no iss): login and stored sessions refused, flags work", async () => {
+    backends.set(ADDR, newFakeBackend("inst-A", { tokenIssuer: null }));
+    await expect(
+      cli("login", "-a", ADDR, "--method", "htpasswd", "-u", "alice", "-p", "secret"),
+    ).rejects.toThrow(
+      "This Backend is older than v3.6.0; pl-cli login and stored sessions need v3.6.0 or " +
+        "newer; use --user/--password per command.",
+    );
+    expect(store.list()).toEqual([]);
+
+    const now = new Date().toISOString();
+    store.put("inst-A", {
+      login: "alice",
+      address: ADDR,
+      token: fakeToken("alice", undefined),
+      createdAt: now,
+      updatedAt: now,
+    });
+    await expect(createPlConnection({ address: ADDR })).rejects.toThrow(/older than v3\.6\.0/);
+    expect(initCalls).toEqual([]);
+
+    await createPlConnection({ address: ADDR, user: "alice", password: "secret" });
+    expect(initCalls).toHaveLength(1);
   });
 });
