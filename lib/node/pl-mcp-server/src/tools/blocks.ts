@@ -235,6 +235,13 @@ export const updateBlockSpecInput = z.union([
       name: z.string(),
       version: z.string(),
     }),
+    channel: z
+      .string()
+      .optional()
+      .describe(
+        "The registry channel the block follows for its updates; keep the one of the spec " +
+          "list_block_updates gives.",
+      ),
   }),
   z.object({
     type: z.literal("dev-v2"),
