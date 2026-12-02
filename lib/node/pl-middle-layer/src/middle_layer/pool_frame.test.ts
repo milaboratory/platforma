@@ -1,5 +1,6 @@
 import {
   createColumnFilteredId,
+  createColumnOverriddenId,
   createGlobalPObjectId,
   stringifyColumnDiscoveredId,
   type PColumnSpec,
@@ -18,15 +19,20 @@ const SPEC: PColumnSpec = {
 
 const HANDLE = "b".repeat(64) as PFrameHandle;
 
-/** A driver that records the column ids of each frame it builds and counts its references. */
+/**
+ * A driver that records the column ids and specs of each frame it builds and counts its
+ * references.
+ */
 function fakeEnv() {
   const built: string[][] = [];
+  const specs: PColumnSpec[][] = [];
   const counts = { refs: 0 };
   const env: PoolFrameEnv = {
     driverKit: {
       pFrameDriver: {
         createPFrame: (def) => {
           built.push(def.map((c) => c.id));
+          specs.push(def.map((c) => c.spec));
           counts.refs++;
           const unref = () => void counts.refs--;
           return { key: HANDLE, resource: {}, unref, [Symbol.dispose]: unref };
@@ -34,7 +40,7 @@ function fakeEnv() {
       },
     },
   };
-  return { env, built, counts };
+  return { env, built, specs, counts };
 }
 
 /** A project of two blocks that export one column each, `a` and `b`, as `columns` say. */
@@ -64,6 +70,27 @@ describe("poolFrame", () => {
 
     frame.resetState();
     expect(counts.refs).toBe(0);
+  });
+
+  test("a column of an overridden id has the spec the id gives, a bare id the exported one", async () => {
+    const prj = project({ spec: SPEC, cells: ["1"] }, { spec: SPEC, cells: ["2"] });
+    const { env, built, specs } = fakeEnv();
+    const renamed = createColumnOverriddenId({
+      source: A,
+      specOverrides: { axesSpec: { 0: { name: "donor" } }, annotations: { a: "b" } },
+    });
+    const discovered = stringifyColumnDiscoveredId({ column: renamed });
+    const frame = poolFrame(prj.tree().entry(), [renamed, discovered, B], env);
+
+    expect(await frame.getValue()).toEqual({ type: "ok", handle: HANDLE });
+    expect(built).toEqual([[renamed, discovered, B]]);
+    const overridden: PColumnSpec = {
+      ...SPEC,
+      annotations: { a: "b" },
+      axesSpec: [{ name: "donor", type: "String" }],
+    };
+    expect(specs).toEqual([[overridden, overridden, SPEC]]);
+    frame.resetState();
   });
 
   test("refuses unknown columns and columns without ready data, building nothing", async () => {

@@ -7,8 +7,11 @@ import {
   isColumnOverriddenKey,
   parseColumnIdSafely,
   PoolEntryGuard,
+  reconstructSpecFromId,
   type ColumnRegistry,
   type ColumnUniversalId,
+  type PColumn,
+  type PColumnValues,
   type PFrameHandle,
 } from "@milaboratories/pl-model-common";
 import {
@@ -93,7 +96,8 @@ export type PoolFrameEnv = {
 /**
  * A PFrame over columns of a project's result pool, by the ids {@link poolColumns} lists, with no
  * block involved: what reads the values of a pool column. Each column of the frame has the id it
- * was asked by, so values read from it are named after that id.
+ * was asked by, so values read from it are named after that id, and the spec that id gives, the
+ * one {@link poolColumns} lists: an overridden id renames axes in the frame too.
  *
  * Every column must be ready: an unknown column, one whose data is missing, still being calculated
  * or failed, and one whose id filters an axis are refused, and nothing is built.
@@ -119,11 +123,23 @@ export function poolFrame(
     if (refused.length > 0) return { type: "refused", refused };
 
     using guard = new PoolEntryGuard(
-      env.driverKit.pFrameDriver.createPFrame(unique.map((id) => resolvePColumnById(registry, id))),
+      env.driverKit.pFrameDriver.createPFrame(unique.map((id) => poolFrameColumn(registry, id))),
     );
     ctx.addOnDestroy(guard.entry.unref);
     return { type: "ok", handle: guard.keep().key };
   });
+}
+
+/**
+ * The column of the frame for `id`: its leaf's data under the spec the id gives. Unlike a block's
+ * render, no query node applies the id's overrides on top, so the spec carries them itself.
+ */
+function poolFrameColumn(
+  registry: ColumnRegistry<PlTreeNodeAccessor>,
+  id: ColumnUniversalId,
+): PColumn<PColumnValues | PlTreeNodeAccessor> {
+  const column = resolvePColumnById(registry, id);
+  return { ...column, spec: reconstructSpecFromId(column.spec, id) };
 }
 
 /** Whether a layer of the id filters an axis of the column under it. */
