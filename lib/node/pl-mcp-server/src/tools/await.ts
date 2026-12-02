@@ -73,6 +73,9 @@ export type AwaitProject = {
   getBlockReadiness(blockId: BlockId): { getValue(): Promise<BlockReadiness | undefined> };
 };
 
+/** What {@link awaitBlockDone} returns: the result of `await_block_done`. */
+type AwaitResult = ReturnType<typeof textResult> | ReturnType<typeof errorResult>;
+
 /** Input of {@link awaitBlockDone}: the arguments of `await_block_done`. */
 export type AwaitInput = {
   projectId: ProjectId;
@@ -141,14 +144,15 @@ async function stoppedAnswer(
  * is in limbo has no run to wait for, but its imports are still waited for when asked: its
  * pre-run may be uploading files. Its outputs are waited for first, within the same deadline: an
  * output still computing may be the one that names the files, so no imports count as done only
- * once the outputs settled (or wait for a block above that is running or has not run).
- * `onOutputs` is told about every block state's outputs read.
+ * once the outputs settled (or wait for a block above that is running or has not run). A block
+ * somebody runs while that wait goes on is then waited for as a run, within the same deadline,
+ * so the answer never says a running block has not run. `onOutputs` is told about every block state's outputs read.
  */
 export async function awaitBlockDone(
   project: AwaitProject,
   input: AwaitInput,
   options: { call?: WaitContext; onOutputs?: (outputs: unknown) => void } = {},
-) {
+): Promise<AwaitResult> {
   const { projectId, blockId, transform, waitForImports } = input;
   const { call } = options;
   const found = await findBlock(project, projectId, blockId);
@@ -161,38 +165,50 @@ export async function awaitBlockDone(
     report === undefined ? undefined : () => report(Date.now() - start, timeoutMs, message);
   const signal = call?.mcpReq.signal;
 
+  const timeLeft = () => Math.max(0, timeoutMs - (Date.now() - start));
+
+  /** The block's calculation status now; `undefined` when it cannot be read. */
+  const statusNow = async () => {
+    const now = await findBlock(project, projectId, blockId);
+    return now.block?.calculationStatus;
+  };
+
   /** Waits for the block's imports with what is left of the time; `undefined` when they are in. */
   const importsLeft = async (status: string) => {
     const imports = await awaitImportsDone(project.getBlockState(blockId), {
-      timeoutMs: Math.max(0, timeoutMs - (Date.now() - start)),
+      timeoutMs: timeLeft(),
       signal,
       onProgress: progress("Waiting for the block's imports"),
     });
     options.onOutputs?.(imports.state.outputs);
     if (imports.done) return { state: imports.state };
+    // The status may have changed while the imports were waited for: somebody ran the block.
+    const now = (await statusNow()) ?? status;
     return {
       result: timedOutResult({
-        status,
-        settled: status === "Done",
+        status: now,
+        settled: now === "Done",
         waitedMs: Date.now() - start,
         imports: imports.imports,
         hint:
-          (status === "Done"
+          (now === "Done"
             ? "The block's run is over but some of its files "
-            : "The block has not run; some of the files its data names ") +
+            : now === "Running"
+              ? "The block is running; some of its files "
+              : "The block has not run; some of the files its data names ") +
           "are still uploading or being indexed. Call await_block_done with waitForImports again.",
       }),
     };
   };
 
-  const stopped = async (status: "NotCalculated" | "Limbo") => {
+  const stopped = async (status: "NotCalculated" | "Limbo"): Promise<AwaitResult> => {
     if (waitForImports !== true)
       return await stoppedAnswer(project, projectId, blockId, status, Date.now() - start);
 
     // The pre-run outputs first: until they settle, an empty progress map may only mean the
     // output that names the files has not computed yet.
     const outputs = await awaitBlockSettled(project, blockId, {
-      timeoutMs: Math.max(0, timeoutMs - (Date.now() - start)),
+      timeoutMs: timeLeft(),
       signal,
       waitForRun: false,
       onProgress: progress("Waiting for the block's outputs to settle"),
@@ -210,7 +226,11 @@ export async function awaitBlockDone(
           "files to upload. Call await_block_done with waitForImports again.",
       });
 
-    const left = await importsLeft(status);
+    // Somebody may have run the block while its outputs were waited for.
+    const afterOutputs = await stillStopped(status);
+    if (afterOutputs.result !== undefined) return afterOutputs.result;
+
+    const left = await importsLeft(afterOutputs.status);
     if (left.result !== undefined) return left.result;
     const halt =
       outputs.waitingOn === undefined
@@ -220,7 +240,37 @@ export async function awaitBlockDone(
             waitingOnStatus: outputs.waitingOnStatus,
             running: outputs.stoppedBy === "upstream-running",
           };
-    return await stoppedAnswer(project, projectId, blockId, status, Date.now() - start, halt);
+
+    // ... or while its imports were.
+    const afterImports = await stillStopped(afterOutputs.status);
+    if (afterImports.result !== undefined) return afterImports.result;
+    return await stoppedAnswer(
+      project,
+      projectId,
+      blockId,
+      afterImports.status,
+      Date.now() - start,
+      halt,
+    );
+  };
+
+  /**
+   * After a wait on a block that had not run, its status now: still not calculated or in limbo,
+   * or (somebody ran it meanwhile) the answer of a wait for that run, with what is left of the
+   * time.
+   */
+  const stillStopped = async (
+    status: "NotCalculated" | "Limbo",
+  ): Promise<
+    | { status: "NotCalculated" | "Limbo"; result?: undefined }
+    | { status?: undefined; result: AwaitResult }
+  > => {
+    const now = await findBlock(project, projectId, blockId);
+    if (now.error) return { result: now.error };
+    const current = now.block.calculationStatus;
+    if (current === "NotCalculated" || current === "Limbo") return { status: current };
+    if (current === undefined) return { status };
+    return { result: await awaitRun() };
   };
 
   const blockGone = () =>
@@ -229,78 +279,82 @@ export async function awaitBlockDone(
       "Use get_project_overview to list the block ids of the project.",
     );
 
+  /** Waits for the block's run with what is left of the time, then answers. */
+  const awaitRun = async (): Promise<AwaitResult> => {
+    const settle = await awaitBlockSettled(project, blockId, {
+      timeoutMs: timeLeft(),
+      signal,
+      waitForRun: true,
+      onProgress: progress("Waiting for the block to finish"),
+    });
+    options.onOutputs?.(settle.state.outputs);
+
+    if (settle.stoppedBy === "block-gone") return blockGone();
+    if (settle.stoppedBy === "not-calculated") return await stopped("NotCalculated");
+    if (settle.stoppedBy === "limbo") return await stopped("Limbo");
+
+    if (!settle.settled)
+      return timedOutResult({
+        status: settle.calculationStatus ?? "Unknown",
+        settled: false,
+        waitedMs: Date.now() - start,
+        pendingOutputs: settle.pendingOutputs,
+        ...(settle.waitingOn !== undefined ? { waitingOn: settle.waitingOn } : {}),
+        runningUpstreams: settle.runningUpstreams,
+        hint:
+          settle.stoppedBy === "upstream-running" && settle.waitingOn !== undefined
+            ? `The outputs wait for block ${settle.waitingOn} above, which is running: ` +
+              "await_block_done on it, then on this block."
+            : settle.calculationStatus === "Running"
+              ? "Not finished: the block is still running. Call await_block_done again."
+              : "Not finished: some outputs are still computing. Call await_block_done again.",
+      });
+
+    let state = settle.state;
+    if (waitForImports === true) {
+      const left = await importsLeft("Done");
+      if (left.result !== undefined) return left.result;
+      state = left.state;
+    }
+
+    const { block, error } = await findBlock(project, projectId, blockId);
+    if (error) return error;
+    const info = blockInfo(block);
+
+    if (transform) {
+      try {
+        const result = await safeEval(
+          transform,
+          {
+            data: readStorageView(state.blockStorage).data,
+            outputs: state.outputs,
+            block: info,
+          },
+          input.transformTimeout ?? DEFAULT_TRANSFORM_TIMEOUT,
+          { narrow: ["outputs"] },
+        );
+        return textResult({ status: "Done", block: info, ...staleResults(block), result });
+      } catch (e: unknown) {
+        return transformFailedResult(
+          e,
+          "Check your JS expression syntax. Available variables: data, outputs, block.",
+        );
+      }
+    }
+
+    return textResult({
+      status: "Done",
+      ...staleResults(block),
+      block: info,
+      waitedMs: Date.now() - start,
+      readiness: await readinessOf(project, blockId),
+      ...blockView(state),
+    });
+  };
+
   const initial = found.block.calculationStatus;
   if (initial === "NotCalculated" || initial === "Limbo") return await stopped(initial);
-
-  const settle = await awaitBlockSettled(project, blockId, {
-    timeoutMs,
-    signal,
-    waitForRun: true,
-    onProgress: progress("Waiting for the block to finish"),
-  });
-  options.onOutputs?.(settle.state.outputs);
-
-  if (settle.stoppedBy === "block-gone") return blockGone();
-  if (settle.stoppedBy === "not-calculated") return await stopped("NotCalculated");
-  if (settle.stoppedBy === "limbo") return await stopped("Limbo");
-
-  if (!settle.settled)
-    return timedOutResult({
-      status: settle.calculationStatus ?? "Unknown",
-      settled: false,
-      waitedMs: settle.waitedMs,
-      pendingOutputs: settle.pendingOutputs,
-      ...(settle.waitingOn !== undefined ? { waitingOn: settle.waitingOn } : {}),
-      runningUpstreams: settle.runningUpstreams,
-      hint:
-        settle.stoppedBy === "upstream-running" && settle.waitingOn !== undefined
-          ? `The outputs wait for block ${settle.waitingOn} above, which is running: ` +
-            "await_block_done on it, then on this block."
-          : settle.calculationStatus === "Running"
-            ? "Not finished: the block is still running. Call await_block_done again."
-            : "Not finished: some outputs are still computing. Call await_block_done again.",
-    });
-
-  let state = settle.state;
-  if (waitForImports === true) {
-    const left = await importsLeft("Done");
-    if (left.result !== undefined) return left.result;
-    state = left.state;
-  }
-
-  const { block, error } = await findBlock(project, projectId, blockId);
-  if (error) return error;
-  const info = blockInfo(block);
-
-  if (transform) {
-    try {
-      const result = await safeEval(
-        transform,
-        {
-          data: readStorageView(state.blockStorage).data,
-          outputs: state.outputs,
-          block: info,
-        },
-        input.transformTimeout ?? DEFAULT_TRANSFORM_TIMEOUT,
-        { narrow: ["outputs"] },
-      );
-      return textResult({ status: "Done", block: info, ...staleResults(block), result });
-    } catch (e: unknown) {
-      return transformFailedResult(
-        e,
-        "Check your JS expression syntax. Available variables: data, outputs, block.",
-      );
-    }
-  }
-
-  return textResult({
-    status: "Done",
-    ...staleResults(block),
-    block: info,
-    waitedMs: Date.now() - start,
-    readiness: await readinessOf(project, blockId),
-    ...blockView(state),
-  });
+  return await awaitRun();
 }
 
 export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): void {
