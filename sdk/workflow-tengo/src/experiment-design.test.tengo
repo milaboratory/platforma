@@ -9,7 +9,7 @@ TestSpecIdentifiesADesign := func() {
 	test.isEqual(spec.kind, "ExperimentDesign")
 	test.isEqual(spec.name, "pl7.app/design")
 	test.isEqual(spec.annotations["pl7.app/label"], "Campaign 1")
-	// EXPERIMENT_DESIGN_ID_DOMAIN on the reader side
+	// Domain.Design.Id on the reader side
 	test.isEqual(design.ID_DOMAIN, "pl7.app/design/designId")
 }
 

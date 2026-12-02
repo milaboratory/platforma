@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vitest";
 import {
-  EXPERIMENT_DESIGN_ID_DOMAIN,
   designAnalyses,
   designFactors,
   designGroupName,
@@ -10,6 +9,7 @@ import {
   designTensor,
   designTensorLabel,
   experimentDesignId,
+  experimentDesignSampleAxis,
   designTensorId,
   designTensorIds,
   designTensorSamples,
@@ -22,6 +22,7 @@ import {
   type ExperimentDesignData,
 } from "./design";
 import { createGlobalPObjectId } from "./spec";
+import { Annotation, Domain } from "../drivers/pframe/spec/spec";
 
 const design = createGlobalPObjectId("b1", "design.d1");
 
@@ -401,12 +402,31 @@ describe("experimentDesignId", () => {
   });
 
   test("reads the id the publisher filed the design under", () => {
-    expect(experimentDesignId(spec({ [EXPERIMENT_DESIGN_ID_DOMAIN]: "d1" }))).toBe("d1");
+    expect(experimentDesignId(spec({ [Domain.Design.Id]: "d1" }))).toBe("d1");
   });
 
   test("is undefined when the publisher gave none", () => {
     expect(experimentDesignId(spec({ "pl7.app/blockId": "b1" }))).toBeUndefined();
     expect(experimentDesignId(spec())).toBeUndefined();
+  });
+});
+
+describe("experimentDesignSampleAxis", () => {
+  const spec = (axis: string) => ({
+    kind: "ExperimentDesign" as const,
+    name: "pl7.app/design" as const,
+    annotations: { [Annotation.Design.SampleAxis]: axis },
+  });
+
+  test("reads the axis the publisher wrote", () => {
+    const axis = { type: "String", name: "pl7.app/sampleId", domain: { "pl7.app/blockId": "b1" } };
+    expect(experimentDesignSampleAxis(spec(JSON.stringify(axis)))).toEqual(axis);
+  });
+
+  test("is undefined for json that is not an axis id", () => {
+    expect(experimentDesignSampleAxis(spec(JSON.stringify(["s1"])))).toBeUndefined();
+    expect(experimentDesignSampleAxis(spec(JSON.stringify({ name: "x" })))).toBeUndefined();
+    expect(experimentDesignSampleAxis(spec("not json"))).toBeUndefined();
   });
 });
 

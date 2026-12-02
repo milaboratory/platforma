@@ -1,4 +1,10 @@
-import type { AxisId } from "../drivers/pframe/spec/spec";
+import {
+  Annotation,
+  Domain,
+  readAnnotationJson,
+  readDomain,
+  type AxisId,
+} from "../drivers/pframe/spec/spec";
 import { CanonicalizedJson, canonicalizeJson, parseJson, parseJsonSafely } from "../json";
 import { isGlobalPObjectId, type GlobalPObjectId, type PObjectSpec } from "./spec";
 import { Branded } from "@milaboratories/helpers";
@@ -15,18 +21,6 @@ export const EXPERIMENT_DESIGN_KIND = "ExperimentDesign";
 
 /** Name of the pool object one design is published as. */
 export const EXPERIMENT_DESIGN_NAME = "pl7.app/design";
-
-/**
- * The axis whose values are the sample ids used in positions, as a JSON-encoded `AxisId`.
- * A consumer compares it with the first axis of a candidate abundance column.
- */
-export const EXPERIMENT_DESIGN_SAMPLE_AXIS_ANNOTATION = "pl7.app/design/sampleAxis";
-
-/**
- * Domain key the publishing block files a design's own id under, to tell its designs apart. It is
- * unique only inside that block, so a reader identifies a design by its pool address instead.
- */
-export const EXPERIMENT_DESIGN_ID_DOMAIN = "pl7.app/design/designId";
 
 /** The only {@link ExperimentDesignData.schemaVersion} readers understand. */
 export const EXPERIMENT_DESIGN_SCHEMA_VERSION = 1;
@@ -219,19 +213,18 @@ export function isExperimentDesignSpec(spec: PObjectSpec): spec is ExperimentDes
 
 /**
  * The axis whose values the design's positions name, or undefined when the annotation is
- * missing or unreadable. A consumer compares it with the first axis of a candidate column.
- *
- * No caller yet: the coverage check that needs it stays in Enrichment until a second block
- * wants it, so that its assumptions about abundance columns get settled against real specs.
+ * missing or not an axis id. A consumer compares it with the first axis of a candidate column.
  */
 export function experimentDesignSampleAxis(spec: ExperimentDesignSpec): AxisId | undefined {
-  const raw = spec.annotations?.[EXPERIMENT_DESIGN_SAMPLE_AXIS_ANNOTATION];
-  return raw === undefined ? undefined : parseJsonSafely<AxisId, undefined>(raw);
+  return readAnnotationJson(spec, Annotation.Design.SampleAxis);
 }
 
-/** The id the publisher gave this design, or undefined when it gave none. */
+/**
+ * The id the publisher gave this design, or undefined when it gave none. It tells that
+ * publisher's designs apart; a reader identifies a design by its pool address.
+ */
 export function experimentDesignId(spec: ExperimentDesignSpec): string | undefined {
-  return spec.domain?.[EXPERIMENT_DESIGN_ID_DOMAIN];
+  return readDomain(spec, Domain.Design.Id);
 }
 
 /** Every tensor of a design, as the ids a block stores a choice of. In section order. */
