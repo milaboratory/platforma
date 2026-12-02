@@ -3,7 +3,7 @@
  * the order the tools are used in. Clients that load tools on demand show the model this text and
  * the tool names only, so the order of work has to be readable from here.
  *
- * Claude Code cuts server instructions at 4096 characters. This text stays near 3500, so a new
+ * Claude Code cuts server instructions at 4096 characters. This text stays under 3600, so a new
  * tool can be named in the order of work without pushing it over. It keeps only the order of work
  * and the rules that hold for every tool; what one tool does, refuses or waits for is said in that
  * tool's description, and nothing here repeats it.
@@ -24,5 +24,5 @@ Result pool: the columns blocks export for the blocks below them. list_pool_colu
 To filter or join large results (columns of many blocks), create_table makes a temporary table of pool columns for query_table; drop_table frees it.
 
 Rules:
-- Project ids, block ids, references to blocks and columns, and table handles come from tool results. Copy them; do not compose them. The one exception: a reference to a result of a block above, {__isRef: true, blockId, name}, may be written by hand when get_block_contract declares that shape and you know the result's name, with the real id of a block above.
+- Ids, references and handles come from tool results: copy them, do not compose them. A column is named by its \`columnId\` wherever a column is taken (a leaf column's \`ref\` is the same id as a PlRef object); picked values come with \`valueIds\`. The one exception: a reference to a result of a block above, {__isRef: true, blockId, name}, may be written by hand when get_block_contract declares that shape and you know the result's name, with the real id of a block above.
 - Changing a block's params or data makes its results, and those of blocks that read them, stale until they run again.`;

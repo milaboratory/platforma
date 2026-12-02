@@ -6,6 +6,7 @@ import type { Server as Listener } from "node:net";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { version } from "../package.json";
 import type { McpSecret, PlMcpServerCallbacks } from "./server";
+import { SERVER_INSTRUCTIONS } from "./instructions";
 import { PlMcpServer } from "./server";
 
 const secret = "0".repeat(32) as McpSecret;
@@ -73,13 +74,22 @@ describe.each(eras)("to a $era client", (era) => {
       expect(client.getServerVersion()).toMatchObject({ name: "pl", version });
     });
 
-    // Claude Code cuts instructions at 4096 characters. The text is kept near 3500 so that new
-    // tools fit; the test guards the cut itself, not the headroom.
+    // Claude Code cuts instructions at 4096 characters. The text is kept under 3600 so that new
+    // tools fit; the test guards the cut and that headroom.
     test("sends instructions that fit the length clients keep", () => {
       const instructions = client.getInstructions() ?? "";
       expect(instructions).toContain("list_projects");
       expect(instructions.length).toBeGreaterThan(0);
       expect(instructions.length).toBeLessThanOrEqual(4096);
+      expect(SERVER_INSTRUCTIONS.length).toBeLessThan(3600);
+    });
+
+    test("say a column is named by its columnId and picked values come with valueIds", () => {
+      expect(SERVER_INSTRUCTIONS).toMatch(/column is named by its `columnId`/);
+      expect(SERVER_INSTRUCTIONS).toMatch(/`valueIds`/);
+      expect(SERVER_INSTRUCTIONS).toMatch(
+        /\{__isRef: true, blockId, name\}, may be written by hand/,
+      );
     });
 
     test("names in the instructions are tools the server has", () => {
