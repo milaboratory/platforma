@@ -1,6 +1,8 @@
 import { ConsoleLoggerAdapter } from "@milaboratories/ts-helpers";
 import {
   asBlockId,
+  createColumnFilteredId,
+  createColumnOverriddenId,
   createGlobalPObjectId,
   createLocalPObjectId,
   isColumnDiscoveredId,
@@ -167,5 +169,49 @@ describe("poolColumnsById", () => {
     expect(await poolColumnsById(entry, [discovered], asBlockId("one")).getValue()).toEqual([
       undefined,
     ]);
+  });
+  test("the linker path of a discovered id is read through filtered and overridden ids", async () => {
+    const prj = project({
+      one: {
+        value: { spec: VALUE, cells: ["1"] },
+        link: { spec: LINKER, cells: ["1"] },
+        description: { spec: DESCRIPTION, cells: ["first"] },
+      },
+    });
+    const discovered = stringifyColumnDiscoveredId({
+      column: createGlobalPObjectId("one", "description"),
+      path: [{ type: "linker", column: createGlobalPObjectId("one", "link") }],
+    });
+    const filtered = createColumnFilteredId({ source: discovered, axisFilters: [[0, "G1"]] });
+    const overridden = createColumnOverriddenId({
+      source: discovered,
+      specOverrides: { annotations: { "pl7.app/label": "Group description" } },
+    });
+    const overFiltered = createColumnOverriddenId({
+      source: filtered,
+      specOverrides: { annotations: { "pl7.app/label": "First group" } },
+    });
+    const ids = [filtered, overridden, overFiltered];
+    const found = await poolColumnsById(prj.tree().entry(), ids, undefined).getValue();
+    expect(found.map((c) => c?.columnId)).toEqual(ids);
+    for (const column of found)
+      expect(column).toMatchObject({
+        exportName: "description",
+        path: [createGlobalPObjectId("one", "link")],
+        producedBy: "one",
+      });
+    expect(found.map((c) => c?.ref)).toEqual([undefined, undefined, undefined]);
+  });
+
+  test("a filtered or overridden leaf id has no linker path", async () => {
+    const prj = project({ one: { description: { spec: DESCRIPTION, cells: ["first"] } } });
+    const leaf = createGlobalPObjectId("one", "description");
+    const ids = [
+      createColumnFilteredId({ source: leaf, axisFilters: [[0, "G1"]] }),
+      createColumnOverriddenId({ source: leaf, specOverrides: { annotations: { a: "b" } } }),
+    ];
+    const found = await poolColumnsById(prj.tree().entry(), ids, undefined).getValue();
+    expect(found.map((c) => c?.columnId)).toEqual(ids);
+    for (const column of found) expect(column?.path).toBeUndefined();
   });
 });

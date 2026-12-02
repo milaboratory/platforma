@@ -5,6 +5,8 @@ import {
   asBlockId,
   extractPObjectId,
   isColumnDiscoveredKey,
+  isColumnFilteredKey,
+  isColumnOverriddenKey,
   isPColumnSpec,
   parseColumnIdSafely,
   parseJsonSafely,
@@ -208,9 +210,14 @@ function poolColumnOf(
   };
 }
 
-/** The ids of the linker columns a discovered id was reached through; `undefined` for others. */
+/**
+ * The ids of the linker columns a discovered id was reached through, read through the filtered
+ * and overridden ids wrapped around it; `undefined` for an id with no discovered layer or no path.
+ */
 function linkerPath(id: ColumnUniversalId): ColumnUniversalId[] | undefined {
-  const key = parseColumnIdSafely(id);
+  let key = parseColumnIdSafely(id);
+  while (isColumnFilteredKey(key) || isColumnOverriddenKey(key))
+    key = parseColumnIdSafely(key.source);
   if (!isColumnDiscoveredKey(key) || key.path === undefined || key.path.length === 0)
     return undefined;
   return key.path.map((step) => step.column);

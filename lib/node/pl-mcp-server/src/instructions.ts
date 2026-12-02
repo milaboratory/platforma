@@ -18,13 +18,13 @@ Order of work:
 5. Check and run: the readiness (get_block_state and both writes) says whether a block can run and, if not, why, in the block's own words. get_project_overview shows the status of every block. run_block starts a block together with the stale blocks above it; await_block_done waits for it (waitForImports: also for its file uploads).
 6. Results: get_block_outputs, then list_columns and query_table for tables, get_block_logs for logs.
 
-Result pool: the columns blocks export for the blocks below them. list_pool_columns lists them with their specs, as one block sees them or for the whole project, and tests a column selector of a block's model against them; get_pool_column gives one whole spec. Use them to see what data a project has or to write a block's selector, not to configure a block: its choices are in its option outputs.
+Result pool: the columns blocks export for the blocks below them. list_pool_columns lists them with specs, as one block sees them or for the whole project, and tests a block model's column selector against them; get_pool_column gives one whole spec. A block's choices are in its own option outputs; a pool column's ref, or its columnId when it has a ref, fits a block field of that form (get_block_contract).
 
 Rules:
 - Project ids, block ids, references to blocks and columns, and table handles come from tool results. Copy them; do not compose them. The one exception: a reference to a result of a block above, {__isRef: true, blockId, name}, may be written by hand when get_block_contract declares that shape and you know the result's name, with the real id of a block above.
 - set_block_params and set_block_data replace: send the whole params or data, not the changed part, or an update expression to change some fields. A set_block_data write that leaves out a top-level key is refused unless the key is named in removeKeys.
 - Large results come as an outline of keys, types and sizes; read the part you need with transform.
-- Changing a block's params or data can make its results, and the results of blocks that read them, stale until they run again.
-- Waits are bounded: a wait that runs out returns what is still pending (timedOut or settled: false), not an error. Call again.
+- Changing a block's params or data can make its results, and those of blocks that read them, stale until they run again.
+- Waits are bounded: one that runs out returns what is still pending (timedOut or settled: false), not an error; call again.
 - Only blocks on the current block API can be added or written.
-- select_block shows a block to the user in the application; use it only when the user asks to be shown something. This server does not drive the application window.`;
+- select_block shows a block to the user in the application; use it only when the user asks. This server does not drive the application window.`;
