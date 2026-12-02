@@ -40,6 +40,7 @@ import {
 import type { ToolContext, ToolRegistrar } from "./types";
 import { expressionTimeoutText, safeEval } from "./sandbox";
 import { errorResult, hints, textResult, transformFailedResult } from "./types";
+import type { AgentTables } from "../agent-tables";
 import { goneTableResult } from "./agent-tables";
 import { findBlock, STALE_RESULTS_NOTE } from "./readiness";
 import { summarizeOutputs } from "./tokens";
@@ -588,12 +589,15 @@ const STALE_TABLE_NOTE =
 /**
  * Rows of a PTable (`query_table`). `agentTable`: the table is one an agent built with
  * create_table; the answer says so when it is stale, and the hints name create_table.
+ * `unknownHandle`: the answer when the driver does not know the handle, instead of the default
+ * one, which says the handle is stale.
  */
 export async function queryTableResult(
   driver: DataQueryDriver,
   input: QueryTableInput,
   signal?: AbortSignal,
   agentTable?: AgentTableRead,
+  unknownHandle?: () => ReturnType<typeof errorResult>,
 ) {
   const { pTableHandle, columns, transform, transformTimeout } = input;
   const handle = pTableHandle;
@@ -607,7 +611,7 @@ export async function queryTableResult(
     totalRows = (await driver.getShape(handle, signal)).rows;
   } catch (err) {
     if (isUnknownHandleError(err))
-      return staleHandleResult("PTable", pTableHandle, err, isAgentTable);
+      return unknownHandle?.() ?? staleHandleResult("PTable", pTableHandle, err, isAgentTable);
     if (signal?.aborted)
       return errorResult(
         `Reading the size of the table failed: ${errorMessage(err)}`,
@@ -644,7 +648,7 @@ export async function queryTableResult(
     vectors = length === 0 ? [] : await driver.getData(handle, columnIndices, range, signal);
   } catch (err) {
     if (isUnknownHandleError(err))
-      return staleHandleResult("PTable", pTableHandle, err, isAgentTable);
+      return unknownHandle?.() ?? staleHandleResult("PTable", pTableHandle, err, isAgentTable);
     return errorResult(
       `Reading rows ${offset} to ${offset + length} of columns [${columnIndices.join(", ")}] ` +
         `failed: ${errorMessage(err)}`,
@@ -714,6 +718,74 @@ export async function queryTableResult(
       rows,
     },
     { hint: "Ask for fewer rows (`limit`) or columns (`columns`), or use `transform`." },
+  );
+}
+
+/** What `query_table` works with besides the request ({@link queryTableToolResult}). */
+export interface QueryTableDeps {
+  driver: DataQueryDriver;
+  tables: AgentTables;
+  /** Runs `fn` holding the project, as a call on it does. */
+  holdProject: <T>(projectId: ProjectId, fn: () => Promise<T>) => Promise<T>;
+  /**
+   * Runs `fn`, a read of `handle`, holding a loaded project whose block outputs carried it; `fn`
+   * is told which, `undefined` when none is loaded and nothing is held.
+   */
+  withHandleOwner: <T>(
+    handle: PTableHandle,
+    fn: (owner: ProjectId | undefined) => Promise<T>,
+  ) => Promise<T>;
+}
+
+/** How many times `query_table` looks a table of the agent's own up again when it went meanwhile. */
+const AGENT_TABLE_READ_ATTEMPTS = 3;
+
+/**
+ * `query_table`: a table of the agent's own is read holding its project; any other handle holding a
+ * project whose block outputs carried it.
+ *
+ * A handle is a hash of what the table holds, so a table the agent built and a block's table can
+ * share it: a table of the agent's own that went is still read through a block that has it, and
+ * only when none does (no owner is loaded, or the driver does not know the handle) the answer says
+ * why the agent's table went.
+ */
+export async function queryTableToolResult(
+  deps: QueryTableDeps,
+  input: QueryTableInput,
+  signal?: AbortSignal,
+) {
+  const handle = input.pTableHandle;
+  for (let attempt = 0; attempt < AGENT_TABLE_READ_ATTEMPTS; attempt++) {
+    const lookup = deps.tables.use(handle);
+    if (lookup.type === "unknown") {
+      // The handle lives as long as a project it came from stays loaded: the read holds one.
+      return await deps.withHandleOwner(handle, () => queryTableResult(deps.driver, input, signal));
+    }
+    if (lookup.type === "gone") {
+      const gone = () => goneTableResult(handle, lookup.reason);
+      return await deps.withHandleOwner(handle, async (owner) =>
+        owner === undefined
+          ? gone()
+          : await queryTableResult(deps.driver, input, signal, undefined, gone),
+      );
+    }
+    // A table of the agent's own lives while the server holds its project: the read holds it.
+    const { projectId, stale } = lookup;
+    try {
+      const read = await deps.holdProject(projectId, async () =>
+        // The table may have gone between the lookup and the hold: then it is looked up again.
+        deps.tables.isOpenIn(handle, projectId)
+          ? await queryTableResult(deps.driver, input, signal, { stale })
+          : undefined,
+      );
+      if (read !== undefined) return read;
+    } finally {
+      deps.tables.touch(handle);
+    }
+  }
+  return errorResult(
+    `Table ${handle} kept going and being built again while it was read.`,
+    "Read it again.",
   );
 }
 
@@ -1023,26 +1095,16 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
           .describe(expressionTimeoutText("transform evaluation", 5000)),
       }),
     },
-    async (input, call) => {
-      const handle = input.pTableHandle;
-      const agentTable = ctx.agentTables.use(handle);
-      if (agentTable.type === "gone") return goneTableResult(handle, agentTable.reason);
-      if (agentTable.type === "live") {
-        // A table of the agent's own lives while the server holds its project: the read holds it.
-        try {
-          return await ctx.withProject(agentTable.projectId, () =>
-            queryTableResult(driver(), input, querySignal(call?.mcpReq.signal), {
-              stale: agentTable.stale,
-            }),
-          );
-        } finally {
-          ctx.agentTables.touch(handle);
-        }
-      }
-      // The handle lives as long as a project it came from stays loaded: the read holds one.
-      return await ctx.withHandleProject(handle, () =>
-        queryTableResult(driver(), input, querySignal(call?.mcpReq.signal)),
-      );
-    },
+    async (input, call) =>
+      await queryTableToolResult(
+        {
+          driver: driver(),
+          tables: ctx.agentTables,
+          holdProject: (projectId, fn) => ctx.withProject(projectId, () => fn()),
+          withHandleOwner: (handle, fn) => ctx.withHandleProject(handle, fn),
+        },
+        input,
+        querySignal(call?.mcpReq.signal),
+      ),
   );
 }

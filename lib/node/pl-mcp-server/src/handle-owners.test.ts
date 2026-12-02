@@ -158,22 +158,22 @@ describe("withLoadedOwner", () => {
           return await fn();
         },
       },
-      async () => "read",
+      async (owner) => `read holding ${owner ?? "nothing"}`,
     );
     return { answer, held };
   }
 
-  test("holds a loaded owner while the handle is read", async () => {
+  test("holds a loaded owner while the handle is read, and tells the read which", async () => {
     const owners = new HandleOwners(10);
     owners.record(A, [H1]);
     owners.record(B, [H1]);
-    expect(await read(owners, H1, A)).toEqual({ answer: "read", held: ["A"] });
+    expect(await read(owners, H1, A)).toEqual({ answer: "read holding A", held: ["A"] });
   });
 
   test("loads no project for a handle whose owners are not loaded: the read goes on unheld", async () => {
     const owners = new HandleOwners(10);
     owners.record(A, [H1]);
-    expect(await read(owners, H1)).toEqual({ answer: "read", held: [] });
-    expect(await read(owners, H2, A)).toEqual({ answer: "read", held: [] });
+    expect(await read(owners, H1)).toEqual({ answer: "read holding nothing", held: [] });
+    expect(await read(owners, H2, A)).toEqual({ answer: "read holding nothing", held: [] });
   });
 });

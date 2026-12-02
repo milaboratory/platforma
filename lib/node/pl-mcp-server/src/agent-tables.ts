@@ -1,4 +1,5 @@
 import type { PTableHandle, ProjectId } from "@milaboratories/pl-model-common";
+import { ProjectHolds, type ProjectHoldsOptions } from "./project-holds";
 
 /**
  * What the server keeps of a table an agent built: the computable that holds the driver's
@@ -36,11 +37,26 @@ export interface AgentTablesOptions {
   maxForgotten?: number;
 }
 
+/** What {@link AgentTables.add} did with a table. */
+export type TableAdded =
+  /** Kept; `evicted`: the handles of the tables dropped to stay within the cap. */
+  | { readonly type: "added"; readonly evicted: PTableHandle[] }
+  /**
+   * Not kept, and given back: the registry was emptied ({@link AgentTables.releaseAll}) after the
+   * call that built it started, so it belongs to a connection the server no longer has.
+   */
+  | { readonly type: "reset" };
+
 type Entry = {
   readonly handle: PTableHandle;
   /** The projects the table was built over, each with its own reference. */
   readonly refs: Map<ProjectId, HeldTable>;
   readonly timer: NodeJS.Timeout;
+  /**
+   * The calls of `create_table` that added the table and did not {@link AgentTables.abandon} it:
+   * those that answered its handle, and those still running.
+   */
+  claims: number;
 };
 
 /**
@@ -53,13 +69,21 @@ type Entry = {
  * Every computable the registry is given is reset exactly once.
  *
  * The same definition over the same data gives the same handle: building a table twice gives one
- * entry, and the second reference is given back at once.
+ * entry. For each project it keeps the reference built last, and gives the one it replaces back,
+ * so whether the table is stale is told by the newest build. Every build is a claim on the entry;
+ * a build that is not answered gives its claim back ({@link abandon}), and only the last claim
+ * given back releases the table, so a cancelled build does not take away a table an earlier call
+ * answered.
+ *
+ * {@link releaseAll} starts a new {@link generation}: a call that started before it, on the
+ * connection the server no longer has, cannot add its table.
  */
 export class AgentTables {
   /** The open tables; the map's order is the order of use, oldest first. */
   private readonly open = new Map<PTableHandle, Entry>();
   /** Handles of tables no longer kept, with the reason; oldest first. */
   private readonly forgotten = new Map<PTableHandle, TableGone>();
+  private currentGeneration = 0;
 
   constructor(private readonly options: AgentTablesOptions) {}
 
@@ -74,22 +98,45 @@ export class AgentTables {
   }
 
   /**
-   * Keeps `table`, built over project `projectId`, under `handle`. Returns the handles of the
-   * tables dropped to stay within {@link AgentTablesOptions.maxTables}.
+   * Counts {@link releaseAll}. A call takes it before its first wait and gives it to {@link add}:
+   * a table built across a release of everything is not kept.
    */
-  add(projectId: ProjectId, handle: PTableHandle, table: HeldTable): PTableHandle[] {
+  get generation(): number {
+    return this.currentGeneration;
+  }
+
+  /**
+   * Keeps `table`, built over project `projectId`, under `handle`, as a claim of the call that
+   * built it; `generation` is {@link generation} as that call found it when it started. A table of
+   * a call that started before the last {@link releaseAll} is given back at once and not kept.
+   */
+  add(
+    projectId: ProjectId,
+    handle: PTableHandle,
+    table: HeldTable,
+    generation: number = this.currentGeneration,
+  ): TableAdded {
+    if (generation !== this.currentGeneration) {
+      table.resetState();
+      return { type: "reset" };
+    }
     this.forgotten.delete(handle);
     const entry = this.open.get(handle);
     if (entry !== undefined) {
-      if (entry.refs.has(projectId)) table.resetState();
-      else entry.refs.set(projectId, table);
+      // The newest build replaces the reference of its project: the new one is set before the old
+      // one is given back, so the driver never sees the table without a reference.
+      const previous = entry.refs.get(projectId);
+      entry.refs.set(projectId, table);
+      previous?.resetState();
+      entry.claims++;
       this.touchEntry(entry);
-      return [];
+      return { type: "added", evicted: [] };
     }
     const added: Entry = {
       handle,
       refs: new Map([[projectId, table]]),
       timer: setTimeout(() => this.release(added, "expired"), this.options.idleMs),
+      claims: 1,
     };
     added.timer.unref();
     this.open.set(handle, added);
@@ -99,7 +146,19 @@ export class AgentTables {
       evicted.push(oldest.handle);
       this.release(oldest, "evicted");
     }
-    return evicted;
+    return { type: "added", evicted };
+  }
+
+  /**
+   * Gives back the claim of a call that added the table under `handle` and will not answer it (it
+   * was cancelled, or failed after adding). The table is released when no claim is left, and its
+   * handle is not remembered: nobody was given it. Nothing for a handle that is not open.
+   */
+  abandon(handle: PTableHandle): void {
+    const entry = this.open.get(handle);
+    if (entry === undefined) return;
+    entry.claims--;
+    if (entry.claims <= 0) this.release(entry, undefined);
   }
 
   /**
@@ -108,14 +167,25 @@ export class AgentTables {
    */
   use(handle: PTableHandle): TableLookup {
     const entry = this.open.get(handle);
+    if (entry !== undefined) this.touchEntry(entry);
+    return this.lookUp(handle);
+  }
+
+  /** Looks `handle` up as {@link use} does, without counting it as used. */
+  lookUp(handle: PTableHandle): TableLookup {
+    const entry = this.open.get(handle);
     if (entry !== undefined) {
-      this.touchEntry(entry);
       const [projectId] = entry.refs.keys();
       const stale = [...entry.refs.values()].some((t) => t.isChanged());
       return { type: "live", projectId, stale };
     }
     const reason = this.forgotten.get(handle);
     return reason === undefined ? { type: "unknown" } : { type: "gone", reason };
+  }
+
+  /** Whether `handle` is an open table built over `projectId`. */
+  isOpenIn(handle: PTableHandle, projectId: ProjectId): boolean {
+    return this.open.get(handle)?.refs.has(projectId) === true;
   }
 
   /** Starts the idle time of an open table again; nothing for any other handle. */
@@ -149,18 +219,24 @@ export class AgentTables {
     }
   }
 
-  /** Gives back every table. */
+  /**
+   * Gives back every table, and starts a new {@link generation}: a call that started before this
+   * cannot add its table.
+   */
   releaseAll(reason: TableGone = "reset"): void {
+    this.currentGeneration++;
     for (const entry of this.open.values()) this.release(entry, reason);
   }
 
-  private release(entry: Entry, reason: TableGone): void {
+  /** Gives the table back; `reason` is remembered for its handle, none for a table never answered. */
+  private release(entry: Entry, reason: TableGone | undefined): void {
     if (this.open.get(entry.handle) !== entry) return;
     clearTimeout(entry.timer);
     this.open.delete(entry.handle);
     for (const table of entry.refs.values()) table.resetState();
     entry.refs.clear();
     this.forgotten.delete(entry.handle);
+    if (reason === undefined) return;
     this.forgotten.set(entry.handle, reason);
     const max = this.options.maxForgotten ?? 1024;
     for (const handle of this.forgotten.keys()) {
@@ -168,4 +244,28 @@ export class AgentTables {
       this.forgotten.delete(handle);
     }
   }
+}
+
+/**
+ * The server's holds on projects, wired to its agent tables: the tables built over a project go
+ * when the server's kept hold on it is given back or ended, but not while a call on the project is
+ * still running. Such a call ends by keeping the project again ({@link ProjectHolds}), and the
+ * release of that hold lets the tables go then.
+ */
+export function projectHoldsWithTables<P>(
+  tables: AgentTables,
+  options: ProjectHoldsOptions<P>,
+): ProjectHolds<P> {
+  const holds: ProjectHolds<P> = new ProjectHolds<P>({
+    ...options,
+    onRelease: (projectId, reason) => {
+      if (holds.callsInFlight(projectId) === 0) tables.releaseProject(projectId);
+      options.onRelease?.(projectId, reason);
+    },
+    onEnded: (projectId) => {
+      tables.releaseProject(projectId);
+      options.onEnded?.(projectId);
+    },
+  });
+  return holds;
 }

@@ -1,6 +1,8 @@
+import type { ProjectHolder } from "@milaboratories/pl-middle-layer";
 import type { PTableHandle, ProjectId } from "@milaboratories/pl-model-common";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { AgentTables, type HeldTable } from "./agent-tables";
+import { AgentTables, projectHoldsWithTables, type HeldTable } from "./agent-tables";
+import type { Hold, HoldSource, KeptHoldRelease } from "./project-holds";
 
 const P1 = "p1" as ProjectId;
 const P2 = "p2" as ProjectId;
@@ -14,7 +16,10 @@ function handle(n: number): PTableHandle {
 class FakeTable implements HeldTable {
   resets = 0;
   changed = false;
+  /** Called on every reset, before it is counted. */
+  onReset = () => {};
   resetState(): void {
+    this.onReset();
     this.resets++;
   }
   isChanged(): boolean {
@@ -89,7 +94,7 @@ describe("AgentTables", () => {
     tables.add(P1, handle(2), table());
     tables.add(P1, handle(3), table());
     tables.use(handle(1));
-    expect(tables.add(P1, handle(4), table())).toEqual([handle(2)]);
+    expect(tables.add(P1, handle(4), table())).toEqual({ type: "added", evicted: [handle(2)] });
     expect(tables.size).toBe(3);
     expect(first.resets).toBe(0);
     expect(tables.use(handle(2))).toEqual({ type: "gone", reason: "evicted" });
@@ -103,14 +108,66 @@ describe("AgentTables", () => {
     expect(tables.use(handle(2))).toMatchObject({ type: "live", projectId: P2 });
   });
 
-  test("the same table built twice for a project is one entry; the second reference goes at once", () => {
+  test("the same table built twice for a project is one entry; the newer build replaces the older", () => {
+    const first = table();
+    const second = table();
+    tables.add(P1, handle(1), first);
+    first.changed = true;
+    expect(tables.use(handle(1))).toMatchObject({ type: "live", stale: true });
+    // The newer reference is in place before the older one is given back.
+    let staleAtReset: unknown;
+    first.onReset = () => (staleAtReset = tables.lookUp(handle(1)));
+    tables.add(P1, handle(1), second);
+    expect(staleAtReset).toEqual({ type: "live", projectId: P1, stale: false });
+    expect(first.resets).toBe(1);
+    expect(second.resets).toBe(0);
+    expect(tables.size).toBe(1);
+    // The fresh build says whether the table is stale.
+    expect(tables.use(handle(1))).toEqual({ type: "live", projectId: P1, stale: false });
+  });
+
+  test("a claim given back releases the table only when it is the last, and leaves no reason", () => {
     const first = table();
     const second = table();
     tables.add(P1, handle(1), first);
     tables.add(P1, handle(1), second);
+    tables.abandon(handle(1));
+    expect(tables.use(handle(1))).toMatchObject({ type: "live", projectId: P1 });
+    expect(second.resets).toBe(0);
+    tables.abandon(handle(1));
     expect(second.resets).toBe(1);
-    expect(first.resets).toBe(0);
-    expect(tables.size).toBe(1);
+    expect(tables.use(handle(1))).toEqual({ type: "unknown" });
+    tables.abandon(handle(1));
+    tables.abandon(handle(9));
+    expect(tables.size).toBe(0);
+  });
+
+  test("drop releases a table outright, whatever its claims", () => {
+    tables.add(P1, handle(1), table());
+    tables.add(P1, handle(1), table());
+    expect(tables.drop(handle(1))).toBe(true);
+    expect(tables.use(handle(1))).toEqual({ type: "gone", reason: "dropped" });
+  });
+
+  test("a table of a call that started before releaseAll is given back, not kept", () => {
+    const generation = tables.generation;
+    tables.releaseAll();
+    const late = table();
+    expect(tables.add(P1, handle(1), late, generation)).toEqual({ type: "reset" });
+    expect(late.resets).toBe(1);
+    expect(tables.size).toBe(0);
+    expect(tables.add(P1, handle(1), table(), tables.generation)).toEqual({
+      type: "added",
+      evicted: [],
+    });
+    expect(tables.use(handle(1))).toMatchObject({ type: "live" });
+  });
+
+  test("tells whether a table is open over a project", () => {
+    tables.add(P1, handle(1), table());
+    expect(tables.isOpenIn(handle(1), P1)).toBe(true);
+    expect(tables.isOpenIn(handle(1), P2)).toBe(false);
+    expect(tables.isOpenIn(handle(2), P1)).toBe(false);
   });
 
   test("a table two projects built stays until both let it go", () => {
@@ -148,5 +205,111 @@ describe("AgentTables", () => {
     }
     expect(small.use(handle(1))).toEqual({ type: "unknown" });
     expect(small.use(handle(3))).toEqual({ type: "gone", reason: "dropped" });
+  });
+});
+
+describe("projectHoldsWithTables", () => {
+  const HOLDER = "mcp:test" as ProjectHolder;
+  const HOLD_IDLE_MS = 100;
+
+  /** A middle layer whose holds end when given back, or when `end` is called. */
+  class Source implements HoldSource<ProjectId> {
+    readonly controllers: AbortController[] = [];
+    async acquireProject(id: ProjectId): Promise<Hold<ProjectId>> {
+      const controller = new AbortController();
+      this.controllers.push(controller);
+      return {
+        project: id,
+        signal: controller.signal,
+        get ended() {
+          return controller.signal.aborted;
+        },
+        release: async () => controller.abort(),
+      };
+    }
+  }
+
+  let tables: AgentTables;
+  let made: FakeTable[];
+  let released: [ProjectId, KeptHoldRelease][];
+  let ended: ProjectId[];
+
+  function holdsAndTables() {
+    return projectHoldsWithTables<ProjectId>(tables, {
+      holder: HOLDER,
+      idleMs: HOLD_IDLE_MS,
+      onRelease: (id, reason) => released.push([id, reason]),
+      onEnded: (id) => ended.push(id),
+    });
+  }
+
+  function table(): FakeTable {
+    const t = new FakeTable();
+    made.push(t);
+    return t;
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    tables = new AgentTables({ idleMs: 60_000, maxTables: 3 });
+    made = [];
+    released = [];
+    ended = [];
+  });
+
+  afterEach(() => {
+    tables.releaseAll();
+    for (const t of made) expect(t.resets).toBe(1);
+    vi.useRealTimers();
+  });
+
+  test("a project's tables stay while a call on it runs past the idle time, and go with the hold it keeps", async () => {
+    const source = new Source();
+    const holds = holdsAndTables();
+    await holds.use(source, P1, async () => {
+      tables.add(P1, handle(1), table());
+    });
+    let finish = () => {};
+    const running = holds.use(
+      source,
+      P1,
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    // The hold the first call kept is given back while the second one runs.
+    await vi.advanceTimersByTimeAsync(HOLD_IDLE_MS * 2);
+    expect(released).toEqual([[P1, "idle"]]);
+    expect(tables.use(handle(1))).toMatchObject({ type: "live", projectId: P1 });
+
+    finish();
+    await running;
+    expect(tables.use(handle(1))).toMatchObject({ type: "live" });
+    await vi.advanceTimersByTimeAsync(HOLD_IDLE_MS * 2);
+    expect(released).toEqual([
+      [P1, "idle"],
+      [P1, "idle"],
+    ]);
+    expect(tables.use(handle(1))).toEqual({ type: "gone", reason: "released" });
+  });
+
+  test("with no call running, the tables go with the hold; a project ended takes its tables", async () => {
+    const source = new Source();
+    const holds = holdsAndTables();
+    await holds.use(source, P1, async () => {
+      tables.add(P1, handle(1), table());
+    });
+    await holds.use(source, P2, async () => {
+      tables.add(P2, handle(2), table());
+    });
+    await vi.advanceTimersByTimeAsync(HOLD_IDLE_MS / 2);
+    // The middle layer ends the hold kept on P2 (the project was deleted).
+    source.controllers[1].abort();
+    expect(ended).toEqual([P2]);
+    expect(tables.use(handle(2))).toEqual({ type: "gone", reason: "released" });
+
+    await vi.advanceTimersByTimeAsync(HOLD_IDLE_MS);
+    expect(tables.use(handle(1))).toEqual({ type: "gone", reason: "released" });
   });
 });

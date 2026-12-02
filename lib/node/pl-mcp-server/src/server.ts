@@ -7,11 +7,11 @@ import { asProjectHolder } from "@milaboratories/pl-middle-layer";
 import type { MiddleLayer, Project } from "@milaboratories/pl-middle-layer";
 import type { BlockId, Branded, ProjectId } from "@milaboratories/pl-model-common";
 import { version } from "../package.json";
-import { AgentTables } from "./agent-tables";
+import { AgentTables, projectHoldsWithTables } from "./agent-tables";
 import type { OwnedHandle } from "./handle-owners";
 import { HandleOwners, handlesIn } from "./handle-owners";
 import { SERVER_INSTRUCTIONS } from "./instructions";
-import { ProjectHolds } from "./project-holds";
+import type { ProjectHolds } from "./project-holds";
 import { findListedProject } from "./project-list";
 import type { TxCounters } from "./server-log";
 import { ServerLog } from "./server-log";
@@ -179,14 +179,12 @@ export class PlMcpServer {
     // Every hold the server takes carries this label, so the middle layer can tell them from the
     // holds of the application and of other servers.
     const projectHolder = asProjectHolder(`mcp:${instanceId}`);
-    this.holds = new ProjectHolds<Project>({
+    // The agent tables of a project go with the server's hold on it, but not under a call still
+    // running on the project.
+    this.holds = projectHoldsWithTables<Project>(this.agentTables, {
       holder: projectHolder,
       idleMs: options.projectIdleReleaseMs ?? DEFAULT_PROJECT_IDLE_RELEASE_MS,
-      onRelease: (projectId, reason) => {
-        this.agentTables.releaseProject(projectId);
-        this.log?.projectReleased(projectId, reason);
-      },
-      onEnded: (projectId) => this.agentTables.releaseProject(projectId),
+      onRelease: (projectId, reason) => this.log?.projectReleased(projectId, reason),
       // Q-002: an upload runs only while its project is loaded, so a project with files still
       // uploading stays held after the agent's last call, while the uploads move.
       pendingWork: async (_projectId, project) => {
@@ -377,23 +375,25 @@ export class PlMcpServer {
    * Resolves a project from the list by its projectId: the list as the middle layer last read it,
    * read again from the backend only when the project is not in it (see {@link findListedProject}).
    */
-  private async resolveProject(projectId: ProjectId) {
-    const entry = await findListedProject(this.requireMl().projectList, projectId);
+  private async resolveProject(projectId: ProjectId, ml: MiddleLayer = this.requireMl()) {
+    const entry = await findListedProject(ml.projectList, projectId);
     if (!entry) throw new Error(`Project ${projectId} not found`);
     return entry;
   }
 
   /**
    * Runs `fn` on the project, loading it when nobody holds it. The project is held while `fn`
-   * runs, so nothing else can destroy it under the call, and for the idle time after.
+   * runs, so nothing else can destroy it under the call, and for the idle time after. `fn` is
+   * also given the middle layer the project is of.
    */
   private async withProject<T>(
     projectId: ProjectId,
-    fn: (project: Project) => Promise<T>,
+    fn: (project: Project, ml: MiddleLayer) => Promise<T>,
   ): Promise<T> {
+    // The project and what `fn` is given of the middle layer come from the same one.
     const ml = this.requireMl();
-    const entry = await this.resolveProject(projectId);
-    return await this.holds.use(ml, entry.id, fn);
+    const entry = await this.resolveProject(projectId, ml);
+    return await this.holds.use(ml, entry.id, (project) => fn(project, ml));
   }
 
   /**
@@ -402,7 +402,10 @@ export class PlMcpServer {
    * loaded is read with no project held, and none is loaded for it: whether it still works is for
    * the driver to say (it does not, and the agent is told to read the outputs again).
    */
-  private async withHandleProject<T>(handle: OwnedHandle, fn: () => Promise<T>): Promise<T> {
+  private async withHandleProject<T>(
+    handle: OwnedHandle,
+    fn: (owner: ProjectId | undefined) => Promise<T>,
+  ): Promise<T> {
     const ml = this.requireMl();
     return await this.handleOwners.withLoadedOwner(
       handle,

@@ -122,7 +122,7 @@ export class HandleOwners {
    * so the project cannot be let go under the read. When no owner is loaded, `fn` runs holding
    * nothing: a project that is not loaded has no live handles, and loading it would not bring the
    * handle back, so the driver's answer (a stale handle) is the one to give, without the cost of a
-   * load.
+   * load. `fn` is told the owner held, `undefined` when none is.
    */
   async withLoadedOwner<T>(
     handle: OwnedHandle,
@@ -131,11 +131,11 @@ export class HandleOwners {
       isLoaded: (projectId: ProjectId) => boolean;
       hold: (projectId: ProjectId, fn: () => Promise<T>) => Promise<T>;
     },
-    fn: () => Promise<T>,
+    fn: (owner: ProjectId | undefined) => Promise<T>,
   ): Promise<T> {
     const owner = await this.ownerToRead(handle, projects.listed, projects.isLoaded);
-    if (owner === undefined || !projects.isLoaded(owner)) return await fn();
-    return await projects.hold(owner, fn);
+    if (owner === undefined || !projects.isLoaded(owner)) return await fn(undefined);
+    return await projects.hold(owner, () => fn(owner));
   }
 
   /** Moves the handle to the most recently used end. */

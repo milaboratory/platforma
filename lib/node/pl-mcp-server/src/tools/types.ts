@@ -29,8 +29,13 @@ export interface ToolContext {
   /**
    * Runs `fn` on the project, loading it when it is not loaded. The server holds the project
    * while `fn` runs, so neither the application nor anyone else can unload it under the call.
+   * `fn` is also given the middle layer the project is of, which the server took when the call
+   * started: its drivers are the ones that know the project's handles.
    */
-  withProject: <T>(projectId: ProjectId, fn: (project: Project) => Promise<T>) => Promise<T>;
+  withProject: <T>(
+    projectId: ProjectId,
+    fn: (project: Project, ml: MiddleLayer) => Promise<T>,
+  ) => Promise<T>;
   /**
    * Records the project as an owner of every PFrame, PTable or blob handle in `outputs`, the
    * outputs of one of its blocks. Tools that return block outputs call it, so a later read of a
@@ -39,10 +44,14 @@ export interface ToolContext {
   rememberHandles: (projectId: ProjectId, outputs: unknown) => void;
   /**
    * Runs `fn`, a read of a PFrame, PTable or blob handle, holding a loaded project the handle was
-   * recorded for by {@link rememberHandles}. With no owner loaded `fn` runs holding nothing (no
-   * project is loaded for it), and the driver alone decides whether the handle still works.
+   * recorded for by {@link rememberHandles}; `fn` is told which. With no owner loaded `fn` runs
+   * holding nothing (no project is loaded for it) and is told `undefined`, and the driver alone
+   * decides whether the handle still works.
    */
-  withHandleProject: <T>(handle: OwnedHandle, fn: () => Promise<T>) => Promise<T>;
+  withHandleProject: <T>(
+    handle: OwnedHandle,
+    fn: (owner: ProjectId | undefined) => Promise<T>,
+  ) => Promise<T>;
   /**
    * The tables agents built with create_table, by handle: reads find their project here, and
    * the server gives them back when they expire, are dropped or lose their project.

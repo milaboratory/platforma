@@ -462,8 +462,15 @@ export interface TableDriver {
 
 /** What {@link createTableResult} works with besides the project. */
 export interface CreateTableDeps {
+  /** The PFrame driver of the middle layer the project is of. */
   driver: TableDriver;
   tables: AgentTables;
+  /**
+   * {@link AgentTables.generation} when the call started, before its first wait: a table built
+   * across a change of connection is not kept. Default: as it is when {@link createTableResult}
+   * starts.
+   */
+  generation?: number;
   /** Default {@link CREATE_TABLE_ROWS_TIMEOUT_MS}. */
   rowsTimeoutMs?: number;
 }
@@ -480,6 +487,7 @@ export async function createTableResult(
   signal?: AbortSignal,
   blockTitle: BlockTitles = (id) => id,
 ) {
+  const generation = deps.generation ?? deps.tables.generation;
   const found = new Map<ColumnUniversalId, PoolColumn>();
   try {
     // Each id is looked up by itself, so a column the listing leaves out for having the same spec
@@ -516,12 +524,21 @@ export async function createTableResult(
   }
 
   const handle = built.handle;
-  const evicted = deps.tables.add(projectId, handle, table);
+  const added = deps.tables.add(projectId, handle, table, generation);
+  if (added.type === "reset") {
+    return errorResult(
+      "The server changed its connection while the table was built; nothing was kept.",
+      "Call create_table again.",
+    );
+  }
+  const evicted = added.evicted;
+  // From here on, a call that does not answer the handle gives back its claim only: the same
+  // table may have been answered by another call.
   let spec: PTableColumnSpec[];
   try {
     spec = await deps.driver.getSpec(handle);
   } catch (err) {
-    deps.tables.drop(handle);
+    deps.tables.abandon(handle);
     return errorResult(`Reading the columns of the new table failed: ${errorMessage(err)}`);
   }
 
@@ -537,14 +554,27 @@ export async function createTableResult(
     ).rows;
   } catch (err) {
     if (signal?.aborted) {
-      // Nobody gets the handle: the table goes now, not when it expires.
-      deps.tables.drop(handle);
+      // Nobody gets the handle from this call: unless another call answered it, the table goes
+      // now, not when it expires.
+      deps.tables.abandon(handle);
       return errorResult("Building the table was cancelled.");
     }
     rowsNote = timeout.aborted
       ? "Counting the rows took too long; the table is built as you read it: query_table " +
         "reads it and gives `totalRows`."
       : `Counting the rows failed: ${errorMessage(err)}`;
+  }
+
+  // The table can go while its columns and rows are read (dropped, evicted, released with its
+  // project): one no longer kept is not answered as live.
+  if (!deps.tables.isOpenIn(handle, projectId)) {
+    const now = deps.tables.lookUp(handle);
+    return now.type === "gone"
+      ? goneTableResult(handle, now.reason)
+      : errorResult(
+          `Table ${handle} was let go while it was built.`,
+          "Call create_table again with the same arguments.",
+        );
   }
 
   return textResult({
@@ -715,8 +745,11 @@ export function registerAgentTableTools(server: ToolRegistrar, ctx: ToolContext)
           ),
       }),
     },
-    async ({ projectId, ...request }, call) =>
-      await ctx.withProject(projectId, async (project) => {
+    async ({ projectId, ...request }, call) => {
+      // Taken before the first wait, as the middle layer is: a table built across a change of
+      // connection is not kept.
+      const generation = ctx.agentTables.generation;
+      return await ctx.withProject(projectId, async (project, ml) => {
         const overview = await project.overview.getValue();
         const titles = new Map<string, string>();
         for (const b of overview?.blocks ?? []) titles.set(b.id, b.title ?? b.id);
@@ -724,11 +757,13 @@ export function registerAgentTableTools(server: ToolRegistrar, ctx: ToolContext)
           project,
           projectId,
           request,
-          { driver: ctx.requireMl().internalDriverKit.pFrameDriver, tables: ctx.agentTables },
+          // The driver of the middle layer the project is of, not the one the server has now.
+          { driver: ml.internalDriverKit.pFrameDriver, tables: ctx.agentTables, generation },
           call?.mcpReq.signal,
           (id) => titles.get(id) ?? id,
         );
-      }),
+      });
+    },
   );
 
   server.registerTool(
