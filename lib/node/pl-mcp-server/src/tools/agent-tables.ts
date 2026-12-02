@@ -1,10 +1,4 @@
-import type {
-  PoolColumn,
-  PoolColumns,
-  PoolColumnsQuery,
-  PoolTable,
-  PoolTableRefusal,
-} from "@milaboratories/pl-middle-layer";
+import type { PoolColumn, PoolTable, PoolTableRefusal } from "@milaboratories/pl-middle-layer";
 import {
   Annotation,
   getAxisId,
@@ -12,9 +6,9 @@ import {
   readAnnotation,
   type AxisId,
   type AxisSpec,
+  type ColumnUniversalId,
   type FilterSpec,
   type FilterSpecLeaf,
-  type PObjectId,
   type PTableColumnSpec,
   type PTableDefV2,
   type PTableHandle,
@@ -27,7 +21,7 @@ import { filterSpecToSpecQueryExpr, type QueryColumnId } from "@platforma-sdk/mo
 import { z } from "zod";
 import type { AgentTables, HeldTable, TableGone } from "../agent-tables";
 import { columnIdInput, projectIdInput, pTableHandleInput } from "./ids";
-import { findPoolColumn, regexText } from "./result-pool";
+import { regexText } from "./result-pool";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, textResult } from "./types";
 
@@ -48,7 +42,7 @@ export const CREATE_TABLE_ROWS_TIMEOUT_MS = 20_000;
 
 /** A column of the table by its pool id, or one of its axes by name (and domain, when needed). */
 export type TableColumnRef =
-  | { column: PObjectId }
+  | { column: ColumnUniversalId }
   | { axis: string; domain?: Record<string, string> };
 
 /** A leaf of a table filter: the `FilterSpec` leaves a query expression can express. */
@@ -66,9 +60,9 @@ export type TableSortKey = TableColumnRef & { ascending?: boolean; nullsFirst?: 
 /** What `create_table` builds a table from. */
 export interface TableRequest {
   /** Pool column ids, joined by {@link join}. */
-  columns: PObjectId[];
+  columns: ColumnUniversalId[];
   /** Pool column ids joined onto the primary columns: every primary row stays. */
-  secondary?: PObjectId[];
+  secondary?: ColumnUniversalId[];
   join?: "inner" | "full";
   filter?: TableFilter;
   sort?: TableSortKey[];
@@ -176,15 +170,23 @@ export class TableRequestError extends Error {
 
 /** The columns of a table and its definition, as {@link createTableDefinition} makes them. */
 export interface TableDefinition {
-  def: PTableDefV2<PObjectId>;
+  def: PTableDefV2<ColumnUniversalId>;
   /** The pool columns the table reads, primary first. */
   columns: PoolColumn[];
 }
 
 /**
- * The definition of the table `request` asks for over the pool columns `pool`, built the way a
- * block's `createPTableDefV3` builds one: the primary columns inner- or full-joined, secondary
- * columns outer-joined onto them, then the filter, then the sort.
+ * The pool columns a table is built from, by id: the columns it names, and the linker columns of
+ * each discovered one. `undefined` for an id that is no column of the pool.
+ */
+export type TableColumnLookup = (id: ColumnUniversalId) => PoolColumn | undefined;
+
+/**
+ * The definition of the table `request` asks for over the pool columns `lookUp` finds, built the
+ * way a block's `createPTableDefV3` builds one: the primary columns inner- or full-joined,
+ * secondary columns outer-joined onto them, then the filter, then the sort. Each column is
+ * named by its id, discovered, filtered and overridden ids included: the middle layer builds the
+ * query an id stands for.
  *
  * @throws {TableRequestError} for a column not in the pool or named twice, columns that share no
  *   axis to join on, a filter or sort reference to a column not in the table or to an axis the
@@ -192,15 +194,16 @@ export interface TableDefinition {
  */
 export function createTableDefinition(
   request: TableRequest,
-  pool: readonly PoolColumn[],
+  lookUp: TableColumnLookup,
 ): TableDefinition {
-  const primary = lookUp(request.columns, pool);
-  const secondary = lookUp(request.secondary ?? [], pool);
+  const primary = lookUpAll(request.columns, lookUp);
+  const secondary = lookUpAll(request.secondary ?? [], lookUp);
   const unknown = [...primary.unknown, ...secondary.unknown];
   if (unknown.length > 0)
     throw new TableRequestError(
       `No column ${unknown.join(", ")} in the result pool of the project.`,
-      "list_pool_columns lists the columns and their ids; copy a `columnId` whole.",
+      "list_pool_columns lists the columns and their ids; copy a `columnId` whole. Ids follow " +
+        "current specs: list_pool_columns again.",
     );
   if (primary.found.length === 0)
     throw new TableRequestError("`columns` is empty.", "Give at least one column id.");
@@ -212,9 +215,9 @@ export function createTableDefinition(
       `Column ${twice.join(", ")} is named twice.`,
       "Name each column once, in `columns` or in `secondary`.",
     );
-  checkJoin(primary.found, secondary.found);
+  checkJoin(primary.found, secondary.found, lookUp);
 
-  let query: SpecQuery<PObjectId> = {
+  let query: SpecQuery = {
     type: (request.join ?? "inner") === "inner" ? "innerJoin" : "fullJoin",
     entries: primary.found.map((c) => ({ entry: { type: "column", column: c.columnId } })),
   };
@@ -225,7 +228,7 @@ export function createTableDefinition(
       secondary: secondary.found.map((c) => ({ entry: { type: "column", column: c.columnId } })),
     };
 
-  const refs = new RefResolver(all, pool);
+  const refs = new RefResolver(all);
   if (request.filter !== undefined) {
     const nodes = countNodes(request.filter);
     if (nodes > MAX_FILTER_NODES)
@@ -254,11 +257,11 @@ export function createTableDefinition(
   return { def: { query }, columns: all };
 }
 
-function lookUp(ids: readonly PObjectId[], pool: readonly PoolColumn[]) {
+function lookUpAll(ids: readonly ColumnUniversalId[], lookUp: TableColumnLookup) {
   const found: PoolColumn[] = [];
-  const unknown: PObjectId[] = [];
+  const unknown: ColumnUniversalId[] = [];
   for (const id of ids) {
-    const column = findPoolColumn(pool, id);
+    const column = lookUp(id);
     if (column === undefined) unknown.push(id);
     else found.push(column);
   }
@@ -289,10 +292,20 @@ const JOIN_HINT =
 /**
  * Refuses columns that cannot be joined: primary columns that do not all connect through common
  * axes (their join would be every row of one times every row of the other), and secondary
- * columns with no axis in common with the primary ones.
+ * columns with no axis in common with the primary ones. A column reached through linker columns
+ * (a discovered id with a `path`) joins on the axes of its linkers too.
  */
-function checkJoin(primary: readonly PoolColumn[], secondary: readonly PoolColumn[]): void {
-  const keys = (c: PoolColumn) => new Set(c.spec.axesSpec.map(axisKey));
+function checkJoin(
+  primary: readonly PoolColumn[],
+  secondary: readonly PoolColumn[],
+  lookUp: TableColumnLookup,
+): void {
+  const keys = (c: PoolColumn) =>
+    new Set(
+      [c, ...(c.path ?? []).flatMap((id) => lookUp(id) ?? [])].flatMap((x) =>
+        x.spec.axesSpec.map(axisKey),
+      ),
+    );
   const joined = [primary[0]];
   const joinedKeys = keys(primary[0]);
   let left = primary.slice(1);
@@ -314,7 +327,7 @@ function checkJoin(primary: readonly PoolColumn[], secondary: readonly PoolColum
         `joined: ${left.map(columnText).join(", ")}.${nearMisses(joined, left)}`,
       JOIN_HINT,
     );
-  const apart = secondary.filter((c) => !c.spec.axesSpec.some((a) => joinedKeys.has(axisKey(a))));
+  const apart = secondary.filter((c) => ![...keys(c)].some((k) => joinedKeys.has(k)));
   if (apart.length > 0)
     throw new TableRequestError(
       `Secondary columns ${apart.map(columnText).join(", ")} share no axis with the primary ` +
@@ -384,10 +397,7 @@ function refExpression(ref: QueryColumnId): SpecQueryExpression {
 class RefResolver {
   private readonly axes: { id: AxisId; spec: AxisSpec }[] = [];
 
-  constructor(
-    private readonly columns: readonly PoolColumn[],
-    private readonly pool: readonly PoolColumn[],
-  ) {
+  constructor(private readonly columns: readonly PoolColumn[]) {
     const seen = new Set<string>();
     for (const c of columns)
       for (const axis of c.spec.axesSpec) {
@@ -400,12 +410,13 @@ class RefResolver {
 
   resolve(ref: TableColumnRef): QueryColumnId {
     if ("column" in ref) {
-      const column = findPoolColumn(this.pool, ref.column);
-      if (column === undefined || !this.columns.includes(column))
+      // Both ids are canonical: the table's as looked up, the reference's as parsed.
+      const column = this.columns.find((c) => c.columnId === ref.column);
+      if (column === undefined)
         throw new TableRequestError(
           `Column ${ref.column} is not in the table: a filter or a sort reads only the table's ` +
             "columns.",
-          "Add the column to `secondary` (or `columns`), with its id as list_pool_columns gave it.",
+          "Add the column to `secondary` (or `columns`), and refer to it by the same id.",
         );
       return { type: "column", id: column.columnId };
     }
@@ -432,8 +443,10 @@ class RefResolver {
 
 /** What `create_table` needs of a loaded project. */
 export interface TableProject {
-  getPoolColumns(query: PoolColumnsQuery): { getValue(): Promise<PoolColumns> };
-  createPoolTable(def: PTableDefV2<PObjectId>): PoolTableComputable;
+  getPoolColumnsById(ids: readonly ColumnUniversalId[]): {
+    getValue(): Promise<(PoolColumn | undefined)[]>;
+  };
+  createPoolTable(def: PTableDefV2<ColumnUniversalId>): PoolTableComputable;
 }
 
 /** The computable `Project.createPoolTable` returns, as `create_table` uses it. */
@@ -467,15 +480,20 @@ export async function createTableResult(
   signal?: AbortSignal,
   blockTitle: BlockTitles = (id) => id,
 ) {
-  let pool: PoolColumns;
+  const found = new Map<ColumnUniversalId, PoolColumn>();
   try {
-    pool = await project.getPoolColumns({}).getValue();
+    // Each id is looked up by itself, so a column the listing leaves out for having the same spec
+    // as another is found too; then the linkers of discovered columns, for the join check.
+    const named = [...request.columns, ...(request.secondary ?? [])];
+    await lookUpInto(project, named, found);
+    const linkers = [...found.values()].flatMap((c) => c.path ?? []);
+    await lookUpInto(project, linkers, found);
   } catch (err) {
     return errorResult(`Reading the result pool failed: ${errorMessage(err)}`);
   }
   let definition: TableDefinition;
   try {
-    definition = createTableDefinition(request, pool.columns);
+    definition = createTableDefinition(request, (id) => found.get(id));
   } catch (err) {
     if (err instanceof TableRequestError) return errorResult(err.message, err.hint);
     throw err;
@@ -494,7 +512,7 @@ export async function createTableResult(
   }
   if (built.type === "refused") {
     table.resetState();
-    return refusedResult(built.refused, definition.columns, blockTitle);
+    return refusedResult(built.refused, [...found.values()], blockTitle);
   }
 
   const handle = built.handle;
@@ -549,6 +567,21 @@ export async function createTableResult(
       label: readAnnotation(s.spec, Annotation.Label),
       ...(s.type === "column" ? { columnId: s.id } : {}),
     })),
+  });
+}
+
+/** Puts the pool columns `ids` stand for into `found`, by id; an unknown id is left out. */
+async function lookUpInto(
+  project: TableProject,
+  ids: readonly ColumnUniversalId[],
+  found: Map<ColumnUniversalId, PoolColumn>,
+): Promise<void> {
+  const missing = [...new Set(ids)].filter((id) => !found.has(id));
+  if (missing.length === 0) return;
+  const columns = await project.getPoolColumnsById(missing).getValue();
+  missing.forEach((id, i) => {
+    const column = columns[i];
+    if (column !== undefined) found.set(id, column);
   });
 }
 
@@ -613,8 +646,9 @@ function errorMessage(err: unknown): string {
 }
 
 const REF_TEXT =
-  'A reference is `{ column: "<columnId>" }` (a column of the table) or `{ axis: "<axis name>", ' +
-  "domain?: {…} }` (domain only when two axes share the name).";
+  'A reference is `{ column: "<columnId>" }` (a column of the table, by the id given in ' +
+  '`columns` or `secondary`) or `{ axis: "<axis name>", domain?: {…} }` (domain only when two ' +
+  "axes share the name).";
 
 export function registerAgentTableTools(server: ToolRegistrar, ctx: ToolContext): void {
   server.registerTool(
@@ -643,7 +677,11 @@ export function registerAgentTableTools(server: ToolRegistrar, ctx: ToolContext)
           .array(columnIdInput)
           .min(1)
           .max(MAX_TABLE_COLUMNS)
-          .describe("Column ids from list_pool_columns, joined by `join`."),
+          .describe(
+            "Column ids from list_pool_columns (discovered ids included, put them in " +
+              "`secondary` to keep their linker qualifications), or PlRef objects; joined by " +
+              "`join`.",
+          ),
         join: z
           .enum(["inner", "full"])
           .optional()
@@ -653,8 +691,8 @@ export function registerAgentTableTools(server: ToolRegistrar, ctx: ToolContext)
           .max(MAX_TABLE_COLUMNS)
           .optional()
           .describe(
-            "Column ids added to the rows of `columns` where they have a value (labels, " +
-              "annotations); they add no rows of their own.",
+            "Column ids from list_pool_columns added to the rows of `columns` where they have a " +
+              "value (labels, annotations, discovered columns); they add no rows of their own.",
           ),
         filter: tableFilterInput
           .optional()

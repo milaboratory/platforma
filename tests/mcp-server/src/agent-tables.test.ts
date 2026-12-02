@@ -16,7 +16,13 @@ async function callError(client: Client, name: string, args: Record<string, unkn
   return expectToolError(await client.callTool({ name, arguments: args }));
 }
 
-type PoolEntry = { columnId: string; name: string; producedBy: { blockId: string } };
+type PoolEntry = {
+  columnId: string;
+  ref?: { name: string };
+  path?: string[];
+  name: string;
+  producedBy: { blockId: string };
+};
 
 test(
   "a table of pool columns: built with a filter and a sort, read, dropped",
@@ -47,17 +53,18 @@ test(
       }
 
       const pool = await call(client, "list_pool_columns", { projectId, limit: 200 });
-      const find = (blockId: string, name: string): string => {
+      const entry = (blockId: string, name: string): PoolEntry => {
         const found = pool.columns.find(
           (c: PoolEntry) => c.producedBy.blockId === blockId && c.name === name,
         );
         if (found === undefined) throw new Error(`No column ${name} of block ${blockId}`);
-        return found.columnId;
+        return found;
       };
       expect(pool.columns.some((c: PoolEntry) => c.producedBy.blockId === blocks[1])).toBe(false);
-      const value = find(blocks[0], "value");
-      const score = find(blocks[0], "score");
-      const description = find(blocks[0], "description");
+      const value = entry(blocks[0], "value").columnId;
+      const scoreEntry = entry(blocks[0], "score");
+      const score = scoreEntry.columnId;
+      const description = entry(blocks[0], "description").columnId;
 
       // Value and score joined on `name`; value over 25, the largest first.
       const table = await call(client, "create_table", {
@@ -107,12 +114,34 @@ test(
         columns: [JSON.stringify({ __isRef: true, blockId: blocks[0], name: "nothing" })],
       });
       expect(unknown).toMatch(/No column .* in the result pool[\s\S]*list_pool_columns/);
-      // So is a column of the second block that the pool holds as the first block's.
-      const hidden = await callError(client, "create_table", {
+      // A column of the second block that the listing holds as the first block's is found by
+      // its id: the same export name, the second block's id.
+      const hidden = await call(client, "create_table", {
         projectId,
-        columns: [JSON.stringify({ __isRef: true, blockId: blocks[1], name: "tableFrame.score" })],
+        columns: [{ __isRef: true, blockId: blocks[1], name: scoreEntry.ref?.name }],
       });
-      expect(hidden).toMatch(/No column .* in the result pool[\s\S]*list_pool_columns/);
+      expect(hidden.rows).toBe(5);
+
+      // `description` is over another axis than `value`, reached from it through a linker:
+      // listed from `value` as an anchor, its discovered id joins onto `value` as secondary.
+      const anchored = await call(client, "list_pool_columns", {
+        projectId,
+        anchors: { a: value },
+        limit: 200,
+      });
+      const linked: PoolEntry | undefined = anchored.columns.find(
+        (c: PoolEntry) => c.name === "description" && c.path !== undefined,
+      );
+      if (linked === undefined) throw new Error("description was not discovered from value");
+      const withDescription = await call(client, "create_table", {
+        projectId,
+        columns: [value],
+        secondary: [linked.columnId],
+      });
+      expect(withDescription.rows).toBe(5);
+      expect(withDescription.columns).toContainEqual(
+        expect.objectContaining({ type: "column", columnId: linked.columnId }),
+      );
 
       // Dropped: a read says so and how to get it back; a second drop is not an error.
       expect(await call(client, "drop_table", { pTableHandle: table.pTableHandle })).toEqual({
@@ -123,7 +152,8 @@ test(
       expect(await call(client, "drop_table", { pTableHandle: table.pTableHandle })).toEqual({
         dropped: false,
       });
-      await call(client, "drop_table", { pTableHandle: byName.pTableHandle });
+      for (const t of [byName, hidden, withDescription])
+        await call(client, "drop_table", { pTableHandle: t.pTableHandle });
 
       await call(client, "delete_project", { projectId });
     });

@@ -1,10 +1,11 @@
 import type { PoolColumn, PoolTable } from "@milaboratories/pl-middle-layer";
 import {
   asBlockId,
+  createColumnDiscoveredId,
   createGlobalPObjectId,
   type AxisSpec,
+  type ColumnUniversalId,
   type PColumnSpec,
-  type PObjectId,
   type PTableColumnSpec,
   type PTableDefV2,
   type ProjectId,
@@ -24,7 +25,7 @@ import {
   type TableRequest,
 } from "./agent-tables";
 import { queryTableResult, type DataQueryDriver } from "./data-query";
-import { asPTableHandle } from "./ids";
+import { asPTableHandle, columnIdInput } from "./ids";
 
 /** The JSON of a tool result, or its error text prefixed with `ERROR: `. */
 function out(result: { content: { text: string }[]; isError?: boolean }): any {
@@ -49,6 +50,7 @@ function column(blockId: string, name: string, axes: AxisSpec[], label?: string)
   return {
     columnId: createGlobalPObjectId(blockId, name),
     ref: { __isRef: true, blockId, name },
+    exportName: name,
     producedBy: asBlockId(blockId),
     spec,
   };
@@ -59,6 +61,29 @@ const QUALITY = column("qc", "quality", [SAMPLE], "Quality");
 const COUNT = column("clones", "count", [SAMPLE, CLONE], "Count");
 const OTHER = column("other", "other", [{ name: "sample", type: "String", domain: { d: "x" } }]);
 const POOL = [READS, QUALITY, COUNT, OTHER];
+
+// A column of a second block with the same spec as READS: the pool listing leaves it out.
+const HIDDEN = column("qc2", "reads", [SAMPLE], "Reads");
+
+// `description` is over `donor`, which a linker column maps to `sample`; the discovered id of
+// `description` reached through the linker joins onto columns over `sample`.
+const DONOR: AxisSpec = { name: "donor", type: "String" };
+const LINK = column("meta", "link", [SAMPLE, DONOR]);
+const DESCRIPTION = column("meta", "description", [DONOR], "Description");
+const DISCOVERED: PoolColumn = {
+  columnId: createColumnDiscoveredId({
+    column: DESCRIPTION.columnId,
+    path: [{ type: "linker", column: LINK.columnId }],
+  }),
+  exportName: "description",
+  path: [LINK.columnId],
+  producedBy: DESCRIPTION.producedBy,
+  spec: DESCRIPTION.spec,
+};
+
+/** Every column the fake project finds by id, those the listing leaves out included. */
+const BY_ID = [...POOL, HIDDEN, LINK, DESCRIPTION, DISCOVERED];
+const lookUp = (id: ColumnUniversalId) => BY_ID.find((c) => c.columnId === id);
 
 /** A request over pool columns given whole. */
 type Request = Omit<TableRequest, "columns" | "secondary"> & {
@@ -73,7 +98,7 @@ function define(request: Request) {
       columns: request.columns.map((c) => c.columnId),
       secondary: request.secondary?.map((c) => c.columnId),
     },
-    POOL,
+    lookUp,
   );
 }
 
@@ -181,15 +206,75 @@ describe("createTableDefinition", () => {
     });
   });
 
-  test("an id written with other spacing or key order finds its column", () => {
-    const respaced = JSON.stringify({ name: "reads", blockId: "qc", __isRef: true }, null, 1);
-    const { columns } = createTableDefinition({ columns: [respaced as PObjectId] }, POOL);
-    expect(columns).toEqual([READS]);
+  test("a PlRef object and an escaped id find their column", () => {
+    const plRef = columnIdInput.parse({ __isRef: true, blockId: "qc", name: "reads" });
+    const escaped = columnIdInput.parse(JSON.stringify(QUALITY.columnId));
+    const filter = tableFilterInput.parse({
+      type: "isNA",
+      column: { column: { __isRef: true, blockId: "qc", name: "quality" } },
+    });
+    const sort = tableSortInput.parse([{ column: JSON.stringify(READS.columnId) }]);
+    const { columns, def } = createTableDefinition(
+      { columns: [plRef, escaped], filter, sort },
+      lookUp,
+    );
+    expect(columns).toEqual([READS, QUALITY]);
+    expect(def.query).toMatchObject({
+      type: "sort",
+      sortBy: [{ expression: { type: "columnRef", value: READS.columnId } }],
+      input: {
+        type: "filter",
+        predicate: { type: "isNull", input: { type: "columnRef", value: QUALITY.columnId } },
+      },
+    });
+  });
+
+  test("a discovered id builds its entry by id and refers to it in filter and sort", () => {
+    const id = DISCOVERED.columnId;
+    const { def, columns } = define({
+      columns: [READS],
+      secondary: [DISCOVERED],
+      filter: { type: "patternEquals", column: { column: id }, value: "x" },
+      sort: [{ column: id }],
+    });
+    expect(columns).toEqual([READS, DISCOVERED]);
+    expect(def.query).toEqual({
+      type: "sort",
+      input: {
+        type: "filter",
+        input: {
+          type: "outerJoin",
+          primary: { entry: { type: "innerJoin", entries: [colEntry(READS)] } },
+          secondary: [colEntry(DISCOVERED)],
+        },
+        predicate: {
+          type: "stringEquals",
+          input: { type: "columnRef", value: id },
+          value: "x",
+          caseInsensitive: false,
+        },
+      },
+      sortBy: [
+        { expression: { type: "columnRef", value: id }, ascending: true, nullsFirst: false },
+      ],
+    });
+  });
+
+  test("a column reached through a linker joins through the linker's axes", () => {
+    expect(() => define({ columns: [READS], secondary: [DISCOVERED] })).not.toThrow();
+    expect(() => define({ columns: [READS, DISCOVERED] })).not.toThrow();
+    // The same column as a leaf has no axis in common with `reads`.
+    expect(refusal({ columns: [READS], secondary: [DESCRIPTION] })).toMatch(
+      /Secondary columns .*Description.* share no axis with the primary/,
+    );
   });
 
   test("refuses unknown, missing and repeated columns, saying what to do", () => {
     const unknown = createGlobalPObjectId("nope", "x");
-    expect(() => createTableDefinition({ columns: [unknown] }, POOL)).toThrow(/No column .*nope/);
+    expect(() => createTableDefinition({ columns: [unknown] }, lookUp)).toThrow(/No column .*nope/);
+    expect(refusal({ columns: [{ ...READS, columnId: unknown }] })).toMatch(
+      /list_pool_columns again/,
+    );
     expect(refusal({ columns: [] })).toMatch(/`columns` is empty/);
     expect(refusal({ columns: [READS], secondary: [READS] })).toMatch(/named twice/);
   });
@@ -216,14 +301,18 @@ describe("createTableDefinition", () => {
       SAMPLE,
       { name: "sample", type: "String", domain: { d: "x" } },
     ]);
-    const pool = [...POOL, twoSamples];
+    const withTwo = (id: ColumnUniversalId) =>
+      id === twoSamples.columnId ? twoSamples : lookUp(id);
     const ambiguous = () =>
-      createTableDefinition({ columns: [twoSamples.columnId], sort: [{ axis: "sample" }] }, pool);
+      createTableDefinition(
+        { columns: [twoSamples.columnId], sort: [{ axis: "sample" }] },
+        withTwo,
+      );
     expect(ambiguous).toThrow(/2 axes "sample"/);
     expect(() =>
       createTableDefinition(
         { columns: [twoSamples.columnId], sort: [{ axis: "sample", domain: { d: "x" } }] },
-        pool,
+        withTwo,
       ),
     ).not.toThrow();
   });
@@ -241,37 +330,48 @@ describe("createTableDefinition", () => {
 
 describe("the filter and sort inputs", () => {
   test("take FilterSpec trees and refuse what a query cannot express", () => {
+    const c = READS.columnId;
     const ok = tableFilterInput.safeParse({
       type: "or",
       filters: [
         { type: "patternMatchesRegularExpression", column: { axis: "sample" }, value: "^s" },
-        { type: "equal", column: { column: "c" }, x: 1 },
+        { type: "equal", column: { column: c }, x: 1 },
       ],
     });
     expect(ok.success).toBe(true);
-    expect(
-      tableFilterInput.safeParse({ type: "topN", column: { column: "c" }, n: 3 }).success,
-    ).toBe(false);
+    expect(tableFilterInput.safeParse({ type: "topN", column: { column: c }, n: 3 }).success).toBe(
+      false,
+    );
     expect(tableFilterInput.safeParse({ type: "and", filters: [] }).success).toBe(false);
     expect(
       tableFilterInput.safeParse({
         type: "patternMatchesRegularExpression",
-        column: { column: "c" },
+        column: { column: c },
         value: "(",
       }).success,
     ).toBe(false);
-    expect(tableSortInput.safeParse([{ column: "c", ascending: false }]).success).toBe(true);
+    expect(tableSortInput.safeParse([{ column: c, ascending: false }]).success).toBe(true);
     expect(tableSortInput.safeParse([{ index: 1 }]).success).toBe(false);
+  });
+
+  test("refuse a column reference that is not a column id", () => {
+    const filter = tableFilterInput.safeParse({ type: "isNA", column: { column: "reads" } });
+    expect(filter.error?.message).toMatch(/not a column id/);
+    expect(tableSortInput.safeParse([{ column: "reads" }]).success).toBe(false);
   });
 });
 
 // create_table
 
-/** A project whose pool is {@link POOL} and whose tables are what `build` says. */
+/**
+ * A project whose pool columns, found by id, are {@link BY_ID}, and whose tables are what `build`
+ * says. It has no listing of the pool: create_table looks each column up by its id.
+ */
 function fakeProject(
   build: () => Promise<PoolTable> = async () => ({ type: "ok", handle: HANDLE }),
 ) {
-  const built: { def: PTableDefV2<PObjectId>; computable: FakeComputable }[] = [];
+  const built: { def: PTableDefV2<ColumnUniversalId>; computable: FakeComputable }[] = [];
+  const lookedUp: ColumnUniversalId[][] = [];
   class FakeComputable implements PoolTableComputable {
     resets = 0;
     getValue = build;
@@ -283,14 +383,17 @@ function fakeProject(
     }
   }
   const project: TableProject = {
-    getPoolColumns: () => ({ getValue: async () => ({ columns: POOL, isComplete: true }) }),
+    getPoolColumnsById: (ids) => {
+      lookedUp.push([...ids]);
+      return { getValue: async () => ids.map(lookUp) };
+    },
     createPoolTable: (def) => {
       const computable = new FakeComputable();
       built.push({ def, computable });
       return computable;
     },
   };
-  return { project, built };
+  return { project, built, lookedUp };
 }
 
 const SPEC: PTableColumnSpec[] = [
@@ -387,11 +490,39 @@ describe("createTableResult", () => {
     expect(built[0].computable.resets).toBe(1);
   });
 
+  test("a column hidden by dedup is used by its id", async () => {
+    const { project, built } = fakeProject();
+    const result = out(
+      await createTableResult(
+        project,
+        PROJECT,
+        { columns: [HIDDEN.columnId] },
+        { driver: fakeDriver(async () => 1), tables },
+      ),
+    );
+    expect(result.pTableHandle).toBe(HANDLE);
+    expect(built[0].def.query).toEqual({ type: "innerJoin", entries: [colEntry(HIDDEN)] });
+  });
+
+  test("looks up the linkers of a discovered column, and builds it by its id", async () => {
+    const { project, built, lookedUp } = fakeProject();
+    out(
+      await createTableResult(
+        project,
+        PROJECT,
+        { columns: [READS.columnId], secondary: [DISCOVERED.columnId] },
+        { driver: fakeDriver(async () => 1), tables },
+      ),
+    );
+    expect(lookedUp).toEqual([[READS.columnId, DISCOVERED.columnId], [LINK.columnId]]);
+    expect(built[0].def.query).toMatchObject({ secondary: [colEntry(DISCOVERED)] });
+  });
+
   test("names the columns the middle layer refused, with what to do, and keeps nothing", async () => {
     const { project, built } = fakeProject(async () => ({
       type: "refused",
       refused: [
-        { columnId: READS.columnId, issue: "notReady" },
+        { columnId: DISCOVERED.columnId, issue: "notReady" },
         { columnId: COUNT.columnId, issue: "noData" },
       ],
     }));
@@ -399,14 +530,16 @@ describe("createTableResult", () => {
       await createTableResult(
         project,
         PROJECT,
-        { columns: [READS.columnId, COUNT.columnId] },
+        { columns: [READS.columnId, COUNT.columnId], secondary: [DISCOVERED.columnId] },
         { driver: fakeDriver(async () => 1), tables },
         undefined,
         (id) => `Block ${id.toUpperCase()}`,
       ),
     );
     expect(result).toMatch(/No table was built/);
-    expect(result).toMatch(/Reads .*still being calculated by block Block QC/);
+    expect(result).toMatch(
+      /Description .*__isDiscovered.*still being calculated by block Block META/,
+    );
     expect(result).toMatch(/Count .*has no data; block Block CLONES has not run/);
     expect(result).toMatch(/await_block_done.*run_block/s);
     expect(built[0].computable.resets).toBe(1);
@@ -489,7 +622,6 @@ describe("query_table on a table of the agent's own", () => {
       { type: "Double", data: new Float64Array([3]), isNA: new Uint8Array(1) },
     ],
     listColumns: async () => [],
-    getColumnSpec: async () => null,
     getUniqueValues: async () => {
       throw new Error("not used");
     },

@@ -227,8 +227,8 @@ describe("the tools of the server", () => {
       "get_block_contract",
       "get_column_values",
       "get_file_handles",
-      "create_table",
       "get_pool_column",
+      "create_table",
     ]);
     expect(reached).toHaveLength(tools.length - 8);
   });

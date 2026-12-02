@@ -338,20 +338,6 @@ export async function listPoolColumnsResult(
   );
 }
 
-/**
- * The column of `columns` whose id is `columnId`: written as list_pool_columns gave it, or in any
- * form {@link parseColumnId} turns into the same canonical id.
- */
-export function findPoolColumn(
-  columns: readonly PoolColumn[],
-  columnId: string,
-): PoolColumn | undefined {
-  const exact = columns.find((c) => c.columnId === columnId);
-  if (exact !== undefined) return exact;
-  const id = parseColumnId(columnId);
-  return id === undefined ? undefined : columns.find((c) => c.columnId === id);
-}
-
 /** Default timeout of a `transform` of `get_pool_column`, in milliseconds. */
 const DEFAULT_TRANSFORM_TIMEOUT = 5000;
 
