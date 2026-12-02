@@ -90,6 +90,7 @@ import canonicalize from "canonicalize";
 import type { ProjectOverviewLight } from "./project_overview_light";
 import { projectOverviewLight } from "./project_overview_light";
 import { applyProjectMigrations } from "../mutator/migration";
+import { blockParamsModel, type BlockParamsModel } from "../model/block_params_model";
 import { cacheBlockPackTemplate } from "../mutator/template/template_cache";
 
 type BlockStateComputables = {
@@ -866,6 +867,27 @@ export class Project {
       (prj) => prj.getBlockInitializationParams(blockId),
       { name: "getBlockInitializationParams", lockId: this.projectLockId },
     );
+  }
+
+  /**
+   * The block's model as functions between its kind's params and its data: `init(params)` and
+   * `templateParams(data)` of the model of the block's current pack (see {@link BlockParamsModel}).
+   * One read transaction finds the model; each call of the result then runs it in the VM on its
+   * own, with no block created and nothing written. A caller writes what it computed with
+   * {@link mutateBlockStorage}, with a precondition on the storage it computed from.
+   *
+   * @throws when the project has no such block
+   * @throws {ModelAPIVersionMismatchError} when the block is not on BlockModelV3
+   */
+  public async getBlockParamsModel(blockId: BlockId): Promise<BlockParamsModel> {
+    const config = await withProject(
+      this.env.projectHelper,
+      this.env.pl,
+      this.rid,
+      (prj) => prj.getBlockConfig(blockId),
+      { name: "getBlockParamsModel", lockId: this.projectLockId },
+    );
+    return blockParamsModel(this.env.projectHelper, blockId, config);
   }
 
   /** Update block settings */
