@@ -315,6 +315,19 @@ describe("get_column_values: column ids", () => {
     expect(r.valueIds).toEqual(createColumnValueIds({ column: C1, values: ["7", "12"] }));
   });
 
+  test("a Long past the safe integer range is its exact text, and so is its id", async () => {
+    const { driver } = fakeDriver();
+    driver.getUniqueValues = async () => ({
+      values: { type: "Long", data: BigInt64Array.from([9007199254740993n, 7n]) },
+      overflow: false,
+    });
+    const r = out(await columnValuesResult(driver, { pFrameHandle: FRAME, columnId: C1 }));
+    expect(r.values).toEqual(["9007199254740993", 7]);
+    expect(r.valueIds).toEqual(
+      createColumnValueIds({ column: C1, values: ["9007199254740993", "7"] }),
+    );
+  });
+
   test("a column local to the block that made the frame gets no valueIds", async () => {
     const { driver } = fakeDriver();
     const r = out(await columnValuesResult(driver, { pFrameHandle: FRAME, columnId: C2 }));

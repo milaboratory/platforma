@@ -8,6 +8,7 @@ import {
   Annotation,
   getAxisId,
   isPFrameDriverError,
+  isValueNA,
   pTableValue,
   readAnnotation,
   type AxisSpec,
@@ -206,6 +207,20 @@ function vectorToJson(vector: PTableVector, rows: number): (string | number | nu
     result.push(pTableValue(vector, i));
   }
   return result;
+}
+
+const MIN_SAFE_BIGINT = BigInt(Number.MIN_SAFE_INTEGER);
+const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
+
+/**
+ * The value at `row` of `vector`, or null for NA. A Long outside the safe integer range is its
+ * exact decimal text: `pTableValue` rounds it to a number, and a value's id is built from its text.
+ */
+function exactValue(vector: PTableVector, row: number): string | number | null {
+  const raw = vector.data[row];
+  if (typeof raw === "bigint" && !isValueNA(vector, row))
+    return raw >= MIN_SAFE_BIGINT && raw <= MAX_SAFE_BIGINT ? Number(raw) : raw.toString();
+  return pTableValue(vector, row, { na: null });
 }
 
 /** The most rows one `query_table` call returns, whatever `maxLimit` asks for. */
@@ -427,7 +442,7 @@ export async function columnValuesResult(
   const values: (string | number)[] = [];
   let naDropped = 0;
   for (let i = 0; i < response.values.data.length; i++) {
-    const v = pTableValue(response.values, i, { na: null });
+    const v = exactValue(response.values, i);
     if (v === null) naDropped++;
     else values.push(v);
   }
