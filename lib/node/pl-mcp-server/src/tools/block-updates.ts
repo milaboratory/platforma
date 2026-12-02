@@ -822,7 +822,8 @@ export function registerBlockUpdateTools(server: ToolRegistrar, ctx: ToolContext
         "application still refuses it at load if it cannot run it.\n\n" +
         "Updates run nothing: results of the old version stay until the block runs again. " +
         "Each updated block comes back with its readiness: a new version may need data " +
-        "changes, and the readiness says what to fix (set_block_data) before run_block. The " +
+        "changes, and the readiness says what to fix (set_block_params, set_block_data) before " +
+        "run_block. The " +
         "application's open views of an updated block reload.\n\n" +
         `The call stops at \`timeout\` (default ${AWAIT_DEFAULT_MS} ms, at most ${AWAIT_MAX_MS}) ` +
         "or when cancelled: the block being updated finishes, the blocks still waiting are " +

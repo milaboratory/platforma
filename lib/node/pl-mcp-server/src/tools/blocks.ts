@@ -206,8 +206,9 @@ export async function runBlockResult(project: RunProject, projectId: ProjectId, 
         readiness.blockers
           .map((b) => `[${b.kind}${b.blockId !== undefined ? ` ${b.blockId}` : ""}] ${b.message}`)
           .join(" "),
-      "Fix what the blockers name: set_block_data changes the block's data; get_block_state " +
-        "shows its readiness. A blocker of a block above is fixed on that block.",
+      "Fix what the blockers name: set_block_params changes the block's params, " +
+        "set_block_data its data; get_block_state shows its readiness. A blocker of a block " +
+        "above is fixed on that block.",
     );
   const started = await project.runBlock(blockId);
   const nothingToRun = Array.isArray(started)
@@ -314,8 +315,9 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
         "default state. get_block_contract shows the params a kind accepts, get_block_params the " +
         "params of an existing block. Without params, configure the block afterwards: read its " +
         "options outputs (get_block_outputs; references to results of blocks above come from " +
-        "there), then write its data with set_block_data. Params and data can name the same " +
-        "thing differently: read the data with get_block_state first. A block offers results " +
+        "there), then write them into its params with set_block_params, or into its data with " +
+        "set_block_data for what params do not cover. Params and data can name the same thing " +
+        "differently: read the data with get_block_state before writing it. A block offers results " +
         "of blocks above only once they exist, and some blocks publish results only from their " +
         "run: if an option is missing and the block above has not run, run it first (run_block, " +
         "await_block_done).\n\n" +
