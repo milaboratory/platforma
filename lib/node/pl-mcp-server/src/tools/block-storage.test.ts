@@ -80,6 +80,31 @@ describe("blockView", () => {
     });
   });
 
+  test("failed outputs carry no error text; one note counts them and says where to read one", () => {
+    const failed = { ok: false, errors: [{ message: "run failed\ncaused by: out of memory" }] };
+    const view = blockView({
+      blockStorage: storage({ a: 1 }),
+      outputs: { x: { ok: true, value: 5, stable: true }, main: failed, table: failed },
+    });
+    expect(view.outputs).toEqual([
+      { key: "x", status: "ok", ok: true, hasValue: true, tokensEstimate: 1 },
+      { key: "main", status: "error", ok: false, hasValue: false },
+      { key: "table", status: "error", ok: false, hasValue: false },
+    ]);
+    expect(JSON.stringify(view)).not.toContain("out of memory");
+    expect(view.outputsNote).toBe(
+      '2 outputs failed; get_block_outputs with `keys: ["main"]` gives its error.',
+    );
+  });
+
+  test("no output failed: no note", () => {
+    const view = blockView({
+      blockStorage: storage({}),
+      outputs: { x: { ok: true, value: 5, stable: false } },
+    });
+    expect(view).not.toHaveProperty("outputsNote");
+  });
+
   test("large data comes as an outline with a hint", () => {
     const big = { rows: Array.from({ length: 5000 }, (_, i) => `row-${i}-with-some-text`) };
     const view = blockView({ blockStorage: storage(big), outputs: {} });
