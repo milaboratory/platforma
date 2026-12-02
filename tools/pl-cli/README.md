@@ -174,6 +174,7 @@ Format (version 1):
 ```json
 {
   "version": 1,
+  "default": { "instanceId": "<instance ID>", "login": "alice" },
   "instances": {
     "<instance ID>": {
       "current": "alice",

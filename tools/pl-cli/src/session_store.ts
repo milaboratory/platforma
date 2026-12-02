@@ -55,7 +55,7 @@ export interface SessionsFileData {
   version: 1;
   /** The default session: commands without `--address` use its stored address. It is also the
    * current session of its instance. Absent when no session is the default. */
-  current?: DefaultSessionRef;
+  default?: DefaultSessionRef;
   /** Sessions by the instance ID that the Backend returns in its ping answer. */
   instances: Record<string, InstanceEntry>;
 }
@@ -128,23 +128,27 @@ export class SessionStore {
       instances[instanceId] =
         entry.current === undefined ? { sessions } : { current: entry.current, sessions };
     }
-    const cur = data.current;
-    const current =
-      cur !== undefined &&
+    // A missing, null or malformed entry, or one that names a removed session, means no default.
+    const cur: unknown = data.default;
+    const def =
+      cur !== null &&
+      typeof cur === "object" &&
+      "instanceId" in cur &&
+      "login" in cur &&
       typeof cur.instanceId === "string" &&
       typeof cur.login === "string" &&
       Object.hasOwn(instances, cur.instanceId) &&
       Object.hasOwn(instances[cur.instanceId].sessions, cur.login)
         ? { instanceId: cur.instanceId, login: cur.login }
         : undefined;
-    return current === undefined ? { version: 1, instances } : { version: 1, current, instances };
+    return def === undefined ? { version: 1, instances } : { version: 1, default: def, instances };
   }
 
   /** Returns the default session (for commands without an address), if any. */
   getDefault(): { instanceId: string; session: StoredSession } | undefined {
     const data = this.read();
-    if (data.current === undefined) return undefined;
-    const { instanceId, login } = data.current;
+    if (data.default === undefined) return undefined;
+    const { instanceId, login } = data.default;
     return { instanceId, session: data.instances[instanceId].sessions[login] };
   }
 
@@ -171,7 +175,7 @@ export class SessionStore {
         rows.push({
           instanceId,
           current: entry.current === login,
-          default: data.current?.instanceId === instanceId && data.current.login === login,
+          default: data.default?.instanceId === instanceId && data.default.login === login,
           session: entry.sessions[login],
         });
     }
@@ -185,7 +189,7 @@ export class SessionStore {
       const entry = (data.instances[instanceId] ??= { sessions: Object.create(null) });
       entry.sessions[session.login] = session;
       entry.current = session.login;
-      data.current = { instanceId, login: session.login };
+      data.default = { instanceId, login: session.login };
     });
   }
 
@@ -206,7 +210,7 @@ export class SessionStore {
       if (entry?.sessions[login] === undefined)
         throw new Error(`No stored session for login "${login}" on instance ${instanceId}.`);
       entry.current = login;
-      data.current = { instanceId, login };
+      data.default = { instanceId, login };
     });
   }
 
@@ -225,8 +229,8 @@ export class SessionStore {
       if (removed === undefined) return;
       delete entry.sessions[key];
       if (entry.current === key) delete entry.current;
-      if (data.current?.instanceId === instanceId && data.current.login === key)
-        delete data.current;
+      if (data.default?.instanceId === instanceId && data.default.login === key)
+        delete data.default;
       if (Object.keys(entry.sessions).length === 0) delete data.instances[instanceId];
     });
     return removed;

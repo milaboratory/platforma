@@ -205,9 +205,33 @@ describe("SessionStore", () => {
 
     writeFileSync(
       path,
-      JSON.stringify({ version: 1, current: { instanceId: "gone", login: "x" }, instances: {} }),
+      JSON.stringify({ version: 1, default: { instanceId: "gone", login: "x" }, instances: {} }),
       { mode: 0o600 },
     );
     expect(store.getDefault()).toBeUndefined();
+
+    // null, a string or an incomplete object: no default, no crash.
+    for (const bad of [null, "i1", 7, { instanceId: "i1" }]) {
+      writeFileSync(
+        path,
+        JSON.stringify({
+          version: 1,
+          default: bad,
+          instances: { i1: { current: "alice", sessions: { alice: session("alice") } } },
+        }),
+        { mode: 0o600 },
+      );
+      expect(store.getDefault()).toBeUndefined();
+      expect(store.list().map((r) => r.default)).toEqual([false]);
+    }
+  });
+
+  test('the file stores the default session under the key "default"', () => {
+    const store = new SessionStore(path);
+    store.put("i1", session("alice"));
+    const raw = JSON.parse(readFileSync(path, "utf8"));
+    expect(raw.default).toEqual({ instanceId: "i1", login: "alice" });
+    expect(raw).not.toHaveProperty("current");
+    expect(raw.instances.i1.current).toBe("alice");
   });
 });
