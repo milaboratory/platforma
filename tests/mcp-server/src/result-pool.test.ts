@@ -168,6 +168,17 @@ test(
           ],
         },
       });
+      // The values of a pool column, read by the project and the column's id.
+      const values = await call(client, "get_column_values", {
+        projectId,
+        columnId: first.columnId,
+      });
+      expect(values).toMatchObject({ columnId: first.columnId, valueType: "Double", count: 3 });
+      expect(values.valueIds).toHaveLength(3);
+      for (const valueId of values.valueIds) expect(valueId).toContain("numbers");
+      const neither = await callError(client, "get_column_values", { columnId: first.columnId });
+      expect(neither).toMatch(/`pFrameHandle` or `projectId`/);
+
       // A block does not see a column of a block below it.
       const unseen = await callError(client, "get_pool_column", {
         projectId,
@@ -197,6 +208,101 @@ test(
         blockId: "no-such-block",
       });
       expect(noBlock).toMatch(/no-such-block[\s\S]*get_project_overview/);
+
+      await call(client, "delete_project", { projectId });
+    });
+  },
+);
+
+test(
+  "the result pool from anchors, and a column hidden by dedup found by its id",
+  { timeout: 240_000 },
+  async () => {
+    await withMcpServer(async ({ client }) => {
+      const { projectId } = await call(client, "create_project", { label: "Pool anchors" });
+      // Two blocks that export the same table: name, group and region axes, and the linkers
+      // name -> group -> region.
+      const blocks: string[] = [];
+      for (const label of ["Table A", "Table B"]) {
+        const { blockId } = await call(client, "add_block", {
+          projectId,
+          label,
+          spec: { type: "dev-v2", folder: blockFolder("table-test") },
+        });
+        await call(client, "run_block", { projectId, blockId });
+        const done = await call(client, "await_block_done", {
+          projectId,
+          blockId,
+          timeout: 120_000,
+        });
+        expect(done.status).toBe("Done");
+        blocks.push(blockId);
+      }
+      const [tableA, tableB] = blocks;
+
+      const listed = await call(client, "list_pool_columns", {
+        projectId,
+        blockId: tableA,
+        limit: 200,
+      });
+      type Entry = {
+        columnId: string;
+        ref?: { name: string };
+        path?: string[];
+        name: string;
+        producedBy: { blockId: string };
+      };
+      const leaf = (name: string): Entry => {
+        const found = listed.columns.find((c: Entry) => c.name === name && c.ref !== undefined);
+        if (found === undefined) throw new Error(`no leaf column ${name}`);
+        return found;
+      };
+      const value = leaf("value");
+      const description = leaf("description");
+
+      // From the `value` column, the `description` column is reached through a linker.
+      const anchored = await call(client, "list_pool_columns", {
+        projectId,
+        blockId: tableA,
+        anchors: { main: value.columnId },
+        limit: 200,
+      });
+      const linked: Entry | undefined = anchored.columns.find(
+        (c: Entry) => c.name === "description" && c.columnId.includes("__isDiscovered"),
+      );
+      if (linked === undefined) throw new Error("description was not discovered from value");
+      expect(linked.ref).toBeUndefined();
+      expect(linked.producedBy.blockId).toBe(tableA);
+      expect(linked.path?.length).toBeGreaterThan(0);
+      // Its spec is the spec of the column the id comes down to.
+      const hit = await call(client, "get_pool_column", { projectId, columnId: linked.columnId });
+      const exported = await call(client, "get_pool_column", {
+        projectId,
+        columnId: description.columnId,
+      });
+      expect(hit.spec).toMatchObject({
+        name: exported.spec.name,
+        valueType: exported.spec.valueType,
+        axesSpec: exported.spec.axesSpec.map((a: { name: string }) => ({ name: a.name })),
+      });
+
+      // The text filter matches the export name too.
+      const byExport = await call(client, "list_pool_columns", {
+        projectId,
+        blockId: tableA,
+        text: value.ref?.name,
+      });
+      expect(byExport.columns.map((c: Entry) => c.columnId)).toContain(value.columnId);
+
+      // The second block's column with the same spec is found by its id, listed or not.
+      const score = leaf("score");
+      const scoreOfB = JSON.stringify({ __isRef: true, blockId: tableB, name: score.ref?.name });
+      const found = await call(client, "get_pool_column", { projectId, columnId: scoreOfB });
+      expect(found).toMatchObject({
+        columnId: scoreOfB,
+        producedBy: { blockId: tableB },
+        spec: { name: "score" },
+      });
 
       await call(client, "delete_project", { projectId });
     });

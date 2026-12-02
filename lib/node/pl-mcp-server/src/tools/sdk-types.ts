@@ -5,21 +5,26 @@
  */
 const SDK_TYPES: Record<string, string> = {
   PlRef:
-    "/** Reference to an output of another block of this project. Copy it from a tool result. */\n" +
+    "/** Object form of a leaf column id from another block; copy `ref` from " +
+    "list_pool_columns or from a block's option outputs (get_block_outputs). */\n" +
     "type PlRef = { __isRef: true; blockId: string; name: string; requireEnrichments?: true };",
   PlId: "/** Id made by Platforma: 24 base32 characters. */\ntype PlId = string;",
   ImportFileHandle:
     "/** Handle of a file to import into a block. Copy it from a tool result. */\n" +
     "type ImportFileHandle = `upload://upload/${string}` | `index://index/${string}`;",
-  PObjectId: "/** Id of a column. Copy it from a tool result. */\ntype PObjectId = string;",
+  PObjectId: "/** Same as ColumnUniversalId. */\ntype PObjectId = string;",
   GlobalPObjectId:
-    "/** Id of a column. Copy it from a tool result. */\ntype GlobalPObjectId = string;",
-  SUniversalPColumnId:
-    "/** Id of a column. Copy it from a tool result. */\ntype SUniversalPColumnId = string;",
+    "/** Canonical JSON of a PlRef without requireEnrichments: the `columnId` " +
+    "list_pool_columns, list_columns and get_block_outputs give a column of another block. */\n" +
+    "type GlobalPObjectId = string;",
+  SUniversalPColumnId: "/** Same as ColumnUniversalId. */\ntype SUniversalPColumnId = string;",
   ColumnUniversalId:
-    "/** Id of a column. Copy it from a tool result. */\ntype ColumnUniversalId = string;",
+    "/** Any `columnId` a tool gives (list_pool_columns, discovered ones with `anchors`; " +
+    "list_columns, get_block_outputs summaries, query_table headers), copied whole. */\n" +
+    "type ColumnUniversalId = string;",
   ColumnValueId:
-    "/** One picked value of one column, as JSON text. Copy it from a tool result. */\n" +
+    "/** One value of one column; copy from `valueIds` of get_column_values (a pool " +
+    "column's by `projectId`); never build it. */\n" +
     "type ColumnValueId = string;",
   AxisId:
     "/** Identity of an axis of a column. */\n" +
@@ -42,6 +47,9 @@ const SDK_TYPES: Record<string, string> = {
 
 /** SDK types the short declaration of a type refers to. */
 const SDK_TYPE_USES: Record<string, string[]> = {
+  PObjectId: ["ColumnUniversalId"],
+  GlobalPObjectId: ["PlRef"],
+  SUniversalPColumnId: ["ColumnUniversalId"],
   PTableColumnId: ["AxisId", "ColumnUniversalId"],
   DatasetSelection: ["PlRef"],
 };
