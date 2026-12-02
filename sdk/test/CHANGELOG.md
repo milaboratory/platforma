@@ -1,5 +1,12 @@
 # @platforma-sdk/test
 
+## 1.94.1
+
+### Patch Changes
+
+- Updated dependencies [8e66bd2]
+  - @milaboratories/pl-middle-layer@2.8.7
+
 ## 1.94.0
 
 ### Patch Changes
