@@ -74,10 +74,6 @@ designSpec := func(options) {
 		kind: KIND,
 		name: NAME,
 		domain: domain,
-		// A design has no axes, but the pool is walked as if everything in it were a PColumn:
-		// helpers read axesSpec off every spec they find, and an absent list throws before
-		// they ever look at the kind.
-		axesSpec: [],
 		annotations: annotations
 	}
 }
