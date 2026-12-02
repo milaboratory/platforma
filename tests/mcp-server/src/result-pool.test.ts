@@ -72,6 +72,7 @@ test(
       expect(first).toEqual({
         columnId: JSON.stringify({ __isRef: true, blockId: exporters[0], name: "numbers" }),
         ref: { __isRef: true, blockId: exporters[0], name: "numbers" },
+        exportName: "numbers",
         producedBy: { blockId: exporters[0], label: "Numbers A" },
         name: NUMBERS,
         label: "Numbers",
@@ -220,8 +221,8 @@ test(
   async () => {
     await withMcpServer(async ({ client }) => {
       const { projectId } = await call(client, "create_project", { label: "Pool anchors" });
-      // Two blocks that export the same table: name, group and region axes, and the linkers
-      // name -> group -> region.
+      // Two blocks that export the same table (export `tableFrame`): columns on name, group and
+      // region axes, two linkers name -> group and one group -> region.
       const blocks: string[] = [];
       for (const label of ["Table A", "Table B"]) {
         const { blockId } = await call(client, "add_block", {
@@ -249,6 +250,7 @@ test(
         columnId: string;
         ref?: { name: string };
         path?: string[];
+        exportName: string;
         name: string;
         producedBy: { blockId: string };
       };
@@ -258,41 +260,87 @@ test(
         return found;
       };
       const value = leaf("value");
-      const description = leaf("description");
+      const regionName = leaf("regionName");
+      const nameToGroup = [leaf("linker_name_group"), leaf("linker_name_group_alt")].map(
+        (c) => c.columnId,
+      );
+      const groupToRegion = leaf("linker_group_region").columnId;
+      const discoveredOf = (columns: Entry[], name: string): Entry[] =>
+        columns.filter((c) => c.name === name && c.columnId.includes("__isDiscovered"));
 
-      // From the `value` column, the `description` column is reached through a linker.
+      // From the `value` column (axis name), `regionName` (axis region) is reached through two
+      // linkers: name -> group, then group -> region; one entry for each name -> group linker.
       const anchored = await call(client, "list_pool_columns", {
         projectId,
         blockId: tableA,
         anchors: { main: value.columnId },
         limit: 200,
       });
-      const linked: Entry | undefined = anchored.columns.find(
-        (c: Entry) => c.name === "description" && c.columnId.includes("__isDiscovered"),
-      );
-      if (linked === undefined) throw new Error("description was not discovered from value");
-      expect(linked.ref).toBeUndefined();
-      expect(linked.producedBy.blockId).toBe(tableA);
-      expect(linked.path?.length).toBeGreaterThan(0);
+      const linked = discoveredOf(anchored.columns, "regionName");
+      expect(linked).toHaveLength(2);
+      for (const c of linked) {
+        expect(c.ref).toBeUndefined();
+        expect(c.exportName).toBe(regionName.exportName);
+        expect(c.producedBy.blockId).toBe(tableA);
+        expect(c.path).toHaveLength(2);
+        expect(nameToGroup).toContain(c.path?.[0]);
+        expect(c.path?.[1]).toBe(groupToRegion);
+      }
+      // `description` has two group axes: `enrichment` (the default mode) does not reach it from
+      // a column on one name axis, `related` does, through one linker.
+      expect(discoveredOf(anchored.columns, "description")).toEqual([]);
+      const related = await call(client, "list_pool_columns", {
+        projectId,
+        blockId: tableA,
+        anchors: { main: value.columnId },
+        mode: "related",
+        limit: 200,
+      });
+      const description = discoveredOf(related.columns, "description");
+      expect(description.length).toBeGreaterThan(0);
+      for (const c of description) expect(c.path).toHaveLength(1);
+      // With no linker allowed, nothing on another axis is reached.
+      const near = await call(client, "list_pool_columns", {
+        projectId,
+        blockId: tableA,
+        anchors: { main: value.columnId },
+        maxHops: 0,
+        limit: 200,
+      });
+      expect(discoveredOf(near.columns, "regionName")).toEqual([]);
+
       // Its spec is the spec of the column the id comes down to.
-      const hit = await call(client, "get_pool_column", { projectId, columnId: linked.columnId });
+      const hit = await call(client, "get_pool_column", {
+        projectId,
+        columnId: linked[0].columnId,
+      });
       const exported = await call(client, "get_pool_column", {
         projectId,
-        columnId: description.columnId,
+        columnId: regionName.columnId,
       });
+      expect(hit).toMatchObject({ exportName: regionName.exportName, path: linked[0].path });
       expect(hit.spec).toMatchObject({
         name: exported.spec.name,
         valueType: exported.spec.valueType,
         axesSpec: exported.spec.axesSpec.map((a: { name: string }) => ({ name: a.name })),
       });
 
-      // The text filter matches the export name too.
+      // The text filter matches the export name too, of a leaf and of a discovered column.
       const byExport = await call(client, "list_pool_columns", {
         projectId,
         blockId: tableA,
-        text: value.ref?.name,
+        text: value.exportName,
       });
       expect(byExport.columns.map((c: Entry) => c.columnId)).toContain(value.columnId);
+      const discoveredByExport = await call(client, "list_pool_columns", {
+        projectId,
+        blockId: tableA,
+        anchors: { main: value.columnId },
+        text: regionName.exportName,
+      });
+      expect(discoveredByExport.columns.map((c: Entry) => c.columnId).toSorted()).toEqual(
+        linked.map((c) => c.columnId).toSorted(),
+      );
 
       // The second block's column with the same spec is found by its id, listed or not.
       const score = leaf("score");
