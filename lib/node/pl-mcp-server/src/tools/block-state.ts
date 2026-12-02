@@ -752,9 +752,12 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
         "is skipped (`unchanged: true`). Binary data reads as `{bytes: N}`; a write that puts " +
         "that stub where the current data holds binary data is refused: use `update`, which " +
         "runs on the stored value. The write re-derives the block's args; the block's " +
-        "results, and those of blocks below it, become stale until they run again.\n\n" +
+        "results, and those of blocks below it, become stale until they run again. Only blocks " +
+        "on the current block API can be written.\n\n" +
         "By default the call then waits (up to `timeout`) for the block's outputs to settle on " +
-        "the new data: the pre-run outputs (option lists, previews) recompute without run_block.\n\n" +
+        "the new data: the pre-run outputs (option lists, previews) recompute without run_block. " +
+        "A wait that runs out is not an error: the write was made, and `settled: false` says " +
+        "what is still pending.\n\n" +
         "Result: `{ ok, unchanged?, changes: [{ path, op, from?, to? }], moreChanges?, settled, " +
         "waitedMs, readiness, outputs, superseded?, note? }`: at most 50 changed paths; " +
         "`settled` false comes with `pendingOutputs`, `waitingOn` (a block above that is running " +

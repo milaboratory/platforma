@@ -554,14 +554,15 @@ export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext
         "carry an `id` follow their id. A write equal to the current data is skipped " +
         "(`unchanged: true`). The write re-derives the block's args; the block's results, and " +
         "those of blocks below it, become stale until they run again.\n\n" +
-        "Refused, with nothing changed, when the block gives no params, its data waits for a " +
+        "Refused, with nothing changed, when the block is not on the current block API, gives no " +
+        "params, its data waits for a " +
         "migration, the block rejects the params, the new params change a part of the data that " +
         "also holds other changes, or the merged data would not give the params back; the error " +
         "names the paths. set_block_data writes the data directly then. Keys the kind accepts " +
         "but its params leave out (resource settings, per-sample values) are written and do not " +
         "show in get_block_params afterwards.\n\n" +
         "By default the call then waits (up to `timeout`) for the block's outputs to settle on " +
-        "the new data, as set_block_data does.\n\n" +
+        "the new data, as set_block_data does; a wait that runs out is not an error.\n\n" +
         "Result: `{ ok, unchanged?, settled, waitedMs, readiness, outputs, superseded?, note? }`, " +
         "as set_block_data gives them, without the changed paths.",
       inputSchema: setBlockParamsInput,

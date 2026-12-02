@@ -73,6 +73,8 @@ describe.each(eras)("to a $era client", (era) => {
       expect(client.getServerVersion()).toMatchObject({ name: "pl", version });
     });
 
+    // Claude Code cuts instructions at 4096 characters. The text is kept near 3500 so that new
+    // tools fit; the test guards the cut itself, not the headroom.
     test("sends instructions that fit the length clients keep", () => {
       const instructions = client.getInstructions() ?? "";
       expect(instructions).toContain("list_projects");
@@ -102,6 +104,14 @@ describe.each(eras)("to a $era client", (era) => {
   });
 
   describe("every tool", () => {
+    // Claude Code cuts tool descriptions it shows upfront at 4096 characters.
+    test("has a description that fits the length clients keep", () => {
+      const tooLong = tools
+        .filter((tool) => (tool.description ?? "").length > 4096)
+        .map((tool) => tool.name);
+      expect(tooLong).toEqual([]);
+    });
+
     test("has a title and a description that says what it is for", () => {
       const lacking = tools
         .filter((tool) => !tool.title || (tool.description ?? "").length < 40)
