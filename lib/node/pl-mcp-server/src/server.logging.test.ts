@@ -249,15 +249,17 @@ describe("the tools of the server", () => {
       .filter((line) => line.level === "info")
       .map((line) => / tool=(\S+) /.exec(line.text)?.[1]);
     expect(logged).toEqual(reached);
-    // Only the tools whose arguments are more than plain values are not reached this way.
+    // Only the tools whose arguments are more than plain values are not reached this way; a pool
+    // column id is parsed, and "x" is not one.
     expect(refused).toEqual([
       "add_block",
       "update_block",
       "reorder_blocks",
       "get_block_contract",
       "get_file_handles",
+      "get_pool_column",
     ]);
-    expect(reached).toHaveLength(tools.length - 5);
+    expect(reached).toHaveLength(tools.length - 6);
   });
 
   test("a call refused before its handler writes no line", async () => {
