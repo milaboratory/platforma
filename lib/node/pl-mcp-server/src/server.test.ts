@@ -84,9 +84,16 @@ describe.each(eras)("to a $era client", (era) => {
       expect(SERVER_INSTRUCTIONS.length).toBeLessThan(3600);
     });
 
-    test("say a column is named by its columnId and picked values come with valueIds", () => {
-      expect(SERVER_INSTRUCTIONS).toMatch(/column is named by its `columnId`/);
-      expect(SERVER_INSTRUCTIONS).toMatch(/`valueIds`/);
+    test("say a block param takes its declared form and column tools take a columnId", () => {
+      expect(SERVER_INSTRUCTIONS).toContain(
+        "A block param takes the form get_block_contract declares: a column's `ref` for a PlRef " +
+          "object, its `columnId` for an id string, `valueIds` for picked values.",
+      );
+      expect(SERVER_INSTRUCTIONS).toContain(
+        "Tools that take a column (create_table, get_pool_column, get_column_values) take its " +
+          "`columnId`.",
+      );
+      expect(SERVER_INSTRUCTIONS).not.toMatch(/wherever a column is taken/);
       expect(SERVER_INSTRUCTIONS).toMatch(
         /\{__isRef: true, blockId, name\}, may be written by hand/,
       );

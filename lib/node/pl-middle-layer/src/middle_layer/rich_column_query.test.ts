@@ -264,6 +264,40 @@ describe("qualifications", () => {
     });
   });
 
+  test("primary qualifications follow the primary columns' order, not the id's key order", () => {
+    const first: AxisQualification = {
+      axis: { name: "sample", type: "String" },
+      contextDomain: { p: "1" },
+    };
+    const second: AxisQualification = {
+      axis: { name: "sample", type: "String" },
+      contextDomain: { p: "2" },
+    };
+    // Canonical JSON sorts the keys of queriesQualifications: L2 comes before LEAF in the id.
+    const secondary = createColumnDiscoveredId({
+      column: L1,
+      queriesQualifications: { [L2]: [second], [LEAF]: [first] },
+    });
+    expect(Object.keys(queriesQualifications(secondary))).toEqual([L2, LEAF]);
+    const def: PTableDefV2<ColumnUniversalId> = {
+      query: {
+        type: "outerJoin",
+        primary: {
+          entry: {
+            type: "innerJoin",
+            entries: [LEAF, L2].map((column) => ({ entry: { type: "column", column } })),
+          },
+        },
+        secondary: [{ entry: { type: "column", column: secondary } }],
+      },
+    };
+    const built = richTableDef(def, specOf);
+    expect(built.query.type === "outerJoin" && built.query.primary.qualifications).toEqual([
+      first,
+      second,
+    ]);
+  });
+
   test("richTableDef leaves a table of leaves as it is", () => {
     const def: PTableDefV2<ColumnUniversalId> = {
       query: {

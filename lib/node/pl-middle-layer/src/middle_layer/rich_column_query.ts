@@ -129,13 +129,12 @@ export function richTableDef(
         return { ...node, entries: node.entries.map((e) => ({ ...e, entry: expand(e.entry) })) };
       case "outerJoin": {
         const primaryIds = topColumns(node.primary.entry);
-        const fromSecondary = node.secondary.flatMap((s) =>
-          s.entry.type !== "column"
-            ? []
-            : Object.entries(queriesQualifications(s.entry.column))
-                .filter(([leaf]) => primaryIds.some((p) => p === leaf))
-                .flatMap(([, qualifications]) => qualifications),
-        );
+        // Per secondary column, then per primary column in primary order, as createPTableDefV3.
+        const fromSecondary = node.secondary.flatMap((s) => {
+          if (s.entry.type !== "column") return [];
+          const byPrimary = queriesQualifications(s.entry.column);
+          return primaryIds.flatMap((p) => byPrimary[p] ?? []);
+        });
         return {
           ...node,
           primary: withQualifications(

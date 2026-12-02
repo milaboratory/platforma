@@ -122,26 +122,64 @@ test(
       });
       expect(hidden.rows).toBe(5);
 
-      // `description` is over another axis than `value`, reached from it through a linker:
-      // listed from `value` as an anchor, its discovered id joins onto `value` as secondary.
+      // `regionName` is on the region axis, reached from `value` (axis name) through two
+      // linkers: name -> group (linker A covers A, B, C; linker B covers C, D, E), then
+      // group -> region (G1 -> North, G2 -> South). Listed from `value` as an anchor, it comes
+      // once per name -> group linker, and its discovered id joins onto `value` as secondary.
       const anchored = await call(client, "list_pool_columns", {
         projectId,
         anchors: { a: value },
         limit: 200,
       });
-      const linked: PoolEntry | undefined = anchored.columns.find(
-        (c: PoolEntry) => c.name === "description" && c.path !== undefined,
-      );
-      if (linked === undefined) throw new Error("description was not discovered from value");
-      const withDescription = await call(client, "create_table", {
+      const viaLinker = (linker: string): PoolEntry => {
+        const found = anchored.columns.find(
+          (c: PoolEntry) =>
+            c.name === "regionName" &&
+            c.columnId.includes("__isDiscovered") &&
+            c.path?.[0] === entry(blocks[0], linker).columnId,
+        );
+        if (found === undefined) throw new Error(`regionName was not discovered via ${linker}`);
+        return found;
+      };
+      const viaA = viaLinker("linker_name_group");
+      const viaB = viaLinker("linker_name_group_alt");
+      expect(viaA.path).toHaveLength(2);
+      expect(viaA.ref).toBeUndefined();
+      const withRegion = await call(client, "create_table", {
         projectId,
         columns: [value],
-        secondary: [linked.columnId],
+        secondary: [viaA.columnId, viaB.columnId],
+        sort: [{ axis: "name" }],
       });
-      expect(withDescription.rows).toBe(5);
-      expect(withDescription.columns).toContainEqual(
-        expect.objectContaining({ type: "column", columnId: linked.columnId }),
-      );
+      expect(withRegion.rows).toBe(5);
+      const regionIndex = (id: string): number => {
+        const found = withRegion.columns.find((c: { columnId?: string }) => c.columnId === id);
+        if (found === undefined) throw new Error(`No table column ${id}`);
+        return found.index;
+      };
+      const regions = await call(client, "query_table", {
+        pTableHandle: withRegion.pTableHandle,
+        columns: [
+          withRegion.columns.find((c: { name: string }) => c.name === "name").index,
+          regionIndex(viaA.columnId),
+          regionIndex(viaB.columnId),
+        ],
+      });
+      expect(regions.rows).toEqual([
+        ["A", "North", null],
+        ["B", "North", null],
+        ["C", "South", "South"],
+        ["D", null, "South"],
+        ["E", null, "North"],
+      ]);
+      // A discovered column is referred to by its id in a filter, too.
+      const north = await call(client, "create_table", {
+        projectId,
+        columns: [value],
+        secondary: [viaA.columnId],
+        filter: { type: "patternEquals", column: { column: viaA.columnId }, value: "North" },
+      });
+      expect(north.rows).toBe(2);
 
       // Dropped: a read says so and how to get it back; a second drop is not an error.
       expect(await call(client, "drop_table", { pTableHandle: table.pTableHandle })).toEqual({
@@ -152,7 +190,7 @@ test(
       expect(await call(client, "drop_table", { pTableHandle: table.pTableHandle })).toEqual({
         dropped: false,
       });
-      for (const t of [byName, hidden, withDescription])
+      for (const t of [byName, hidden, withRegion, north])
         await call(client, "drop_table", { pTableHandle: t.pTableHandle });
 
       await call(client, "delete_project", { projectId });
