@@ -18,7 +18,6 @@ json := import("json")
 KIND := "ExperimentDesign"
 NAME := "pl7.app/design"
 SAMPLE_AXIS_ANNOTATION := "pl7.app/design/sampleAxis"
-SAMPLES_ANNOTATION := "pl7.app/design/samples"
 // where a publisher files its own id for a design; a reader identifies a design by its ref
 ID_DOMAIN := "pl7.app/design/designId"
 
@@ -34,7 +33,6 @@ optionsSchema := {
 		"domain,?": "any",
 		"contextDomain,?": "any"
 	},
-	"samples,?": ["string"],
 	"domain,?": "any",
 	"annotations,?": "any",
 	"data,?": "any"
@@ -46,7 +44,6 @@ optionsSchema := {
  * @param options: map
  *   label: string - what a dropdown shows for this design
  *   sampleAxis: map - the axis whose values the design's positions name
- *   samples: []string - every sample the design names, so a reader needs no data to match it
  *   domain: map[string]string - optional, added to the spec's domain
  *   annotations: map[string]string - optional, added to the spec's annotations
  * @return map - the spec
@@ -64,9 +61,6 @@ designSpec := func(options) {
 		}
 	}
 	annotations[SAMPLE_AXIS_ANNOTATION] = string(json.encode(axisId))
-	if options.samples != undefined {
-		annotations[SAMPLES_ANNOTATION] = string(json.encode(options.samples))
-	}
 	for k, v in (options.annotations != undefined ? options.annotations : {}) {
 		annotations[k] = v
 	}
@@ -108,7 +102,6 @@ export ll.toStrict({
 	KIND: KIND,
 	NAME: NAME,
 	SAMPLE_AXIS_ANNOTATION: SAMPLE_AXIS_ANNOTATION,
-	SAMPLES_ANNOTATION: SAMPLES_ANNOTATION,
 	ID_DOMAIN: ID_DOMAIN,
 	spec: designSpec,
 	publish: exportDesign

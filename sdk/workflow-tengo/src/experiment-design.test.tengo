@@ -22,14 +22,6 @@ TestSampleAxisIsCarriedAsJson := func() {
 	test.isEqual(decoded.domain["pl7.app/blockId"], "b1")
 }
 
-TestSamplesAreOptional := func() {
-	withSamples := design.spec({ label: "d", sampleAxis: sampleAxis, samples: ["s1", "s2"] })
-	test.isEqual(json.decode(withSamples.annotations[design.SAMPLES_ANNOTATION]), ["s1", "s2"])
-
-	without := design.spec({ label: "d", sampleAxis: sampleAxis })
-	test.isEqual(without.annotations[design.SAMPLES_ANNOTATION], undefined)
-}
-
 TestDomainAndAnnotationsAreAdded := func() {
 	spec := design.spec({
 		label: "d",

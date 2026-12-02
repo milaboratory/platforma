@@ -22,9 +22,6 @@ export const EXPERIMENT_DESIGN_NAME = "pl7.app/design";
  */
 export const EXPERIMENT_DESIGN_SAMPLE_AXIS_ANNOTATION = "pl7.app/design/sampleAxis";
 
-/** Every sample the design names, as a JSON-encoded array, so a block can tell which data covers it. */
-export const EXPERIMENT_DESIGN_SAMPLES_ANNOTATION = "pl7.app/design/samples";
-
 /**
  * Domain key the publishing block files a design's own id under, to tell its designs apart. It is
  * unique only inside that block, so a reader identifies a design by its pool address instead.
@@ -237,12 +234,6 @@ export function experimentDesignId(spec: ExperimentDesignSpec): string | undefin
   return spec.domain?.[EXPERIMENT_DESIGN_ID_DOMAIN];
 }
 
-/** Every sample the design names, read from the spec so no data has to be fetched. */
-export function experimentDesignSamples(spec: ExperimentDesignSpec): string[] | undefined {
-  const raw = spec.annotations?.[EXPERIMENT_DESIGN_SAMPLES_ANNOTATION];
-  return raw === undefined ? undefined : parseJsonSafely<string[], undefined>(raw);
-}
-
 /** Every tensor of a design, as the ids a block stores a choice of. In section order. */
 export function designTensorIds(
   design: GlobalPObjectId,
@@ -260,6 +251,22 @@ export function designTensorIds(
       ? []
       : [designTensorId({ __isDesignTensor: true, design, type: "recurrence" })]),
   ];
+}
+
+/** Every sample the design names, in the order its sections give them, each listed once. */
+export function designSamples(data: ExperimentDesignData): string[] {
+  const out = new Set<string>();
+  const add = (positions: DesignPosition[]) => {
+    for (const position of positions) for (const sample of position) out.add(sample);
+  };
+  for (const trajectory of Object.values(data.trajectories)) add(trajectory.positions);
+  for (const partition of Object.values(data.partitions)) add(partition.positions);
+  for (const panel of Object.values(data.panels)) {
+    add([panel.anchor.reads]);
+    for (const arm of panel.arms) add(arm.positions);
+  }
+  if (data.recurrence !== null) add(data.recurrence.positions);
+  return [...out];
 }
 
 /**

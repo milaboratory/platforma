@@ -6,6 +6,7 @@ import {
   designGroupName,
   designLabelTag,
   designPositionKey,
+  designSamples,
   designTensor,
   designTensorLabel,
   experimentDesignId,
@@ -105,6 +106,25 @@ describe("designTensorIds", () => {
       { __isDesignTensor: true, design, type: "trajectory", tensor: "trajectory:NEG" },
       { __isDesignTensor: true, design, type: "panel", tensor: "panel:Rep1" },
     ]);
+  });
+});
+
+describe("designSamples", () => {
+  test("names every sample of every section once", () => {
+    expect(designSamples(data)).toEqual(["Rep1", "Rep2", "R1", "R2", "NEG"]);
+  });
+
+  test("partitions and the recurrence count too", () => {
+    const more: ExperimentDesignData = {
+      ...data,
+      partitions: { "partition:P": { material: "R2", positions: [["P1"], ["P2"]] } },
+      recurrence: { positions: [["R1"], ["R3"]] },
+    };
+    expect(designSamples(more)).toEqual(["Rep1", "Rep2", "R1", "R2", "NEG", "P1", "P2", "R3"]);
+  });
+
+  test("a design with no tensors names no samples", () => {
+    expect(designSamples({ ...data, trajectories: {}, panels: {} })).toEqual([]);
   });
 });
 
