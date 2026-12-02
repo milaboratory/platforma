@@ -1,8 +1,13 @@
+import type { PoolFrame } from "@milaboratories/pl-middle-layer";
 import {
+  asProjectId,
+  createColumnFilteredId,
   createColumnValueIds,
   createGlobalPObjectId,
   createLocalPObjectId,
   PFrameDriverError,
+  stringifyColumnDiscoveredId,
+  type ColumnUniversalId,
   type PColumnIdAndSpec,
   type PColumnSpec,
   type PObjectId,
@@ -18,6 +23,8 @@ import {
   columnValuesResult,
   type DataQueryDriver,
   listColumnsResult,
+  poolColumnValuesResult,
+  type PoolFrameProject,
   QUERY_MAX_ROWS,
   queryTableResult,
 } from "./data-query";
@@ -306,6 +313,96 @@ describe("get_column_values: column ids", () => {
     });
     const r = out(await columnValuesResult(driver, { pFrameHandle: FRAME, columnId: C2 }));
     expect(r.valueIds).toEqual(createColumnValueIds({ column: C2, values: ["7", "12"] }));
+  });
+});
+
+/**
+ * A PFrame listing decoded from the JSON a driver gives back. The listing types its ids as
+ * `PObjectId`, but a frame built over rich ids lists them as they are.
+ */
+function decodeListing(json: string): PColumnIdAndSpec[] {
+  return JSON.parse(json);
+}
+
+describe("get_column_values: pool mode", () => {
+  const PROJECT = asProjectId("project-1");
+
+  /** A project whose pool frames are `frame`: built over {@link FRAME}, or refused. */
+  function poolProject(frame: (ids: readonly ColumnUniversalId[]) => PoolFrame) {
+    const asked: (readonly ColumnUniversalId[])[] = [];
+    const counts = { resets: 0 };
+    const project: PoolFrameProject = {
+      createPoolFrame: (ids) => {
+        asked.push(ids);
+        return { getValue: async () => frame(ids), resetState: () => void counts.resets++ };
+      },
+    };
+    return { project, asked, counts };
+  }
+  const built = (): PoolFrame => ({ type: "ok", handle: FRAME });
+
+  test("reads the values of a pool column from a frame over it, released after", async () => {
+    const { driver } = fakeDriver();
+    const { project, asked, counts } = poolProject(built);
+    const spaced = JSON.stringify(JSON.parse(C1), null, 1);
+    const r = out(await poolColumnValuesResult(project, PROJECT, driver, { columnId: spaced }));
+    expect(asked).toEqual([[C1]]);
+    expect(r).toMatchObject({ columnId: C1, values: ["IGHV1", "IGHV3"] });
+    expect(r.valueIds).toEqual(createColumnValueIds({ column: C1, values: ["IGHV1", "IGHV3"] }));
+    expect(counts.resets).toBe(1);
+  });
+
+  test("the values of a discovered column are named by its whole id", async () => {
+    const discovered = stringifyColumnDiscoveredId({
+      column: C1,
+      path: [{ type: "linker", column: C3 }],
+    });
+    const { driver } = fakeDriver();
+    // The frame lists the column by the id it was built with, as the driver's JSON carries it.
+    const { spec } = column(C1, "pl7.app/vdj/sequence", "String");
+    driver.listColumns = async () =>
+      decodeListing(JSON.stringify([{ columnId: discovered, spec }]));
+    const { project } = poolProject(built);
+    const r = out(await poolColumnValuesResult(project, PROJECT, driver, { columnId: discovered }));
+    expect(r.columnId).toBe(discovered);
+    expect(r.valueIds).toEqual(
+      createColumnValueIds({ column: discovered, values: ["IGHV1", "IGHV3"] }),
+    );
+  });
+
+  test("a column not ready, or filtered, is refused, saying why; the frame is released", async () => {
+    const { driver, calls } = fakeDriver();
+    const notReady = poolProject((ids) => ({
+      type: "refused",
+      refused: ids.map((columnId) => ({ columnId, issue: "notReady" })),
+    }));
+    const waiting = out(
+      await poolColumnValuesResult(notReady.project, PROJECT, driver, { columnId: C1 }),
+    );
+    expect(waiting).toMatch(/^ERROR: The values cannot be read\.\n.*still being calculated/);
+    expect(waiting).toMatch(/await_block_done/);
+    expect(notReady.counts.resets).toBe(1);
+
+    const filtered = createColumnFilteredId({ source: C1, axisFilters: [[0, "s1"]] });
+    const slicing = poolProject((ids) => ({
+      type: "refused",
+      refused: ids.map((columnId) => ({ columnId, issue: "filtered" })),
+    }));
+    const refused = out(
+      await poolColumnValuesResult(slicing.project, PROJECT, driver, { columnId: filtered }),
+    );
+    expect(slicing.asked).toEqual([[filtered]]);
+    expect(refused).toMatch(/filters an axis/);
+    expect(refused).toMatch(/`source`/);
+    expect(calls.unique).toEqual([]);
+  });
+
+  test("text that is not a column id is refused before a frame is built", async () => {
+    const { driver } = fakeDriver();
+    const { project, asked } = poolProject(built);
+    const r = out(await poolColumnValuesResult(project, PROJECT, driver, { columnId: "CDR3" }));
+    expect(r).toMatch(/^ERROR: CDR3 is not a column id of the result pool/);
+    expect(asked).toEqual([]);
   });
 });
 

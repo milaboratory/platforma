@@ -5,8 +5,8 @@
  */
 const SDK_TYPES: Record<string, string> = {
   PlRef:
-    "/** Object form of a leaf column id from another block; copy `ref` from a block's " +
-    "option outputs (get_block_outputs). */\n" +
+    "/** Object form of a leaf column id from another block; copy `ref` from " +
+    "list_pool_columns or from a block's option outputs (get_block_outputs). */\n" +
     "type PlRef = { __isRef: true; blockId: string; name: string; requireEnrichments?: true };",
   PlId: "/** Id made by Platforma: 24 base32 characters. */\ntype PlId = string;",
   ImportFileHandle:
@@ -14,16 +14,17 @@ const SDK_TYPES: Record<string, string> = {
     "type ImportFileHandle = `upload://upload/${string}` | `index://index/${string}`;",
   PObjectId: "/** Same as ColumnUniversalId. */\ntype PObjectId = string;",
   GlobalPObjectId:
-    "/** Canonical JSON of a PlRef without requireEnrichments: the `columnId` list_columns " +
-    "and get_block_outputs give a column of another block. */\n" +
+    "/** Canonical JSON of a PlRef without requireEnrichments: the `columnId` " +
+    "list_pool_columns, list_columns and get_block_outputs give a column of another block. */\n" +
     "type GlobalPObjectId = string;",
   SUniversalPColumnId: "/** Same as ColumnUniversalId. */\ntype SUniversalPColumnId = string;",
   ColumnUniversalId:
-    "/** Any `columnId` a tool gives (list_columns, get_block_outputs summaries, " +
-    "query_table headers), copied whole. */\n" +
+    "/** Any `columnId` a tool gives (list_pool_columns, discovered ones with `anchors`; " +
+    "list_columns, get_block_outputs summaries, query_table headers), copied whole. */\n" +
     "type ColumnUniversalId = string;",
   ColumnValueId:
-    "/** One value of one column; copy from `valueIds` of get_column_values; never build it. */\n" +
+    "/** One value of one column; copy from `valueIds` of get_column_values (a pool " +
+    "column's by `projectId`); never build it. */\n" +
     "type ColumnValueId = string;",
   AxisId:
     "/** Identity of an axis of a column. */\n" +

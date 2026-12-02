@@ -3,14 +3,18 @@ import {
   asBlockId,
   asProjectId,
   createGlobalPObjectId,
+  stringifyColumnDiscoveredId,
   type BlockId,
+  type ColumnUniversalId,
   type PColumnSpec,
 } from "@milaboratories/pl-model-common";
 import { describe, expect, test } from "vitest";
+import { columnIdInput } from "./ids";
 import {
   columnSelectorInput,
   legacySelectorInput,
   listPoolColumnsResult,
+  poolAnchorInput,
   poolColumnResult,
   type PoolProject,
 } from "./result-pool";
@@ -47,6 +51,26 @@ function poolColumn(blockId: BlockId, name: string, s: PColumnSpec): PoolColumn 
   return {
     columnId: createGlobalPObjectId(blockId, name),
     ref: { __isRef: true, blockId, name },
+    exportName: name,
+    producedBy: blockId,
+    spec: s,
+  };
+}
+
+/** A column found from anchors: its discovered id over a column of `blockId`, reached via `linker`. */
+function discoveredColumn(
+  blockId: BlockId,
+  name: string,
+  linker: ColumnUniversalId,
+  s: PColumnSpec,
+): PoolColumn {
+  return {
+    columnId: stringifyColumnDiscoveredId({
+      column: createGlobalPObjectId(blockId, name),
+      path: [{ type: "linker", column: linker }],
+    }),
+    exportName: name,
+    path: [linker],
     producedBy: blockId,
     spec: s,
   };
@@ -58,13 +82,26 @@ const COLUMNS: PoolColumn[] = [
   ...Array.from({ length: 120 }, (_, i) =>
     poolColumn(UPPER, `extra${i}`, spec(`pl7.app/extra${i}`, "Double")),
   ),
-  poolColumn(LOWER, "score", spec("pl7.app/score", "Double", "Score")),
+  poolColumn(LOWER, "tableFrame.score", spec("pl7.app/score", "Double", "Score")),
 ];
 
-/** A project with two blocks; its pool is {@link COLUMNS}, the lower block's only as it sees it. */
-function fakeProject(options: { fail?: Error; isComplete?: boolean; columns?: PoolColumn[] } = {}) {
+/**
+ * A project with two blocks; its pool is {@link COLUMNS}, the lower block's only as it sees it.
+ * `hidden` columns are not listed, as a column with the spec of another is not, but are found by id.
+ */
+function fakeProject(
+  options: {
+    fail?: Error;
+    isComplete?: boolean;
+    columns?: PoolColumn[];
+    hidden?: PoolColumn[];
+  } = {},
+) {
   const pool = options.columns ?? COLUMNS;
   const queries: PoolColumnsQuery[] = [];
+  const byId: { ids: readonly ColumnUniversalId[]; viewAs?: BlockId }[] = [];
+  const sees = (viewAs: BlockId | undefined) => (c: PoolColumn) =>
+    viewAs !== UPPER || c.producedBy === UPPER;
   const project: PoolProject = {
     overview: {
       getValue: async () => ({
@@ -78,12 +115,18 @@ function fakeProject(options: { fail?: Error; isComplete?: boolean; columns?: Po
       getValue: async (): Promise<PoolColumns> => {
         queries.push(query);
         if (options.fail !== undefined) throw options.fail;
-        const columns = query.viewAs === UPPER ? pool.filter((c) => c.producedBy === UPPER) : pool;
-        return { columns, isComplete: options.isComplete ?? true };
+        return { columns: pool.filter(sees(query.viewAs)), isComplete: options.isComplete ?? true };
+      },
+    }),
+    getPoolColumnsById: (ids, viewAs) => ({
+      getValue: async () => {
+        byId.push({ ids, viewAs });
+        const all = [...pool, ...(options.hidden ?? [])].filter(sees(viewAs));
+        return ids.map((id) => all.find((c) => c.columnId === id));
       },
     }),
   };
-  return { project, queries };
+  return { project, queries, byId };
 }
 
 describe("list_pool_columns", () => {
@@ -119,6 +162,14 @@ describe("list_pool_columns", () => {
       producedBy: { blockId: LOWER },
     });
     expect(last.columns.at(-1).producedBy.label).toBeUndefined();
+
+    // A column found from anchors has its discovered id and the linkers it came through, no ref.
+    const linker = createGlobalPObjectId(UPPER, "link");
+    const linked = discoveredColumn(LOWER, "tableFrame.score", linker, COLUMNS[2].spec);
+    const anchored = fakeProject({ columns: [linked] }).project;
+    const [entry] = out(await listPoolColumnsResult(anchored, PROJECT, {})).columns;
+    expect(entry).toMatchObject({ columnId: linked.columnId, path: [linker] });
+    expect(entry).not.toHaveProperty("ref");
   });
 
   test("full detail adds annotations of the column and its axes", async () => {
@@ -138,6 +189,8 @@ describe("list_pool_columns", () => {
         (c: { name: string }) => c.name,
       );
     expect(await names({ text: "READS" })).toEqual(["pl7.app/vdj/readCount"]);
+    // The export name matches too: neither the name nor the label of this column has it.
+    expect(await names({ text: "tableframe" })).toEqual(["pl7.app/score"]);
     expect(await names({ valueType: "Long" })).toEqual(["pl7.app/vdj/readCount"]);
     expect(await names({ axisName: "clonotype", valueType: "String" })).toEqual([
       "pl7.app/vdj/sequence",
@@ -182,6 +235,14 @@ describe("list_pool_columns", () => {
     );
     expect(queries).toEqual([{ viewAs: UPPER, include, exclude: undefined }]);
     expect(res.total).toBe(122);
+
+    // So do anchors, with how far to discover from them.
+    const anchors = {
+      main: createGlobalPObjectId(UPPER, "aa"),
+      reads: { name: "pl7.app/vdj/readCount" },
+    };
+    await listPoolColumnsResult(project, PROJECT, { anchors, mode: "related", maxHops: 2 });
+    expect(queries[1]).toEqual({ anchors, mode: "related", maxHops: 2 });
   });
 
   test("an unknown block, a refused selector and an incomplete pool", async () => {
@@ -218,16 +279,35 @@ describe("get_pool_column", () => {
       producedBy: { blockId: UPPER, label: "Upper" },
       spec: COLUMNS[1].spec,
     });
-    const spaced = JSON.stringify({ name: "reads", blockId: UPPER, __isRef: true }, null, 1);
-    expect(out(await poolColumnResult(project, PROJECT, { columnId: spaced })).columnId).toBe(id);
+    // Other spacing or key order, and a PlRef object, come to the same id through the parser.
+    for (const written of [
+      JSON.stringify({ name: "reads", blockId: UPPER, __isRef: true }, null, 1),
+      { __isRef: true, blockId: UPPER, name: "reads", requireEnrichments: true },
+    ]) {
+      const columnId = columnIdInput.parse(written);
+      expect(out(await poolColumnResult(project, PROJECT, { columnId })).columnId).toBe(id);
+    }
+  });
+
+  test("a column hidden by dedup is found by its id", async () => {
+    // A second block exporting a column with the same spec: the listing keeps the first.
+    const hidden = poolColumn(LOWER, "aa", COLUMNS[0].spec);
+    const { project, byId } = fakeProject({ hidden: [hidden] });
+    const listed = out(await listPoolColumnsResult(project, PROJECT, { limit: 200 })).columns;
+    expect(listed.map((c: { columnId: string }) => c.columnId)).not.toContain(hidden.columnId);
+
+    const res = out(await poolColumnResult(project, PROJECT, { columnId: hidden.columnId }));
+    expect(res).toMatchObject({ columnId: hidden.columnId, producedBy: { blockId: LOWER } });
+    expect(byId).toEqual([{ ids: [hidden.columnId], viewAs: undefined }]);
   });
 
   test("a column the block does not see is not found", async () => {
     const { project } = fakeProject();
-    const id = createGlobalPObjectId(LOWER, "score");
+    const id = createGlobalPObjectId(LOWER, "tableFrame.score");
     const res = out(await poolColumnResult(project, PROJECT, { columnId: id, blockId: UPPER }));
     expect(res).toMatch(/^ERROR: Column .* is not in the result pool .* as block upper sees it/);
     expect(res).toMatch(/blocks above it/);
+    expect(res).toMatch(/list_pool_columns again/);
   });
 
   test("a spec over the size limit comes as an outline, and `transform` reads part of it", async () => {
@@ -272,7 +352,33 @@ describe("get_pool_column", () => {
       await poolColumnResult(project, PROJECT, { columnId: id, transform: "nope.x" }),
     );
     expect(res).toMatch(/^ERROR: Transform failed: ReferenceError/);
-    expect(res).toMatch(/`spec`, `columnId`, `ref`, `producedBy`/);
+    expect(res).toMatch(/`spec`, `columnId`, `ref`, `path`, `producedBy`/);
+  });
+});
+
+describe("anchor schema", () => {
+  test("takes a leaf column id, its PlRef object or a selector", () => {
+    const id = createGlobalPObjectId(UPPER, "aa");
+    expect(poolAnchorInput.parse(id)).toBe(id);
+    expect(poolAnchorInput.parse(JSON.stringify(JSON.parse(id), null, 2))).toBe(id);
+    expect(poolAnchorInput.parse({ __isRef: true, blockId: UPPER, name: "aa" })).toBe(id);
+    expect(poolAnchorInput.parse({ name: "pl7.app/vdj/sequence" })).toEqual({
+      name: "pl7.app/vdj/sequence",
+    });
+  });
+
+  test("refuses a discovered id and free text, saying what an anchor is", () => {
+    const discovered = discoveredColumn(
+      LOWER,
+      "x",
+      createGlobalPObjectId(UPPER, "aa"),
+      COLUMNS[0].spec,
+    );
+    for (const raw of [discovered.columnId, "CDR3"]) {
+      const parsed = poolAnchorInput.safeParse(raw);
+      expect(parsed.success).toBe(false);
+      expect(JSON.stringify(parsed.error?.issues)).toMatch(/an anchor is a `columnId`/);
+    }
   });
 });
 

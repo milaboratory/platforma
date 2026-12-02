@@ -66,7 +66,7 @@ export const pluginHandleInput = z.string().transform(asPluginHandle);
 export const pFrameHandleInput = z.string().transform(asPFrameHandle);
 
 /** A PlRef object: the object form of a block output's `GlobalPObjectId`. */
-const plRefObject = z.object({
+export const plRefObject = z.object({
   __isRef: z.literal(true),
   blockId: z.string(),
   name: z.string(),

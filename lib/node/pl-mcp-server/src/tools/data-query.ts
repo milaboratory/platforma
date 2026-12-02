@@ -1,5 +1,7 @@
 import type {
   PFrameHandle,
+  PoolFrame,
+  PoolFrameRefusal,
   PTableHandle,
   PTableColumnSpec,
   PTableVector,
@@ -13,11 +15,13 @@ import {
   pTableValue,
   readAnnotation,
   type AxisSpec,
+  type ColumnUniversalId,
   type PColumnIdAndSpec,
   type PFrameDriver,
   createColumnValueIds,
   isColumnUniversalId,
   type PTableRecordFilter,
+  type ProjectId,
   type PTableShape,
   type TableRange,
   type UniqueValuesRequest,
@@ -466,6 +470,87 @@ export async function columnValuesResult(
   );
 }
 
+/** What get_column_values needs of a project to read a pool column: a frame over the column. */
+export interface PoolFrameProject {
+  createPoolFrame(ids: readonly ColumnUniversalId[]): {
+    getValue(): Promise<PoolFrame>;
+    resetState(): void;
+  };
+}
+
+/** Input of {@link poolColumnValuesResult}: that of {@link columnValuesResult}, with no frame. */
+export type PoolColumnValuesInput = Omit<ColumnValuesInput, "pFrameHandle">;
+
+/**
+ * The distinct values of a column of the result pool, or of one of its axes (`get_column_values`
+ * with `projectId`): read from a frame built over the column alone and released after. Its
+ * `valueIds` name the column by its pool id.
+ */
+export async function poolColumnValuesResult(
+  project: PoolFrameProject,
+  projectId: ProjectId,
+  driver: DataQueryDriver,
+  input: PoolColumnValuesInput,
+  signal?: AbortSignal,
+) {
+  const id = parseColumnId(input.columnId);
+  if (id === undefined)
+    return errorResult(
+      `${input.columnId} is not a column id of the result pool.`,
+      "Copy `columnId` whole from list_pool_columns.",
+    );
+  const frame = project.createPoolFrame([id]);
+  try {
+    let built: PoolFrame;
+    try {
+      built = await frame.getValue();
+    } catch (err) {
+      return errorResult(`Reading column ${id} failed: ${errorMessage(err)}`);
+    }
+    if (built.type === "refused") return poolColumnRefusedResult(built.refused, projectId);
+    return await columnValuesResult(
+      driver,
+      { ...input, pFrameHandle: built.handle, columnId: id },
+      signal,
+    );
+  } finally {
+    frame.resetState();
+  }
+}
+
+/** Why the values of pool columns cannot be read, by the issue the middle layer names. */
+function poolColumnRefusedResult(refused: readonly PoolFrameRefusal[], projectId: ProjectId) {
+  const lines: string[] = [];
+  const hints = new Set<string>();
+  for (const r of refused) {
+    switch (r.issue) {
+      case "unknown":
+        lines.push(`${r.columnId}: not in the result pool of project ${projectId}.`);
+        hints.add("Ids follow current specs: list_pool_columns again.");
+        break;
+      case "noData":
+        lines.push(
+          `${r.columnId}: has no data; its block has not run, or exports it from a pre-run only.`,
+        );
+        hints.add("Run the block (run_block), wait for it (await_block_done), then try again.");
+        break;
+      case "notReady":
+        lines.push(`${r.columnId}: still being calculated by its block.`);
+        hints.add("Wait for the block (await_block_done), then try again.");
+        break;
+      case "failed":
+        lines.push(`${r.columnId}: its data failed: ${r.message ?? "no message"}.`);
+        hints.add("get_block_logs and get_project_overview tell why the block failed.");
+        break;
+      case "filtered":
+        lines.push(`${r.columnId}: filters an axis; its values would be the whole column's.`);
+        hints.add("Read the values of the column it filters, its `source`.");
+        break;
+    }
+  }
+  return errorResult(`The values cannot be read.\n${lines.join("\n")}`, [...hints].join(" "));
+}
+
 /** Input of {@link queryTableResult}. */
 export type QueryTableInput = {
   pTableHandle: PTableHandle;
@@ -798,32 +883,51 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
         "`valueIds` holds the ColumnValueId of each value, in the same order: copy it into a " +
         "block that picks values. `overflow: true` means there are more than `limit` values. " +
         "Missing values (NA) are left out. Column ids come from list_columns or the PFrame " +
-        "summaries of get_block_outputs.",
-      inputSchema: z.object({
-        pFrameHandle: pFrameHandleInput.describe(
-          "PFrame handle (64-char hex hash from get_block_outputs)",
-        ),
-        columnId: frameColumnIdInput.describe("Column id, from list_columns."),
-        axis: z
-          .union([z.number(), z.string()])
-          .optional()
-          .describe("An axis of the column, by index or name: its values instead of the column's."),
-        search: z
-          .string()
-          .optional()
-          .describe("Only values that contain this text (case-insensitive; string values only)."),
-        limit: z
-          .number()
-          .optional()
-          .describe(
-            `The most values to return (default ${COLUMN_VALUES_DEFAULT}, at most ` +
-              `${COLUMN_VALUES_MAX}).`,
+        "summaries of get_block_outputs; values of a pool column come by `projectId` and its " +
+        "`columnId` from list_pool_columns, instead of `pFrameHandle`.",
+      inputSchema: z
+        .object({
+          pFrameHandle: pFrameHandleInput
+            .optional()
+            .describe("PFrame handle (64-char hex hash from get_block_outputs)"),
+          projectId: projectIdInput
+            .optional()
+            .describe("Project of a result-pool column, instead of `pFrameHandle`."),
+          columnId: frameColumnIdInput.describe(
+            "Column id, from list_columns, or from list_pool_columns with `projectId`.",
           ),
-      }),
+          axis: z
+            .union([z.number(), z.string()])
+            .optional()
+            .describe(
+              "An axis of the column, by index or name: its values instead of the column's.",
+            ),
+          search: z
+            .string()
+            .optional()
+            .describe("Only values that contain this text (case-insensitive; string values only)."),
+          limit: z
+            .number()
+            .optional()
+            .describe(
+              `The most values to return (default ${COLUMN_VALUES_DEFAULT}, at most ` +
+                `${COLUMN_VALUES_MAX}).`,
+            ),
+        })
+        .refine((input) => (input.pFrameHandle === undefined) !== (input.projectId === undefined), {
+          message: "Give `pFrameHandle` or `projectId`, one of them.",
+        }),
     },
-    async (input, call) => {
-      return await ctx.withHandleProject(input.pFrameHandle, () =>
-        columnValuesResult(driver(), input, querySignal(call?.mcpReq.signal)),
+    async ({ pFrameHandle, projectId, ...input }, call) => {
+      const signal = querySignal(call?.mcpReq.signal);
+      if (projectId !== undefined)
+        return await ctx.withProject(projectId, (project) =>
+          poolColumnValuesResult(project, projectId, driver(), input, signal),
+        );
+      if (pFrameHandle === undefined)
+        return errorResult("Give `pFrameHandle` or `projectId`, one of them.");
+      return await ctx.withHandleProject(pFrameHandle, () =>
+        columnValuesResult(driver(), { ...input, pFrameHandle }, signal),
       );
     },
   );
