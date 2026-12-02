@@ -49,6 +49,110 @@ describe("parseColumnId", () => {
     for (const id of [DISCOVERED, FILTERED, OVERRIDDEN]) expect(parseColumnId(id)).toBe(id);
   });
 
+  test("ids nested at any depth are canonicalised too", () => {
+    const spacedGlobal = '{ "name": "clones", "blockId": "block1", "__isRef": true }';
+    const spacedLinker = '{"name":"linker","__isRef":true,"blockId":"block2"}';
+    // Each nested id written with other spacing and key order, the outer key too.
+    const discovered = JSON.stringify({
+      queriesQualifications: {
+        [spacedGlobal]: [{ contextDomain: { b: "2", a: "1" }, axis: { name: "sampleId" } }],
+      },
+      path: [{ column: spacedLinker, type: "linker" }],
+      column: spacedGlobal,
+      __isDiscovered: true,
+    });
+    expect(parseColumnId(discovered)).toBe(
+      createColumnDiscoveredId({
+        column: GLOBAL,
+        path: [{ type: "linker", column: createGlobalPObjectId("block2", "linker") }],
+        queriesQualifications: {
+          [GLOBAL]: [{ axis: { name: "sampleId" }, contextDomain: { a: "1", b: "2" } }],
+        },
+      }),
+    );
+    const filtered = JSON.stringify({
+      axisFilters: [
+        [2, "b"],
+        [0, "s1"],
+      ],
+      source: JSON.stringify(JSON.parse(DISCOVERED), null, 2),
+      __isFiltered: true,
+    });
+    expect(parseColumnId(filtered)).toBe(
+      createColumnFilteredId({
+        source: DISCOVERED,
+        axisFilters: [
+          [0, "s1"],
+          [2, "b"],
+        ],
+      }),
+    );
+    const overridden = JSON.stringify({
+      specOverrides: { annotations: { "pl7.app/label": "Clones" } },
+      source: filtered,
+      __isOverridden: true,
+    });
+    expect(parseColumnId(overridden)).toBe(
+      createColumnOverriddenId({
+        source: createColumnFilteredId({
+          source: DISCOVERED,
+          axisFilters: [
+            [0, "s1"],
+            [2, "b"],
+          ],
+        }),
+        specOverrides: { annotations: { "pl7.app/label": "Clones" } },
+      }),
+    );
+  });
+
+  test("a nested anchored id, or an id that is not a column id, is refused at any depth", () => {
+    const anchored = JSON.stringify({ name: "clones", domainAnchor: "main", axes: [] });
+    const value = createColumnValueId({ column: GLOBAL, value: "s1" });
+    for (const nested of [anchored, value, "clones"]) {
+      const ids = [
+        createColumnFilteredId({ source: GLOBAL, axisFilters: [[0, "s1"]] }).replace(
+          JSON.stringify(GLOBAL),
+          JSON.stringify(nested),
+        ),
+        JSON.stringify({ __isDiscovered: true, column: nested }),
+        JSON.stringify({
+          __isDiscovered: true,
+          column: GLOBAL,
+          path: [{ type: "linker", column: nested }],
+        }),
+        JSON.stringify({
+          __isDiscovered: true,
+          column: GLOBAL,
+          queriesQualifications: { [nested]: [] },
+        }),
+        JSON.stringify({ __isOverridden: true, source: nested, specOverrides: {} }),
+        JSON.stringify({
+          __isFiltered: true,
+          source: FILTERED.replace(JSON.stringify(GLOBAL), JSON.stringify(nested)),
+          axisFilters: [],
+        }),
+      ];
+      for (const id of ids) expect(parseColumnId(id), id).toBeUndefined();
+    }
+  });
+
+  test("a key with only its marker, or with the markers of two forms, is refused", () => {
+    for (const key of [
+      { __isDiscovered: true },
+      { __isFiltered: true },
+      { __isOverridden: true },
+      { __isFiltered: true, source: GLOBAL },
+      { __isOverridden: true, source: GLOBAL },
+      { __isFiltered: true, __isDiscovered: true, source: GLOBAL, column: GLOBAL, axisFilters: [] },
+      { __isRef: true, blockId: "block1", name: "clones", resolvePath: [] },
+      { __isFiltered: true, source: GLOBAL, axisFilters: [["0", "s1"]] },
+    ]) {
+      expect(parseColumnId(key), JSON.stringify(key)).toBeUndefined();
+      expect(parseColumnId(JSON.stringify(key)), JSON.stringify(key)).toBeUndefined();
+    }
+  });
+
   test("anchored ids, column value ids and free text are refused", () => {
     const anchored = JSON.stringify({ name: "clones", domainAnchor: "main", axes: [] });
     const value = createColumnValueId({ column: GLOBAL, value: "s1" });
@@ -63,10 +167,12 @@ describe("columnIdInput", () => {
     expect(columnIdInput.parse({ __isRef: true, blockId: "block1", name: "clones" })).toBe(GLOBAL);
   });
 
-  test("refuses anything else, saying where ids come from", () => {
+  test("refuses anything else, saying where ids come from without naming one tool", () => {
     const r = columnIdInput.safeParse("clones");
     expect(r.success).toBe(false);
-    expect(r.error?.issues[0].message).toMatch(/not a column id.*list_columns/);
+    expect(r.error?.issues[0].message).toBe(
+      "not a column id: copy `columnId` whole from the tool that listed the column",
+    );
   });
 });
 
