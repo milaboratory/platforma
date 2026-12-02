@@ -21,6 +21,7 @@ import {
   getBlockContract,
   setBlockParams,
 } from "./block-params";
+import { sdkTypesOf } from "./sdk-types";
 import type { BlockKindReference } from "@platforma-sdk/model";
 import { transformFailureClass } from "./types";
 import { WRITE_RETRIES } from "./block-state";
@@ -87,10 +88,30 @@ describe("get_block_contract", () => {
       declaration: builtDts,
       sdkTypes: {
         PlRef:
-          "/** Reference to an output of another block of this project. Copy it from a tool result. */\n" +
+          "/** Object form of a leaf column id from another block; copy `ref` from a block's " +
+          "option outputs (get_block_outputs). */\n" +
           "type PlRef = { __isRef: true; blockId: string; name: string; requireEnrichments?: true };",
       },
     });
+  });
+
+  test("short declarations of id types say which form each takes and which tool gives it", () => {
+    const types = sdkTypesOf(
+      'import { type ColumnValueId, GlobalPObjectId, PObjectId } from "@platforma-sdk/model";\n',
+    );
+
+    expect(Object.keys(types).sort()).toEqual([
+      "ColumnUniversalId",
+      "ColumnValueId",
+      "GlobalPObjectId",
+      "PObjectId",
+      "PlRef",
+    ]);
+    expect(types.ColumnValueId).toContain("copy from `valueIds` of get_column_values");
+    expect(types.ColumnValueId).toContain("never build it");
+    expect(types.GlobalPObjectId).toContain("list_columns and get_block_outputs");
+    expect(types.PObjectId).toContain("Same as ColumnUniversalId");
+    expect(types.ColumnUniversalId).toContain("query_table headers");
   });
 
   test("a declaration over the cap is its size and URL, not its text", async () => {
