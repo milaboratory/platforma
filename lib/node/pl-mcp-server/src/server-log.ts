@@ -13,8 +13,8 @@ export const SLOW_CALL_MS = 5000;
 
 /**
  * Whether a call of `tool` with `args` was asked to wait, so that taking long is its job and not
- * slowness: `await_block_done` always; `set_block_data` unless `wait: false` (it waits by
- * default); `add_block` with `wait: true`.
+ * slowness: `await_block_done` always; `set_block_data` and `set_block_params` unless
+ * `wait: false` (they wait by default); `add_block` with `wait: true`.
  */
 export function waitsByDesign(tool: string, args: unknown): boolean {
   const wait = typeof args === "object" && args !== null && "wait" in args ? args.wait : undefined;
@@ -22,6 +22,7 @@ export function waitsByDesign(tool: string, args: unknown): boolean {
     case "await_block_done":
       return true;
     case "set_block_data":
+    case "set_block_params":
       return wait !== false;
     case "add_block":
       return wait === true;
