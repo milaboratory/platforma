@@ -8,12 +8,18 @@ import { configDefaults, defineConfig } from "vitest/config";
 // project has a higher groupOrder, so it starts only after all other files end.
 const ISOLATED_TESTS = ["src/exec/large-workdir.test.ts"];
 
+// A test runs its commands as backend jobs, so 15s covers a local backend. On a k8s
+// backend each command is a pod that waits for Kueue admission, and a few chained
+// commands exceed 15s when other CI runs share the queue. PL_TEST_TIMEOUT (set by
+// the CI that deploys such a backend) raises the budget; it never lowers it.
+const TEST_TIMEOUT_MS = Math.max(15_000, Number(process.env.PL_TEST_TIMEOUT) || 0);
+
 export default defineConfig(
   createVitestConfig({
     test: {
       pool: "forks",
       setupFiles: ["./vitest/setup.worker-jitter.ts"],
-      testTimeout: 15000,
+      testTimeout: TEST_TIMEOUT_MS,
       maxConcurrency: 1,
       // PL_TEST_MAX_WORKERS lets a CI backend with spare job capacity run more
       // test files at once; 2 when unset.
