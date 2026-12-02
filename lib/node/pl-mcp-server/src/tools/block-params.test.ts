@@ -88,8 +88,8 @@ describe("get_block_contract", () => {
       declaration: builtDts,
       sdkTypes: {
         PlRef:
-          "/** Object form of a leaf column id from another block; copy `ref` from a block's " +
-          "option outputs (get_block_outputs). */\n" +
+          "/** Object form of a leaf GlobalPObjectId; copy `ref` from a block's option outputs " +
+          "(get_block_outputs). */\n" +
           "type PlRef = { __isRef: true; blockId: string; name: string; requireEnrichments?: true };",
       },
     });
@@ -101,7 +101,6 @@ describe("get_block_contract", () => {
     );
 
     expect(Object.keys(types).sort()).toEqual([
-      "ColumnUniversalId",
       "ColumnValueId",
       "GlobalPObjectId",
       "PObjectId",
@@ -110,8 +109,18 @@ describe("get_block_contract", () => {
     expect(types.ColumnValueId).toContain("copy from `valueIds` of get_column_values");
     expect(types.ColumnValueId).toContain("never build it");
     expect(types.GlobalPObjectId).toContain("list_columns and get_block_outputs");
-    expect(types.PObjectId).toContain("Same as ColumnUniversalId");
-    expect(types.ColumnUniversalId).toContain("query_table headers");
+    expect(types.PObjectId).toContain("A leaf column id only");
+    expect(types.PObjectId).toContain("never a filtered, discovered or overridden id");
+    expect(types.PlRef).toContain("Object form of a leaf GlobalPObjectId");
+  });
+
+  test("ColumnUniversalId says block workflows take leaf ids and where to copy one", () => {
+    const types = sdkTypesOf('import { ColumnUniversalId } from "@platforma-sdk/model";\n');
+
+    expect(Object.keys(types)).toEqual(["ColumnUniversalId"]);
+    expect(types.ColumnUniversalId).toContain("Block workflows resolve leaf ids only today");
+    expect(types.ColumnUniversalId).toContain("the id the block offers in its option outputs");
+    expect(types.ColumnUniversalId).not.toContain("discovered");
   });
 
   test("a declaration over the cap is its size and URL, not its text", async () => {

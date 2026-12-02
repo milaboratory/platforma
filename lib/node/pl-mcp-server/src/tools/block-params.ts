@@ -520,11 +520,12 @@ export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext
         "Returns `{ kind, source, declaration, sdkTypes?, notes? }`. `declaration` is the whole " +
         "file: the kind's own types, with the SDK types they use imported; `sdkTypes` declares " +
         "those in short form. For a column or value id it names the form (PlRef object, " +
-        "GlobalPObjectId string, any ColumnUniversalId, ColumnValueId) and the tool that gives " +
-        "it; ids go into params as written, the server never narrows one to its leaf. Over 16 KB, " +
-        "`declaration` is replaced by `declarationBytes` and `declarationUrl`. A kind published " +
-        "before kinds carried this declaration returns no `declaration`: a note says so, with " +
-        "`declarationUrl` of its published file and the block's `homepage` when it names one.",
+        "GlobalPObjectId string, leaf PObjectId, any ColumnUniversalId, ColumnValueId) and the " +
+        "tool that gives it; ids go into params as written, the server never narrows one to its " +
+        "leaf. Over 16 KB, `declaration` is replaced by `declarationBytes` and `declarationUrl`. " +
+        "A kind published before kinds carried this declaration returns no `declaration`: a " +
+        "note says so, with `declarationUrl` of its published file and the block's `homepage` " +
+        "when it names one.",
       inputSchema: getBlockContractInput,
     },
     async (input) => {
