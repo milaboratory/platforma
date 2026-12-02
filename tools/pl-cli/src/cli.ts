@@ -34,10 +34,15 @@ Authentication, in order of precedence:
      (PL_ADMIN_USER/PL_ADMIN_PASSWORD, PL_USER/PL_PASSWORD): sign in with them.
   2. --admin-user or --user without a password: the stored session of that login.
   3. No credentials: the current stored session of the Backend instance.
+Credentials in the address URL (http://user:password@host) count as --user/--password.
+Environment variables count as the flags: a PL_USER or PL_ADMIN_USER in your shell
+selects that login's stored session, and PL_USER with PL_PASSWORD bypasses the
+stored sessions. pl-cli prints a note when it takes credentials from the environment.
 Sign in once with "pl-cli login". Sessions are keyed by the instance ID from the
 ping answer of the Backend, not by its address. They are stored in
 ~/.platforma/pl-cli.sessions (override with PL_CLI_SESSIONS_FILE).`,
   );
+  program.hook("preAction", (_program, actionCommand) => noteCredentialsFromEnv(actionCommand));
 
   program.addCommand(loginCommand());
   program.addCommand(logoutCommand());
@@ -75,6 +80,23 @@ ping answer of the Backend, not by its address. They are stored in
   program.addCommand(maintenance);
 
   return program;
+}
+
+const credentialEnv: Record<string, string> = {
+  user: "PL_USER",
+  password: "PL_PASSWORD",
+  adminUser: "PL_ADMIN_USER",
+  adminPassword: "PL_ADMIN_PASSWORD",
+};
+
+/** Prints one line when credentials come from environment variables: they change which login
+ * a command uses, and the user can forget that they are set. */
+function noteCredentialsFromEnv(cmd: Command): void {
+  const fromEnv = Object.entries(credentialEnv)
+    .filter(([option]) => cmd.getOptionValueSource(option) === "env")
+    .map(([, env]) => env);
+  if (fromEnv.length > 0)
+    process.stderr.write(`note: using credentials from the environment: ${fromEnv.join(", ")}\n`);
 }
 
 export async function run(argv: string[] = process.argv): Promise<void> {

@@ -19,7 +19,18 @@ vi.mock("./sso", () => ({
   },
 }));
 
+const nav = vi.hoisted(() => ({ targets: [] as string[] }));
+vi.mock("./project_ops", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getProjectListRid: async () => "own-list",
+  navigateToUserRoot: async (_pl: unknown, user: string) => {
+    nav.targets.push(user);
+    return { projectListRid: `list-of-${user}` };
+  },
+}));
+
 const { buildProgram, run } = await import("./cli");
+const { connect } = await import("./base_command");
 const { createPlConnection } = await import("./connection");
 const { connectClient } = await import("./base_command");
 const { SessionStore } = await import("./session_store");
@@ -44,6 +55,7 @@ beforeEach(() => {
   backends.clear();
   initCalls.length = 0;
   sso.runs.length = 0;
+  nav.targets.length = 0;
   out = [];
   vi.spyOn(console, "log").mockImplementation((m: string) => void out.push(m));
   vi.spyOn(process.stderr, "write").mockImplementation(() => true);
@@ -277,5 +289,110 @@ describe("logout and session commands", () => {
   test("the program has the new commands", () => {
     const names = buildProgram().commands.map((c) => c.name());
     expect(names).toEqual(expect.arrayContaining(["login", "logout", "session"]));
+  });
+});
+
+describe("review fixes", () => {
+  test("credentials in the address URL are used, as before stored sessions", async () => {
+    backends.set(ADDR, newFakeBackend("inst-A"));
+    await createPlConnection({ address: `http://alice:secret@${ADDR}` });
+    expect(backends.get(ADDR)?.calls).toContain("login:alice:");
+    expect(store.list()).toEqual([]);
+    // A user in the URL without a password selects that login's stored session.
+    await cli("login", "-a", ADDR, "-u", "alice", "-p", "secret");
+    await createPlConnection({ address: `http://alice@${ADDR}` });
+    expect(initCalls.at(-1)?.jwtToken).toBe(store.get("inst-A", "alice")?.token);
+  });
+
+  test("sessionStore: null does not read stored sessions", async () => {
+    backends.set(ADDR, newFakeBackend("inst-A"));
+    await cli("login", "-a", ADDR, "-u", "alice", "-p", "secret");
+    await expect(createPlConnection({ address: ADDR, sessionStore: null })).rejects.toThrow(
+      /no credentials provided/,
+    );
+    await createPlConnection({
+      address: ADDR,
+      user: "alice",
+      password: "secret",
+      sessionStore: null,
+    });
+  });
+
+  test("login stores nothing when the token issuer differs from the ping answer", async () => {
+    backends.set(ADDR, newFakeBackend("inst-A", { tokenIssuer: "inst-OTHER" }));
+    await expect(cli("login", "-a", ADDR, "-u", "alice", "-p", "secret")).rejects.toThrow(
+      /token is for instance inst-OTHER.*No session was stored/,
+    );
+    expect(store.list()).toEqual([]);
+  });
+
+  test("a stored token of another instance is not sent", async () => {
+    backends.set(ADDR, newFakeBackend("inst-A"));
+    const now = new Date().toISOString();
+    store.put("inst-A", {
+      login: "alice",
+      address: ADDR,
+      token: fakeToken("alice", "inst-B"),
+      createdAt: now,
+      updatedAt: now,
+    });
+    await expect(createPlConnection({ address: ADDR })).rejects.toThrow(
+      /token of instance inst-B, not of instance inst-A/,
+    );
+    expect(initCalls).toEqual([]);
+  });
+
+  test("a different instance after init is refused", async () => {
+    backends.set(ADDR, newFakeBackend("inst-A", { instanceIdAfterInit: "inst-B" }));
+    await cli("login", "-a", ADDR, "-u", "alice", "-p", "secret");
+    await expect(createPlConnection({ address: ADDR })).rejects.toThrow(
+      /changed from inst-A to inst-B/,
+    );
+  });
+
+  test("--target-user works with admin credentials and with an admin's stored session", async () => {
+    backends.set(ADDR, newFakeBackend("inst-A", { passwords: { alice: "secret", root: "r" } }));
+    const withPassword = await connect({
+      address: ADDR,
+      adminUser: "root",
+      adminPassword: "r",
+      targetUser: "alice",
+    });
+    expect(withPassword.projectListRid).toBe("list-of-alice");
+    expect(backends.get(ADDR)?.calls).toContain("login:root:");
+
+    await cli("login", "-a", ADDR, "-u", "root", "-p", "r");
+    const withSession = await connect({ address: ADDR, targetUser: "alice" });
+    expect(withSession.projectListRid).toBe("list-of-alice");
+    expect(initCalls.at(-1)?.jwtToken).toBe(store.get("inst-A", "root")?.token);
+
+    await expect(
+      connect({ address: ADDR, user: "alice", password: "secret", targetUser: "bob" }),
+    ).rejects.toThrow(/--target-user requires/);
+    expect(nav.targets).toEqual(["alice", "alice"]);
+  });
+
+  test("a token that the client renews during a command is saved (onUpdate)", async () => {
+    backends.set(ADDR, newFakeBackend("inst-A"));
+    await cli("login", "-a", ADDR, "-u", "alice", "-p", "secret");
+    await createPlConnection({ address: ADDR });
+    const renewed = fakeToken("alice", "inst-A", { iat: Math.floor(Date.now() / 1000) + 5 });
+    initCalls.at(-1)?.onUpdate?.({ jwtToken: renewed });
+    expect(store.get("inst-A")?.token).toBe(renewed);
+  });
+
+  test("prints a note when credentials come from the environment", async () => {
+    backends.set(ADDR, newFakeBackend("inst-A"));
+    vi.stubEnv("PL_USER", "alice");
+    vi.stubEnv("PL_PASSWORD", "secret");
+    const written: string[] = [];
+    vi.mocked(process.stderr.write).mockImplementation((chunk: string | Uint8Array) => {
+      written.push(String(chunk));
+      return true;
+    });
+    await cli("login", "-a", ADDR);
+    expect(written.join("")).toContain(
+      "note: using credentials from the environment: PL_USER, PL_PASSWORD",
+    );
   });
 });

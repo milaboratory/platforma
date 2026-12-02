@@ -21,6 +21,10 @@ export interface FakeBackend {
   refused: Set<string>;
   /** Calls, for assertions. */
   calls: string[];
+  /** Instance ID that the full connection reports, when it differs from the ping answer. */
+  instanceIdAfterInit?: string;
+  /** Issuer to write into the tokens that this Backend issues. Default: its instance ID. */
+  tokenIssuer?: string;
 }
 
 /** Makes an unsigned JWT with the claims that the Backend writes. */
@@ -53,7 +57,11 @@ export function newFakeBackend(instanceId: string, over: Partial<FakeBackend> = 
 export const backends = new Map<string, FakeBackend>();
 
 /** Auth information that `PlClient.init` received, by call. */
-export const initCalls: { address: string; jwtToken?: string }[] = [];
+export const initCalls: {
+  address: string;
+  jwtToken?: string;
+  onUpdate?: (info: { jwtToken?: string }) => void;
+}[] = [];
 
 function backendAt(address: string): FakeBackend {
   const b = backends.get(address);
@@ -62,7 +70,7 @@ function backendAt(address: string): FakeBackend {
 }
 
 function issue(b: FakeBackend, login: string): { jwtToken: string } {
-  return { jwtToken: fakeToken(login, b.instanceId) };
+  return { jwtToken: fakeToken(login, b.tokenIssuer ?? b.instanceId) };
 }
 
 /** Module factory for `vi.mock("@milaboratories/pl-client", ...)`. */
@@ -119,14 +127,19 @@ export async function mockPlClient(
     PlClient: {
       init: async (
         config: { hostAndPort?: string },
-        auth: { authInformation: { jwtToken?: string } },
+        auth: {
+          authInformation: { jwtToken?: string };
+          onUpdate?: (info: { jwtToken?: string }) => void;
+        },
       ) => {
         const address = config.hostAndPort ?? "";
         const b = backendAt(address);
         const jwtToken = auth.authInformation.jwtToken;
-        initCalls.push({ address, jwtToken });
+        initCalls.push({ address, jwtToken, onUpdate: auth.onUpdate });
         if (jwtToken !== undefined && b.refused.has(jwtToken)) throw unauthenticated("refused");
-        return { close: async () => {} };
+        // `instanceIdAfterInit` simulates another Backend that answers between probe and init.
+        const instanceId = b.instanceIdAfterInit ?? b.instanceId;
+        return { close: async () => {}, serverInfo: { instanceId } };
       },
     },
   };

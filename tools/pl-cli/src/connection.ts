@@ -15,8 +15,9 @@ export interface PlConnectionOptions {
   address: string;
   user?: string;
   password?: string;
-  /** Store to read stored sessions from. Default: the store at the default path. */
-  sessionStore?: SessionStore;
+  /** Store of sessions. Default: the store at the default path. `null`: do not use stored
+   * sessions; the connection then needs credentials (as before stored sessions existed). */
+  sessionStore?: SessionStore | null;
 }
 
 export interface AdminConnectionOptions {
@@ -72,11 +73,13 @@ export async function probeInstance(
 /**
  * Creates an authenticated PlClient.
  *
- * Credential precedence:
+ * Credential precedence (`user` and `password` default to the credentials in the address URL):
  * 1. The Backend requires no authentication: anonymous access.
  * 2. `user` and `password` are both given: sign in with them. Stored sessions are not used.
  * 3. Only `user` is given: the stored session of that login on this Backend instance.
  * 4. Nothing is given: the current stored session of this Backend instance.
+ *
+ * With `sessionStore: null`, rules 3 and 4 do not apply.
  *
  * The instance comes from the ping answer of the Backend at `address`, so a session follows
  * its Backend, not its address.
@@ -85,20 +88,29 @@ export async function createPlConnection(opts: PlConnectionOptions): Promise<PlC
   const config: PlClientConfig = plAddressToConfig(opts.address);
   const { unauth, instanceId } = await probeInstance(config);
 
+  const user = opts.user ?? config.user;
+  const password = opts.password ?? config.password;
+
   let authInformation: AuthInformation;
   let login: string | undefined;
   let session: UsedSession | undefined;
+  let store: SessionStore | undefined;
   try {
     if (!(await unauth.requireAuth())) {
       authInformation = {};
-    } else if (opts.user !== undefined && opts.password !== undefined) {
-      authInformation = await unauth.login(opts.user, opts.password);
-      login = opts.user;
-    } else if (opts.password !== undefined) {
+    } else if (user !== undefined && password !== undefined) {
+      authInformation = await unauth.login(user, password);
+      login = user;
+    } else if (password !== undefined) {
       throw new Error("--password needs --user (or PL_USER).");
+    } else if (opts.sessionStore === null) {
+      throw new Error(
+        "Server requires authentication but no credentials provided. " +
+          "Use --user/--password flags or PL_USER/PL_PASSWORD env vars.",
+      );
     } else {
-      const store = opts.sessionStore ?? new SessionStore();
-      const stored = pickSession(store, instanceId, opts.address, opts.user);
+      store = opts.sessionStore ?? new SessionStore();
+      const stored = pickSession(store, instanceId, opts.address, user);
       authInformation = { jwtToken: await renewIfDue(unauth, store, instanceId, stored, config) };
       login = stored.login;
       session = { instanceId, login };
@@ -107,7 +119,7 @@ export async function createPlConnection(opts: PlConnectionOptions): Promise<PlC
     await unauth.ll.close();
   }
 
-  const pl = await initClient(config, authInformation, session, opts.sessionStore);
+  const pl = await initClient(config, authInformation, session, store);
   if (login !== undefined) authLogins.set(pl, login);
   return pl;
 }
@@ -145,7 +157,17 @@ function pickSession(
   login: string | undefined,
 ): StoredSession {
   const stored = store.get(instanceId, login);
-  if (stored !== undefined) return stored;
+  if (stored !== undefined) {
+    // The Backend accepts only tokens that it issued, but do not send a token of another
+    // Backend to this one at all.
+    const { issuer } = parsePlToken(stored.token);
+    if (issuer !== instanceId)
+      throw new SessionRequiredError(
+        `The stored session of "${stored.login}" holds a token of instance ${issuer ?? "(none)"}, ` +
+          `not of instance ${instanceId}. It was not sent. Run "pl-cli login" to sign in again.`,
+      );
+    return stored;
+  }
 
   const logins = store.logins(instanceId);
   if (login !== undefined)
@@ -204,18 +226,33 @@ async function initClient(
   session: UsedSession | undefined,
   sessionStore: SessionStore | undefined,
 ): Promise<PlClient> {
+  const pl = await initClientOnce(config, authInformation, session, sessionStore);
+  // The connection pings again. A different instance ID means that another Backend now answers
+  // at the address; the stored token must not be used with it.
+  if (session !== undefined && pl.serverInfo.instanceId !== session.instanceId) {
+    await pl.close();
+    throw new SessionRequiredError(
+      `The Backend instance at the address changed from ${session.instanceId} to ` +
+        `${pl.serverInfo.instanceId} during the connection. Run the command again.`,
+    );
+  }
+  return pl;
+}
+
+async function initClientOnce(
+  config: PlClientConfig,
+  authInformation: AuthInformation,
+  session: UsedSession | undefined,
+  sessionStore: SessionStore | undefined,
+): Promise<PlClient> {
   lastUsedSession = session;
   const onUpdate =
     session === undefined
       ? undefined
       : (info: AuthInformation) => {
           // A long command can pass the renewal time; keep the token that the client renewed.
-          if (info.jwtToken === undefined) return;
-          (sessionStore ?? new SessionStore()).updateToken(
-            session.instanceId,
-            session.login,
-            info.jwtToken,
-          );
+          if (info.jwtToken === undefined || sessionStore === undefined) return;
+          sessionStore.updateToken(session.instanceId, session.login, info.jwtToken);
         };
   try {
     return await PlClient.init(config, { authInformation, onUpdate });

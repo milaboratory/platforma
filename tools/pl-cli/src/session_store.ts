@@ -1,7 +1,10 @@
+import { randomBytes } from "node:crypto";
 import {
   chmodSync,
+  closeSync,
   existsSync,
   mkdirSync,
+  openSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -76,15 +79,19 @@ const isPosix = process.platform !== "win32";
  * the access rules of the user profile directory, where only the user and administrators can
  * read it by default.
  *
- * Each change reads the file, changes it and writes it again through a temporary file and a
- * rename, so a reader never sees a partly written file.
+ * Each change takes a lock file (`<path>.lock`), reads the file, changes it and writes it again
+ * through a temporary file and a rename. So a reader never sees a partly written file, and two
+ * pl-cli processes that change the file at the same time do not lose a change.
+ *
+ * Instance IDs and logins are keys of objects without a prototype, so a key such as `__proto__`
+ * is an ordinary key.
  */
 export class SessionStore {
   constructor(public readonly path: string = defaultSessionsPath()) {}
 
   /** Reads the file. A missing file gives an empty store. */
   read(): SessionsFileData {
-    if (!existsSync(this.path)) return { version: 1, instances: {} };
+    if (!existsSync(this.path)) return { version: 1, instances: Object.create(null) };
     this.tightenFileMode();
     let parsed: unknown;
     try {
@@ -100,7 +107,16 @@ export class SessionStore {
       throw new Error(
         `The sessions file ${this.path} has an unknown format. Remove it and sign in again.`,
       );
-    return data as SessionsFileData;
+    // Copy into objects without a prototype: lookups by key then never find inherited members.
+    const instances: Record<string, InstanceEntry> = Object.create(null);
+    for (const [instanceId, entry] of Object.entries(data.instances)) {
+      const sessions: Record<string, StoredSession> = Object.create(null);
+      for (const [login, session] of Object.entries(entry.sessions ?? {}))
+        sessions[login] = session;
+      instances[instanceId] =
+        entry.current === undefined ? { sessions } : { current: entry.current, sessions };
+    }
+    return { version: 1, instances };
   }
 
   /** Returns the session of `login` on the instance, or the current session when `login` is not given. */
@@ -132,7 +148,7 @@ export class SessionStore {
    * The session becomes current. */
   put(instanceId: string, session: StoredSession): void {
     this.update((data) => {
-      const entry = (data.instances[instanceId] ??= { sessions: {} });
+      const entry = (data.instances[instanceId] ??= { sessions: Object.create(null) });
       entry.sessions[session.login] = session;
       entry.current = session.login;
     });
@@ -178,20 +194,64 @@ export class SessionStore {
   }
 
   private update(change: (data: SessionsFileData) => void): void {
-    const data = this.read();
-    change(data);
-    this.write(data);
+    this.prepareDir();
+    const release = this.lock();
+    try {
+      const data = this.read();
+      change(data);
+      this.write(data);
+    } finally {
+      release();
+    }
+  }
+
+  /** Creates the directory (mode 0700). Warns when an existing directory is writable by others:
+   * they could replace the file. */
+  private prepareDir(): void {
+    const dir = dirname(this.path);
+    if (existsSync(dir)) {
+      if (isPosix && (statSync(dir).mode & 0o022) !== 0)
+        console.error(
+          `warning: the directory ${dir} is writable by other users; they can replace the ` +
+            "sessions file. Run: chmod go-w " +
+            dir,
+        );
+      return;
+    }
+    // `mode` applies only to directories that mkdir creates.
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+  }
+
+  /** Takes the lock file. Waits up to 5 s; removes a lock older than 30 s (a stopped process). */
+  private lock(): () => void {
+    const lockPath = `${this.path}.lock`;
+    const deadline = Date.now() + 5000;
+    for (;;) {
+      try {
+        closeSync(openSync(lockPath, "wx", 0o600));
+        return () => rmSync(lockPath, { force: true });
+      } catch (err) {
+        if (!(err instanceof Error && "code" in err && err.code === "EEXIST")) throw err;
+      }
+      try {
+        if (Date.now() - statSync(lockPath).mtimeMs > 30_000) rmSync(lockPath, { force: true });
+      } catch {
+        // The other process removed the lock.
+      }
+      if (Date.now() > deadline)
+        throw new Error(
+          `The sessions file is locked by another pl-cli process. If no other pl-cli runs, ` +
+            `remove ${lockPath}.`,
+        );
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
   }
 
   private write(data: SessionsFileData): void {
-    const dir = dirname(this.path);
-    // `mode` applies only to directories that mkdir creates; an existing directory keeps its mode.
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const tmp = `${this.path}.${process.pid}.tmp`;
+    const tmp = `${this.path}.${randomBytes(8).toString("hex")}.tmp`;
     try {
-      writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n", { mode: 0o600, flag: "w" });
-      // The umask can only remove bits; set the mode explicitly in case the temporary file existed.
-      if (isPosix) chmodSync(tmp, 0o600);
+      // "wx": never write through a file (or a link) that someone created at this name.
+      writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n", { mode: 0o600, flag: "wx" });
       renameSync(tmp, this.path);
     } catch (err) {
       rmSync(tmp, { force: true });

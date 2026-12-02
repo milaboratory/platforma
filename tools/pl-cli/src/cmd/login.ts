@@ -11,7 +11,7 @@ import { parsePlToken } from "../jwt";
 import { outputText } from "../output";
 import { promptLine } from "../prompt";
 import { SessionStore, type SessionLoginKind } from "../session_store";
-import { openInBrowser, runOidcLogin } from "../sso";
+import { openInBrowser, runOidcLogin, sanitizeForTerminal } from "../sso";
 
 export default function loginCommand(): Command {
   const cmd = new Command("login").description(
@@ -88,10 +88,13 @@ export async function login(
     const token = authInformation.jwtToken;
     if (token === undefined) throw new Error("The Backend returned no token.");
     const claims = parsePlToken(token);
-    if (claims.issuer !== undefined && claims.issuer !== instanceId)
-      console.error(
-        `warning: the token is for instance ${claims.issuer}, but the ping answer names ` +
-          `instance ${instanceId}.`,
+    // Sessions are keyed by the instance ID from the ping answer. A token of another instance
+    // would be stored under the wrong key, so store nothing.
+    if (claims.issuer !== instanceId)
+      throw new Error(
+        `The token is for instance ${claims.issuer ?? "(none)"}, but the ping answer names ` +
+          `instance ${instanceId}. No session was stored. Make sure that one Backend answers at ` +
+          `${flags.address} and try again.`,
       );
 
     const now = new Date().toISOString();
@@ -175,7 +178,7 @@ async function ssoLogin(
     openUrl: async (url) => {
       const redirect = new URL(url).searchParams.get("redirect_uri") ?? "";
       process.stderr.write(
-        `Sign in with ${method.title} in the browser. If no browser opens, open this URL:\n\n` +
+        `Sign in with ${sanitizeForTerminal(method.title)} in the browser. If no browser opens, open this URL:\n\n` +
           `  ${url}\n\n` +
           `The browser must reach ${redirect} on this computer ` +
           `(when you work over SSH, forward that port).\n` +

@@ -1,4 +1,15 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, chmodSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -123,5 +134,55 @@ describe("SessionStore", () => {
     expect(() => store.list()).toThrow(/not valid JSON/);
     writeFileSync(join(dir, "bad"), '{"version":7}', { mode: 0o600 });
     expect(() => store.list()).toThrow(/unknown format/);
+  });
+
+  test("keys such as __proto__ and constructor are ordinary keys", () => {
+    const store = new SessionStore(path);
+    expect(store.get("constructor")).toBeUndefined();
+    expect(store.get("i1", "constructor")).toBeUndefined();
+    store.put("__proto__", session("__proto__"));
+    store.put("i1", session("constructor"));
+    expect(store.get("__proto__")?.login).toBe("__proto__");
+    expect(store.get("i1", "toString")).toBeUndefined();
+    expect(store.list().map((r) => [r.instanceId, r.session.login])).toEqual([
+      ["__proto__", "__proto__"],
+      ["i1", "constructor"],
+    ]);
+    // Reading the file again gives the same keys, and Object.prototype stays clean.
+    expect(new SessionStore(path).get("__proto__")?.login).toBe("__proto__");
+    expect(Object.prototype).not.toHaveProperty("sessions");
+    expect(store.remove("__proto__")?.login).toBe("__proto__");
+  });
+
+  test("writes leave no lock or temporary files", () => {
+    const store = new SessionStore(path);
+    store.put("i1", session("alice"));
+    store.put("i1", session("bob"));
+    expect(readdirSync(join(dir, "nested"))).toEqual(["pl-cli.sessions"]);
+  });
+
+  test("waits for a lock; removes a stale lock", () => {
+    const store = new SessionStore(path);
+    store.put("i1", session("alice"));
+    const lock = `${path}.lock`;
+    writeFileSync(lock, "");
+    const old = (Date.now() - 60_000) / 1000;
+    utimesSync(lock, old, old);
+    store.put("i1", session("bob"));
+    expect(store.logins("i1")).toEqual(["alice", "bob"]);
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  test.runIf(posix)("warns when the directory is writable by others", () => {
+    const shared = join(dir, "shared");
+    mkdirSync(shared, { mode: 0o777 });
+    chmodSync(shared, 0o777);
+    const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      new SessionStore(join(shared, "s")).put("i1", session("alice"));
+      expect(warn.mock.calls.flat().join("")).toMatch(/writable by other users/);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

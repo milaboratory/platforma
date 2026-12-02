@@ -62,6 +62,12 @@ For each command, pl-cli selects credentials in this order:
 
 If no rule applies, the command stops and tells you to run `pl-cli login`.
 
+Credentials in the address URL (`http://alice:password@host:6345`) count as `--user` and
+`--password`. Environment variables count as the flags. Thus a `PL_USER` or `PL_ADMIN_USER` in
+your shell selects the stored session of that login, and `PL_USER` with `PL_PASSWORD` bypasses the
+stored sessions. When pl-cli takes credentials from the environment, it prints a one-line note to
+stderr.
+
 Admin commands accept the stored session of an admin user. The Backend checks the role.
 
 ## Sessions
@@ -83,6 +89,14 @@ until you sign in or select one. pl-cli does not switch to another login without
 | `pl-cli session remove <login> -a <address>`   | Removes the session of `<login>`                                            |
 | `pl-cli logout -a <address> [--login <login>]` | Removes the current session (or that of `<login>`) of that Backend          |
 
+pl-cli does not send a stored token to an instance other than the one that issued it (the `iss`
+claim of the token). `pl-cli login` stores nothing if the token is not for the instance of the
+ping answer. If the full connection reports another instance ID than the ping, the command stops.
+
+The instance ID is not a proof of identity: any server can return any ID. Only TLS (`https://`
+addresses) authenticates the server. Use `https://` when the connection leaves your computer,
+or use an SSH tunnel.
+
 `session select` and `session remove` also accept `--instance <id>` instead of an address. Use it
 when the Backend is not reachable.
 
@@ -101,8 +115,12 @@ The file is `~/.platforma/pl-cli.sessions` (JSON). Set `PL_CLI_SESSIONS_FILE` to
 
 - On Linux and macOS, the file has mode `0600`. If pl-cli creates the directory, the directory has
   mode `0700`. If the file has a wider mode, pl-cli changes it to `0600` and shows a warning.
+- If the directory exists and other users can write to it, pl-cli shows a warning: they could
+  replace the file.
 - On Windows, Node.js cannot set these modes. The file is in your user profile, where by default
   only you and administrators can read it.
+- Each change takes the lock file `pl-cli.sessions.lock`, so that two pl-cli processes do not lose a
+  change. A lock older than 30 seconds is removed as stale.
 
 Format (version 1):
 
@@ -134,3 +152,9 @@ Format (version 1):
 - When the token has expired, pl-cli does not send it. It tells you to run `pl-cli login`.
 - When the Backend refuses the token (for example, the SSO session ended at the identity provider),
   pl-cli tells you to run `pl-cli login`.
+
+## Library Use
+
+`createPlConnection` (exported by the package) uses the same precedence and the same session file.
+Give `sessionStore: null` to use only explicit credentials, without reading or writing the file.
+Give `sessionStore: new SessionStore(path)` to use another file.
