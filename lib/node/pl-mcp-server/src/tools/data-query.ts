@@ -488,7 +488,8 @@ export type PoolColumnValuesInput = Omit<ColumnValuesInput, "pFrameHandle">;
 /**
  * The distinct values of a column of the result pool, or of one of its axes (`get_column_values`
  * with `projectId`): read from a frame built over the column alone and released after. Its
- * `valueIds` name the column by its pool id.
+ * `valueIds` name the column by its pool id, and come, as for a frame, only for a block's export
+ * itself: a discovered pool column gets none.
  */
 export async function poolColumnValuesResult(
   project: PoolFrameProject,

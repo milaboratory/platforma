@@ -379,7 +379,8 @@ describe("get_column_values: pool mode", () => {
     expect(counts.resets).toBe(1);
   });
 
-  test("the values of a discovered column are named by its whole id", async () => {
+  test("a discovered column's values are read by its whole id, and get no valueIds", async () => {
+    // Block workflows resolve leaf ids only: a value of a discovered column could not be used.
     const discovered = stringifyColumnDiscoveredId({
       column: C1,
       path: [{ type: "linker", column: C3 }],
@@ -391,10 +392,8 @@ describe("get_column_values: pool mode", () => {
       decodeListing(JSON.stringify([{ columnId: discovered, spec }]));
     const { project } = poolProject(built);
     const r = out(await poolColumnValuesResult(project, PROJECT, driver, { columnId: discovered }));
-    expect(r.columnId).toBe(discovered);
-    expect(r.valueIds).toEqual(
-      createColumnValueIds({ column: discovered, values: ["IGHV1", "IGHV3"] }),
-    );
+    expect(r).toMatchObject({ columnId: discovered, values: ["IGHV1", "IGHV3"] });
+    expect(r).not.toHaveProperty("valueIds");
   });
 
   test("a column not ready, or filtered, is refused, saying why; the frame is released", async () => {
