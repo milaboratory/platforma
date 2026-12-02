@@ -1,16 +1,33 @@
 import {
   asBlockId,
   asProjectId,
+  createGlobalPObjectId,
+  isColumnUniversalKey,
+  isPlRef,
+  peelJsonLayers,
+  stringifyColumnId,
+  type ColumnUniversalId,
   type PFrameHandle,
-  type PObjectId,
   type PTableHandle,
 } from "@milaboratories/pl-model-common";
 import type { PluginHandle, PluginName } from "@platforma-sdk/model";
 import { z } from "zod";
 
-/** Brands a column id (a `PObjectId`) handed back by an agent, as list_columns gave it. */
-export function asPObjectId(id: string): PObjectId {
-  return id as PObjectId;
+/**
+ * A column id an agent handed back, as a canonical `ColumnUniversalId`, or `undefined` when it
+ * is not one.
+ *
+ * A string may come escaped once or more (an id copied out of JSON): the escaping is peeled. Any
+ * of the five key forms (local, global, filtered, discovered, overridden) is re-serialised
+ * canonically, so other spacing or key order finds the same column. A PlRef, as an object or as
+ * JSON, becomes its `GlobalPObjectId`, without `requireEnrichments`. Anchored ids, column value
+ * ids and anything else are not column ids.
+ */
+export function parseColumnId(raw: unknown): ColumnUniversalId | undefined {
+  const key = typeof raw === "string" ? peelJsonLayers(raw)?.value : raw;
+  if (isPlRef(key)) return createGlobalPObjectId(key.blockId, key.name);
+  if (isColumnUniversalKey(key)) return stringifyColumnId(key);
+  return undefined;
 }
 
 /** Brands a plugin handle: a key of a block's plugins, as get_block_state lists them. */
@@ -48,8 +65,39 @@ export const pluginHandleInput = z.string().transform(asPluginHandle);
 /** A PFrame handle argument of a tool, as get_block_outputs gave it. */
 export const pFrameHandleInput = z.string().transform(asPFrameHandle);
 
-/** A column id argument of a tool, as list_columns gave it. */
-export const columnIdInput = z.string().transform(asPObjectId);
+/** A PlRef object: the object form of a block output's `GlobalPObjectId`. */
+const plRefObject = z.object({
+  __isRef: z.literal(true),
+  blockId: z.string(),
+  name: z.string(),
+  requireEnrichments: z.literal(true).optional(),
+});
+
+/**
+ * A column id argument of a tool: any `ColumnUniversalId`, escaped or not, or a PlRef object.
+ * The tool receives the canonical id; anything else is refused with a message.
+ */
+export const columnIdInput = z.union([z.string(), plRefObject]).transform((raw, ctx) => {
+  const id = parseColumnId(raw);
+  if (id !== undefined) return id;
+  ctx.addIssue({
+    code: "custom",
+    message: "not a column id: copy `columnId` whole from list_columns",
+  });
+  return z.NEVER;
+});
+
+/**
+ * The column id argument of a column of a block's PFrame, as list_columns gave it. A frame built
+ * by an older block API can list ids that are not `ColumnUniversalId`s, so the string stays as
+ * written and the tool finds it in the frame's listing; a PlRef object becomes its
+ * `GlobalPObjectId`.
+ */
+export const frameColumnIdInput = z
+  .union([z.string(), plRefObject])
+  .transform((raw): string =>
+    typeof raw === "string" ? raw : createGlobalPObjectId(raw.blockId, raw.name),
+  );
 
 /** A PTable handle argument of a tool, as get_block_outputs gave it. */
 export const pTableHandleInput = z.string().transform(asPTableHandle);
