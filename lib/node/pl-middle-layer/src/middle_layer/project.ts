@@ -71,9 +71,16 @@ import type {
   BlockSettings,
   BlockStateInternalV3,
 } from "@milaboratories/pl-model-middle-layer";
-import { asBlockId, type BlockId, type ColumnLink } from "@milaboratories/pl-model-common";
+import {
+  asBlockId,
+  type BlockId,
+  type ColumnLink,
+  type PObjectId,
+  type PTableDefV2,
+} from "@milaboratories/pl-model-common";
 import { activeConfigs } from "./active_cfg";
 import { poolColumns, type PoolColumns, type PoolColumnsQuery } from "./pool_columns";
+import { poolTable, type PoolTable } from "./pool_table";
 import { NavigationStates } from "./navigation_states";
 import {
   checkBlockFlag,
@@ -1196,6 +1203,18 @@ export class Project {
    */
   public getPoolColumns(query: PoolColumnsQuery = {}): Computable<PoolColumns> {
     return poolColumns(this.projectTree.entry(), query, this.env);
+  }
+
+  /**
+   * Returns a computable of a table over result-pool columns of the project, built by the PFrame
+   * driver from `def`, whose columns are the ids {@link getPoolColumns} lists (see
+   * {@link poolTable}). An unknown column, or one whose data is missing or not ready, is refused,
+   * and nothing is built. The table is built when the value is asked for and released by the
+   * computable's `resetState()`; the computable is not kept by the project, so its owner must
+   * reset it.
+   */
+  public createPoolTable(def: PTableDefV2<PObjectId>): Computable<PoolTable> {
+    return poolTable(this.projectTree.entry(), def, this.env);
   }
 
   /**

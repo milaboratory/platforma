@@ -1,4 +1,4 @@
-import { Computable } from "@milaboratories/computable";
+import { Computable, type ComputableCtx } from "@milaboratories/computable";
 import type { PlTreeEntry, PlTreeNodeAccessor } from "@milaboratories/pl-tree";
 import { notEmpty } from "@milaboratories/ts-helpers";
 import {
@@ -15,6 +15,7 @@ import {
   type ColumnUniversalId,
   type PColumnSpec,
   type PObjectId,
+  type UpstreamBlockCtx,
 } from "@milaboratories/pl-model-common";
 import { buildColumnRegistry, resolveColumnSpec } from "../js_render/column_registry";
 import type { ProjectStructure } from "../model/project_model";
@@ -76,14 +77,8 @@ export function poolColumns(
   env: PoolColumnsEnv,
 ): Computable<PoolColumns> {
   return Computable.make((ctx) => {
-    const prj = ctx.accessor(prjEntry).node();
-    const structure = notEmpty(prj.getKeyValueAsJson<ProjectStructure>(ProjectStructureKey));
-    const blockIds = [...allBlocks(structure)].map((b) => b.id);
-    const viewAs = query.viewAs ?? blockIds.at(-1);
-    if (viewAs === undefined) return { columns: [], isComplete: true };
-    if (!blockIds.includes(viewAs)) throw new Error(`Block ${viewAs} not found in the project.`);
-
-    const upstream = collectUpstreamBlockCtx(ctx, prjEntry, viewAs);
+    const upstream = poolView(ctx, prjEntry, query.viewAs);
+    if (upstream === undefined) return { columns: [], isComplete: true };
     const registry = buildColumnRegistry({ upstreamBlockCtxes: upstream });
     const host: ColumnsCollectionDriverHost<PlTreeNodeAccessor> = {
       resolveAccessor: () => {
@@ -123,6 +118,27 @@ export function poolColumns(
     }
     return { columns, isComplete };
   });
+}
+
+/**
+ * The contexts of the blocks whose results the pool holds as `viewAs` sees it: the block and every
+ * block above it; by default the last block of the project, which sees every block's results.
+ * `undefined` for a project with no blocks.
+ *
+ * @throws when `viewAs` is not a block of the project
+ */
+export function poolView(
+  ctx: ComputableCtx,
+  prjEntry: PlTreeEntry,
+  viewAs: BlockId | undefined,
+): UpstreamBlockCtx<PlTreeNodeAccessor>[] | undefined {
+  const prj = ctx.accessor(prjEntry).node();
+  const structure = notEmpty(prj.getKeyValueAsJson<ProjectStructure>(ProjectStructureKey));
+  const blockIds = [...allBlocks(structure)].map((b) => b.id);
+  const block = viewAs ?? blockIds.at(-1);
+  if (block === undefined) return undefined;
+  if (!blockIds.includes(block)) throw new Error(`Block ${block} not found in the project.`);
+  return collectUpstreamBlockCtx(ctx, prjEntry, block);
 }
 
 /** The reference a result-pool column id stands for: the id is that reference as canonical JSON. */
