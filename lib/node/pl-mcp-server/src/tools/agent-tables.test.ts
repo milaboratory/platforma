@@ -849,6 +849,31 @@ describe("query_table on a table of the agent's own", () => {
       expect(held).toEqual([`project ${PROJECT}`]);
     });
 
+    test("a table being read stays while other tables are built, until the read ends", async () => {
+      tables.add(PROJECT, HANDLE, kept);
+      const known = (h: string) => tables.lookUp(asPTableHandle(h)).type === "live";
+      const reads: QueryTableDeps = {
+        ...deps(),
+        driver: {
+          ...driver,
+          getShape: async (h, signal) => {
+            // Other calls build as many tables as the cap holds while the rows are counted.
+            for (let i = 1; i <= 4; i++)
+              tables.add(PROJECT, asPTableHandle(i.toString(16).padStart(64, "0")), kept);
+            return await driver.getShape(h, signal);
+          },
+          getData: async (h, ...rest) => {
+            if (!known(h)) throw new PFrameDriverError("Invalid PTable handle");
+            return await driver.getData(h, ...rest);
+          },
+        },
+      };
+      expect(out(await queryTableToolResult(reads, input))).toMatchObject({ rows: [["s1", 3]] });
+      // The read was the latest use: the cap takes the oldest of the others once it ends.
+      expect(tables.lookUp(HANDLE)).toMatchObject({ type: "live" });
+      expect(tables.size).toBe(4);
+    });
+
     test("an unknown handle is read through a block that has it, with the block hints", async () => {
       expect(out(await queryTableToolResult(deps({ knows: false }), input))).toMatch(
         /not valid.*get_block_outputs again/s,

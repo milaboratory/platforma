@@ -70,7 +70,7 @@ describe("AgentTables", () => {
     await vi.advanceTimersByTimeAsync(IDLE_MS * 0.8);
     tables.use(handle(1));
     await vi.advanceTimersByTimeAsync(IDLE_MS * 0.8);
-    tables.touch(handle(1));
+    tables.beginRead(handle(1))();
     await vi.advanceTimersByTimeAsync(IDLE_MS * 0.8);
     expect(t.resets).toBe(0);
     await vi.advanceTimersByTimeAsync(IDLE_MS * 0.3);
@@ -98,6 +98,56 @@ describe("AgentTables", () => {
     expect(tables.size).toBe(3);
     expect(first.resets).toBe(0);
     expect(tables.use(handle(2))).toEqual({ type: "gone", reason: "evicted" });
+  });
+
+  test("a table being read is not evicted; once the read ends, the cap is kept again", () => {
+    const read = table();
+    tables.add(P1, handle(1), read);
+    const endRead = tables.beginRead(handle(1));
+    tables.add(P1, handle(2), table());
+    tables.add(P1, handle(3), table());
+    // handle(1) is the least recently used, but it is being read: the next one goes.
+    expect(tables.add(P1, handle(4), table())).toEqual({ type: "added", evicted: [handle(2)] });
+    // Only tables being read stay: the cap is passed while the read lasts.
+    const reads = [handle(3), handle(4)].map((h) => tables.beginRead(h));
+    expect(tables.add(P1, handle(5), table())).toEqual({ type: "added", evicted: [] });
+    expect(tables.size).toBe(4);
+    expect(read.resets).toBe(0);
+    for (const end of reads) end();
+    // handle(3) was read last; handle(5), built before that and not read since, is older.
+    expect(tables.size).toBe(3);
+    expect(tables.use(handle(5))).toEqual({ type: "gone", reason: "evicted" });
+    // The read ended last counts as the latest use.
+    endRead();
+    endRead();
+    expect(tables.use(handle(1))).toMatchObject({ type: "live", projectId: P1 });
+    expect(read.resets).toBe(0);
+  });
+
+  test("a table being read does not expire; its idle time starts when the read ends", async () => {
+    const t = table();
+    tables.add(P1, handle(1), t);
+    const endRead = tables.beginRead(handle(1));
+    await vi.advanceTimersByTimeAsync(IDLE_MS * 3);
+    expect(t.resets).toBe(0);
+    endRead();
+    await vi.advanceTimersByTimeAsync(IDLE_MS * 0.8);
+    expect(tables.use(handle(1))).toMatchObject({ type: "live" });
+    await vi.advanceTimersByTimeAsync(IDLE_MS * 1.1);
+    expect(tables.use(handle(1))).toEqual({ type: "gone", reason: "expired" });
+  });
+
+  test("a table dropped while it is read goes at once; the read's end does nothing", () => {
+    const t = table();
+    tables.add(P1, handle(1), t);
+    const endRead = tables.beginRead(handle(1));
+    expect(tables.drop(handle(1))).toBe(true);
+    expect(t.resets).toBe(1);
+    tables.add(P1, handle(1), table());
+    endRead();
+    expect(tables.use(handle(1))).toMatchObject({ type: "live" });
+    // A read of a handle that is not open holds nothing.
+    tables.beginRead(handle(9))();
   });
 
   test("the tables of a project go with it", () => {

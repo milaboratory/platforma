@@ -771,17 +771,18 @@ export async function queryTableToolResult(
     }
     // A table of the agent's own lives while the server holds its project: the read holds it.
     const { projectId, stale } = lookup;
-    try {
-      const read = await deps.holdProject(projectId, async () =>
-        // The table may have gone between the lookup and the hold: then it is looked up again.
-        deps.tables.isOpenIn(handle, projectId)
-          ? await queryTableResult(deps.driver, input, signal, { stale })
-          : undefined,
-      );
-      if (read !== undefined) return read;
-    } finally {
-      deps.tables.touch(handle);
-    }
+    const read = await deps.holdProject(projectId, async () => {
+      // The table may have gone between the lookup and the hold: then it is looked up again.
+      if (!deps.tables.isOpenIn(handle, projectId)) return undefined;
+      // Other calls building tables while this one reads must not evict it, nor may it expire.
+      const endRead = deps.tables.beginRead(handle);
+      try {
+        return await queryTableResult(deps.driver, input, signal, { stale });
+      } finally {
+        endRead();
+      }
+    });
+    if (read !== undefined) return read;
   }
   return errorResult(
     `Table ${handle} kept going and being built again while it was read.`,

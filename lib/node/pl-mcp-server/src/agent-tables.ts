@@ -57,6 +57,8 @@ type Entry = {
    * those that answered its handle, and those still running.
    */
   claims: number;
+  /** The reads of the table under way ({@link AgentTables.beginRead}): while any is, it stays. */
+  readers: number;
 };
 
 /**
@@ -67,6 +69,11 @@ type Entry = {
  * {@link releaseProject} of its project, when the server lets go of it; {@link releaseAll}; or
  * when more than {@link AgentTablesOptions.maxTables} are open and it is the least recently used.
  * Every computable the registry is given is reset exactly once.
+ *
+ * A table being read ({@link beginRead}) neither expires nor is evicted until the read ends: the
+ * cap can be passed meanwhile, and is kept again when the read ends. {@link drop},
+ * {@link releaseProject} and {@link releaseAll} still release it at once (a read holds its
+ * project, so the server does not let that go while the read runs).
  *
  * The same definition over the same data gives the same handle: building a table twice gives one
  * entry. For each project it keeps the reference built last, and gives the one it replaces back,
@@ -135,18 +142,53 @@ export class AgentTables {
     const added: Entry = {
       handle,
       refs: new Map([[projectId, table]]),
-      timer: setTimeout(() => this.release(added, "expired"), this.options.idleMs),
+      // A table being read does not expire: the end of the read starts its idle time again.
+      timer: setTimeout(() => {
+        if (added.readers === 0) this.release(added, "expired");
+      }, this.options.idleMs),
       claims: 1,
+      readers: 0,
     };
     added.timer.unref();
     this.open.set(handle, added);
+    return { type: "added", evicted: this.evictOverCap(added) };
+  }
+
+  /**
+   * Releases the least recently used tables while more than {@link AgentTablesOptions.maxTables}
+   * are open, except tables being read and `keep`; gives their handles.
+   */
+  private evictOverCap(keep?: Entry): PTableHandle[] {
     const evicted: PTableHandle[] = [];
     for (const oldest of this.open.values()) {
       if (this.open.size <= this.options.maxTables) break;
+      if (oldest === keep || oldest.readers > 0) continue;
       evicted.push(oldest.handle);
       this.release(oldest, "evicted");
     }
-    return { type: "added", evicted };
+    return evicted;
+  }
+
+  /**
+   * Starts a read of the table under `handle`, which counts as a use: until the returned function
+   * ends it, the table neither expires nor is evicted. Ending the read counts as a use too, and
+   * evicts what is over the cap. Ending it again does nothing; a read of a handle that is not open
+   * holds nothing.
+   */
+  beginRead(handle: PTableHandle): () => void {
+    const entry = this.open.get(handle);
+    if (entry === undefined) return () => {};
+    entry.readers++;
+    this.touchEntry(entry);
+    let ended = false;
+    return () => {
+      if (ended) return;
+      ended = true;
+      entry.readers--;
+      if (this.open.get(handle) !== entry) return;
+      this.touchEntry(entry);
+      this.evictOverCap();
+    };
   }
 
   /**
@@ -186,12 +228,6 @@ export class AgentTables {
   /** Whether `handle` is an open table built over `projectId`. */
   isOpenIn(handle: PTableHandle, projectId: ProjectId): boolean {
     return this.open.get(handle)?.refs.has(projectId) === true;
-  }
-
-  /** Starts the idle time of an open table again; nothing for any other handle. */
-  touch(handle: PTableHandle): void {
-    const entry = this.open.get(handle);
-    if (entry !== undefined) this.touchEntry(entry);
   }
 
   private touchEntry(entry: Entry): void {
