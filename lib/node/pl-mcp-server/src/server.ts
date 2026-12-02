@@ -7,6 +7,7 @@ import { asProjectHolder } from "@milaboratories/pl-middle-layer";
 import type { MiddleLayer, Project } from "@milaboratories/pl-middle-layer";
 import type { BlockId, Branded, ProjectId } from "@milaboratories/pl-model-common";
 import { version } from "../package.json";
+import { AgentTables } from "./agent-tables";
 import type { OwnedHandle } from "./handle-owners";
 import { HandleOwners, handlesIn } from "./handle-owners";
 import { SERVER_INSTRUCTIONS } from "./instructions";
@@ -29,6 +30,11 @@ import { registerLogTools } from "./tools/logs";
 import { registerDataQueryTools } from "./tools/data-query";
 import { registerFileTools } from "./tools/files";
 import { registerResultPoolTools } from "./tools/result-pool";
+import {
+  AGENT_TABLE_IDLE_MS,
+  MAX_AGENT_TABLES,
+  registerAgentTableTools,
+} from "./tools/agent-tables";
 import { pendingUploadsOfProject } from "./tools/imports";
 
 export interface PlMcpServerCallbacks {
@@ -145,6 +151,14 @@ export class PlMcpServer {
    * read holds one of them, as any other call on it does.
    */
   private readonly handleOwners = new HandleOwners(MAX_REMEMBERED_HANDLES);
+  /**
+   * The tables agents built with create_table. A table goes with the server's hold on its
+   * project, at the latest.
+   */
+  private readonly agentTables = new AgentTables({
+    idleMs: AGENT_TABLE_IDLE_MS,
+    maxTables: MAX_AGENT_TABLES,
+  });
 
   constructor(options: PlMcpServerOptions) {
     this.ml = options.middleLayer ?? null;
@@ -168,7 +182,11 @@ export class PlMcpServer {
     this.holds = new ProjectHolds<Project>({
       holder: projectHolder,
       idleMs: options.projectIdleReleaseMs ?? DEFAULT_PROJECT_IDLE_RELEASE_MS,
-      onRelease: (projectId, reason) => this.log?.projectReleased(projectId, reason),
+      onRelease: (projectId, reason) => {
+        this.agentTables.releaseProject(projectId);
+        this.log?.projectReleased(projectId, reason);
+      },
+      onEnded: (projectId) => this.agentTables.releaseProject(projectId),
       // Q-002: an upload runs only while its project is loaded, so a project with files still
       // uploading stays held after the agent's last call, while the uploads move.
       pendingWork: async (_projectId, project) => {
@@ -185,6 +203,7 @@ export class PlMcpServer {
       rememberHandles: (projectId, outputs) =>
         this.handleOwners.record(projectId, handlesIn(outputs)),
       withHandleProject: (handle, fn) => this.withHandleProject(handle, fn),
+      agentTables: this.agentTables,
       projectHolder,
       callsInFlight: (projectId) => this.holds.callsInFlight(projectId),
       callbacks: this.callbacks,
@@ -202,6 +221,7 @@ export class PlMcpServer {
       this.holds.releaseAll();
       // Handles belong to the driver of the middle layer that made them.
       this.handleOwners.clear();
+      this.agentTables.releaseAll();
     }
     this.ml = next;
   }
@@ -306,6 +326,7 @@ export class PlMcpServer {
 
   async stop(): Promise<void> {
     this.holds.releaseAll();
+    this.agentTables.releaseAll();
     const handler = this.handler;
     this.handler = undefined;
     await handler?.close();
@@ -413,4 +434,5 @@ function registerAllTools(tools: ToolRegistrar, ctx: ToolContext): void {
   registerDataQueryTools(tools, ctx);
   registerFileTools(tools, ctx);
   registerResultPoolTools(tools, ctx);
+  registerAgentTableTools(tools, ctx);
 }

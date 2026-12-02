@@ -35,6 +35,7 @@ import {
 import type { ToolContext, ToolRegistrar } from "./types";
 import { expressionTimeoutText, safeEval } from "./sandbox";
 import { errorResult, hints, textResult, transformFailedResult } from "./types";
+import { goneTableResult } from "./agent-tables";
 import { findBlock, STALE_RESULTS_NOTE } from "./readiness";
 import { summarizeOutputs } from "./tokens";
 import { isRecord } from "./value-outline";
@@ -46,11 +47,18 @@ const HEX_HASH_RE = /^[a-f0-9]{64}$/;
  * a project it came from stays loaded, and the server lets a project go some time after the last
  * call on it.
  */
-function staleHandleResult(kind: "PFrame" | "PTable", handle: string, err: Error) {
+function staleHandleResult(
+  kind: "PFrame" | "PTable",
+  handle: string,
+  err: Error,
+  agentTable = false,
+) {
   return errorResult(
     `${kind} handle ${handle} is not valid: ${err.message}`,
-    "Handles stop working some time after the last call on their project. " +
-      "Call get_block_outputs again for a fresh handle.",
+    agentTable
+      ? "Tables made by create_table are temporary: call create_table again."
+      : "Handles stop working some time after the last call on their project. " +
+          "Call get_block_outputs again for a fresh handle.",
   );
 }
 
@@ -451,14 +459,30 @@ export type QueryTableInput = {
   transformTimeout: number;
 };
 
-/** Rows of a PTable (`query_table`). */
+/** What {@link queryTableResult} knows of a table an agent built with create_table. */
+export type AgentTableRead = {
+  /** What the table was built from may have changed since. */
+  stale: boolean;
+};
+
+const STALE_TABLE_NOTE =
+  "The columns this table was built from changed since (a block ran again, or the project " +
+  "changed): call create_table again for current data.";
+
+/**
+ * Rows of a PTable (`query_table`). `agentTable`: the table is one an agent built with
+ * create_table; the answer says so when it is stale, and the hints name create_table.
+ */
 export async function queryTableResult(
   driver: DataQueryDriver,
   input: QueryTableInput,
   signal?: AbortSignal,
+  agentTable?: AgentTableRead,
 ) {
   const { pTableHandle, columns, transform, transformTimeout } = input;
   const handle = pTableHandle;
+  const isAgentTable = agentTable !== undefined;
+  const staleFlag = agentTable?.stale === true ? { stale: true, staleNote: STALE_TABLE_NOTE } : {};
 
   let spec: PTableColumnSpec[];
   let totalRows: number;
@@ -466,7 +490,8 @@ export async function queryTableResult(
     spec = await driver.getSpec(handle);
     totalRows = (await driver.getShape(handle, signal)).rows;
   } catch (err) {
-    if (isUnknownHandleError(err)) return staleHandleResult("PTable", pTableHandle, err);
+    if (isUnknownHandleError(err))
+      return staleHandleResult("PTable", pTableHandle, err, isAgentTable);
     if (signal?.aborted)
       return errorResult(
         `Reading the size of the table failed: ${errorMessage(err)}`,
@@ -485,7 +510,9 @@ export async function queryTableResult(
   if (outOfRange.length > 0)
     return errorResult(
       `No columns ${outOfRange.join(", ")}: the table has columns 0 to ${spec.length - 1}.`,
-      "get_block_outputs lists the table's columns with their indices.",
+      isAgentTable
+        ? "create_table listed the table's columns with their indices."
+        : "get_block_outputs lists the table's columns with their indices.",
     );
 
   const offset = clampInt(input.offset, 0, 0, Number.MAX_SAFE_INTEGER);
@@ -500,13 +527,17 @@ export async function queryTableResult(
   try {
     vectors = length === 0 ? [] : await driver.getData(handle, columnIndices, range, signal);
   } catch (err) {
-    if (isUnknownHandleError(err)) return staleHandleResult("PTable", pTableHandle, err);
+    if (isUnknownHandleError(err))
+      return staleHandleResult("PTable", pTableHandle, err, isAgentTable);
     return errorResult(
       `Reading rows ${offset} to ${offset + length} of columns [${columnIndices.join(", ")}] ` +
         `failed: ${errorMessage(err)}`,
       signal?.aborted
         ? "The read took too long or was cancelled: ask for fewer rows or columns."
-        : "Ask for fewer rows or columns; if the block ran again, get_block_outputs gives a " +
+        : isAgentTable
+          ? "Ask for fewer rows or columns; if a block it reads ran again, call create_table " +
+            "again."
+          : "Ask for fewer rows or columns; if the block ran again, get_block_outputs gives a " +
             "fresh handle.",
     );
   }
@@ -555,6 +586,7 @@ export async function queryTableResult(
 
   return textResult(
     {
+      ...staleFlag,
       offset,
       rowCount: actualRows,
       totalRows,
@@ -806,18 +838,21 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
       description:
         "Query data from a PTable. Returns rows as arrays of values, with `totalRows`, " +
         "`hasMore` and `nextOffset` for the next page. At most " +
-        `${QUERY_MAX_ROWS} rows per call. Use get_block_outputs first to find the PTable handle. ` +
+        `${QUERY_MAX_ROWS} rows per call. The handle comes from get_block_outputs, or from ` +
+        "create_table for a table of your own; for such a table `stale: true` says its source " +
+        "columns changed since it was built (not given with `transform`). " +
         "Use `transform` to process results server-side and return only what you need.",
       inputSchema: z.object({
         pTableHandle: pTableHandleInput.describe(
-          "PTable handle (64-char hex hash from get_block_outputs)",
+          "PTable handle (64-char hex hash from get_block_outputs or create_table)",
         ),
         columns: z
           .array(z.number())
           .optional()
           .describe(
-            "Column indices to retrieve (default: all; not empty). Use get_block_outputs to see " +
-              "column indices. Binary columns give each value's size, `{bytes: N}`.",
+            "Column indices to retrieve (default: all; not empty). get_block_outputs and " +
+              "create_table list column indices. Binary columns give each value's size, " +
+              "`{bytes: N}`.",
           ),
         offset: z.number().optional().default(0).describe("Row offset (default 0)"),
         limit: z.number().optional().default(50).describe("Number of rows to return (default 50)."),
@@ -846,8 +881,23 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
       }),
     },
     async (input, call) => {
+      const handle = input.pTableHandle;
+      const agentTable = ctx.agentTables.use(handle);
+      if (agentTable.type === "gone") return goneTableResult(handle, agentTable.reason);
+      if (agentTable.type === "live") {
+        // A table of the agent's own lives while the server holds its project: the read holds it.
+        try {
+          return await ctx.withProject(agentTable.projectId, () =>
+            queryTableResult(driver(), input, querySignal(call?.mcpReq.signal), {
+              stale: agentTable.stale,
+            }),
+          );
+        } finally {
+          ctx.agentTables.touch(handle);
+        }
+      }
       // The handle lives as long as a project it came from stays loaded: the read holds one.
-      return await ctx.withHandleProject(input.pTableHandle, () =>
+      return await ctx.withHandleProject(handle, () =>
         queryTableResult(driver(), input, querySignal(call?.mcpReq.signal)),
       );
     },

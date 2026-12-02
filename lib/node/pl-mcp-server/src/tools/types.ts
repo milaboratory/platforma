@@ -14,6 +14,7 @@ import type {
   ToolAnnotations,
   ToolCallback,
 } from "@modelcontextprotocol/server";
+import type { AgentTables } from "../agent-tables";
 import type { OwnedHandle } from "../handle-owners";
 import type { McpInstanceId, PlMcpServerCallbacks } from "../server";
 import { errorClassOf, SandboxError, THROWN_VALUE } from "./sandbox";
@@ -42,6 +43,11 @@ export interface ToolContext {
    * project is loaded for it), and the driver alone decides whether the handle still works.
    */
   withHandleProject: <T>(handle: OwnedHandle, fn: () => Promise<T>) => Promise<T>;
+  /**
+   * The tables agents built with create_table, by handle: reads find their project here, and
+   * the server gives them back when they expire, are dropped or lose their project.
+   */
+  agentTables: AgentTables;
   /** The holder of this server's holds, as the middle layer's `projectHolders` lists them. */
   projectHolder: ProjectHolder;
   /** How many tool calls of this server are working on the project now. */

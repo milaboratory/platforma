@@ -38,7 +38,7 @@ export const POOL_COLUMNS_MAX = 200;
 // drifts from them does not compile.
 
 /** A regular expression the pattern of a selector must compile to. */
-function regexText(what: string) {
+export function regexText(what: string) {
   return z.string().superRefine((value, ctx) => {
     try {
       new RegExp(value);
@@ -309,6 +309,20 @@ function refKey(columnId: string): string | undefined {
   return ref.success ? JSON.stringify([ref.data.blockId, ref.data.name]) : undefined;
 }
 
+/**
+ * The column of `columns` whose id is `columnId`: written as list_pool_columns gave it, or with
+ * other spacing or key order.
+ */
+export function findPoolColumn(
+  columns: readonly PoolColumn[],
+  columnId: string,
+): PoolColumn | undefined {
+  const exact = columns.find((c) => c.columnId === columnId);
+  if (exact !== undefined) return exact;
+  const key = refKey(columnId);
+  return key === undefined ? undefined : columns.find((c) => refKey(c.columnId) === key);
+}
+
 /** Default timeout of a `transform` of `get_pool_column`, in milliseconds. */
 const DEFAULT_TRANSFORM_TIMEOUT = 5000;
 
@@ -327,10 +341,7 @@ export async function poolColumnResult(
   const read = await readPool(project, projectId, input);
   if (read.error) return read.error;
   const { pool, titles } = read;
-  const key = refKey(input.columnId);
-  const column = pool.columns.find(
-    (c) => c.columnId === input.columnId || (key !== undefined && refKey(c.columnId) === key),
-  );
+  const column = findPoolColumn(pool.columns, input.columnId);
   if (column === undefined)
     return errorResult(
       `Column ${input.columnId} is not in the result pool of project ${projectId}` +
@@ -380,7 +391,7 @@ export async function poolColumnResult(
 
 // Tools
 
-const WHAT_THE_POOL_IS =
+export const WHAT_THE_POOL_IS =
   "The result pool is the set of columns that blocks export for blocks below them: a block sees " +
   "the columns of the blocks above it and its own.";
 

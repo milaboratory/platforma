@@ -212,8 +212,9 @@ describe("the tools of the server", () => {
       "reorder_blocks",
       "get_block_contract",
       "get_file_handles",
+      "create_table",
     ]);
-    expect(reached).toHaveLength(tools.length - 5);
+    expect(reached).toHaveLength(tools.length - 6);
   });
 
   test("a call refused before its handler writes no line", async () => {
