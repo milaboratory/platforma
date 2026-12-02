@@ -128,13 +128,59 @@ describe("parseColumnId", () => {
         }),
         JSON.stringify({ __isOverridden: true, source: nested, specOverrides: {} }),
         JSON.stringify({
-          __isFiltered: true,
+          __isOverridden: true,
           source: FILTERED.replace(JSON.stringify(GLOBAL), JSON.stringify(nested)),
-          axisFilters: [],
+          specOverrides: {},
         }),
       ];
       for (const id of ids) expect(parseColumnId(id), id).toBeUndefined();
     }
+  });
+
+  test("nestings the SDK never builds are refused, at any depth", () => {
+    const overriddenTwice = JSON.stringify({
+      __isOverridden: true,
+      source: OVERRIDDEN,
+      specOverrides: { annotations: { "pl7.app/label": "Again" } },
+    });
+    for (const id of [
+      // Filters merge into one filtered id.
+      createColumnFilteredId({ source: FILTERED, axisFilters: [[1, "IGH"]] }),
+      // An override wraps a filter, never the reverse.
+      createColumnFilteredId({ source: OVERRIDDEN, axisFilters: [[0, "s1"]] }),
+      // Overrides merge into one overridden id.
+      overriddenTwice,
+      // Deeper down, under forms that may nest.
+      createColumnDiscoveredId({
+        column: createColumnFilteredId({ source: OVERRIDDEN, axisFilters: [[0, "s1"]] }),
+      }),
+      JSON.stringify({
+        __isDiscovered: true,
+        column: GLOBAL,
+        path: [{ type: "linker", column: overriddenTwice }],
+      }),
+    ])
+      expect(parseColumnId(id), id).toBeUndefined();
+  });
+
+  test("nestings the SDK builds are kept: an override over anything else, a discovered id over an override", () => {
+    const overriddenLinker = createColumnOverriddenId({
+      source: createGlobalPObjectId("block2", "linker"),
+      specOverrides: { domain: { "pl7.app/chain": "IGH" } },
+    });
+    for (const id of [
+      createColumnOverriddenId({ source: FILTERED, specOverrides: { annotations: { a: "1" } } }),
+      createColumnOverriddenId({ source: DISCOVERED, specOverrides: { annotations: { a: "1" } } }),
+      createColumnFilteredId({ source: DISCOVERED, axisFilters: [[0, "s1"]] }),
+      createColumnDiscoveredId({ column: FILTERED }),
+      createColumnDiscoveredId({ column: DISCOVERED }),
+      // Discovery keeps a column whose spec the engine reports differently as an override of it.
+      createColumnDiscoveredId({
+        column: OVERRIDDEN,
+        path: [{ type: "linker", column: overriddenLinker }],
+      }),
+    ])
+      expect(parseColumnId(id), id).toBe(id);
   });
 
   test("a key with only its marker, or with the markers of two forms, is refused", () => {

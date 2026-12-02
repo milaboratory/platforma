@@ -31,8 +31,26 @@ import { z } from "zod";
  * or as JSON, becomes its `GlobalPObjectId`, without `requireEnrichments`. Anchored ids, column
  * value ids, a key that carries only its marker, one that carries the markers of two forms, and
  * anything with such an id nested in it are not column ids.
+ *
+ * Nor is a nesting the SDK never builds, which the factories would otherwise rebuild into an id
+ * no block or table made: a filtered id over a filtered one (filters merge into one), an
+ * overridden id over an overridden one (overrides merge into one), and a filtered id over an
+ * overridden one (an override wraps a filter, not the reverse). A discovered id may wrap an
+ * overridden one: discovery keeps a column whose spec the engine reports differently as an
+ * override of it, its hit and its linkers alike.
  */
 export function parseColumnId(raw: unknown): ColumnUniversalId | undefined {
+  return parseColumnIdWithForm(raw)?.id;
+}
+
+/** The form of a parsed key: which marker it carries, local and global ids being leaves. */
+type KeyForm = "leaf" | "filtered" | "overridden" | "discovered";
+
+/** A parsed column id and its form, so the id wrapping it can check the nesting. */
+type ParsedColumnId = { id: ColumnUniversalId; form: KeyForm };
+
+/** {@link parseColumnId} that also says the form of the id. */
+function parseColumnIdWithForm(raw: unknown): ParsedColumnId | undefined {
   return parseColumnKey(typeof raw === "string" ? peelJsonLayers(raw)?.value : raw);
 }
 
@@ -40,19 +58,19 @@ export function parseColumnId(raw: unknown): ColumnUniversalId | undefined {
 const KEY_MARKERS = ["resolvePath", "__isRef", "__isFiltered", "__isDiscovered", "__isOverridden"];
 
 /** {@link parseColumnId} over a parsed key. */
-function parseColumnKey(key: unknown): ColumnUniversalId | undefined {
+function parseColumnKey(key: unknown): ParsedColumnId | undefined {
   if (!isRecord(key)) return undefined;
   if (KEY_MARKERS.filter((marker) => key[marker] !== undefined).length !== 1) return undefined;
 
   if (isPlRef(key))
     return isString(key.blockId) && isString(key.name)
-      ? createGlobalPObjectId(key.blockId, key.name)
+      ? { id: createGlobalPObjectId(key.blockId, key.name), form: "leaf" }
       : undefined;
 
   if (key.resolvePath !== undefined) {
     const { resolvePath, name } = key;
     return isStringArray(resolvePath) && isString(name)
-      ? createLocalPObjectId(resolvePath, name)
+      ? { id: createLocalPObjectId(resolvePath, name), form: "leaf" }
       : undefined;
   }
 
@@ -61,24 +79,34 @@ function parseColumnKey(key: unknown): ColumnUniversalId | undefined {
     const { axisFilters } = key;
     if (source === undefined || !Array.isArray(axisFilters) || !axisFilters.every(isAxisFilter))
       return undefined;
-    return createColumnFilteredId({ source, axisFilters });
+    // Filters merge into one filtered id, and an override wraps a filter, never the reverse.
+    if (source.form === "filtered" || source.form === "overridden") return undefined;
+    return { id: createColumnFilteredId({ source: source.id, axisFilters }), form: "filtered" };
   }
 
   if (key.__isOverridden === true) {
     const source = parseNestedColumnId(key.source);
     const { specOverrides } = key;
     if (source === undefined || !isSpecOverrides(specOverrides)) return undefined;
-    return createColumnOverriddenId({ source, specOverrides });
+    // Overrides merge into one overridden id: the factory would merge these, making another id.
+    if (source.form === "overridden") return undefined;
+    return {
+      id: createColumnOverriddenId({ source: source.id, specOverrides }),
+      form: "overridden",
+    };
   }
 
-  if (key.__isDiscovered === true) return parseDiscoveredKey(key);
+  if (key.__isDiscovered === true) {
+    const id = parseDiscoveredKey(key);
+    return id === undefined ? undefined : { id, form: "discovered" };
+  }
 
   return undefined;
 }
 
 /** The discovered form of {@link parseColumnKey}: the only one with more than one nested id. */
 function parseDiscoveredKey(key: Record<string, unknown>): ColumnUniversalId | undefined {
-  const column = parseNestedColumnId(key.column);
+  const column = parseNestedColumnId(key.column)?.id;
   if (column === undefined) return undefined;
 
   let path: { type: "linker"; column: ColumnUniversalId }[] | undefined;
@@ -87,7 +115,7 @@ function parseDiscoveredKey(key: Record<string, unknown>): ColumnUniversalId | u
     path = [];
     for (const item of key.path) {
       if (!isRecord(item) || item.type !== "linker") return undefined;
-      const linker = parseNestedColumnId(item.column);
+      const linker = parseNestedColumnId(item.column)?.id;
       if (linker === undefined) return undefined;
       path.push({ type: "linker", column: linker });
     }
@@ -104,7 +132,7 @@ function parseDiscoveredKey(key: Record<string, unknown>): ColumnUniversalId | u
     if (!isRecord(key.queriesQualifications)) return undefined;
     queriesQualifications = {};
     for (const [written, qualifications] of Object.entries(key.queriesQualifications)) {
-      const queryId = parseNestedColumnId(written);
+      const queryId = parseNestedColumnId(written)?.id;
       // Two spellings of one id would give one key two lists.
       if (queryId === undefined || !isQualifications(qualifications)) return undefined;
       if (queryId in queriesQualifications) return undefined;
@@ -117,8 +145,8 @@ function parseDiscoveredKey(key: Record<string, unknown>): ColumnUniversalId | u
 }
 
 /** An id nested in another: a string, which must itself be a column id. */
-function parseNestedColumnId(raw: unknown): ColumnUniversalId | undefined {
-  return isString(raw) ? parseColumnId(raw) : undefined;
+function parseNestedColumnId(raw: unknown): ParsedColumnId | undefined {
+  return isString(raw) ? parseColumnIdWithForm(raw) : undefined;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
