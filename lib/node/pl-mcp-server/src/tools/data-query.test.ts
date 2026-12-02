@@ -1,4 +1,5 @@
 import {
+  createColumnFilteredId,
   createColumnValueIds,
   createGlobalPObjectId,
   createLocalPObjectId,
@@ -57,6 +58,11 @@ const C2 = createLocalPObjectId(["frame"], "readCount");
 const C3 = createGlobalPObjectId("block1", "geneHit");
 /** A frame column id of an older block API: not a ColumnUniversalId. */
 const LEGACY = `{"axisFilters":[[0,"s1"]],"id":${JSON.stringify(C1)}}` as PObjectId;
+/** A frame lists every column id, rich ones too, as a `PObjectId`. */
+const listedId = (id: string) => id as PObjectId;
+/** Rich frame column ids, over a global leaf and over a local one. */
+const FILTERED = listedId(createColumnFilteredId({ source: C3, axisFilters: [[1, "IGH"]] }));
+const LOCAL_FILTERED = listedId(createColumnFilteredId({ source: C2, axisFilters: [[1, "IGH"]] }));
 const extra = (i: number) => createLocalPObjectId(["extra"], `x${i}`);
 
 const COLUMNS: PColumnIdAndSpec[] = [
@@ -304,8 +310,31 @@ describe("get_column_values: column ids", () => {
       values: { type: "Long", data: BigInt64Array.from([7n, 12n]) },
       overflow: false,
     });
+    const r = out(await columnValuesResult(driver, { pFrameHandle: FRAME, columnId: C1 }));
+    expect(r.valueIds).toEqual(createColumnValueIds({ column: C1, values: ["7", "12"] }));
+  });
+
+  test("a column local to the block that made the frame gets no valueIds", async () => {
+    const { driver } = fakeDriver();
     const r = out(await columnValuesResult(driver, { pFrameHandle: FRAME, columnId: C2 }));
-    expect(r.valueIds).toEqual(createColumnValueIds({ column: C2, values: ["7", "12"] }));
+    expect(r).toMatchObject({ columnId: C2, values: ["IGHV1", "IGHV3"] });
+    expect(r).not.toHaveProperty("valueIds");
+  });
+
+  test("a rich id gets valueIds when its leaf is a block's export, and none on a local leaf", async () => {
+    const { driver } = fakeDriver();
+    driver.listColumns = async () => [
+      ...COLUMNS,
+      column(FILTERED, "pl7.app/vdj/geneHit", "String"),
+      column(LOCAL_FILTERED, "pl7.app/vdj/readCount", "Long"),
+    ];
+    const r = out(await columnValuesResult(driver, { pFrameHandle: FRAME, columnId: FILTERED }));
+    expect(r.valueIds).toEqual(
+      createColumnValueIds({ column: FILTERED, values: ["IGHV1", "IGHV3"] }),
+    );
+    expect(
+      out(await columnValuesResult(driver, { pFrameHandle: FRAME, columnId: LOCAL_FILTERED })),
+    ).not.toHaveProperty("valueIds");
   });
 });
 
