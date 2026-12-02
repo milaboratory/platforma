@@ -34,7 +34,13 @@ import type { ToolContext, ToolRegistrar } from "./types";
 import { safeEval } from "./sandbox";
 import { errorResult, hints, textResult, transformFailedResult } from "./types";
 import { findBlock } from "./readiness";
-import { summarizeOutputs } from "./tokens";
+import {
+  clip,
+  OUTPUT_ERROR_CHARS,
+  OUTPUT_ERROR_TEXTS,
+  outputErrorText,
+  summarizeOutputs,
+} from "./tokens";
 import { isRecord } from "./value-outline";
 
 const HEX_HASH_RE = /^[a-f0-9]{64}$/;
@@ -593,15 +599,21 @@ export async function blockOutputsResult(
   const cache = new Map<string, unknown>();
 
   const result: Record<string, unknown> = {};
+  let errorTexts = 0;
   for (const key of keys) {
     const output = selected[key];
     const value = isRecord(output) ? output.value : undefined;
     const summary = summaries.get(key);
     if (summary === undefined || !summary.hasValue) {
+      const text =
+        summary?.status === "error" && errorTexts < OUTPUT_ERROR_TEXTS
+          ? outputErrorText(output)
+          : undefined;
+      if (text !== undefined) errorTexts++;
       result[key] = {
         ok: summary?.ok ?? false,
         status: summary?.status ?? "error",
-        ...(summary?.error !== undefined ? { error: summary.error } : {}),
+        ...(text !== undefined ? { error: clip(text, OUTPUT_ERROR_CHARS) } : {}),
       };
       continue;
     }
