@@ -193,6 +193,23 @@ describe("login", () => {
     expect(out.join("\n")).toContain(`http://${ADDR}`);
   });
 
+  test("proxy credentials in the address query are never stored or printed", async () => {
+    backends.set(ADDR, newFakeBackend("inst-A"));
+    const address = `http://${ADDR}/?http-proxy=http://u:pw@proxy:3128&grpc-proxy=http://u:pw@proxy:3129`;
+    await cli("login", "-a", address, "--method", "htpasswd", "-u", "alice", "-p", "secret");
+    expect(store.get("inst-A")?.address).toBe(`http://${ADDR}`);
+    expect(readFileSync(store.path, "utf8")).not.toContain("pw");
+
+    await cli("session", "list", "-f", "json");
+    await cli("session", "list");
+    await cli("logout", "-a", address, "--login", "nobody");
+    await expect(cli("project", "list", "-a", address, "-u", "nobody")).rejects.toThrow(
+      /No stored session for "nobody" on the Backend at http:\/\/127\.0\.0\.1:16345 \(/,
+    );
+    expect(out.join("\n")).not.toContain("pw");
+    expect(out.join("\n")).toContain(`http://${ADDR}`);
+  });
+
   test("session list hides credentials in addresses of older files", async () => {
     const now = new Date().toISOString();
     store.put("inst-A", {
