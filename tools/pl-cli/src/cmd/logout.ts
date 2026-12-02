@@ -1,4 +1,5 @@
 import { Command, Option } from "commander";
+import { redactAddress } from "../address";
 import { addOptions, AddressOptions } from "../cmd-opts";
 import { instanceIdOf } from "../instance";
 import { outputText } from "../output";
@@ -28,7 +29,9 @@ export async function logout(
   if (removed === undefined) {
     const which =
       flags.login === undefined ? "No current session" : `No session of "${flags.login}"`;
-    outputText(`${which} is stored for the Backend at ${flags.address} (instance ${instanceId}).`);
+    outputText(
+      `${which} is stored for the Backend at ${redactAddress(flags.address)} (instance ${instanceId}).`,
+    );
     return;
   }
   outputText(`Removed the session of "${removed.login}" on instance ${instanceId}.`);

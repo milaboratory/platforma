@@ -1,4 +1,5 @@
 import { Command, Option } from "commander";
+import { redactAddress } from "../../address";
 import { parsePlToken } from "../../jwt";
 import { formatDate, formatTable, outputJson, outputText } from "../../output";
 import { SessionStore } from "../../session_store";
@@ -32,7 +33,8 @@ export function sessionList(
       instanceId,
       current,
       login: session.login,
-      address: session.address,
+      // Files written by earlier versions can hold an address with credentials.
+      address: redactAddress(session.address),
       loginMethod: session.loginMethod,
       expiresAt: expiresAt === undefined ? undefined : new Date(expiresAt).toISOString(),
       expired: expiresAt !== undefined && expiresAt <= now,

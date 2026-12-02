@@ -1,11 +1,11 @@
 import { plAddressToConfig } from "@milaboratories/pl-client";
-import { probeInstance } from "./connection";
+import { probeInstance, requireInstanceId } from "./connection";
 
 /** Returns the instance ID of the Backend at `address`, from its ping answer. */
 export async function instanceIdOf(address: string): Promise<string> {
   const { unauth, instanceId } = await probeInstance(plAddressToConfig(address));
   await unauth.ll.close();
-  return instanceId;
+  return requireInstanceId(instanceId);
 }
 
 /** Returns `instance` when given, else the instance ID of the Backend at `address`. */

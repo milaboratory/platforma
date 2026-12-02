@@ -8,6 +8,7 @@ import {
   type AuthInformation,
   type PlClientConfig,
 } from "@milaboratories/pl-client";
+import { redactAddress } from "./address";
 import { parsePlToken } from "./jwt";
 import { SessionStore, type StoredSession } from "./session_store";
 
@@ -57,17 +58,21 @@ export function resetUsedSession(): void {
 }
 
 /** Opens an unauthenticated client and returns it with the instance ID from the ping answer.
+ * The instance ID is `undefined` for a Backend that does not return one (older than v3.0.4);
+ * call {@link requireInstanceId} where a stored session is read or written.
  * The caller must close the client: `await unauth.ll.close()`. */
 export async function probeInstance(
   config: PlClientConfig | string,
-): Promise<{ unauth: UnauthenticatedPlClient; instanceId: string }> {
+): Promise<{ unauth: UnauthenticatedPlClient; instanceId: string | undefined }> {
   const unauth = await UnauthenticatedPlClient.build(config);
   const instanceId = unauth.ll.serverInfo.instanceId;
-  if (instanceId === "") {
-    await unauth.ll.close();
-    throw new Error("The Backend did not return an instance ID in its ping answer.");
-  }
-  return { unauth, instanceId };
+  return { unauth, instanceId: instanceId === "" ? undefined : instanceId };
+}
+
+/** Stored sessions are keyed by the instance ID; a Backend without one cannot have them. */
+export function requireInstanceId(instanceId: string | undefined): string {
+  if (instanceId === undefined) throw new SessionRequiredError(OldBackendMessage);
+  return instanceId;
 }
 
 /**
@@ -86,7 +91,7 @@ export async function probeInstance(
  */
 export async function createPlConnection(opts: PlConnectionOptions): Promise<PlClient> {
   const config: PlClientConfig = plAddressToConfig(opts.address);
-  const { unauth, instanceId } = await probeInstance(config);
+  const { unauth, instanceId: probedId } = await probeInstance(config);
 
   const user = opts.user ?? config.user;
   const password = opts.password ?? config.password;
@@ -109,8 +114,9 @@ export async function createPlConnection(opts: PlConnectionOptions): Promise<PlC
           "Use --user/--password flags or PL_USER/PL_PASSWORD env vars.",
       );
     } else {
+      const instanceId = requireInstanceId(probedId);
       store = opts.sessionStore ?? new SessionStore();
-      const stored = pickSession(store, instanceId, opts.address, user);
+      const stored = pickSession(store, instanceId, redactAddress(opts.address), user);
       authInformation = { jwtToken: await renewIfDue(unauth, store, instanceId, stored, config) };
       login = stored.login;
       session = { instanceId, login };

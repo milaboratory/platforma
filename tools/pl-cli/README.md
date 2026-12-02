@@ -14,9 +14,10 @@ Give the Backend address with `-a, --address` or `PL_ADDRESS`.
 Sign in one time with `pl-cli login`. pl-cli stores the session. Later commands to the same Backend
 use the stored session and do not ask for credentials.
 
-`pl-cli login` and stored sessions need **Backend v3.6.0 or newer**. Older Backends issue tokens
-without the instance ID; pl-cli then stops with a message. On older Backends, give `--user` and
-`--password` with each command.
+`pl-cli login` and stored sessions need **Backend v3.6.0 or newer**. On an older Backend,
+`pl-cli login` stops with a message before it asks for credentials, and commands without
+credentials stop with the same message. Give `--user` and `--password` with each command: this
+works with older Backends too. `pl-cli login --list-methods` works with all Backends.
 
 You always select the login method (identity provider, password or token method) by its ID.
 pl-cli never selects one for you. First show the methods of the Backend:
@@ -73,9 +74,11 @@ remote host over SSH, forward that port (for example `ssh -L 8085:127.0.0.1:8085
 `--user` and `--password` do not select the method; they only give the credentials for the
 selected password or token method.
 
-If the Backend needs no authentication, `pl-cli login` says so and stores nothing. If an old
-Backend advertises no login method that pl-cli can use, `pl-cli login` without `--method` signs in
-with login and password.
+If the Backend needs no authentication, `pl-cli login` says so and stores nothing.
+
+Credentials in the address URL (`-a http://alice:password@host:6345`) count as `--user` and
+`--password` for the selected method. pl-cli never stores or prints them: the session file, the
+messages and `pl-cli session list` show the address without them.
 
 ## Credential Precedence
 
@@ -176,7 +179,7 @@ Format (version 1):
 ### Expiry and Renewal
 
 - When the token is past half of its lifetime, pl-cli renews it before the command, as the Desktop
-  App does, and saves the new token. The Backend must support token refresh (capability `auth:v2`).
+  App does, and saves the new token.
 - When the token has expired, pl-cli does not send it. It tells you to run `pl-cli login`.
 - When the Backend refuses the token (for example, the SSO session ended at the identity provider),
   pl-cli tells you to run `pl-cli login`.

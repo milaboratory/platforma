@@ -1,12 +1,18 @@
 import { Command, Option } from "commander";
 import {
+  UnauthenticatedPlClient,
   plAddressToConfig,
   type AuthInformation,
   type LoginMethod,
-  type UnauthenticatedPlClient,
 } from "@milaboratories/pl-client";
 import { addOptions, AddressOptions } from "../cmd-opts";
-import { OldBackendMessage, MinSessionBackendVersion, probeInstance } from "../connection";
+import { redactAddress } from "../address";
+import {
+  OldBackendMessage,
+  MinSessionBackendVersion,
+  probeInstance,
+  requireInstanceId,
+} from "../connection";
 import { parsePlToken } from "../jwt";
 import { formatTable, outputJson, outputText } from "../output";
 import { promptLine } from "../prompt";
@@ -95,7 +101,8 @@ export async function listMethods(flags: {
   address: string;
   format?: "text" | "json";
 }): Promise<void> {
-  const { unauth } = await probeInstance(plAddressToConfig(flags.address));
+  // Only the method list is needed: no instance ID, so this works with any Backend.
+  const unauth = await UnauthenticatedPlClient.build(plAddressToConfig(flags.address));
   try {
     const methods = unauth.loginMethods();
     if (flags.format === "json")
@@ -117,21 +124,32 @@ export async function login(
   flags: LoginFlags,
   store: SessionStore = new SessionStore(),
 ): Promise<void> {
-  const { unauth, instanceId } = await probeInstance(plAddressToConfig(flags.address));
+  const config = plAddressToConfig(flags.address);
+  // Never store or print the credentials of an address URL.
+  const address = redactAddress(flags.address);
+  const { unauth, instanceId: probedId } = await probeInstance(config);
   try {
     if (!(await unauth.requireAuth())) {
-      outputText(`The Backend at ${flags.address} needs no authentication. No session was stored.`);
+      outputText(`The Backend at ${address} needs no authentication. No session was stored.`);
       return;
     }
+    // Backends older than v3.6.0 have no typed login methods (auth:v2) and issue tokens without
+    // the instance ID. Stop before any prompt or login call.
+    if (!unauth.hasCapability("auth:v2")) throw new Error(OldBackendMessage);
+    const instanceId = requireInstanceId(probedId);
 
-    const method = pickMethod(unauth, flags);
-    const kind: SessionLoginKind =
-      method?.kind ?? (unauth.supportedAuthSchemes.token ? "token" : "basic");
+    const method = pickMethod(unauth, flags, address);
+    const kind: SessionLoginKind = method.kind;
 
+    // Credentials in the address URL count as --user/--password, as for other commands.
+    const credentials = {
+      user: flags.user ?? config.user,
+      password: flags.password ?? config.password,
+    };
     const authInformation =
-      method?.kind === "sso"
+      method.kind === "sso"
         ? await ssoLogin(unauth, method, flags)
-        : await passwordLogin(unauth, method, kind, flags);
+        : await passwordLogin(unauth, method, credentials);
 
     const token = authInformation.jwtToken;
     if (token === undefined) throw new Error("The Backend returned no token.");
@@ -143,15 +161,15 @@ export async function login(
       throw new Error(
         `The token is for instance ${claims.issuer}, but the ping answer names ` +
           `instance ${instanceId}. No session was stored. Make sure that one Backend answers at ` +
-          `${flags.address} and try again.`,
+          `${address} and try again.`,
       );
 
     const now = new Date().toISOString();
     store.put(instanceId, {
       login: claims.login,
-      address: flags.address,
+      address,
       token,
-      loginMethod: method === undefined ? undefined : { id: method.id, kind },
+      loginMethod: { id: method.id, kind },
       createdAt: now,
       updatedAt: now,
     });
@@ -159,7 +177,7 @@ export async function login(
     const expiry =
       claims.expiresAt === undefined ? "" : ` until ${new Date(claims.expiresAt).toISOString()}`;
     outputText(
-      `Signed in to ${flags.address} (instance ${instanceId}) as "${claims.login}". ` +
+      `Signed in to ${address} (instance ${instanceId}) as "${claims.login}". ` +
         `The session is stored${expiry} in ${store.path}.`,
     );
   } finally {
@@ -168,21 +186,23 @@ export async function login(
 }
 
 /** Selects the login method named by `--method`. The method is never chosen implicitly, so
- * the user always knows which identity provider gets the sign-in.
- *
- * Exception: an old Backend that requires authentication but advertises no method that pl-cli
- * can use (no auth:v2). Without `--method`, this returns undefined, and the caller signs in with
- * login and password on the legacy path. */
-function pickMethod(unauth: UnauthenticatedPlClient, flags: LoginFlags): LoginMethod | undefined {
+ * the user always knows which identity provider gets the sign-in. */
+function pickMethod(
+  unauth: UnauthenticatedPlClient,
+  flags: LoginFlags,
+  address: string,
+): LoginMethod {
   const methods = unauth.loginMethods();
-  if (flags.method === undefined) {
-    if (methods.length === 0) return undefined;
+  if (methods.length === 0)
+    throw new Error(
+      "The Backend advertises no login method that pl-cli can use. Use --user/--password per command.",
+    );
+  if (flags.method === undefined)
     throw new Error(
       `Select a login method with --method <id>. Login methods of the Backend:\n\n` +
         `${formatLoginMethods(methods)}\n\n` +
-        `Run: pl-cli login -a ${flags.address} --method <id>`,
+        `Run: pl-cli login -a ${address} --method <id>`,
     );
-  }
   const found = methods.find((m) => m.id === flags.method);
   if (found === undefined)
     throw new Error(
@@ -194,17 +214,18 @@ function pickMethod(unauth: UnauthenticatedPlClient, flags: LoginFlags): LoginMe
 
 async function passwordLogin(
   unauth: UnauthenticatedPlClient,
-  method: LoginMethod | undefined,
-  kind: SessionLoginKind,
-  flags: LoginFlags,
+  method: LoginMethod,
+  credentials: { user?: string; password?: string },
 ): Promise<AuthInformation> {
   // A token method takes only the token; the login comes from the token that the Backend returns.
-  const user =
-    kind === "token" ? (flags.user ?? "") : (flags.user ?? (await promptLine("Login: ")));
+  const isToken = method.kind === "token";
+  const user = isToken
+    ? (credentials.user ?? "")
+    : (credentials.user ?? (await promptLine("Login: ")));
   const password =
-    flags.password ??
-    (await promptLine(kind === "token" ? "Access token: " : "Password: ", { hidden: true }));
-  return await unauth.login(user, password, method?.id);
+    credentials.password ??
+    (await promptLine(isToken ? "Access token: " : "Password: ", { hidden: true }));
+  return await unauth.login(user, password, method.id);
 }
 
 async function ssoLogin(

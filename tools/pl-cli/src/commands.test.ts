@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -163,14 +163,47 @@ describe("login", () => {
     expect(backends.get(ADDR)?.calls.filter((c) => c !== "ping")).toEqual([]);
   });
 
-  test("old Backend with no usable methods: password login without --method", async () => {
+  test("Backend without auth:v2 (older than v3.6.0): login stops at once", async () => {
+    backends.set(ADDR, newFakeBackend("inst-A", { authV2: false, methods: [] }));
+    for (const args of [[], ["-u", "alice", "-p", "secret"], ["--method", "htpasswd"]])
+      await expect(cli("login", "-a", ADDR, ...args)).rejects.toThrow(/older than v3\.6\.0/);
+    expect(backends.get(ADDR)?.calls.filter((c) => c.startsWith("login"))).toEqual([]);
+    expect(store.list()).toEqual([]);
+  });
+
+  test("auth:v2 Backend with no usable method: clear error, no login call", async () => {
     backends.set(ADDR, newFakeBackend("inst-A", { methods: [] }));
-    await cli("login", "-a", ADDR, "-u", "alice", "-p", "secret");
-    expect(store.get("inst-A")?.loginMethod).toBeUndefined();
-    expect(store.get("inst-A")?.login).toBe("alice");
-    await expect(cli("login", "-a", ADDR, "--method", "htpasswd")).rejects.toThrow(
-      /no login method "htpasswd"[\s\S]*advertises no login methods/,
+    await expect(cli("login", "-a", ADDR, "-u", "alice", "-p", "secret")).rejects.toThrow(
+      /advertises no login method that pl-cli can use/,
     );
+    expect(backends.get(ADDR)?.calls.filter((c) => c.startsWith("login"))).toEqual([]);
+  });
+
+  test("credentials in the address URL are used but never stored or printed", async () => {
+    backends.set(ADDR, newFakeBackend("inst-A"));
+    await cli("login", "-a", `http://alice:secret@${ADDR}`, "--method", "htpasswd");
+    expect(backends.get(ADDR)?.calls).toContain("login:alice:htpasswd");
+    expect(store.get("inst-A")?.address).toBe(`http://${ADDR}`);
+    expect(readFileSync(store.path, "utf8")).not.toContain("secret");
+
+    await cli("session", "list", "-f", "json");
+    await cli("session", "list");
+    await cli("logout", "-a", `http://alice:secret@${ADDR}`, "--login", "nobody");
+    expect(out.join("\n")).not.toContain("secret");
+    expect(out.join("\n")).toContain(`http://${ADDR}`);
+  });
+
+  test("session list hides credentials in addresses of older files", async () => {
+    const now = new Date().toISOString();
+    store.put("inst-A", {
+      login: "alice",
+      address: `https://alice:secret@${ADDR}`,
+      token: fakeToken("alice", "inst-A"),
+      createdAt: now,
+      updatedAt: now,
+    });
+    await cli("session", "list", "-f", "json");
+    expect(out.join("\n")).not.toContain("secret");
   });
 
   test("wrong password stores nothing", async () => {
@@ -476,5 +509,17 @@ describe("review fixes", () => {
 
     await createPlConnection({ address: ADDR, user: "alice", password: "secret" });
     expect(initCalls).toHaveLength(1);
+  });
+
+  test("Backend without an instance ID: explicit credentials work, sessions do not", async () => {
+    backends.set(ADDR, newFakeBackend("", { methods: [] }));
+    await createPlConnection({ address: ADDR, user: "alice", password: "secret" });
+    await createPlConnection({ address: `http://alice:secret@${ADDR}`, sessionStore: null });
+    expect(initCalls).toHaveLength(2);
+    await expect(createPlConnection({ address: ADDR })).rejects.toThrow(/older than v3\.6\.0/);
+    await expect(cli("logout", "-a", ADDR)).rejects.toThrow(/older than v3\.6\.0/);
+    // --list-methods needs no instance ID.
+    await cli("login", "-a", ADDR, "--list-methods");
+    expect(out.join("\n")).toContain("advertises no login methods");
   });
 });
