@@ -70,11 +70,20 @@ export function estimateTokens(value: unknown, nodeLimit = NODE_LIMIT): number |
   return overflow ? `>${tokens} (truncated at ${nodeLimit} nodes)` : tokens;
 }
 
-/** The most characters of error text get_block_outputs gives per output. */
+/** The most characters of error text get_block_outputs gives per output it was not asked for by key. */
 export const OUTPUT_ERROR_CHARS = 400;
 
-/** The most outputs of one get_block_outputs call that carry error text; the rest the status only. */
+/**
+ * The most outputs of one get_block_outputs call, without `keys`, that carry error text; the rest
+ * the status only.
+ */
 export const OUTPUT_ERROR_TEXTS = 10;
+
+/**
+ * The most characters of error text one get_block_outputs call gives, shared by the failed outputs
+ * it was asked for by key: well under the server's result limit, `RESULT_CHAR_LIMIT`.
+ */
+export const NAMED_OUTPUT_ERRORS_CHARS = 40_000;
 
 /** One block output, summed up without its value or its error. */
 export type OutputSummary = {
@@ -93,6 +102,13 @@ export type OutputSummary = {
 /** Cuts `text` to `max` characters, marking the cut. */
 export function clip(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+}
+
+/** Cuts `text` to `max` characters in the middle, keeping its start and its end. */
+export function clipMiddle(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const head = Math.ceil((max - 1) / 2);
+  return `${text.slice(0, head)}…${text.slice(text.length - (max - 1 - head))}`;
 }
 
 /** The error text of a failed output: the messages of its errors, one per line. */
@@ -145,7 +161,7 @@ export function outputsView(outputs: Record<string, unknown> | undefined): Outpu
 /** Says how many outputs failed and how to read the error of one of them, `key`. */
 export function failedOutputsNote(failed: number, key: string): string {
   return (
-    `${failed} ${failed === 1 ? "output" : "outputs"} failed; get_block_state with ` +
-    `\`transform\` \`outputs[${JSON.stringify(key)}].errors\` gives the error of one.`
+    `${failed} ${failed === 1 ? "output" : "outputs"} failed; get_block_outputs with ` +
+    `\`keys: [${JSON.stringify(key)}]\` gives its error.`
   );
 }
