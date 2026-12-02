@@ -721,6 +721,11 @@ export class ProjectMutator {
     return info;
   }
 
+  /** The model of the block's current pack, as this transaction sees it. */
+  public getBlockConfig(blockId: BlockId): BlockConfig {
+    return this.getBlockInfo(blockId).config;
+  }
+
   /** The block's stored storage as this transaction sees it, parsed; undefined when it has none. */
   public getBlockStorage(blockId: BlockId): unknown {
     const json = this.getBlockInfo(blockId).blockStorageJson;
