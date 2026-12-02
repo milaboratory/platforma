@@ -174,7 +174,7 @@ export class TableRequestError extends Error {
   }
 }
 
-/** The columns of a table and its definition, as {@link tableDefinition} makes them. */
+/** The columns of a table and its definition, as {@link createTableDefinition} makes them. */
 export interface TableDefinition {
   def: PTableDefV2<PObjectId>;
   /** The pool columns the table reads, primary first. */
@@ -190,7 +190,7 @@ export interface TableDefinition {
  *   axis to join on, a filter or sort reference to a column not in the table or to an axis the
  *   table does not have or has more than one of by that name, and a filter over the limits
  */
-export function tableDefinition(
+export function createTableDefinition(
   request: TableRequest,
   pool: readonly PoolColumn[],
 ): TableDefinition {
@@ -475,7 +475,7 @@ export async function createTableResult(
   }
   let definition: TableDefinition;
   try {
-    definition = tableDefinition(request, pool.columns);
+    definition = createTableDefinition(request, pool.columns);
   } catch (err) {
     if (err instanceof TableRequestError) return errorResult(err.message, err.hint);
     throw err;

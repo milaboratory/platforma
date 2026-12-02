@@ -14,7 +14,7 @@ import { AgentTables } from "../agent-tables";
 import {
   createTableResult,
   goneTableResult,
-  tableDefinition,
+  createTableDefinition,
   tableFilterInput,
   tableSortInput,
   TableRequestError,
@@ -67,7 +67,7 @@ type Request = Omit<TableRequest, "columns" | "secondary"> & {
 };
 
 function define(request: Request) {
-  return tableDefinition(
+  return createTableDefinition(
     {
       ...request,
       columns: request.columns.map((c) => c.columnId),
@@ -89,7 +89,7 @@ function refusal(request: Request) {
 
 const colEntry = (c: PoolColumn) => ({ entry: { type: "column", column: c.columnId } });
 
-describe("tableDefinition", () => {
+describe("createTableDefinition", () => {
   test("joins the columns inner by default, as createPTableDefV3 does", () => {
     expect(define({ columns: [READS, COUNT] }).def).toEqual({
       query: { type: "innerJoin", entries: [colEntry(READS), colEntry(COUNT)] },
@@ -183,13 +183,13 @@ describe("tableDefinition", () => {
 
   test("an id written with other spacing or key order finds its column", () => {
     const respaced = JSON.stringify({ name: "reads", blockId: "qc", __isRef: true }, null, 1);
-    const { columns } = tableDefinition({ columns: [respaced as PObjectId] }, POOL);
+    const { columns } = createTableDefinition({ columns: [respaced as PObjectId] }, POOL);
     expect(columns).toEqual([READS]);
   });
 
   test("refuses unknown, missing and repeated columns, saying what to do", () => {
     const unknown = createGlobalPObjectId("nope", "x");
-    expect(() => tableDefinition({ columns: [unknown] }, POOL)).toThrow(/No column .*nope/);
+    expect(() => createTableDefinition({ columns: [unknown] }, POOL)).toThrow(/No column .*nope/);
     expect(refusal({ columns: [] })).toMatch(/`columns` is empty/);
     expect(refusal({ columns: [READS], secondary: [READS] })).toMatch(/named twice/);
   });
@@ -218,10 +218,10 @@ describe("tableDefinition", () => {
     ]);
     const pool = [...POOL, twoSamples];
     const ambiguous = () =>
-      tableDefinition({ columns: [twoSamples.columnId], sort: [{ axis: "sample" }] }, pool);
+      createTableDefinition({ columns: [twoSamples.columnId], sort: [{ axis: "sample" }] }, pool);
     expect(ambiguous).toThrow(/2 axes "sample"/);
     expect(() =>
-      tableDefinition(
+      createTableDefinition(
         { columns: [twoSamples.columnId], sort: [{ axis: "sample", domain: { d: "x" } }] },
         pool,
       ),
