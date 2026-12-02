@@ -321,20 +321,19 @@ describe("get_column_values: column ids", () => {
     expect(r).not.toHaveProperty("valueIds");
   });
 
-  test("a rich id gets valueIds when its leaf is a block's export, and none on a local leaf", async () => {
+  test("a rich id gets no valueIds, over a block's export or a local leaf", async () => {
+    // Block workflows resolve leaf ids only: a value of a filtered column could not be used.
     const { driver } = fakeDriver();
     driver.listColumns = async () => [
       ...COLUMNS,
       column(FILTERED, "pl7.app/vdj/geneHit", "String"),
       column(LOCAL_FILTERED, "pl7.app/vdj/readCount", "Long"),
     ];
-    const r = out(await columnValuesResult(driver, { pFrameHandle: FRAME, columnId: FILTERED }));
-    expect(r.valueIds).toEqual(
-      createColumnValueIds({ column: FILTERED, values: ["IGHV1", "IGHV3"] }),
-    );
-    expect(
-      out(await columnValuesResult(driver, { pFrameHandle: FRAME, columnId: LOCAL_FILTERED })),
-    ).not.toHaveProperty("valueIds");
+    for (const columnId of [FILTERED, LOCAL_FILTERED]) {
+      const r = out(await columnValuesResult(driver, { pFrameHandle: FRAME, columnId }));
+      expect(r).toMatchObject({ columnId, values: ["IGHV1", "IGHV3"] });
+      expect(r).not.toHaveProperty("valueIds");
+    }
   });
 });
 
