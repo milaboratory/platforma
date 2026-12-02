@@ -1,6 +1,16 @@
-import { createGlobalPObjectId, createLocalPObjectId } from "@milaboratories/pl-model-common";
+import { ConsoleLoggerAdapter } from "@milaboratories/ts-helpers";
+import {
+  asBlockId,
+  createGlobalPObjectId,
+  createLocalPObjectId,
+  isColumnDiscoveredId,
+  stringifyColumnDiscoveredId,
+  type PColumnSpec,
+} from "@milaboratories/pl-model-common";
 import { describe, expect, test } from "vitest";
-import { poolRefOf } from "./pool_columns";
+import { createModelServiceRegistry } from "../service_factories";
+import { FakeProject, type Columns } from "../test/fake_project";
+import { poolColumns, poolColumnsById, poolRefOf, type PoolColumnsEnv } from "./pool_columns";
 
 describe("poolRefOf", () => {
   test("the ref a result-pool column id stands for", () => {
@@ -13,5 +23,149 @@ describe("poolRefOf", () => {
 
   test("no ref for the id of a column of a block's own outputs", () => {
     expect(poolRefOf(createLocalPObjectId(["main"], "numbers"))).toBeUndefined();
+  });
+});
+
+const ENV: PoolColumnsEnv = {
+  serviceRegistry: createModelServiceRegistry({ logger: new ConsoleLoggerAdapter() }),
+};
+
+const VALUE: PColumnSpec = {
+  kind: "PColumn",
+  name: "pl7.app/test/value",
+  valueType: "Int",
+  axesSpec: [{ name: "pl7.app/test/name", type: "String" }],
+};
+
+/** Links names to groups; the engine reads a linker's axes in this order, as table-test has them. */
+const LINKER: PColumnSpec = {
+  kind: "PColumn",
+  name: "pl7.app/test/nameToGroup",
+  valueType: "Int",
+  annotations: { "pl7.app/isLinkerColumn": "true" },
+  axesSpec: [
+    { name: "pl7.app/test/group", type: "String" },
+    { name: "pl7.app/test/name", type: "String" },
+  ],
+};
+
+const DESCRIPTION: PColumnSpec = {
+  kind: "PColumn",
+  name: "pl7.app/test/description",
+  valueType: "String",
+  axesSpec: [{ name: "pl7.app/test/group", type: "String" }],
+};
+
+/** A project whose blocks, in order, export the given columns. */
+function project(blocks: Record<string, Columns>) {
+  const prj = new FakeProject();
+  for (const [blockId, columns] of Object.entries(blocks))
+    prj.block(blockId, {
+      prodCtx: prj.value("BContext", {}),
+      prodUiCtx: prj.frame(columns),
+    });
+  return prj;
+}
+
+describe("poolColumns", () => {
+  test("a column of the pool keeps its id and its ref, and names its export", async () => {
+    const prj = project({ one: { value: { spec: VALUE, cells: ["1"] } } });
+    const { columns } = await poolColumns(prj.tree().entry(), {}, ENV).getValue();
+    expect(columns).toEqual([
+      {
+        columnId: createGlobalPObjectId("one", "value"),
+        ref: { __isRef: true, blockId: "one", name: "value" },
+        exportName: "value",
+        producedBy: "one",
+        spec: VALUE,
+      },
+    ]);
+  });
+
+  test("from anchors, a column reached through a linker has its discovered id, no ref", async () => {
+    const prj = project({
+      one: {
+        value: { spec: VALUE, cells: ["1"] },
+        link: { spec: LINKER, cells: ["1"] },
+        description: { spec: DESCRIPTION, cells: ["first"] },
+      },
+    });
+    const anchor = createGlobalPObjectId("one", "value");
+    const { columns } = await poolColumns(
+      prj.tree().entry(),
+      { anchors: { main: anchor } },
+      ENV,
+    ).getValue();
+
+    const linked = columns.filter((c) => c.spec.name === DESCRIPTION.name);
+    expect(linked).toHaveLength(1);
+    const [description] = linked;
+    expect(isColumnDiscoveredId(description.columnId)).toBe(true);
+    expect(description.ref).toBeUndefined();
+    expect(description).toMatchObject({
+      exportName: "description",
+      producedBy: "one",
+      path: [createGlobalPObjectId("one", "link")],
+      spec: DESCRIPTION,
+    });
+    // The anchor itself is listed by its own id.
+    expect(columns.find((c) => c.columnId === anchor)?.ref).toEqual({
+      __isRef: true,
+      blockId: "one",
+      name: "value",
+    });
+  });
+});
+
+describe("poolColumnsById", () => {
+  test("finds a column the listing leaves out for having another column's spec", async () => {
+    const prj = project({
+      one: { value: { spec: VALUE, cells: ["1"] } },
+      two: { value: { spec: VALUE, cells: ["2"] } },
+    });
+    const first = createGlobalPObjectId("one", "value");
+    const second = createGlobalPObjectId("two", "value");
+
+    const entry = prj.tree().entry();
+    const listed = await poolColumns(entry, {}, ENV).getValue();
+    expect(listed.columns.map((c) => c.columnId)).toEqual([first]);
+
+    const unknown = createGlobalPObjectId("three", "value");
+    const found = await poolColumnsById(entry, [second, unknown], undefined).getValue();
+    expect(found).toEqual([
+      {
+        columnId: second,
+        ref: { __isRef: true, blockId: "two", name: "value" },
+        exportName: "value",
+        producedBy: "two",
+        spec: VALUE,
+      },
+      undefined,
+    ]);
+  });
+
+  test("a rich id keeps its whole id, gets no ref, and comes as its block sees the pool", async () => {
+    const prj = project({
+      one: { description: { spec: DESCRIPTION, cells: ["first"] } },
+      two: { value: { spec: VALUE, cells: ["2"] } },
+    });
+    const discovered = stringifyColumnDiscoveredId({
+      column: createGlobalPObjectId("two", "value"),
+      path: [{ type: "linker", column: createGlobalPObjectId("one", "description") }],
+    });
+    const entry = prj.tree().entry();
+    const [column] = await poolColumnsById(entry, [discovered], undefined).getValue();
+    expect(column).toEqual({
+      columnId: discovered,
+      exportName: "value",
+      path: [createGlobalPObjectId("one", "description")],
+      producedBy: "two",
+      spec: VALUE,
+    });
+
+    // The upper block does not see the column of the block below it.
+    expect(await poolColumnsById(entry, [discovered], asBlockId("one")).getValue()).toEqual([
+      undefined,
+    ]);
   });
 });

@@ -171,15 +171,27 @@ describe("the tools of the server", () => {
     required?: string[];
   }): Record<string, unknown> {
     const samples: Record<string, unknown> = { string: "x", number: 1, integer: 1, boolean: false };
-    const args: Record<string, unknown> = {};
-    for (const name of schema.required ?? []) {
-      const property = schema.properties?.[name];
-      const type =
-        typeof property === "object" && property !== null && "type" in property
-          ? property.type
+    const typeOf = (property: unknown): unknown =>
+      typeof property === "object" && property !== null && "type" in property
+        ? property.type
+        : undefined;
+    /** A plain sample of the property, or of the first plain option of an `anyOf`. */
+    const sampleOf = (property: unknown): unknown => {
+      const type = typeOf(property);
+      if (typeof type === "string" && type in samples) return samples[type];
+      const options =
+        typeof property === "object" && property !== null && "anyOf" in property
+          ? property.anyOf
           : undefined;
-      args[name] = typeof type === "string" && type in samples ? samples[type] : {};
-    }
+      if (!Array.isArray(options)) return {};
+      for (const option of options) {
+        const optionType = typeOf(option);
+        if (typeof optionType === "string" && optionType in samples) return samples[optionType];
+      }
+      return {};
+    };
+    const args: Record<string, unknown> = {};
+    for (const name of schema.required ?? []) args[name] = sampleOf(schema.properties?.[name]);
     return args;
   }
 
@@ -205,16 +217,20 @@ describe("the tools of the server", () => {
       .filter((line) => line.level === "info")
       .map((line) => / tool=(\S+) /.exec(line.text)?.[1]);
     expect(logged).toEqual(reached);
-    // Only the tools whose arguments are more than plain values are not reached this way.
+    // Only the tools whose arguments are more than plain values are not reached this way; a pool
+    // column id is parsed, and "x" is not one; get_column_values takes one of two optional
+    // arguments, and plain samples give neither.
     expect(refused).toEqual([
       "add_block",
       "update_block",
       "reorder_blocks",
       "get_block_contract",
+      "get_column_values",
       "get_file_handles",
       "create_table",
+      "get_pool_column",
     ]);
-    expect(reached).toHaveLength(tools.length - 6);
+    expect(reached).toHaveLength(tools.length - 8);
   });
 
   test("a call refused before its handler writes no line", async () => {

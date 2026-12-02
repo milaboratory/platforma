@@ -4,15 +4,21 @@ import { notEmpty } from "@milaboratories/ts-helpers";
 import {
   asBlockId,
   extractPObjectId,
+  isColumnDiscoveredKey,
   isPColumnSpec,
+  parseColumnIdSafely,
   parseJsonSafely,
   PlRef,
+  reconstructSpecFromId,
   Services,
+  type AnchorEntry,
   type BlockId,
+  type ColumnRegistry,
   type ColumnsCollectionDriver,
   type ColumnsCollectionDriverHost,
   type ColumnSelector,
   type ColumnUniversalId,
+  type MatchingMode,
   type PColumnSpec,
   type PObjectId,
   type UpstreamBlockCtx,
@@ -26,12 +32,23 @@ import type { MiddleLayerEnvironment } from "./middle_layer";
 
 /** One column of a project's result pool: its spec and how a block points at it. */
 export interface PoolColumn {
-  /** The id a block's model gets for the column from `ColumnsCollection(["result_pool"])`. */
-  readonly columnId: PObjectId;
-  /** The reference a block stores in its data or args to point at the column. */
-  readonly ref: PlRef;
-  /** The block that exports the column. */
+  /**
+   * The id a block's model gets for the column from `ColumnsCollection(["result_pool"])`: the
+   * `GlobalPObjectId` of an exported column, or, found from anchors, a discovered id around it.
+   */
+  readonly columnId: ColumnUniversalId;
+  /**
+   * The reference a block stores in its data or args to point at the column: the object form of
+   * `columnId`, set only when `columnId` is the `GlobalPObjectId` of an exported column.
+   */
+  readonly ref?: PlRef;
+  /** The name under which the block exports the column the id comes down to. */
+  readonly exportName: string;
+  /** Of a discovered id: the ids of the linker columns it was reached through, in order. */
+  readonly path?: ColumnUniversalId[];
+  /** The block that exports the column the id comes down to. */
   readonly producedBy: BlockId;
+  /** The spec the id stands for: the exported spec with what the id changes in it applied. */
   readonly spec: PColumnSpec;
 }
 
@@ -59,6 +76,15 @@ export interface PoolColumnsQuery {
   readonly include?: ColumnSelector;
   /** Drop columns matching these selectors, as `filter({ exclude })` does. */
   readonly exclude?: ColumnSelector;
+  /**
+   * List the columns reachable from these columns, through linker columns too, as
+   * `ColumnsCollection(["result_pool"]).discover({ anchors })` does: with discovered ids.
+   */
+  readonly anchors?: Record<string, AnchorEntry>;
+  /** How axes of a discovered column may match the anchors' (default `enrichment`). */
+  readonly mode?: MatchingMode;
+  /** The most linker columns between an anchor and a discovered column (default 4). */
+  readonly maxHops?: number;
 }
 
 /** What {@link poolColumns} reads besides the project tree. */
@@ -97,7 +123,20 @@ export function poolColumns(
     using pool = driver.create([{ kind: "result_pool" }], host);
     const isComplete = driver.isFinal(pool.key);
     let ids: ColumnUniversalId[];
-    if (query.include === undefined && query.exclude === undefined) {
+    if (query.anchors !== undefined) {
+      using discovered = driver.discover(
+        pool.key,
+        {
+          include: query.include,
+          exclude: query.exclude,
+          anchors: query.anchors,
+          mode: query.mode ?? "enrichment",
+          maxHops: query.maxHops ?? 4,
+        },
+        host,
+      );
+      ids = driver.getColumns(discovered.key, host);
+    } else if (query.include === undefined && query.exclude === undefined) {
       ids = driver.getColumns(pool.key, host);
     } else {
       using filtered = driver.filter(
@@ -110,14 +149,70 @@ export function poolColumns(
 
     const columns: PoolColumn[] = [];
     for (const id of ids) {
-      const columnId = extractPObjectId(id);
-      const ref = poolRefOf(columnId);
-      const spec = resolveColumnSpec(registry, columnId);
-      if (ref === undefined || spec === undefined || !isPColumnSpec(spec)) continue;
-      columns.push({ columnId, ref, producedBy: asBlockId(ref.blockId), spec });
+      const column = poolColumnOf(registry, id);
+      if (column !== undefined) columns.push(column);
     }
     return { columns, isComplete };
   });
+}
+
+/**
+ * The pool columns `ids` stand for, each looked up by its id as `viewAs` sees the pool, in the order
+ * of `ids`; `undefined` for an id that is no column of that pool. Unlike {@link poolColumns}, which
+ * lists one of several columns with the same spec, this finds each of them by its id.
+ *
+ * @throws (from the value) when `viewAs` is not a block of the project
+ */
+export function poolColumnsById(
+  prjEntry: PlTreeEntry,
+  ids: readonly ColumnUniversalId[],
+  viewAs: BlockId | undefined,
+): Computable<(PoolColumn | undefined)[]> {
+  return Computable.make((ctx) => {
+    const upstream = poolView(ctx, prjEntry, viewAs);
+    if (upstream === undefined) return ids.map(() => undefined);
+    const registry = buildColumnRegistry({ upstreamBlockCtxes: upstream });
+    return ids.map((id) => {
+      try {
+        return poolColumnOf(registry, id);
+      } catch {
+        // An id whose layers do not fit the column, e.g. a filter of an axis it does not have.
+        return undefined;
+      }
+    });
+  });
+}
+
+/**
+ * The pool column `id` stands for: the column of the registry its leaf is, with the spec the id
+ * makes of it. `undefined` when the leaf is not a column a block exports, or has no spec yet.
+ */
+function poolColumnOf(
+  registry: ColumnRegistry<PlTreeNodeAccessor>,
+  id: ColumnUniversalId,
+): PoolColumn | undefined {
+  const leaf = extractPObjectId(id);
+  const leafRef = poolRefOf(leaf);
+  if (leafRef === undefined) return undefined;
+  const leafSpec = resolveColumnSpec(registry, leaf);
+  if (leafSpec === undefined || !isPColumnSpec(leafSpec)) return undefined;
+  const path = linkerPath(id);
+  return {
+    columnId: id,
+    ...(id === leaf ? { ref: leafRef } : {}),
+    exportName: leafRef.name,
+    ...(path !== undefined ? { path } : {}),
+    producedBy: asBlockId(leafRef.blockId),
+    spec: reconstructSpecFromId(leafSpec, id),
+  };
+}
+
+/** The ids of the linker columns a discovered id was reached through; `undefined` for others. */
+function linkerPath(id: ColumnUniversalId): ColumnUniversalId[] | undefined {
+  const key = parseColumnIdSafely(id);
+  if (!isColumnDiscoveredKey(key) || key.path === undefined || key.path.length === 0)
+    return undefined;
+  return key.path.map((step) => step.column);
 }
 
 /**
