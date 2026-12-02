@@ -473,8 +473,9 @@ export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext
         "template stores for this block. The block's own model derives them from its current data. " +
         "Change them with set_block_params. Pass the result as `params` of add_block, with a " +
         "block of the same kind, to create a block configured the same way. Params leave out " +
-        "view state (table filters, plot settings) and some values the kind accepts; " +
-        "set_block_data writes those.\n\n" +
+        "view state (table filters, plot settings) and values that do not travel in a template, " +
+        "such as file handles and per-sample values. The kind may still accept them: " +
+        "set_block_params writes them, get_block_state shows them.\n\n" +
         "Returns `{ kind, params }`. `kind` is absent for a block that declares none. Read " +
         "part of large params with `transform`, e.g. `params.settings`.",
       inputSchema: z.object({
@@ -562,8 +563,10 @@ export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext
         "migration, the block rejects the params, the new params change a part of the data that " +
         "also holds other changes, or the merged data would not give the params back; the error " +
         "names the paths. set_block_data writes the data directly then. Keys the kind accepts " +
-        "but its params leave out (resource settings, per-sample values) are written and do not " +
-        "show in get_block_params afterwards.\n\n" +
+        "but its params leave out are written too and do not show in get_block_params " +
+        "afterwards: file handles (from get_file_handles), per-sample values, resource " +
+        "settings. Give files here when the kind accepts them; set_block_data only when it " +
+        "does not.\n\n" +
         "By default the call then waits (up to `timeout`) for the block's outputs to settle on " +
         "the new data, as set_block_data does; a wait that runs out is not an error.\n\n" +
         "Result: `{ ok, unchanged?, settled, waitedMs, readiness, outputs, superseded?, note? }`, " +
