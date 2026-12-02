@@ -12,15 +12,15 @@ Order of work:
 1. Connection: get_connection_status. If not connected: list_connections, then connect_to_server.
 2. Project: list_projects finds a project, create_project makes a new one. Every tool that works on a project takes its projectId.
 3. Add blocks: list_available_blocks finds a block; add_block adds it, with params to configure it at creation. Add blocks in the order the data flows.
-4. Configure a block: read, change, write whole. get_block_state returns the block's data, its plugins' data and an output summary. Change the data and write the whole object back with set_block_data (or send an \`update\` expression the server evaluates against the current data). A plugin's data is written the same way, with its handle as pluginId. set_block_data waits for the block's outputs to settle on the new data and returns its readiness. The choices a block offers for its inputs (datasets, columns of blocks above) are in its outputs: get_block_outputs.
-5. Check and run: the readiness (get_block_state, set_block_data) says whether a block can run and, if not, why, in the block's own words. get_project_overview shows the status of every block. run_block starts a block together with the stale blocks above it; await_block_done waits for it.
+4. Configure a block through its kind's params: get_block_params returns them; change them and write them whole with set_block_params (or send an \`update\` expression over the current params). The server merges them into the block's data and keeps the rest. For what params do not cover (table filters, plot settings, plugin data, blocks whose params are {} or that give none), and when set_block_params refuses, write the data itself: get_block_state returns the block's data, its plugins' data and an output summary; change the data and write the whole object back with set_block_data (or an \`update\` expression). A plugin's data is written with its handle as pluginId. Both writes wait for the block's outputs to settle and return its readiness. The choices a block offers for its inputs (datasets, columns of blocks above) are in its outputs: get_block_outputs.
+5. Check and run: the readiness (get_block_state, set_block_params, set_block_data) says whether a block can run and, if not, why, in the block's own words. get_project_overview shows the status of every block. run_block starts a block together with the stale blocks above it; await_block_done waits for it.
 6. Results: get_block_outputs, then list_columns and query_table for tables, get_block_logs for logs.
 
 Rules:
 - Project ids, block ids, references to blocks and columns, and table handles come from tool results. Copy them; do not compose them.
-- set_block_data replaces the data: send the whole object, not the changed part. A write that leaves out a top-level key is refused unless the key is named in removeKeys.
+- set_block_params and set_block_data replace: send the whole params or data, not the changed part. A set_block_data write that leaves out a top-level key is refused unless the key is named in removeKeys.
 - Large results come as an outline of keys, types and sizes; read the part you need with transform.
-- Changing a block's data can make its results, and the results of blocks that read them, stale until they run again.
+- Changing a block's params or data can make its results, and the results of blocks that read them, stale until they run again.
 - Waits are bounded: a wait that runs out returns what is still pending (timedOut or settled: false), not an error. Call again.
 - Only blocks on the current block API can be added or written.
 - select_block shows a block to the user in the application; use it only when the user asks to be shown something.

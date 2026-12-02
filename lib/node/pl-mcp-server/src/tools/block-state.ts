@@ -39,7 +39,7 @@ export const OVERVIEW_MAX_LIMIT = 200;
 const OVERVIEW_ERROR_CHARS = 300;
 
 /** Default timeout of a `transform` or `update` expression, in milliseconds. */
-const DEFAULT_EXPRESSION_TIMEOUT = 5000;
+export const DEFAULT_EXPRESSION_TIMEOUT = 5000;
 
 /** The default wait of a write for the block's outputs to settle, in milliseconds. */
 export const WRITE_WAIT_DEFAULT_MS = 30_000;
@@ -127,13 +127,29 @@ const setBlockDataInput = z.object({
 /** Input of the `set_block_data` tool. */
 export type SetBlockDataInput = z.infer<typeof setBlockDataInput>;
 
+/**
+ * The third way to give the new value of a write, next to `data` and `update`: a function of the
+ * current value and the raw storage it was read from. A write calls it again on every try, so a
+ * retry computes the new value from the newer data rather than replaying one computed from data
+ * that is gone. It refuses, or gives the new value.
+ */
+export type ComputeNext = (
+  current: unknown,
+  rawStorage: unknown,
+) => Promise<WriteRefused | { kind: "next"; next: unknown }>;
+
+/** What {@link writeBlockData} writes: the tool's input, or a {@link ComputeNext} in place of `data`. */
+export type WriteInput = Omit<SetBlockDataInput, "projectId" | "wait" | "timeout"> & {
+  computeNext?: ComputeNext;
+};
+
 /** What {@link writeBlockData} did. */
 export type WriteOutcome =
   | WriteRefused
   | { kind: "written"; unchanged: boolean; changes: ReturnType<typeof diffValues> };
 
 /** A write that was refused: nothing was written; `result` is the tool's error result. */
-type WriteRefused = { kind: "refused"; result: ReturnType<typeof errorResult> };
+export type WriteRefused = { kind: "refused"; result: ReturnType<typeof errorResult> };
 
 /**
  * Writes a block's data, or one plugin's data, whole (D-004, D-007), and returns the result of
@@ -159,9 +175,11 @@ function writeSummary(outcome: Extract<WriteOutcome, { kind: "written" }>) {
  *
  * 1. the block must be in the project;
  * 2. the current value is read from the block's storage; a plugin must be one the block registers;
- * 3. the new value is `data`, or the value of `update` evaluated against the current one;
+ * 3. the new value is `data`, the value of `update` evaluated against the current one, or the
+ *    value `computeNext` gives;
  * 4. guards: a plain-object value stays a plain object; no top-level key of the current value is
- *    dropped unless it is named in `removeKeys`;
+ *    dropped unless it is named in `removeKeys` (not asked of `computeNext`, which decides what
+ *    its value keeps);
  * 5. a value equal to the current one is not written: `unchanged: true`;
  * 6. one `mutateBlockStorage`: `update-block-data`, or `update-plugin-data` with `pluginId`, on
  *    the condition that the stored value is still the one read in step 2. When another write came
@@ -177,7 +195,7 @@ function writeSummary(outcome: Extract<WriteOutcome, { kind: "written" }>) {
 export async function writeBlockData(
   project: BlockDataProject,
   author: AuthorMarker,
-  input: Omit<SetBlockDataInput, "projectId" | "wait" | "timeout">,
+  input: WriteInput,
 ): Promise<WriteOutcome> {
   return await oneAtATime(project, input.blockId, () => writeNow(project, author, input));
 }
@@ -211,10 +229,11 @@ async function oneAtATime<T>(project: object, blockId: BlockId, fn: () => Promis
 async function writeNow(
   project: BlockDataProject,
   author: AuthorMarker,
-  input: Omit<SetBlockDataInput, "projectId" | "wait" | "timeout">,
+  input: WriteInput,
 ): Promise<WriteOutcome> {
-  const { blockId, pluginId, data, update } = input;
-  if ((data === undefined) === (update === undefined))
+  const { blockId, pluginId, data, update, computeNext } = input;
+  const ways = [data, update, computeNext].filter((way) => way !== undefined).length;
+  if (ways !== 1)
     return refuse(
       errorResult(
         "Give either `data` or `update`. Nothing was changed.",
@@ -280,7 +299,8 @@ async function writeNow(
   }
 }
 
-function refuse(result: ReturnType<typeof errorResult>): WriteRefused {
+/** A refused write with `result` as the tool's error result. */
+export function refuse(result: ReturnType<typeof errorResult>): WriteRefused {
   return { kind: "refused", result };
 }
 
@@ -296,9 +316,9 @@ function selectValue(rawStorage: unknown, pluginId: PluginHandle | undefined): u
  */
 async function planWrite(
   rawStorage: unknown,
-  input: Omit<SetBlockDataInput, "projectId" | "wait" | "timeout">,
+  input: WriteInput,
 ): Promise<WriteRefused | { kind: "write"; current: unknown; next: unknown }> {
-  const { blockId, pluginId, data, update, removeKeys, updateTimeout } = input;
+  const { blockId, pluginId, data, update, computeNext, removeKeys, updateTimeout } = input;
   const storage = readStorageView(rawStorage);
   let current: unknown;
   if (pluginId !== undefined) {
@@ -320,7 +340,11 @@ async function planWrite(
   }
 
   let next: unknown;
-  if (update !== undefined) {
+  if (computeNext !== undefined) {
+    const computed = await computeNext(current, rawStorage);
+    if (computed.kind === "refused") return computed;
+    next = computed.next;
+  } else if (update !== undefined) {
     try {
       next = await safeEval(update, { data: current }, updateTimeout ?? DEFAULT_EXPRESSION_TIMEOUT);
     } catch (e: unknown) {
@@ -352,7 +376,10 @@ async function planWrite(
     );
 
   const allowed = new Set(removeKeys ?? []);
-  const dropped = missingTopLevelKeys(current, next).filter((k) => !allowed.has(k));
+  const dropped =
+    computeNext !== undefined
+      ? []
+      : missingTopLevelKeys(current, next).filter((k) => !allowed.has(k));
   if (dropped.length > 0)
     return refuse(
       errorResult(
@@ -615,7 +642,10 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
       annotations: hints.destructive,
       description:
         "Write the whole data of a block (its configuration), or of one of its plugins with " +
-        "`pluginId`. Read the data with get_block_state, change it, and send the whole object " +
+        "`pluginId`. For what a block's kind params describe, set_block_params is the way; " +
+        "set_block_data is for what params do not cover: table filters, plot settings, plugin " +
+        "data, blocks whose params are `{}` or that give none. " +
+        "Read the data with get_block_state, change it, and send the whole object " +
         "back as `data`; or send `update`, an expression the server evaluates against the " +
         "current data. Not a patch: a write that leaves out a top-level key of the current data " +
         "is refused unless the key is named in `removeKeys`. A write equal to the current data " +

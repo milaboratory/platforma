@@ -180,7 +180,8 @@ export type ValueDiff = {
 
 const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
-function childPath(path: string, key: string): string {
+/** The path of `key` under `path`, in the form of {@link ValueChange.path}. */
+export function childPath(path: string, key: string): string {
   if (IDENTIFIER.test(key)) return path === "" ? key : `${path}.${key}`;
   return `${path}[${JSON.stringify(key)}]`;
 }
