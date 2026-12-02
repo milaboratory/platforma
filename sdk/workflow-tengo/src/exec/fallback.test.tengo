@@ -6,7 +6,7 @@ text := import("text")
 maps := import(":maps")
 
 _shell := func(script) {
-	return exec.builder().cmd("sh").arg("-c").arg(script).saveFile("out.tsv").saveStdoutStream()
+	return exec.builder().cmd("sh").cpu(1).mem("64MiB").arg("-c").arg(script).saveFile("out.tsv").saveStdoutStream()
 }
 
 _POLICY := {
@@ -118,7 +118,7 @@ Test_verify_refusesCyclesAndShapes := func() {
 
 Test_verify_streamsAndProcessors := func() {
 	root := _shell("root")
-	root.fallbacks({ OOM: _shell("h").saveStderrStream(), SoftwareError: exec.builder().cmd("sh").saveFile("out.tsv") })
+	root.fallbacks({ OOM: _shell("h").saveStderrStream(), SoftwareError: exec.builder().cmd("sh").cpu(1).mem("64MiB").saveFile("out.tsv") })
 	errors := root._verifyErrors()
 	test.isEqual([
 		"root → OOM[0]: saveFile: not in the root [\"stderr.txt\"]",
@@ -170,6 +170,47 @@ Test_historyText_noReason := func() {
 	]
 	test.isEqual("Attempts (2, backend cap 3):\n  #0 root fail → handler \"h\"\n  #1 h success (exit 0) → done",
 		fallback.historyText(hist, 3, "done"))
+}
+
+Test_historyText_infraErrorRestarts := func() {
+	hist := [
+		{ attempt: 0, plan: "root", result: "fail", reason: "InfraError", restart: 0 },
+		{ attempt: 1, plan: "root", result: "success", exitCode: 0 }
+	]
+	test.isEqual("Attempts (2, backend cap 3):\n  #0 root fail InfraError (restart 0) → restart\n  #1 root success (exit 0) → done",
+		fallback.historyText(hist, 3, "done"))
+}
+
+Test_composeMessage_infraErrorNeverStarted := func() {
+	refused := { result: "fail", failDetails: { reason: "InfraError" }, command: "x", meta: [], lastLogLines: [] }
+	test.isEqual("Failed to start: InfraError.\nCommand: x\nNo output was saved to logs", fallback.composeMessage(refused))
+}
+
+Test_infraErrorIsNotABlockReason := func() {
+	// the exec restarts on InfraError itself: no handler of a block may claim it
+	test.isTrue(is_undefined(fallback.REASONS.InfraError))
+}
+
+Test_infraRestartAllowed := func() {
+	test.isTrue(fallback.infraRestartAllowed(0, 3), "the first infrastructure failure of a budget of 3")
+	test.isTrue(fallback.infraRestartAllowed(1, 3), "the second")
+	test.isFalse(fallback.infraRestartAllowed(2, 3), "the third spends the budget")
+	test.isFalse(fallback.infraRestartAllowed(0, 1), "a budget of 1 restarts nothing")
+	test.isFalse(fallback.infraRestartAllowed(undefined, undefined), "a backend without the counts restarts nothing")
+}
+
+// Plan keys are unique within one policy only: both branches below have an unnamed "OOM[0]".
+// On a backend without RunCommand v3 the plan with the most RAM must run, not the last one the
+// walk saw under that key.
+Test_biggestOomFallback_acrossBranchesWithOneKey := func() {
+	a1 := _shell("a1").mem("64GiB")
+	a := _shell("a").mem("1GiB").fallbacks({ OOM: a1 })
+	b := _shell("b").mem("2GiB").fallbacks({ OOM: _shell("b1").mem("32GiB") })
+	root := _shell("root").fallbacks({ OOM: [{ builder: a }, { builder: b }] })
+
+	chosen := root._biggestOomFallback()
+	test.isEqual(a1._execBuilderId(), chosen.builder._execBuilderId(), "a1 has the most RAM")
+	test.isEqual("OOM[0]", chosen.plan)
 }
 
 Test_ramBytes := func() {

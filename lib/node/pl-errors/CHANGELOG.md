@@ -1,5 +1,24 @@
 # @milaboratories/pl-errors
 
+## 1.4.70
+
+### Patch Changes
+
+- @milaboratories/pl-client@3.27.2
+
+## 1.4.69
+
+### Patch Changes
+
+- @milaboratories/pl-client@3.27.1
+
+## 1.4.68
+
+### Patch Changes
+
+- Updated dependencies [30071dc]
+  - @milaboratories/pl-client@3.27.0
+
 ## 1.4.67
 
 ### Patch Changes

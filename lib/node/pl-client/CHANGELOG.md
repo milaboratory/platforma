@@ -1,5 +1,25 @@
 # @milaboratories/pl-client
 
+## 3.27.2
+
+### Patch Changes
+
+- Updated dependencies [a8e8cbd]
+  - @milaboratories/pl-model-common@1.58.0
+
+## 3.27.1
+
+### Patch Changes
+
+- Updated dependencies [067b04b]
+  - @milaboratories/pl-model-common@1.57.0
+
+## 3.27.0
+
+### Minor Changes
+
+- 30071dc: Add `LicensePayload` type and `decodeLicenseToken` helper, describing the decoded body of a Platforma license token next to the Maintenance API `license()` call that returns it. The type includes the optional `le` claim (the license's own expiration, independent of the short-lived token TTL `e`). Includes a test that fetches the license from a live backend and asserts the required payload fields are always present.
+
 ## 3.26.1
 
 ### Patch Changes

@@ -89,6 +89,9 @@ _FIELD_WORKDIR_IN := "workdirIn"
 
 // Outputs
 _FIELD_OUTCOME := "outcome"
+// v3 only, optional: the outcome of the run this command continues; the backend numbers the job's
+// attempts from it
+_FIELD_PREVIOUS_OUTCOME := "previousOutcome"
 _FIELD_WORKDIR_OUT := "workdirOut"
 
 /**
@@ -553,8 +556,8 @@ builder := func(workdir, ...initialState) {
 	commandName := ""
 	// RunCommand v3: a software failure is an outcome, not an error (exec fallbacks)
 	useV3 := false
-	attempt := 0
-	jobId := undefined
+	previousOutcome := undefined
+	restarted := false
 	stdout := "stdout.txt"
 	stderr := "stderr.txt"
 	nErrorLines := 200
@@ -578,15 +581,20 @@ builder := func(workdir, ...initialState) {
 		 * working directory and an `outcome` output instead of an error. Requires a backend with
 		 * RunCommand v3 (limits.getRunCommandV3Type).
 		 *
-		 * @param attemptIndex: int - the SDK attempt index of this command in its job, 0 first.
-		 * @param job: string | undefined - the job id shared by all attempts; undefined on the
-		 *             first attempt, where the backend takes this command's own id.
+		 * The backend numbers the attempts of a job and counts them against its limits: a command
+		 * that continues a job gives it the outcome of the run it continues.
+		 *
+		 * @param previous: map, optional - { outcome: reference, restarted: bool }: the outcome of
+		 *        the run this command continues (a fallback, or with restarted: the same plan
+		 *        again after an infrastructure failure); none for a job's first command.
 		 */
-		v3: func(attemptIndex, job) {
-			ll.assert(is_int(attemptIndex) && attemptIndex >= 0, "runcmd.builder.v3: attempt must be a non-negative integer")
+		v3: func(...previous) {
 			useV3 = true
-			attempt = attemptIndex
-			jobId = job
+			if len(previous) > 0 && !is_undefined(previous[0]) {
+				ll.assert(!is_undefined(previous[0].outcome), "runcmd.builder.v3: previous.outcome is required")
+				previousOutcome = previous[0].outcome
+				restarted = previous[0].restarted == true
+			}
 			return self
 		},
 
@@ -796,11 +804,11 @@ builder := func(workdir, ...initialState) {
 				dockerImageTag: options.dockerImageTag,
 				dockerEntrypoint: options.dockerEntrypoint
 			}
-			if useV3 && attempt > 0 {
-				buildOptions.attempt = attempt
+			if useV3 && restarted {
+				buildOptions.restarted = true
 			}
-			if useV3 && !is_undefined(jobId) {
-				buildOptions.jobId = jobId
+			if useV3 && !is_undefined(previousOutcome) {
+				runRes.createInputField(_FIELD_PREVIOUS_OUTCOME).set(previousOutcome)
 			}
 
 			optionsRes := smart.createValueResource(_RTYPE_RUN_COMMAND_OPTIONS, json.encode(buildOptions))

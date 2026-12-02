@@ -185,7 +185,11 @@ _newState := func() {
 		// test seams: render as on a backend without RunCommand v3 (_forceRunCommandV2()), or
 		// without WorkdirSave v3 (_forceWorkdirSaveV1())
 		forceRunCommandV2: false,
-		forceWorkdirSaveV1: false
+		forceWorkdirSaveV1: false,
+
+		// SDK-internal: the exec may run without cpu / ram requests, on its queue's defaults
+		// (_queueDefaultRequests())
+		queueDefaultRequests: false
 	}
 }
 
@@ -490,6 +494,15 @@ _planOf := func(st) {
 		// A VRAM formula computes gpuMemory at run time (in exec.tpl); leave the
 		// static quota's gpuMemory unset in that case, exactly as ram/cpu do.
 		if !is_undefined(st.gpuMemory) { quotaData.gpuMemory = st.gpuMemory }
+	}
+	// Every exec states what it needs: a queue's defaults fit no command in particular, and the
+	// telemetry, the block status panel and the resource formulas give a block what it takes to
+	// choose. A formula counts, as for a GPU above.
+	if !st.queueDefaultRequests {
+		ll.assert(!is_undefined(st.cpuRequest) || !is_undefined(st.cpuFormulaAst),
+			"exec.builder: a cpu request is required: call .cpu(cores) or .resources({ cpu: ... }). A queue's default fits no command in particular; the block run telemetry shows what a command really uses.")
+		ll.assert(!is_undefined(st.ramRequest) || !is_undefined(st.memFormulaAst),
+			"exec.builder: a ram request is required: call .mem(amount) or .resources({ ram: ... }). A queue's default fits no command in particular; the block run telemetry shows what a command really uses.")
 	}
 	// Scratch space stands on its own: it needs no cpu/ram companion, and a VRAM-style
 	// formula leaves the static field unset for the pure template to compute.
@@ -2049,28 +2062,10 @@ _makeBuilder := func(st) {
 				start = entries.GPUMissed[0].builder
 			}
 
-			builders := {}
-			candidates := []
-			walk := undefined
-			walk = func(b) {
-				entries := b._fallbackEntries()
-				if is_undefined(entries) || is_undefined(entries.OOM) {
-					return
-				}
-				for i, e in entries.OOM {
-					key := fallback.planKey("OOM", i, e)
-					builders[key] = e.builder
-					candidates = append(candidates, { key: key, ram: e.builder._ramRequest() })
-					// verify() has refused cycles
-					walk(e.builder)
-				}
-			}
-			walk(start)
-
-			key := fallback.biggestOomPlan(candidates)
-			if !is_undefined(key) {
-				start = builders[key]
-				startKey = key
+			chosen := start._biggestOomFallback()
+			if !is_undefined(chosen) {
+				start = chosen.builder
+				startKey = chosen.plan
 			}
 			if is_undefined(startKey) {
 				ll.print("exec.builder: the backend has no RunCommand v3, fallbacks are ignored; a failure is an error")
@@ -2084,6 +2079,38 @@ _makeBuilder := func(st) {
 
 		_execBuilderId: func() {
 			return string(st.id)
+		},
+
+		/**
+		 * The OOM fallback with the most RAM below this builder, through OOM handlers only (see
+		 * fallback.biggestOomPlan). Plan keys are unique within one policy only, so two branches
+		 * may both have an "OOM[0]": a candidate is told apart by its position in the walk.
+		 *
+		 * @return { plan: string, builder: builder } | undefined - none without OOM handlers
+		 */
+		_biggestOomFallback: func() {
+			candidates := []
+			found := []
+			walk := undefined
+			walk = func(b) {
+				entries := b._fallbackEntries()
+				if is_undefined(entries) || is_undefined(entries.OOM) {
+					return
+				}
+				for i, e in entries.OOM {
+					found = append(found, { plan: fallback.planKey("OOM", i, e), builder: e.builder })
+					candidates = append(candidates, { key: string(len(found) - 1), ram: e.builder._ramRequest() })
+					// verify() has refused cycles
+					walk(e.builder)
+				}
+			}
+			walk(self)
+
+			position := fallback.biggestOomPlan(candidates)
+			if is_undefined(position) {
+				return undefined
+			}
+			return found[int(position)]
 		},
 
 		// the RAM request as given: a static one, or the static fallback of a RAM formula
@@ -2123,6 +2150,16 @@ _makeBuilder := func(st) {
 		 */
 		_forceWorkdirSaveV1: func() {
 			st.forceWorkdirSaveV1 = true
+			return self
+		},
+
+		/**
+		 * SDK-internal: lets this exec run without cpu / ram requests, on the defaults of its
+		 * queue, as every exec could before the requests became mandatory. For the SDK's own
+		 * commands whose caller gave no requests; not for blocks.
+		 */
+		_queueDefaultRequests: func() {
+			st.queueDefaultRequests = true
 			return self
 		},
 

@@ -108,11 +108,13 @@ inputSchema := {
 	"fallbackPolicy,?": "any",
 	"attemptCtx,?": {
 		attempt: "number",
-		jobId: "string",
 		plan: "string",
 		restart: "number",
+		"restarted,?": "bool",
 		history: ["any"]
 	},
+	// the outcome of the run this attempt continues: the backend numbers the job's attempts from it
+	"previousOutcome,?": "any",
 	"streamCollections,?": "any",
 	"execImplTpl,?": "any",
 	// RunCommand v2 only: the fallback plan run in place of the root, for the attempts output
@@ -370,8 +372,9 @@ self.body(func(inputs) {
 	mainRunBuilder.stderr(runOptions.stderr)
 	mainRunBuilder.nErrorLines(runOptions.nErrorLines)
 	queue := runOptions.queue
-	// The outcome router serves fallbacks and the restart of a lost working directory. An exec
-	// with neither, on a backend without WorkdirSave v3, keeps the RunCommand v2 path: the router
+	// The outcome router serves fallbacks and restarts after an infrastructure failure (RunCommand
+	// v3 only: on the v2 path an infrastructure failure is the job's error). An exec without
+	// fallbacks, on a backend without WorkdirSave v3, keeps the RunCommand v2 path: the router
 	// would only add renders between the command and its save, and their latency (an existing
 	// exec-heavy pframes test timed out on it in CI).
 	routed := !is_undefined(inputs.fallbackPlans) || !is_undefined(inputs.attemptCtx) ||
@@ -390,8 +393,16 @@ self.body(func(inputs) {
 
 	ctx := inputs.attemptCtx // undefined on attempt 0
 	attempt := is_undefined(ctx) ? 0 : ctx.attempt
-	// attempt 0 leaves jobId unset: the backend takes the RunCommand's own id
-	mainRunBuilder.v3(attempt, is_undefined(ctx) ? undefined : ctx.jobId)
+	// the backend numbers the job's attempts: a job's first command has no previous run, a fallback
+	// or a restart continues one
+	if is_undefined(self.rawInputs().previousOutcome) {
+		mainRunBuilder.v3()
+	} else {
+		mainRunBuilder.v3({
+			outcome: self.rawInputs().previousOutcome.getValue(),
+			restarted: !is_undefined(ctx) && ctx.restarted == true
+		})
+	}
 	run := mainRunBuilder.build()
 
 	raw := self.rawInputs()
@@ -414,17 +425,31 @@ self.body(func(inputs) {
 	if !is_undefined(inputs[execConstants.META_INPUT_FORCE_WORKDIR_SAVE_V1]) {
 		routerInputs.forceWorkdirSaveV1 = true
 	}
-	router := render.createEphemeral(routerTpl, routerInputs)
 
-	// one manager per streamed file, live on this attempt's workdir, ending on this attempt's own
-	// file, which the router saves on success and on a failure alike
-	managers := {}
-	streams := {}
+	// one live stream per streamed file, on this attempt's workdir; with collections the router
+	// gets them, to end a failed attempt's manager on its own file (stream.attemptFailed)
+	live := {}
 	if !is_undefined(settings.filesToStream) {
 		for fName in settings.filesToStream {
-			streams[fName] = stream.createWithLive(wdBefore, fName, router.output("streamOwn").getFutureInputField(fName))
-			managers[fName] = streams[fName].manager
+			live[fName] = stream.createLive(wdBefore, fName)
 		}
+	}
+	if !is_undefined(inputs.streamCollections) && len(live) > 0 {
+		liveMap := smart.ephemeralMapBuilder()
+		for fName, l in live {
+			liveMap.addRef(fName, l)
+		}
+		routerInputs.liveStreams = liveMap.build()
+	}
+	router := render.createEphemeral(routerTpl, routerInputs)
+
+	// one manager per streamed file, ending on this attempt's own file, which the router saves on
+	// success and on a failure alike
+	managers := {}
+	streams := {}
+	for fName, l in live {
+		managers[fName] = stream.managerOf(l, router.output("streamOwn").getFutureInputField(fName))
+		streams[fName] = { manager: managers[fName], live: l }
 	}
 	if !is_undefined(inputs.streamCollections) {
 		// attempt 0 of a job, not a restart of it: no attempt context
