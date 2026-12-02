@@ -113,13 +113,33 @@ export function registerProjectTools(server: ToolRegistrar, ctx: ToolContext): v
         "`template-v1` YAML the application's Export Project as Template… writes, unchanged, so " +
         "the application's import reads it. All or nothing: when any block cannot be written, " +
         "nothing is exported and the error names every such block (id, label, reason).\n\n" +
-        "Returns `{ yaml, fileHandles }`. `fileHandles` lists each import file handle the params " +
-        "hold: `blockId`, `paramsPath`, `handle`, and the file it names (`localPath`, or " +
-        "`storage` and `storagePath`). Handles work only on the desktop that made them; on " +
-        "another, replace each with a handle of the file there (get_file_handles).",
-      inputSchema: z.object({ projectId: projectIdInput.describe("Project ID") }),
+        "Returns `{ sha256, totalLength, yaml, nextOffset?, fileHandlesTotal, fileHandles, " +
+        "nextFileHandlesOffset? }`. A large template comes in pieces: while there is " +
+        "`nextOffset`, call again with `offset: nextOffset`; the pieces joined are the file. " +
+        "Each call exports anew, so if `sha256` changes, the project changed: start over. " +
+        "`fileHandles` page the same way, with `fileHandlesOffset` (and `offset: totalLength` " +
+        "once the YAML is done).\n\n" +
+        "Each file handle the params hold: `blockId`, `paramsPath`, `handle`, and the file it " +
+        "names (`localPath`, or `storage` and `storagePath`). Handles work only on the desktop " +
+        "that made them; on another, replace each with a handle of the file there " +
+        "(get_file_handles).",
+      inputSchema: z.object({
+        projectId: projectIdInput.describe("Project ID"),
+        offset: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe("Where the YAML piece starts, in characters (default 0): a `nextOffset`."),
+        fileHandlesOffset: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe("The first file handle to list (default 0): a `nextFileHandlesOffset`."),
+      }),
     },
-    async ({ projectId }) => {
+    async ({ projectId, offset, fileHandlesOffset }) => {
       const ml = ctx.requireMl();
       return await exportProjectTemplate(
         {
@@ -127,6 +147,7 @@ export function registerProjectTools(server: ToolRegistrar, ctx: ToolContext): v
           exportProjectAsTemplate: (id) => ml.exportProjectAsTemplate(id),
         },
         projectId,
+        { offset, fileHandlesOffset },
       );
     },
   );

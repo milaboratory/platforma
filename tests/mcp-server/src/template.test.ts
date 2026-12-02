@@ -22,7 +22,10 @@ const downloadFileSpec = {
 };
 
 type Exported = {
+  sha256: string;
+  totalLength: number;
   yaml: string;
+  nextOffset?: number;
   fileHandles: {
     blockId: string;
     paramsPath: string;
@@ -86,6 +89,10 @@ test(
         const exported = (await call(client, "export_project_template", {
           projectId,
         })) as Exported;
+
+        // A small project comes whole, in one answer.
+        expect(exported.nextOffset).toBeUndefined();
+        expect(exported.totalLength).toBe(exported.yaml.length);
 
         // The text is what the app's own import parses, and lists the blocks in project order.
         const parsed = parseProjectTemplateV1Yaml(exported.yaml);
