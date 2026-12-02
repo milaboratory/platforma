@@ -39,10 +39,13 @@ const SDK_TYPES: Record<string, string> = {
   PColumnSpec:
     "/** Spec of a column, as tool results show it. */\ntype PColumnSpec = Record<string, unknown>;",
   DatasetSelection:
-    "/** A picked dataset: its column, an optional filter, and enrichments attached to it. */\n" +
+    "/** A picked dataset: its column, an optional filter, and enrichments attached to it. " +
+    "An enrichment is a column the block's dataset option offers with the dataset: copy each " +
+    "from `enrichments` of that option in the block's option outputs (get_block_outputs); " +
+    "never build one. */\n" +
     'type DatasetSelection = { readonly __isDatasetSelection: "v1"; readonly primary: ' +
     '{ readonly __isPrimaryRef: "v1"; readonly column: PlRef; readonly filter?: PlRef }; ' +
-    "readonly enrichments?: readonly unknown[] };",
+    "readonly enrichments?: readonly { readonly id: ColumnUniversalId; readonly label: string }[] };",
   CanonicalizedJson:
     "/** JSON text of a value of type T, in canonical form. */\n" +
     "type CanonicalizedJson<T = unknown> = string;",
@@ -54,7 +57,7 @@ const SDK_TYPE_USES: Record<string, string[]> = {
   GlobalPObjectId: ["PlRef"],
   SUniversalPColumnId: ["ColumnUniversalId"],
   PTableColumnId: ["AxisId", "ColumnUniversalId"],
-  DatasetSelection: ["PlRef"],
+  DatasetSelection: ["PlRef", "ColumnUniversalId"],
 };
 
 /** `import { A, type B, C as D } from "@platforma-sdk/…"` (or `@milaboratories/…`), one line. */
