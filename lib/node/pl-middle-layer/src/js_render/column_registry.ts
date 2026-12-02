@@ -8,6 +8,7 @@ import {
   ResultPoolEntriesProvider,
   SpecOverrides,
   type ColumnEntriesProvider,
+  type ColumnUniversalId,
   type PColumn,
   type PColumnSpec,
   type PObjectId,
@@ -74,6 +75,7 @@ export function resolveColumnSpec(
  * a rich id are NOT reconstructed here — they are applied by the query nodes
  * (`sliceAxes` / `specOverride`) that wrap this leaf in the def, so reconstructing
  * would double-apply them. Only the explicit `overrides` argument is folded in.
+ * The column keeps `id` as given, a rich id included: the PFrame driver takes it as the column's id.
  *
  * Throws when the id is not in the registry or the column has no resolved spec.
  * A `.data` field that has not yet materialised yields an empty value list — the
@@ -82,7 +84,7 @@ export function resolveColumnSpec(
  */
 export function resolvePColumnById(
   registry: ColumnRegistry<PlTreeNodeAccessor>,
-  id: PObjectId,
+  id: ColumnUniversalId,
   overrides?: SpecOverrides,
 ): PColumn<PColumnValues | PlTreeNodeAccessor> {
   const pid = extractPObjectId(id);

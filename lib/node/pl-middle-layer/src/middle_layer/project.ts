@@ -71,9 +71,21 @@ import type {
   BlockSettings,
   BlockStateInternalV3,
 } from "@milaboratories/pl-model-middle-layer";
-import { asBlockId, type BlockId, type ColumnLink } from "@milaboratories/pl-model-common";
+import {
+  asBlockId,
+  type BlockId,
+  type ColumnLink,
+  type ColumnUniversalId,
+} from "@milaboratories/pl-model-common";
 import { activeConfigs } from "./active_cfg";
-import { poolColumns, type PoolColumns, type PoolColumnsQuery } from "./pool_columns";
+import {
+  poolColumns,
+  poolColumnsById,
+  type PoolColumn,
+  type PoolColumns,
+  type PoolColumnsQuery,
+} from "./pool_columns";
+import { poolFrame, type PoolFrame } from "./pool_frame";
 import { NavigationStates } from "./navigation_states";
 import {
   checkBlockFlag,
@@ -1196,6 +1208,30 @@ export class Project {
    */
   public getPoolColumns(query: PoolColumnsQuery = {}): Computable<PoolColumns> {
     return poolColumns(this.projectTree.entry(), query, this.env);
+  }
+
+  /**
+   * Returns a computable of the result-pool columns `ids` stand for, in their order, as the block
+   * `viewAs` sees the pool (default: every block's); `undefined` for an id that is no column of
+   * it. Each id is looked up directly, so it finds a column {@link getPoolColumns} leaves out for
+   * having the same spec as another (see {@link poolColumnsById}). Not kept by the project.
+   */
+  public getPoolColumnsById(
+    ids: readonly ColumnUniversalId[],
+    viewAs?: BlockId,
+  ): Computable<(PoolColumn | undefined)[]> {
+    return poolColumnsById(this.projectTree.entry(), ids, viewAs);
+  }
+
+  /**
+   * Returns a computable of a PFrame over result-pool columns of the project, by their ids (see
+   * {@link poolFrame}): what the values of a pool column are read from. A column that is unknown,
+   * not ready, without data or failed, or whose id filters an axis, is refused, and nothing is
+   * built. The frame is built when the value is asked for and released by the computable's
+   * `resetState()`; the computable is not kept by the project, so its owner must reset it.
+   */
+  public createPoolFrame(ids: readonly ColumnUniversalId[]): Computable<PoolFrame> {
+    return poolFrame(this.projectTree.entry(), ids, this.env);
   }
 
   /**
