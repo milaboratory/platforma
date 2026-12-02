@@ -5,22 +5,26 @@
  */
 const SDK_TYPES: Record<string, string> = {
   PlRef:
-    "/** Object form of a leaf column id from another block; copy `ref` from a block's " +
-    "option outputs (get_block_outputs). */\n" +
+    "/** Object form of a leaf GlobalPObjectId; copy `ref` from a block's option outputs " +
+    "(get_block_outputs). */\n" +
     "type PlRef = { __isRef: true; blockId: string; name: string; requireEnrichments?: true };",
   PlId: "/** Id made by Platforma: 24 base32 characters. */\ntype PlId = string;",
   ImportFileHandle:
     "/** Handle of a file to import into a block. Copy it from a tool result. */\n" +
     "type ImportFileHandle = `upload://upload/${string}` | `index://index/${string}`;",
-  PObjectId: "/** Same as ColumnUniversalId. */\ntype PObjectId = string;",
+  PObjectId:
+    "/** A leaf column id only: a block's own column (local) or another block's " +
+    "(GlobalPObjectId); never a filtered, discovered or overridden id. */\n" +
+    "type PObjectId = string;",
   GlobalPObjectId:
     "/** Canonical JSON of a PlRef without requireEnrichments: the `columnId` list_columns " +
     "and get_block_outputs give a column of another block. */\n" +
     "type GlobalPObjectId = string;",
   SUniversalPColumnId: "/** Same as ColumnUniversalId. */\ntype SUniversalPColumnId = string;",
   ColumnUniversalId:
-    "/** Any `columnId` a tool gives (list_columns, get_block_outputs summaries, " +
-    "query_table headers), copied whole. */\n" +
+    "/** Any form of column id, leaf or not. Block workflows resolve leaf ids only today: " +
+    "for a block field copy the id the block offers in its option outputs, or a leaf " +
+    "`columnId` or `ref`. */\n" +
     "type ColumnUniversalId = string;",
   ColumnValueId:
     "/** One value of one column; copy from `valueIds` of get_column_values; never build it. */\n" +
@@ -46,7 +50,7 @@ const SDK_TYPES: Record<string, string> = {
 
 /** SDK types the short declaration of a type refers to. */
 const SDK_TYPE_USES: Record<string, string[]> = {
-  PObjectId: ["ColumnUniversalId"],
+  PObjectId: ["GlobalPObjectId"],
   GlobalPObjectId: ["PlRef"],
   SUniversalPColumnId: ["ColumnUniversalId"],
   PTableColumnId: ["AxisId", "ColumnUniversalId"],
