@@ -276,6 +276,34 @@ describe.each(eras)("to a $era client", (era) => {
     test("a tool without arguments takes an empty object", () => {
       expect(inputSchemaOf("ping")).toEqual({ type: "object", properties: {} });
     });
+
+    // Every schema is sent to the agent at the start of each session. A sub-schema used at several
+    // places is inlined at each of them unless it has an id, which once made list_pool_columns
+    // 40,817 characters. The largest schema is list_pool_columns at about 6,700 characters; 8,000
+    // leaves it room to grow by a few arguments, while an inlined selector or filter tree (several
+    // times larger) does not fit.
+    test("no argument schema is larger than 8,000 characters", () => {
+      const large = tools
+        .map((tool) => ({ name: tool.name, size: JSON.stringify(tool.inputSchema).length }))
+        .filter(({ size }) => size > 8000);
+      expect(large).toEqual([]);
+    });
+
+    test("a shared sub-schema is sent once, under `$defs`, and every reference resolves", () => {
+      const defs = inputSchemaOf("list_pool_columns").$defs;
+      expect(Object.keys(defs ?? {})).toEqual(
+        expect.arrayContaining(["ColumnSelector", "RelaxedColumnSelector", "PColumnSelector"]),
+      );
+      for (const tool of tools) {
+        const json = JSON.stringify(tool.inputSchema);
+        const refs = [...json.matchAll(/"\$ref":"#\/\$defs\/([^"]+)"/g)].map((m) => m[1]);
+        const known = Object.keys(tool.inputSchema.$defs ?? {});
+        expect({ tool: tool.name, missing: refs.filter((r) => !known.includes(r)) }).toEqual({
+          tool: tool.name,
+          missing: [],
+        });
+      }
+    });
   });
 
   test("arguments of the wrong type are refused before the tool runs", async () => {
