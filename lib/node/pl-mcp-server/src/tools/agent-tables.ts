@@ -74,16 +74,25 @@ export interface TableRequest {
   sort?: TableSortKey[];
 }
 
+// The schemas used more than once carry an `id`: the JSON Schema a client is sent then defines each
+// once under `$defs` and refers to it, instead of repeating a reference at every leaf of the filter
+// (12 kB of arguments for create_table otherwise).
+
 const domainInput = z.record(z.string(), z.string());
 
-const refInput: z.ZodType<TableColumnRef> = z.union([
-  z.strictObject({ column: columnIdInput }),
-  z.strictObject({
-    axis: z.string().min(1),
-    domain: domainInput.optional(),
-    contextDomain: domainInput.optional(),
-  }),
-]);
+/** A column id of `create_table`, as `columnIdInput` takes it. */
+const tableColumnIdInput = columnIdInput.meta({ id: "ColumnId" });
+
+const refInput: z.ZodType<TableColumnRef> = z
+  .union([
+    z.strictObject({ column: tableColumnIdInput }),
+    z.strictObject({
+      axis: z.string().min(1),
+      domain: domainInput.optional(),
+      contextDomain: domainInput.optional(),
+    }),
+  ])
+  .meta({ id: "TableColumnRef" });
 
 const leafInput = z.union([
   z.strictObject({ type: z.enum(["isNA", "isNotNA"]), column: refInput }),
@@ -142,13 +151,15 @@ const leafInput = z.union([
 ]);
 
 /** A table filter as an agent writes it. */
-export const tableFilterInput: z.ZodType<TableFilter> = z.lazy(() =>
-  z.union([
-    leafInput,
-    z.strictObject({ type: z.literal("not"), filter: tableFilterInput }),
-    z.strictObject({ type: z.enum(["and", "or"]), filters: z.array(tableFilterInput).min(1) }),
-  ]),
-);
+export const tableFilterInput: z.ZodType<TableFilter> = z
+  .lazy(() =>
+    z.union([
+      leafInput,
+      z.strictObject({ type: z.literal("not"), filter: tableFilterInput }),
+      z.strictObject({ type: z.enum(["and", "or"]), filters: z.array(tableFilterInput).min(1) }),
+    ]),
+  )
+  .meta({ id: "TableFilter" });
 
 const sortKeyFields = {
   ascending: z.boolean().optional(),
@@ -159,7 +170,7 @@ const sortKeyFields = {
 export const tableSortInput: z.ZodType<TableSortKey[]> = z
   .array(
     z.union([
-      z.strictObject({ column: columnIdInput, ...sortKeyFields }),
+      z.strictObject({ column: tableColumnIdInput, ...sortKeyFields }),
       z.strictObject({
         axis: z.string().min(1),
         domain: domainInput.optional(),
@@ -861,7 +872,7 @@ export function registerAgentTableTools(server: ToolRegistrar, ctx: ToolContext)
       inputSchema: z.object({
         projectId: projectIdInput.describe("Project ID"),
         columns: z
-          .array(columnIdInput)
+          .array(tableColumnIdInput)
           .min(1)
           .max(MAX_TABLE_COLUMNS)
           .describe(
@@ -874,7 +885,7 @@ export function registerAgentTableTools(server: ToolRegistrar, ctx: ToolContext)
           .optional()
           .describe("How `columns` are joined: `inner` (default) or `full`."),
         secondary: z
-          .array(columnIdInput)
+          .array(tableColumnIdInput)
           .max(MAX_TABLE_COLUMNS)
           .optional()
           .describe(

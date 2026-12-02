@@ -308,9 +308,9 @@ describe.each(eras)("to a $era client", (era) => {
 
     // Every schema is sent to the agent at the start of each session. A sub-schema used at several
     // places is inlined at each of them unless it has an id, which once made list_pool_columns
-    // 40,817 characters. The largest schema is list_pool_columns at about 6,700 characters; 8,000
-    // leaves it room to grow by a few arguments, while an inlined selector or filter tree (several
-    // times larger) does not fit.
+    // 40,817 characters and create_table 12,757. The largest schemas are list_pool_columns at about
+    // 6,700 characters and create_table at about 6,300; 8,000 leaves them room to grow by a few
+    // arguments, while an inlined selector or filter tree (several times larger) does not fit.
     test("no argument schema is larger than 8,000 characters", () => {
       const large = tools
         .map((tool) => ({ name: tool.name, size: JSON.stringify(tool.inputSchema).length }))
@@ -322,6 +322,9 @@ describe.each(eras)("to a $era client", (era) => {
       const defs = inputSchemaOf("list_pool_columns").$defs;
       expect(Object.keys(defs ?? {})).toEqual(
         expect.arrayContaining(["ColumnSelector", "RelaxedColumnSelector", "PColumnSelector"]),
+      );
+      expect(Object.keys(inputSchemaOf("create_table").$defs ?? {})).toEqual(
+        expect.arrayContaining(["TableFilter", "TableColumnRef", "ColumnId"]),
       );
       for (const tool of tools) {
         const json = JSON.stringify(tool.inputSchema);
