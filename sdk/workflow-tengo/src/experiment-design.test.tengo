@@ -11,6 +11,8 @@ TestSpecIdentifiesADesign := func() {
 	test.isEqual(spec.annotations["pl7.app/label"], "Campaign 1")
 	// a design has no axes, but every spec in the pool is read as if it had
 	test.isEqual(spec.axesSpec, [])
+	// EXPERIMENT_DESIGN_ID_DOMAIN on the reader side
+	test.isEqual(design.ID_DOMAIN, "pl7.app/design/designId")
 }
 
 TestSampleAxisIsCarriedAsJson := func() {

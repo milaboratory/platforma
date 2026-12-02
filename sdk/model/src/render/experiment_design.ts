@@ -7,12 +7,14 @@
 import type {
   ExperimentDesignData,
   ExperimentDesignSpec,
+  GlobalPObjectId,
   Option,
   PObjectSpec,
   PlRef,
 } from "@milaboratories/pl-model-common";
 import {
   EXPERIMENT_DESIGN_SCHEMA_VERSION,
+  createGlobalPObjectId,
   isExperimentDesignSpec,
 } from "@milaboratories/pl-model-common";
 import { getCfgRenderCtx } from "../internal";
@@ -23,6 +25,8 @@ import { TreeNodeAccessor } from "./accessor";
 export type ExperimentDesign = {
   /** What a block stores to remember this choice. */
   readonly ref: PlRef;
+  /** The same address as an id, which is what the design's tensor ids carry. */
+  readonly id: GlobalPObjectId;
   readonly spec: ExperimentDesignSpec;
   /**
    * The design itself, or undefined while the object is still being computed. Throws when the
@@ -54,7 +58,12 @@ function readData(ref: PlRef): ExperimentDesignData | undefined {
 
 function designOf(ref: PlRef, spec: PObjectSpec): ExperimentDesign | undefined {
   if (!isExperimentDesignSpec(spec)) return undefined;
-  return { ref, spec, getData: () => readData(ref) };
+  return {
+    ref,
+    id: createGlobalPObjectId(ref.blockId, ref.name),
+    spec,
+    getData: () => readData(ref),
+  };
 }
 
 /**

@@ -19,6 +19,8 @@ KIND := "ExperimentDesign"
 NAME := "pl7.app/design"
 SAMPLE_AXIS_ANNOTATION := "pl7.app/design/sampleAxis"
 SAMPLES_ANNOTATION := "pl7.app/design/samples"
+// where a publisher files its own id for a design; a reader identifies a design by its ref
+ID_DOMAIN := "pl7.app/design/designId"
 
 /**
  * What `spec` and `export` take. The axis is checked for the one field a reader needs; the
@@ -107,6 +109,7 @@ export ll.toStrict({
 	NAME: NAME,
 	SAMPLE_AXIS_ANNOTATION: SAMPLE_AXIS_ANNOTATION,
 	SAMPLES_ANNOTATION: SAMPLES_ANNOTATION,
+	ID_DOMAIN: ID_DOMAIN,
 	spec: designSpec,
 	publish: exportDesign
 })

@@ -1,6 +1,6 @@
 import type { AxisId } from "../drivers/pframe/spec/spec";
 import { CanonicalizedJson, canonicalizeJson, parseJson, parseJsonSafely } from "../json";
-import type { PObjectSpec } from "./spec";
+import { isGlobalPObjectId, type GlobalPObjectId, type PObjectSpec } from "./spec";
 import { Branded } from "@milaboratories/helpers";
 
 /**
@@ -26,8 +26,8 @@ export const EXPERIMENT_DESIGN_SAMPLE_AXIS_ANNOTATION = "pl7.app/design/sampleAx
 export const EXPERIMENT_DESIGN_SAMPLES_ANNOTATION = "pl7.app/design/samples";
 
 /**
- * Domain key the publishing block files a design's own id under. A block stores that id rather
- * than the ref, so a choice survives the design being republished.
+ * Domain key the publishing block files a design's own id under, to tell its designs apart. It is
+ * unique only inside that block, so a reader identifies a design by its pool address instead.
  */
 export const EXPERIMENT_DESIGN_ID_DOMAIN = "pl7.app/design/designId";
 
@@ -144,19 +144,19 @@ export function designPositionKey(position: DesignPosition): string {
 
 /**
  * One tensor of one design, as a block stores a choice of it. The design is addressed by its
- * object id, the tensor by the key it has inside that design; recurrence is a design's only one
+ * pool address (`createGlobalPObjectId` of its ref), the tensor by the key it has inside that design; recurrence is a design's only one
  * and so carries no tensor key. Tensor keys are opaque: they are never parsed.
  */
 export type DesignTensorKey =
   | {
       readonly __isDesignTensor: true;
-      readonly design: string;
+      readonly design: GlobalPObjectId;
       readonly type: Exclude<DesignTensorType, "recurrence">;
       readonly tensor: string;
     }
   | {
       readonly __isDesignTensor: true;
-      readonly design: string;
+      readonly design: GlobalPObjectId;
       readonly type: "recurrence";
     };
 
@@ -169,7 +169,7 @@ export type DesignTensorId = Branded<CanonicalizedJson<DesignTensorKey>, "Design
 export function isDesignTensorKey(obj: unknown): obj is DesignTensorKey {
   if (typeof obj !== "object" || obj === null) return false;
   if (!("__isDesignTensor" in obj) || obj.__isDesignTensor !== true) return false;
-  if (!("design" in obj) || typeof obj.design !== "string") return false;
+  if (!("design" in obj) || !isGlobalPObjectId(obj.design)) return false;
   if (!("type" in obj)) return false;
   if (obj.type === "recurrence") return !("tensor" in obj);
   if (obj.type !== "trajectory" && obj.type !== "partition" && obj.type !== "panel") return false;
@@ -244,7 +244,10 @@ export function experimentDesignSamples(spec: ExperimentDesignSpec): string[] | 
 }
 
 /** Every tensor of a design, as the ids a block stores a choice of. In section order. */
-export function designTensorIds(design: string, data: ExperimentDesignData): DesignTensorId[] {
+export function designTensorIds(
+  design: GlobalPObjectId,
+  data: ExperimentDesignData,
+): DesignTensorId[] {
   const of = (type: Exclude<DesignTensorType, "recurrence">, tensors: Record<string, unknown>) =>
     Object.keys(tensors).map((tensor) =>
       designTensorId({ __isDesignTensor: true, design, type, tensor }),
@@ -323,7 +326,10 @@ export type DesignAnalysis = {
  * Separate roots of one design never join, which is what keeps a ratio from crossing two
  * libraries. A trajectory named by the arms of two panels joins the first of them.
  */
-export function designAnalyses(design: string, data: ExperimentDesignData): DesignAnalysis[] {
+export function designAnalyses(
+  design: GlobalPObjectId,
+  data: ExperimentDesignData,
+): DesignAnalysis[] {
   const id = (type: Exclude<DesignTensorType, "recurrence">, tensor: string) =>
     designTensorId({ __isDesignTensor: true, design, type, tensor });
   const out: DesignAnalysis[] = [];

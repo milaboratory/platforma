@@ -1,5 +1,8 @@
 import type { ExperimentDesignData, PObjectSpec, PlRef } from "@milaboratories/pl-model-common";
-import { EXPERIMENT_DESIGN_SCHEMA_VERSION } from "@milaboratories/pl-model-common";
+import {
+  EXPERIMENT_DESIGN_SCHEMA_VERSION,
+  createGlobalPObjectId,
+} from "@milaboratories/pl-model-common";
 import { afterEach, describe, expect, test } from "vitest";
 import {
   deriveExperimentDesignOptions,
@@ -84,6 +87,7 @@ describe("experimentDesign", () => {
   test("reads the design a ref points at", () => {
     pool([{ ref: ref("design.d1"), obj: designSpec("Campaign 1") }]);
     expect(experimentDesign(ref("design.d1"))?.spec.kind).toBe("ExperimentDesign");
+    expect(experimentDesign(ref("design.d1"))?.id).toBe(createGlobalPObjectId("b1", "design.d1"));
   });
 
   test("is undefined for a ref to something that is not a design", () => {

@@ -20,10 +20,13 @@ import {
   type DesignTensorLabel,
   type ExperimentDesignData,
 } from "./design";
+import { createGlobalPObjectId } from "./spec";
+
+const design = createGlobalPObjectId("b1", "design.d1");
 
 const trajectory: DesignTensorKey = {
   __isDesignTensor: true,
-  design: "D5GESBNYMLGPUIEO2LUJAUI4",
+  design,
   type: "trajectory",
   tensor: "S1+S2",
 };
@@ -37,7 +40,7 @@ describe("designTensorId", () => {
     const other: DesignTensorKey = {
       tensor: "S1+S2",
       type: "trajectory",
-      design: "D5GESBNYMLGPUIEO2LUJAUI4",
+      design,
       __isDesignTensor: true,
     };
     expect(designTensorId(other)).toBe(designTensorId(trajectory));
@@ -46,11 +49,15 @@ describe("designTensorId", () => {
   test("recurrence is a design's only one, so it carries no tensor", () => {
     const recurrence: DesignTensorKey = {
       __isDesignTensor: true,
-      design: "D",
+      design,
       type: "recurrence",
     };
     expect(isDesignTensorKey(recurrence)).toBe(true);
     expect(isDesignTensorKey({ ...recurrence, tensor: "S1" })).toBe(false);
+  });
+
+  test("a design is named by its pool address, not by the id its publisher gave it", () => {
+    expect(isDesignTensorKey({ ...trajectory, design: "d1" })).toBe(false);
   });
 });
 
@@ -61,17 +68,13 @@ describe("isDesignTensorId", () => {
 
   test("a tensor key of another kind is not", () => {
     expect(isDesignTensorId(JSON.stringify({ ...trajectory, type: "panels" }))).toBe(false);
-    expect(isDesignTensorId(JSON.stringify({ design: "D", type: "panel", tensor: "S1" }))).toBe(
-      false,
-    );
+    expect(isDesignTensorId(JSON.stringify({ design, type: "panel", tensor: "S1" }))).toBe(false);
   });
 
   test("text that is not json is not", () => {
     expect(isDesignTensorId("trajectory-1")).toBe(false);
   });
 });
-
-const design = "D5GESBNYMLGPUIEO2LUJAUI4";
 
 /** Two arms off one pool: a panning line and a control, as the canvas draws them. */
 const data: ExperimentDesignData = {
