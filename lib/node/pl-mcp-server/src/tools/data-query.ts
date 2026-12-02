@@ -14,7 +14,8 @@ import {
   type PColumnIdAndSpec,
   type PFrameDriver,
   createColumnValueIds,
-  isColumnUniversalId,
+  extractPObjectId,
+  isGlobalPObjectId,
   type PTableRecordFilter,
   type PTableShape,
   type TableRange,
@@ -422,10 +423,13 @@ export async function columnValuesResult(
     if (v === null) naDropped++;
     else values.push(v);
   }
-  // A picked value is named by its ColumnValueId; only a column's own values have one.
+  // A picked value is named by its ColumnValueId; only a column's own values have one, and only
+  // a column other blocks can refer to: one whose leaf is a block's export (GlobalPObjectId), not
+  // a column local to the block that made the frame.
+  const valueColumn = axisSpec === undefined ? parseColumnId(columnId) : undefined;
   const valueIds =
-    axisSpec === undefined && isColumnUniversalId(columnId)
-      ? createColumnValueIds({ column: columnId, values: values.map(String) })
+    valueColumn !== undefined && isGlobalPObjectId(extractPObjectId(valueColumn))
+      ? createColumnValueIds({ column: valueColumn, values: values.map(String) })
       : undefined;
   return textResult(
     {
@@ -741,7 +745,8 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
         "block offers for a value of its data (a sample, a chain, a gene…). Result: `{ " +
         "columnId, axis?, valueType, count, overflow, naDropped?, values, valueIds? }`; " +
         "`valueIds` holds the ColumnValueId of each value, in the same order: copy it into a " +
-        "block that picks values. `overflow: true` means there are more than `limit` values. " +
+        "block that picks values. `valueIds` come only for columns other blocks can refer to " +
+        "(a block's export); a column local to one block, or an axis, gives none. `overflow: true` means there are more than `limit` values. " +
         "Missing values (NA) are left out. Column ids come from list_columns or the PFrame " +
         "summaries of get_block_outputs.",
       inputSchema: z.object({
