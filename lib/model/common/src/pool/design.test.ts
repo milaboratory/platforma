@@ -11,13 +11,15 @@ import {
   experimentDesignId,
   experimentDesignSampleAxis,
   designTensorId,
-  designTensorIds,
+  designTensorKeys,
   designTensorSamples,
   isDesignTensorId,
   isDesignTensorKey,
+  isDesignTensorLocalKey,
   parseDesignTensorId,
   type DesignLabelColumn,
-  type DesignTensorKey,
+  type DesignTensorId,
+  type DesignTensorLocalKey,
   type DesignTensorLabel,
   type ExperimentDesignData,
 } from "./design";
@@ -26,50 +28,51 @@ import { Annotation, Domain } from "../drivers/pframe/spec/spec";
 
 const design = createGlobalPObjectId("b1", "design.d1");
 
-const trajectory: DesignTensorKey = {
-  __isDesignTensor: true,
-  design,
-  type: "trajectory",
-  tensor: "S1+S2",
-};
+const trajectory: DesignTensorLocalKey = { type: "trajectory", tensor: "S1+S2" };
 
 describe("designTensorId", () => {
-  test("an id parses back into the key it was made of", () => {
-    expect(parseDesignTensorId(designTensorId(trajectory))).toEqual(trajectory);
+  test("an id parses back into the design and the key it was made of", () => {
+    const parsed = parseDesignTensorId(designTensorId(design, trajectory));
+    expect(parsed).toEqual({ ...trajectory, __isDesignTensor: true, design });
   });
 
   test("the same tensor written two ways gives one id", () => {
-    const other: DesignTensorKey = {
-      tensor: "S1+S2",
-      type: "trajectory",
-      design,
-      __isDesignTensor: true,
-    };
-    expect(designTensorId(other)).toBe(designTensorId(trajectory));
+    const other: DesignTensorLocalKey = { tensor: "S1+S2", type: "trajectory" };
+    expect(designTensorId(design, other)).toBe(designTensorId(design, trajectory));
+  });
+
+  test("the same tensor of two designs gives two ids", () => {
+    const another = createGlobalPObjectId("b2", "design.d1");
+    expect(designTensorId(another, trajectory)).not.toBe(designTensorId(design, trajectory));
   });
 
   test("recurrence is a design's only one, so it carries no tensor", () => {
-    const recurrence: DesignTensorKey = {
-      __isDesignTensor: true,
-      design,
-      type: "recurrence",
-    };
-    expect(isDesignTensorKey(recurrence)).toBe(true);
-    expect(isDesignTensorKey({ ...recurrence, tensor: "S1" })).toBe(false);
+    expect(isDesignTensorLocalKey({ type: "recurrence" })).toBe(true);
+    expect(isDesignTensorLocalKey({ type: "recurrence", tensor: "S1" })).toBe(false);
   });
 
   test("a design is named by its pool address, not by the id its publisher gave it", () => {
-    expect(isDesignTensorKey({ ...trajectory, design: "d1" })).toBe(false);
+    expect(isDesignTensorKey({ __isDesignTensor: true, design: "d1", ...trajectory })).toBe(false);
+  });
+});
+
+describe("parseDesignTensorId", () => {
+  test("throws on text that is not a design tensor id", () => {
+    const local = JSON.stringify(trajectory) as DesignTensorId;
+    expect(() => parseDesignTensorId(local)).toThrow(/not a valid DesignTensorId/);
+    expect(() => parseDesignTensorId("trajectory-1" as DesignTensorId)).toThrow();
   });
 });
 
 describe("isDesignTensorId", () => {
   test("an id this module made is one", () => {
-    expect(isDesignTensorId(designTensorId(trajectory))).toBe(true);
+    expect(isDesignTensorId(designTensorId(design, trajectory))).toBe(true);
   });
 
   test("a tensor key of another kind is not", () => {
-    expect(isDesignTensorId(JSON.stringify({ ...trajectory, type: "panels" }))).toBe(false);
+    const id = { __isDesignTensor: true, design, ...trajectory };
+    expect(isDesignTensorId(JSON.stringify(id))).toBe(true);
+    expect(isDesignTensorId(JSON.stringify({ ...id, type: "panels" }))).toBe(false);
     expect(isDesignTensorId(JSON.stringify({ design, type: "panel", tensor: "S1" }))).toBe(false);
   });
 
@@ -101,11 +104,11 @@ const data: ExperimentDesignData = {
 
 describe("designTensorIds", () => {
   test("names every tensor the design has, and no recurrence when it has none", () => {
-    const ids = designTensorIds(design, data).map((id) => parseDesignTensorId(id));
+    const ids = designTensorKeys(data);
     expect(ids).toEqual([
-      { __isDesignTensor: true, design, type: "trajectory", tensor: "trajectory:R2" },
-      { __isDesignTensor: true, design, type: "trajectory", tensor: "trajectory:NEG" },
-      { __isDesignTensor: true, design, type: "panel", tensor: "panel:Rep1" },
+      { type: "trajectory", tensor: "trajectory:R2" },
+      { type: "trajectory", tensor: "trajectory:NEG" },
+      { type: "panel", tensor: "panel:Rep1" },
     ]);
   });
 });
@@ -130,43 +133,44 @@ describe("designSamples", () => {
 });
 
 describe("designTensorSamples", () => {
-  const samples = (key: DesignTensorKey) => designTensorSamples(data, designTensorId(key));
+  const samples = (key: DesignTensorLocalKey) => designTensorSamples(data, key);
 
   test("a trajectory gives its positions in order", () => {
-    expect(
-      samples({ __isDesignTensor: true, design, type: "trajectory", tensor: "trajectory:R2" }),
-    ).toEqual(["Rep1", "Rep2", "R1", "R2"]);
+    expect(samples({ type: "trajectory", tensor: "trajectory:R2" })).toEqual([
+      "Rep1",
+      "Rep2",
+      "R1",
+      "R2",
+    ]);
   });
 
   test("a panel is collected through the trajectories of its arms, each sample once", () => {
     // the arms name only R1 and NEG; R2 is reached through the panning trajectory
-    expect(
-      samples({ __isDesignTensor: true, design, type: "panel", tensor: "panel:Rep1" }),
-    ).toEqual(["Rep1", "Rep2", "R1", "R2", "NEG"]);
+    expect(samples({ type: "panel", tensor: "panel:Rep1" })).toEqual([
+      "Rep1",
+      "Rep2",
+      "R1",
+      "R2",
+      "NEG",
+    ]);
   });
 
   test("a tensor the design does not have is undefined", () => {
-    expect(samples({ __isDesignTensor: true, design, type: "recurrence" })).toBeUndefined();
-    expect(
-      samples({ __isDesignTensor: true, design, type: "panel", tensor: "nope" }),
-    ).toBeUndefined();
+    expect(samples({ type: "recurrence" })).toBeUndefined();
+    expect(samples({ type: "panel", tensor: "nope" })).toBeUndefined();
   });
 });
 
 describe("designAnalyses", () => {
   const of = (analyses: ReturnType<typeof designAnalyses>) =>
     analyses.map((analysis) =>
-      analysis.tensors.map((id) => parseDesignTensorId(id).tensor ?? "recurrence"),
+      analysis.tensors.map((key) => (key.type === "recurrence" ? "recurrence" : key.tensor)),
     );
 
   test("a panel runs with the trajectories through its arms, as one analysis", () => {
     // a panning line and a control off one pool, one click
-    expect(of(designAnalyses(design, data))).toEqual([
-      ["panel:Rep1", "trajectory:R2", "trajectory:NEG"],
-    ]);
-    expect(designAnalyses(design, data)[0]!.panel).toBe(
-      designTensorId({ __isDesignTensor: true, design, type: "panel", tensor: "panel:Rep1" }),
-    );
+    expect(of(designAnalyses(data))).toEqual([["panel:Rep1", "trajectory:R2", "trajectory:NEG"]]);
+    expect(designAnalyses(data)[0]!.panel).toEqual({ type: "panel", tensor: "panel:Rep1" });
   });
 
   test("an arm that holds no trajectory still gives the panel its analysis", () => {
@@ -181,7 +185,7 @@ describe("designAnalyses", () => {
         },
       },
     };
-    expect(of(designAnalyses(design, arms))).toEqual([["panel:IMM"]]);
+    expect(of(designAnalyses(arms))).toEqual([["panel:IMM"]]);
   });
 
   test("separate roots of one design stay separate", () => {
@@ -197,10 +201,7 @@ describe("designAnalyses", () => {
         "panel:NAIVE": { anchor: { material: "NAIVE", reads: [] }, arms: [] },
       },
     };
-    expect(of(designAnalyses(design, roots))).toEqual([
-      ["panel:IMM", "trajectory:A"],
-      ["panel:NAIVE"],
-    ]);
+    expect(of(designAnalyses(roots))).toEqual([["panel:IMM", "trajectory:A"], ["panel:NAIVE"]]);
   });
 
   test("a trajectory the arms of two panels name joins the first of them", () => {
@@ -218,7 +219,7 @@ describe("designAnalyses", () => {
         },
       },
     };
-    expect(of(designAnalyses(design, twice))).toEqual([["panel:1", "trajectory:A"], ["panel:2"]]);
+    expect(of(designAnalyses(twice))).toEqual([["panel:1", "trajectory:A"], ["panel:2"]]);
   });
 
   test("a partition, and a trajectory no panel covers, each stand alone", () => {
@@ -230,14 +231,8 @@ describe("designAnalyses", () => {
       panels: {},
       recurrence: { positions: [["R1"], ["R3"]] },
     };
-    expect(of(designAnalyses(design, fork))).toEqual([
-      ["trajectory:R3"],
-      ["partition:R1"],
-      ["recurrence"],
-    ]);
-    expect(designAnalyses(design, fork).every((analysis) => analysis.panel === undefined)).toBe(
-      true,
-    );
+    expect(of(designAnalyses(fork))).toEqual([["trajectory:R3"], ["partition:R1"], ["recurrence"]]);
+    expect(designAnalyses(fork).every((analysis) => analysis.panel === undefined)).toBe(true);
   });
 });
 
@@ -262,7 +257,7 @@ describe("designFactors", () => {
   });
 
   const factors = (design_: ExperimentDesignData) =>
-    designFactors(design_, designAnalyses(design, design_)[0]!);
+    designFactors(design_, designAnalyses(design_)[0]!);
 
   test("names the column the trajectories disagree on", () => {
     expect(
@@ -343,7 +338,7 @@ describe("designFactors", () => {
   });
 
   test("fewer than two trajectories have nothing to tell apart", () => {
-    const alone = designAnalyses(design, { ...data, panels: {}, trajectories: {} });
+    const alone = designAnalyses({ ...data, panels: {}, trajectories: {} });
     expect(alone).toEqual([]);
     expect(designFactors(data, { tensors: [] })).toEqual([]);
     const one = panelOf({ "trajectory:R2": label([["Antigen", "A"]]) });
@@ -379,18 +374,12 @@ describe("designTensorLabel", () => {
   };
 
   test("finds the label without the reader switching on the section", () => {
-    const id = designTensorId({
-      __isDesignTensor: true,
-      design,
-      type: "trajectory",
-      tensor: "trajectory:R2",
-    });
-    expect(designTensorLabel(labelled, id)?.constant).toEqual([["A", "1"]]);
+    const key: DesignTensorLocalKey = { type: "trajectory", tensor: "trajectory:R2" };
+    expect(designTensorLabel(labelled, key)?.constant).toEqual([["A", "1"]]);
   });
 
   test("is undefined for a tensor the design does not name", () => {
-    const id = designTensorId({ __isDesignTensor: true, design, type: "panel", tensor: "nope" });
-    expect(designTensorLabel(labelled, id)).toBeUndefined();
+    expect(designTensorLabel(labelled, { type: "panel", tensor: "nope" })).toBeUndefined();
   });
 });
 
@@ -448,15 +437,15 @@ describe("designPositionKey", () => {
 });
 
 describe("designTensor", () => {
-  const of = (key: DesignTensorKey) => designTensor(data, designTensorId(key));
+  const of = (key: DesignTensorLocalKey) => designTensor(data, key);
 
-  test("finds a tensor by id and says which section it came from", () => {
-    expect(of({ __isDesignTensor: true, design, type: "panel", tensor: "panel:Rep1" })?.type).toBe(
-      "panel",
-    );
+  test("a section this SDK does not know is no tensor, not a panel", () => {
+    expect(of({ type: "panels", tensor: "panel:Rep1" } as DesignTensorLocalKey)).toBeUndefined();
+  });
+
+  test("finds a tensor by key and says which section it came from", () => {
+    expect(of({ type: "panel", tensor: "panel:Rep1" })?.type).toBe("panel");
     const trajectory = of({
-      __isDesignTensor: true,
-      design,
       type: "trajectory",
       tensor: "trajectory:R2",
     });
@@ -468,14 +457,12 @@ describe("designTensor", () => {
   });
 
   test("is undefined for a tensor the design does not have", () => {
-    expect(of({ __isDesignTensor: true, design, type: "recurrence" })).toBeUndefined();
-    expect(
-      of({ __isDesignTensor: true, design, type: "partition", tensor: "nope" }),
-    ).toBeUndefined();
+    expect(of({ type: "recurrence" })).toBeUndefined();
+    expect(of({ type: "partition", tensor: "nope" })).toBeUndefined();
   });
 
   test("names every tensor the design lists", () => {
-    const found = designTensorIds(design, data).map((id) => designTensor(data, id)?.type);
+    const found = designTensorKeys(data).map((key) => designTensor(data, key)?.type);
     expect(found).toEqual(["trajectory", "trajectory", "panel"]);
   });
 });

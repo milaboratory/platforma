@@ -5,7 +5,7 @@ import {
   readDomain,
   type AxisId,
 } from "../drivers/pframe/spec/spec";
-import { CanonicalizedJson, canonicalizeJson, parseJson, parseJsonSafely } from "../json";
+import { CanonicalizedJson, canonicalizeJson, parseJsonSafely } from "../json";
 import { isGlobalPObjectId, type GlobalPObjectId, type PObjectSpec } from "./spec";
 import { Branded } from "@milaboratories/helpers";
 
@@ -134,22 +134,22 @@ export function designPositionKey(position: DesignPosition): string {
 }
 
 /**
- * One tensor of one design, as a block stores a choice of it. The design is addressed by its
- * pool address (`createGlobalPObjectId` of its ref), the tensor by the key it has inside that design; recurrence is a design's only one
- * and so carries no tensor key. Tensor keys are opaque: they are never parsed.
+ * One tensor inside one design: its section and, outside the recurrence, the key it has there.
+ * Every reader of one design's data takes this. Recurrence is a design's only one and so carries
+ * no tensor key. Tensor keys are opaque: they are never parsed.
  */
-export type DesignTensorKey =
-  | {
-      readonly __isDesignTensor: true;
-      readonly design: GlobalPObjectId;
-      readonly type: Exclude<DesignTensorType, "recurrence">;
-      readonly tensor: string;
-    }
-  | {
-      readonly __isDesignTensor: true;
-      readonly design: GlobalPObjectId;
-      readonly type: "recurrence";
-    };
+export type DesignTensorLocalKey =
+  | { readonly type: Exclude<DesignTensorType, "recurrence">; readonly tensor: string }
+  | { readonly type: "recurrence" };
+
+/**
+ * One tensor of one design, for a choice that leaves the design: block data, a column domain.
+ * The design is addressed by its pool address (`createGlobalPObjectId` of its ref).
+ */
+export type DesignTensorKey = DesignTensorLocalKey & {
+  readonly __isDesignTensor: true;
+  readonly design: GlobalPObjectId;
+};
 
 /**
  * Canonically serialized {@link DesignTensorKey}. Canonical form makes two ids of the same tensor
@@ -157,14 +157,18 @@ export type DesignTensorKey =
  */
 export type DesignTensorId = Branded<CanonicalizedJson<DesignTensorKey>, "DesignTensorId">;
 
+export function isDesignTensorLocalKey(obj: unknown): obj is DesignTensorLocalKey {
+  if (typeof obj !== "object" || obj === null || !("type" in obj)) return false;
+  if (obj.type === "recurrence") return !("tensor" in obj);
+  if (obj.type !== "trajectory" && obj.type !== "partition" && obj.type !== "panel") return false;
+  return "tensor" in obj && typeof obj.tensor === "string";
+}
+
 export function isDesignTensorKey(obj: unknown): obj is DesignTensorKey {
   if (typeof obj !== "object" || obj === null) return false;
   if (!("__isDesignTensor" in obj) || obj.__isDesignTensor !== true) return false;
   if (!("design" in obj) || !isGlobalPObjectId(obj.design)) return false;
-  if (!("type" in obj)) return false;
-  if (obj.type === "recurrence") return !("tensor" in obj);
-  if (obj.type !== "trajectory" && obj.type !== "partition" && obj.type !== "panel") return false;
-  return "tensor" in obj && typeof obj.tensor === "string";
+  return isDesignTensorLocalKey(obj);
 }
 
 export function isDesignTensorId(value: unknown): value is DesignTensorId {
@@ -173,24 +177,28 @@ export function isDesignTensorId(value: unknown): value is DesignTensorId {
 }
 
 /** The id of one tensor of one design. */
-export function designTensorId(key: DesignTensorKey): DesignTensorId {
-  return canonicalizeJson<DesignTensorKey>(key) as DesignTensorId;
+export function designTensorId(design: GlobalPObjectId, key: DesignTensorLocalKey): DesignTensorId {
+  const full: DesignTensorKey = { ...key, __isDesignTensor: true, design };
+  return canonicalizeJson<DesignTensorKey>(full) as DesignTensorId;
 }
 
-/** The design and the tensor an id was made of. */
+/** The design and the tensor an id was made of. Throws when the text is not such an id. */
 export function parseDesignTensorId(id: DesignTensorId): DesignTensorKey {
-  return parseJson<DesignTensorKey>(id);
+  const parsed = parseJsonSafely(id);
+  if (!isDesignTensorKey(parsed)) {
+    throw new Error(`parseDesignTensorId: "${id}" is not a valid DesignTensorId`);
+  }
+  return parsed;
 }
 
 /**
- * The tensor an id names, or undefined when the design does not have it. Saves every reader the
+ * The tensor a key names, or undefined when the design does not have it. Saves every reader the
  * switch over the four sections, and the flattened map most of them build to avoid it.
  */
 export function designTensor(
   data: ExperimentDesignData,
-  id: DesignTensorId,
+  key: DesignTensorLocalKey,
 ): DesignTensor | undefined {
-  const key = parseDesignTensorId(id);
   if (key.type === "recurrence") {
     return data.recurrence === null ? undefined : { type: "recurrence", ...data.recurrence };
   }
@@ -202,8 +210,11 @@ export function designTensor(
     const partition = data.partitions[key.tensor];
     return partition === undefined ? undefined : { type: "partition", ...partition };
   }
-  const panel = data.panels[key.tensor];
-  return panel === undefined ? undefined : { type: "panel", ...panel };
+  if (key.type === "panel") {
+    const panel = data.panels[key.tensor];
+    return panel === undefined ? undefined : { type: "panel", ...panel };
+  }
+  return undefined;
 }
 
 /** Whether a pool object is a published experiment design. */
@@ -227,22 +238,15 @@ export function experimentDesignId(spec: ExperimentDesignSpec): string | undefin
   return readDomain(spec, Domain.Design.Id);
 }
 
-/** Every tensor of a design, as the ids a block stores a choice of. In section order. */
-export function designTensorIds(
-  design: GlobalPObjectId,
-  data: ExperimentDesignData,
-): DesignTensorId[] {
+/** Every tensor of a design, in section order. */
+export function designTensorKeys(data: ExperimentDesignData): DesignTensorLocalKey[] {
   const of = (type: Exclude<DesignTensorType, "recurrence">, tensors: Record<string, unknown>) =>
-    Object.keys(tensors).map((tensor) =>
-      designTensorId({ __isDesignTensor: true, design, type, tensor }),
-    );
+    Object.keys(tensors).map((tensor): DesignTensorLocalKey => ({ type, tensor }));
   return [
     ...of("trajectory", data.trajectories),
     ...of("partition", data.partitions),
     ...of("panel", data.panels),
-    ...(data.recurrence === null
-      ? []
-      : [designTensorId({ __isDesignTensor: true, design, type: "recurrence" })]),
+    ...(data.recurrence === null ? [] : [{ type: "recurrence" as const }]),
   ];
 }
 
@@ -267,13 +271,12 @@ export function designSamples(data: ExperimentDesignData): string[] {
  *
  * A panel holds no samples of its own beyond its anchor: each arm names only the material it
  * starts from, so the arm's samples are collected through the trajectories that pass through
- * it. Returns undefined when the id names a tensor this design does not have.
+ * it. Returns undefined when the key names a tensor this design does not have.
  */
 export function designTensorSamples(
   data: ExperimentDesignData,
-  id: DesignTensorId,
+  key: DesignTensorLocalKey,
 ): string[] | undefined {
-  const key = parseDesignTensorId(id);
   const out = new Set<string>();
   const add = (positions: DesignPosition[]) => {
     for (const position of positions) for (const sample of position) out.add(sample);
@@ -289,7 +292,7 @@ export function designTensorSamples(
     const partition = data.partitions[key.tensor];
     if (partition === undefined) return undefined;
     add(partition.positions);
-  } else {
+  } else if (key.type === "panel") {
     const panel = data.panels[key.tensor];
     if (panel === undefined) return undefined;
     add([panel.anchor.reads]);
@@ -297,7 +300,7 @@ export function designTensorSamples(
       add(arm.positions);
       for (const through of arm.trajectories) add(data.trajectories[through]?.positions ?? []);
     }
-  }
+  } else return undefined;
   return [...out];
 }
 
@@ -310,9 +313,9 @@ export function designTensorSamples(
  */
 export type DesignAnalysis = {
   /** The panel the members hang off, where one covers them. First in `tensors`. */
-  panel?: DesignTensorId;
+  panel?: DesignTensorLocalKey;
   /** Members, the panel first where there is one. Never empty. */
-  tensors: DesignTensorId[];
+  tensors: DesignTensorLocalKey[];
 };
 
 /**
@@ -326,17 +329,16 @@ export type DesignAnalysis = {
  * Separate roots of one design never join, which is what keeps a ratio from crossing two
  * libraries. A trajectory named by the arms of two panels joins the first of them.
  */
-export function designAnalyses(
-  design: GlobalPObjectId,
-  data: ExperimentDesignData,
-): DesignAnalysis[] {
-  const id = (type: Exclude<DesignTensorType, "recurrence">, tensor: string) =>
-    designTensorId({ __isDesignTensor: true, design, type, tensor });
+export function designAnalyses(data: ExperimentDesignData): DesignAnalysis[] {
+  const id = (
+    type: Exclude<DesignTensorType, "recurrence">,
+    tensor: string,
+  ): DesignTensorLocalKey => ({ type, tensor });
   const out: DesignAnalysis[] = [];
   const covered = new Set<string>();
   for (const tensor of Object.keys(data.panels)) {
     const panel = id("panel", tensor);
-    const through: DesignTensorId[] = [];
+    const through: DesignTensorLocalKey[] = [];
     for (const arm of data.panels[tensor]!.arms) {
       for (const trajectory of arm.trajectories) {
         if (data.trajectories[trajectory] === undefined) continue;
@@ -354,7 +356,7 @@ export function designAnalyses(
     out.push({ tensors: [id("partition", tensor)] });
   }
   if (data.recurrence !== null) {
-    out.push({ tensors: [designTensorId({ __isDesignTensor: true, design, type: "recurrence" })] });
+    out.push({ tensors: [{ type: "recurrence" }] });
   }
   return out;
 }
@@ -399,18 +401,18 @@ export function designLabelTag(column: DesignLabelColumn): [string, string] {
 }
 
 /**
- * What a design calls one of its tensors, or undefined when the id names one it does not have.
+ * What a design calls one of its tensors, or undefined when the key names one it does not have.
  * Saves every reader the switch over the four sections.
  */
 export function designTensorLabel(
   data: ExperimentDesignData,
-  id: DesignTensorId,
+  key: DesignTensorLocalKey,
 ): DesignTensorLabel | undefined {
-  const key = parseDesignTensorId(id);
   if (key.type === "recurrence") return data.labels.recurrence;
   if (key.type === "trajectory") return data.labels.trajectories[key.tensor];
   if (key.type === "partition") return data.labels.partitions[key.tensor];
-  return data.labels.panels[key.tensor];
+  if (key.type === "panel") return data.labels.panels[key.tensor];
+  return undefined;
 }
 
 /**
@@ -450,8 +452,7 @@ function heldOver(values: (string | null | undefined)[]): string | undefined {
  * two trajectories has nothing to tell apart.
  */
 export function designFactors(data: ExperimentDesignData, analysis: DesignAnalysis): string[] {
-  const members = analysis.tensors.flatMap((id) => {
-    const key = parseDesignTensorId(id);
+  const members = analysis.tensors.flatMap((key) => {
     if (key.type !== "trajectory") return [];
     const trajectory = data.trajectories[key.tensor];
     const label = data.labels.trajectories[key.tensor];
