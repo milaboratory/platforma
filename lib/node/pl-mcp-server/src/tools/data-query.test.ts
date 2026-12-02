@@ -1,4 +1,7 @@
 import {
+  createColumnValueIds,
+  createGlobalPObjectId,
+  createLocalPObjectId,
   PFrameDriverError,
   type PColumnIdAndSpec,
   type PColumnSpec,
@@ -8,7 +11,7 @@ import {
   type TableRange,
   type UniqueValuesRequest,
 } from "@milaboratories/pl-model-common";
-import { asPFrameHandle, asPObjectId, asPTableHandle } from "./ids";
+import { asPFrameHandle, asPTableHandle } from "./ids";
 import { describe, expect, test } from "vitest";
 import {
   blockOutputsResult,
@@ -29,13 +32,13 @@ const FRAME = asPFrameHandle("f".repeat(64));
 const TABLE = asPTableHandle("a".repeat(64));
 
 function column(
-  id: string,
+  id: PObjectId,
   name: string,
   valueType: PColumnSpec["valueType"],
   annotations: Record<string, string> = {},
 ): PColumnIdAndSpec {
   return {
-    columnId: id as PObjectId,
+    columnId: id,
     spec: {
       kind: "PColumn",
       name,
@@ -49,14 +52,22 @@ function column(
   };
 }
 
+const C1 = createGlobalPObjectId("block1", "sequence");
+const C2 = createLocalPObjectId(["frame"], "readCount");
+const C3 = createGlobalPObjectId("block1", "geneHit");
+/** A frame column id of an older block API: not a ColumnUniversalId. */
+const LEGACY = `{"axisFilters":[[0,"s1"]],"id":${JSON.stringify(C1)}}` as PObjectId;
+const extra = (i: number) => createLocalPObjectId(["extra"], `x${i}`);
+
 const COLUMNS: PColumnIdAndSpec[] = [
-  column("c1", "pl7.app/vdj/sequence", "String", { "pl7.app/label": "CDR3 aa" }),
-  column("c2", "pl7.app/vdj/readCount", "Long", { "pl7.app/label": "Reads" }),
-  column("c3", "pl7.app/vdj/geneHit", "String", {
+  column(C1, "pl7.app/vdj/sequence", "String", { "pl7.app/label": "CDR3 aa" }),
+  column(C2, "pl7.app/vdj/readCount", "Long", { "pl7.app/label": "Reads" }),
+  column(C3, "pl7.app/vdj/geneHit", "String", {
     "pl7.app/label": "V gene",
     "pl7.app/isAnchor": "true",
   }),
-  ...Array.from({ length: 150 }, (_, i) => column(`x${i}`, `extra${i}`, "Double")),
+  column(LEGACY, "pl7.app/vdj/sequence", "Long", { "pl7.app/label": "CDR3 aa, sample s1" }),
+  ...Array.from({ length: 150 }, (_, i) => column(extra(i), `extra${i}`, "Double")),
 ];
 
 /** A string vector; `null` items are NA. */
@@ -72,7 +83,7 @@ const TABLE_SPEC: PTableColumnSpec[] = [
   { type: "axis", id: { name: "row", type: "Int" }, spec: { name: "row", type: "Int" } },
   {
     type: "column",
-    id: "c1" as PObjectId,
+    id: C1,
     spec: COLUMNS[0].spec,
   },
 ];
@@ -89,10 +100,6 @@ function fakeDriver(options: { rows?: number; failGetData?: boolean; hangShape?:
     listColumns: async (h) => {
       if (h !== FRAME) throw unknownHandle();
       return COLUMNS;
-    },
-    getColumnSpec: async (h, id) => {
-      if (h !== FRAME) throw unknownHandle();
-      return COLUMNS.find((c) => c.columnId === id)?.spec ?? null;
     },
     getUniqueValues: async (_h, request, signal) => {
       calls.unique.push({ request, signal });
@@ -127,13 +134,13 @@ describe("list_columns", () => {
   test("pages: 100 by default, with the next offset", async () => {
     const { driver } = fakeDriver();
     const page = out(await listColumnsResult(driver, FRAME, {}));
-    expect(page).toMatchObject({ total: 153, offset: 0, hasMore: true, nextOffset: 100 });
+    expect(page).toMatchObject({ total: 154, offset: 0, hasMore: true, nextOffset: 100 });
     expect(page.columns).toHaveLength(100);
-    const last = out(await listColumnsResult(driver, FRAME, { offset: 150, limit: 10 }));
+    const last = out(await listColumnsResult(driver, FRAME, { offset: 151, limit: 10 }));
     expect(last.columns.map((c: { columnId: string }) => c.columnId)).toEqual([
-      "x147",
-      "x148",
-      "x149",
+      extra(147),
+      extra(148),
+      extra(149),
     ]);
     expect(last.hasMore).toBe(false);
   });
@@ -142,7 +149,7 @@ describe("list_columns", () => {
     const { driver } = fakeDriver();
     const brief = out(await listColumnsResult(driver, FRAME, { limit: 1 }));
     expect(brief.columns[0]).toEqual({
-      columnId: asPObjectId("c1"),
+      columnId: C1,
       name: "pl7.app/vdj/sequence",
       valueType: "String",
       label: "CDR3 aa",
@@ -156,14 +163,14 @@ describe("list_columns", () => {
   test("filters by name or label, value type and annotations, in the server", async () => {
     const { driver } = fakeDriver();
     const byLabel = out(await listColumnsResult(driver, FRAME, { name: "v GENE" }));
-    expect(byLabel).toMatchObject({ total: 1, inFrame: 153 });
-    expect(byLabel.columns[0].columnId).toBe("c3");
+    expect(byLabel).toMatchObject({ total: 1, inFrame: 154 });
+    expect(byLabel.columns[0].columnId).toBe(C3);
     const strings = out(await listColumnsResult(driver, FRAME, { valueType: "String" }));
     expect(strings.total).toBe(2);
     const anchors = out(
       await listColumnsResult(driver, FRAME, { annotations: { "pl7.app/isAnchor": "true" } }),
     );
-    expect(anchors.columns.map((c: { columnId: string }) => c.columnId)).toEqual(["c3"]);
+    expect(anchors.columns.map((c: { columnId: string }) => c.columnId)).toEqual([C3]);
   });
 
   test("an unknown handle says how to get a fresh one", async () => {
@@ -178,23 +185,18 @@ describe("get_column_values", () => {
   test("values of a column, NA dropped, overflow reported, default limit 100, signal passed", async () => {
     const { driver, calls } = fakeDriver();
     const signal = new AbortController().signal;
-    const r = out(
-      await columnValuesResult(
-        driver,
-        { pFrameHandle: FRAME, columnId: asPObjectId("c3") },
-        signal,
-      ),
-    );
+    const r = out(await columnValuesResult(driver, { pFrameHandle: FRAME, columnId: C3 }, signal));
     expect(r).toEqual({
-      columnId: asPObjectId("c3"),
+      columnId: C3,
       valueType: "String",
       count: 2,
       overflow: true,
       naDropped: 1,
       values: ["IGHV1", "IGHV3"],
+      valueIds: createColumnValueIds({ column: C3, values: ["IGHV1", "IGHV3"] }),
     });
     expect(calls.unique[0].request).toEqual({
-      columnId: asPObjectId("c3"),
+      columnId: C3,
       filters: [],
       limit: 100,
     });
@@ -206,15 +208,16 @@ describe("get_column_values", () => {
     const r = out(
       await columnValuesResult(driver, {
         pFrameHandle: FRAME,
-        columnId: asPObjectId("c1"),
+        columnId: C1,
         axis: "sampleId",
         search: "s1",
         limit: 50_000,
       }),
     );
     expect(r.axis).toBe("sampleId");
+    expect(r).not.toHaveProperty("valueIds");
     expect(calls.unique[0].request).toEqual({
-      columnId: asPObjectId("c1"),
+      columnId: C1,
       axis: { name: "sampleId", type: "String" },
       filters: [
         {
@@ -229,26 +232,26 @@ describe("get_column_values", () => {
 
   test("an axis by index; a search on a column filters the column", async () => {
     const { driver, calls } = fakeDriver();
-    await columnValuesResult(driver, { pFrameHandle: FRAME, columnId: asPObjectId("c3"), axis: 1 });
+    await columnValuesResult(driver, { pFrameHandle: FRAME, columnId: C3, axis: 1 });
     expect(calls.unique[0].request.axis).toEqual({ name: "chain", type: "String" });
     await columnValuesResult(driver, {
       pFrameHandle: FRAME,
-      columnId: asPObjectId("c3"),
+      columnId: C3,
       search: "V3",
     });
-    expect(calls.unique[1].request.filters[0].column).toEqual({ type: "column", id: "c3" });
+    expect(calls.unique[1].request.filters[0].column).toEqual({ type: "column", id: C3 });
   });
 
   test("errors: unknown column, unknown axis, search on numbers, stale handle", async () => {
     const { driver, calls } = fakeDriver();
     expect(
-      out(await columnValuesResult(driver, { pFrameHandle: FRAME, columnId: asPObjectId("nope") })),
-    ).toMatch(/not in PFrame.*list_columns/s);
+      out(await columnValuesResult(driver, { pFrameHandle: FRAME, columnId: "nope" })),
+    ).toMatch(/not in PFrame.*list_columns.*list again/s);
     expect(
       out(
         await columnValuesResult(driver, {
           pFrameHandle: FRAME,
-          columnId: asPObjectId("c1"),
+          columnId: C1,
           axis: "x",
         }),
       ),
@@ -257,7 +260,7 @@ describe("get_column_values", () => {
       out(
         await columnValuesResult(driver, {
           pFrameHandle: FRAME,
-          columnId: asPObjectId("c2"),
+          columnId: C2,
           search: "1",
         }),
       ),
@@ -266,11 +269,43 @@ describe("get_column_values", () => {
       out(
         await columnValuesResult(driver, {
           pFrameHandle: asPFrameHandle("0".repeat(64)),
-          columnId: asPObjectId("c1"),
+          columnId: C1,
         }),
       ),
     ).toMatch(/get_block_outputs/);
     expect(calls.unique).toHaveLength(0);
+  });
+});
+
+describe("get_column_values: column ids", () => {
+  test("an id written another way finds the frame column; the answer gives it as listed", async () => {
+    const { driver, calls } = fakeDriver();
+    const spaced = JSON.stringify(JSON.parse(C2), null, 1);
+    const r = out(await columnValuesResult(driver, { pFrameHandle: FRAME, columnId: spaced }));
+    expect(r.columnId).toBe(C2);
+    expect(calls.unique[0].request.columnId).toBe(C2);
+    const escaped = JSON.stringify(C3);
+    expect(
+      out(await columnValuesResult(driver, { pFrameHandle: FRAME, columnId: escaped })).columnId,
+    ).toBe(C3);
+  });
+
+  test("a legacy frame id is found as listed and its values get no valueIds", async () => {
+    const { driver, calls } = fakeDriver();
+    const r = out(await columnValuesResult(driver, { pFrameHandle: FRAME, columnId: LEGACY }));
+    expect(r).toMatchObject({ columnId: LEGACY, values: ["IGHV1", "IGHV3"] });
+    expect(r).not.toHaveProperty("valueIds");
+    expect(calls.unique[0].request.columnId).toBe(LEGACY);
+  });
+
+  test("number values are named by their decimal text", async () => {
+    const { driver } = fakeDriver();
+    driver.getUniqueValues = async () => ({
+      values: { type: "Long", data: BigInt64Array.from([7n, 12n]) },
+      overflow: false,
+    });
+    const r = out(await columnValuesResult(driver, { pFrameHandle: FRAME, columnId: C2 }));
+    expect(r.valueIds).toEqual(createColumnValueIds({ column: C2, values: ["7", "12"] }));
   });
 });
 
@@ -287,6 +322,9 @@ describe("query_table", () => {
     const { driver } = fakeDriver({ rows: 120 });
     const r = out(await queryTableResult(driver, { ...base, offset: 100 }));
     expect(r).toMatchObject({ offset: 100, rowCount: 20, totalRows: 120, hasMore: false });
+    // Headers name a column by its id, as a block or a table refers to it; an axis has none.
+    expect(r.columns[1]).toMatchObject({ index: 1, type: "column", columnId: C1 });
+    expect(r.columns[0]).not.toHaveProperty("columnId");
     const first = out(await queryTableResult(driver, base));
     expect(first).toMatchObject({ rowCount: 50, totalRows: 120, hasMore: true, nextOffset: 50 });
   });
@@ -366,10 +404,10 @@ describe("get_block_outputs", () => {
       await blockOutputsResult(outputs, driver, { maxColumns: 2, resolveHandles: "full" }),
     );
     expect(r.frame.columns[0]).toMatchObject({
-      columnId: asPObjectId("c1"),
+      columnId: C1,
       name: "pl7.app/vdj/sequence",
     });
-    expect(r.table.a.columns[1]).toMatchObject({ columnId: asPObjectId("c1"), index: 1 });
+    expect(r.table.a.columns[1]).toMatchObject({ columnId: C1, index: 1 });
     expect(r.table.b).toEqual({ sameAs: "table.a" });
     expect(r.broken).toEqual({ ok: false, status: "error", error: "upstream failed" });
     expect(r.empty).toEqual({ ok: true, status: "ok" });
