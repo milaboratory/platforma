@@ -181,6 +181,7 @@ describe.each(eras)("to a $era client", (era) => {
     test("read-only tools", () => {
       expect(namesWhere((tool) => tool.annotations?.readOnlyHint)).toEqual([
         "await_block_done",
+        "export_project_template",
         "get_app_log",
         "get_block_action_context",
         "get_block_contract",
@@ -238,6 +239,7 @@ describe.each(eras)("to a $era client", (era) => {
       "delete_project",
       "disconnect",
       "drop_table",
+      "export_project_template",
       "get_app_log",
       "get_block_action_context",
       "get_block_contract",
