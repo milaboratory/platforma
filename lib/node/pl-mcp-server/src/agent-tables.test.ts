@@ -1,7 +1,12 @@
 import type { ProjectHolder } from "@milaboratories/pl-middle-layer";
 import type { PTableHandle, ProjectId } from "@milaboratories/pl-model-common";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { AgentTables, projectHoldsWithTables, type HeldTable } from "./agent-tables";
+import {
+  AgentTables,
+  projectHoldsWithTables,
+  type HeldTable,
+  type TableAdded,
+} from "./agent-tables";
 import type { Hold, HoldSource, KeptHoldRelease } from "./project-holds";
 
 const P1 = "p1" as ProjectId;
@@ -25,6 +30,12 @@ class FakeTable implements HeldTable {
   isChanged(): boolean {
     return this.changed;
   }
+}
+
+/** The answer of an add that kept its table. */
+function added(result: TableAdded): Extract<TableAdded, { type: "added" }> {
+  if (result.type !== "added") throw new Error(`The table was not kept: ${result.type}`);
+  return result;
 }
 
 describe("AgentTables", () => {
@@ -94,7 +105,10 @@ describe("AgentTables", () => {
     tables.add(P1, handle(2), table());
     tables.add(P1, handle(3), table());
     tables.use(handle(1));
-    expect(tables.add(P1, handle(4), table())).toEqual({ type: "added", evicted: [handle(2)] });
+    expect(tables.add(P1, handle(4), table())).toMatchObject({
+      type: "added",
+      evicted: [handle(2)],
+    });
     expect(tables.size).toBe(3);
     expect(first.resets).toBe(0);
     expect(tables.use(handle(2))).toEqual({ type: "gone", reason: "evicted" });
@@ -107,10 +121,13 @@ describe("AgentTables", () => {
     tables.add(P1, handle(2), table());
     tables.add(P1, handle(3), table());
     // handle(1) is the least recently used, but it is being read: the next one goes.
-    expect(tables.add(P1, handle(4), table())).toEqual({ type: "added", evicted: [handle(2)] });
+    expect(tables.add(P1, handle(4), table())).toMatchObject({
+      type: "added",
+      evicted: [handle(2)],
+    });
     // Only tables being read stay: the cap is passed while the read lasts.
     const reads = [handle(3), handle(4)].map((h) => tables.beginRead(h));
-    expect(tables.add(P1, handle(5), table())).toEqual({ type: "added", evicted: [] });
+    expect(tables.add(P1, handle(5), table())).toMatchObject({ type: "added", evicted: [] });
     expect(tables.size).toBe(4);
     expect(read.resets).toBe(0);
     for (const end of reads) end();
@@ -179,17 +196,38 @@ describe("AgentTables", () => {
   test("a claim given back releases the table only when it is the last, and leaves no reason", () => {
     const first = table();
     const second = table();
-    tables.add(P1, handle(1), first);
-    tables.add(P1, handle(1), second);
-    tables.abandon(handle(1));
+    const firstAdd = added(tables.add(P1, handle(1), first));
+    const secondAdd = added(tables.add(P1, handle(1), second));
+    secondAdd.abandon();
     expect(tables.use(handle(1))).toMatchObject({ type: "live", projectId: P1 });
     expect(second.resets).toBe(0);
-    tables.abandon(handle(1));
+    // A claim is given back once, however often its call says so.
+    secondAdd.abandon();
+    expect(tables.use(handle(1))).toMatchObject({ type: "live", projectId: P1 });
+    firstAdd.abandon();
     expect(second.resets).toBe(1);
     expect(tables.use(handle(1))).toEqual({ type: "unknown" });
-    tables.abandon(handle(1));
-    tables.abandon(handle(9));
+    firstAdd.abandon();
     expect(tables.size).toBe(0);
+  });
+
+  test("a call that gives its claim back after its entry went leaves a rebuilt table open", () => {
+    // Call A adds the table, and waits for its rows; meanwhile the table is evicted, and call B
+    // builds the same handle again and answers it. Then A is cancelled.
+    const fromA = table();
+    const callA = added(tables.add(P1, handle(1), fromA));
+    tables.add(P1, handle(2), table());
+    tables.add(P1, handle(3), table());
+    tables.add(P1, handle(4), table());
+    expect(tables.use(handle(1))).toEqual({ type: "gone", reason: "evicted" });
+    expect(fromA.resets).toBe(1);
+    const fromB = table();
+    tables.add(P1, handle(1), fromB);
+
+    callA.abandon();
+
+    expect(tables.use(handle(1))).toEqual({ type: "live", projectId: P1, stale: false });
+    expect(fromB.resets).toBe(0);
   });
 
   test("drop releases a table outright, whatever its claims", () => {
@@ -206,7 +244,7 @@ describe("AgentTables", () => {
     expect(tables.add(P1, handle(1), late, generation)).toEqual({ type: "reset" });
     expect(late.resets).toBe(1);
     expect(tables.size).toBe(0);
-    expect(tables.add(P1, handle(1), table(), tables.generation)).toEqual({
+    expect(tables.add(P1, handle(1), table(), tables.generation)).toMatchObject({
       type: "added",
       evicted: [],
     });

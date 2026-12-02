@@ -662,14 +662,14 @@ export async function createTableResult(
       "Call create_table again.",
     );
   }
-  const evicted = added.evicted;
+  const { evicted, abandon } = added;
   // From here on, a call that does not answer the handle gives back its claim only: the same
   // table may have been answered by another call.
   let spec: PTableColumnSpec[];
   try {
     spec = await deps.driver.getSpec(handle);
   } catch (err) {
-    deps.tables.abandon(handle);
+    abandon();
     return errorResult(`Reading the columns of the new table failed: ${errorMessage(err)}`);
   }
 
@@ -686,8 +686,9 @@ export async function createTableResult(
   } catch (err) {
     if (signal?.aborted) {
       // Nobody gets the handle from this call: unless another call answered it, the table goes
-      // now, not when it expires.
-      deps.tables.abandon(handle);
+      // now, not when it expires. Its claim is on the entry it added: if that went meanwhile and
+      // another call built the handle again, the new entry is not this call's to give back.
+      abandon();
       return errorResult("Building the table was cancelled.");
     }
     rowsNote = timeout.aborted

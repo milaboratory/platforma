@@ -39,8 +39,11 @@ export interface AgentTablesOptions {
 
 /** What {@link AgentTables.add} did with a table. */
 export type TableAdded =
-  /** Kept; `evicted`: the handles of the tables dropped to stay within the cap. */
-  | { readonly type: "added"; readonly evicted: PTableHandle[] }
+  /**
+   * Kept; `evicted`: the handles of the tables dropped to stay within the cap. `abandon` gives
+   * back the claim of this add, on the entry it was made on (see {@link AgentTables.add}).
+   */
+  | { readonly type: "added"; readonly evicted: PTableHandle[]; readonly abandon: () => void }
   /**
    * Not kept, and given back: the registry was emptied ({@link AgentTables.releaseAll}) after the
    * call that built it started, so it belongs to a connection the server no longer has.
@@ -53,8 +56,8 @@ type Entry = {
   readonly refs: Map<ProjectId, HeldTable>;
   readonly timer: NodeJS.Timeout;
   /**
-   * The calls of `create_table` that added the table and did not {@link AgentTables.abandon} it:
-   * those that answered its handle, and those still running.
+   * The calls of `create_table` that added the table and did not abandon it: those that answered
+   * its handle, and those still running.
    */
   claims: number;
   /** The reads of the table under way ({@link AgentTables.beginRead}): while any is, it stays. */
@@ -78,9 +81,10 @@ type Entry = {
  * The same definition over the same data gives the same handle: building a table twice gives one
  * entry. For each project it keeps the reference built last, and gives the one it replaces back,
  * so whether the table is stale is told by the newest build. Every build is a claim on the entry;
- * a build that is not answered gives its claim back ({@link abandon}), and only the last claim
- * given back releases the table, so a cancelled build does not take away a table an earlier call
- * answered.
+ * a build that is not answered gives its claim back (the `abandon` {@link add} returns), and only
+ * the last claim given back releases the table, so a cancelled build does not take away a table an
+ * earlier call answered. A claim is on the entry it was made on: once that entry is gone (evicted,
+ * say) and the handle is built again, the new entry is not the old call's to give back.
  *
  * {@link releaseAll} starts a new {@link generation}: a call that started before it, on the
  * connection the server no longer has, cannot add its table.
@@ -116,6 +120,11 @@ export class AgentTables {
    * Keeps `table`, built over project `projectId`, under `handle`, as a claim of the call that
    * built it; `generation` is {@link generation} as that call found it when it started. A table of
    * a call that started before the last {@link releaseAll} is given back at once and not kept.
+   *
+   * The answer's `abandon` gives back this claim, once, for a call that will not answer the handle
+   * (it was cancelled, or failed after adding): the table is released when no claim on its entry
+   * is left, and its handle is not remembered, as nobody was given it. It does nothing once that
+   * entry is no longer open, even when the handle is open again in an entry of a later build.
    */
   add(
     projectId: ProjectId,
@@ -137,7 +146,7 @@ export class AgentTables {
       previous?.resetState();
       entry.claims++;
       this.touchEntry(entry);
-      return { type: "added", evicted: [] };
+      return { type: "added", evicted: [], abandon: this.claimOn(entry) };
     }
     const added: Entry = {
       handle,
@@ -151,7 +160,7 @@ export class AgentTables {
     };
     added.timer.unref();
     this.open.set(handle, added);
-    return { type: "added", evicted: this.evictOverCap(added) };
+    return { type: "added", evicted: this.evictOverCap(added), abandon: this.claimOn(added) };
   }
 
   /**
@@ -191,16 +200,16 @@ export class AgentTables {
     };
   }
 
-  /**
-   * Gives back the claim of a call that added the table under `handle` and will not answer it (it
-   * was cancelled, or failed after adding). The table is released when no claim is left, and its
-   * handle is not remembered: nobody was given it. Nothing for a handle that is not open.
-   */
-  abandon(handle: PTableHandle): void {
-    const entry = this.open.get(handle);
-    if (entry === undefined) return;
-    entry.claims--;
-    if (entry.claims <= 0) this.release(entry, undefined);
+  /** Gives back one claim on `entry`, once however often it is called, while it is open. */
+  private claimOn(entry: Entry): () => void {
+    let given = false;
+    return () => {
+      if (given) return;
+      given = true;
+      if (this.open.get(entry.handle) !== entry) return;
+      entry.claims--;
+      if (entry.claims <= 0) this.release(entry, undefined);
+    };
   }
 
   /**
