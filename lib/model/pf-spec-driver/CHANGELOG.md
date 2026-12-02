@@ -1,5 +1,21 @@
 # @milaboratories/pf-spec-driver
 
+## 1.6.4
+
+### Patch Changes
+
+- Updated dependencies [a8e8cbd]
+  - @milaboratories/pl-model-common@1.58.0
+  - @milaboratories/pf-spec@1.1.4
+
+## 1.6.3
+
+### Patch Changes
+
+- Updated dependencies [067b04b]
+  - @milaboratories/pl-model-common@1.57.0
+  - @milaboratories/pf-spec@1.1.3
+
 ## 1.6.2
 
 ### Patch Changes
