@@ -22,14 +22,14 @@ SAMPLE_AXIS_ANNOTATION := "pl7.app/design/sampleAxis"
 ID_DOMAIN := "pl7.app/design/designId"
 
 /**
- * What `spec` and `export` take. The axis is checked for the one field a reader needs; the
- * rest of a spec's axis shape is the caller's business.
+ * What `spec` and `export` take. The axis is checked for the fields of an AxisId, which is what
+ * a reader parses it as; the rest of a spec's axis shape is the caller's business.
  */
 optionsSchema := {
 	"label": "string",
 	"sampleAxis": {
 		"name": "string",
-		"type,?": "string",
+		"type": "string",
 		"domain,?": "any",
 		"contextDomain,?": "any"
 	},
@@ -50,6 +50,10 @@ optionsSchema := {
  */
 designSpec := func(options) {
 	validation.assertType(options, optionsSchema, "invalid experiment design export options")
+	axisType := options.sampleAxis.type
+	if axisType != "Int" && axisType != "Long" && axisType != "String" {
+		ll.panic("experiment design sampleAxis type must be Int, Long or String, got %v", axisType)
+	}
 
 	annotations := { "pl7.app/label": options.label }
 	// the axis the sample ids in `positions` belong to, so a block can find the data that

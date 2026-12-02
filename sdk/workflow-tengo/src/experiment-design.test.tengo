@@ -51,7 +51,7 @@ TestSampleAxisKeepsContextDomain := func() {
 
 TestSampleAxisOmitsFieldsTheAxisDoesNotHave := func() {
 	// an absent field must be absent, not a null: a null is not what an AxisId holds
-	decoded := json.decode(design.spec({ label: "d", sampleAxis: { name: "s" } }).annotations[design.SAMPLE_AXIS_ANNOTATION])
+	decoded := json.decode(design.spec({ label: "d", sampleAxis: { `type`: "String", name: "s" } }).annotations[design.SAMPLE_AXIS_ANNOTATION])
 	test.isEqual(decoded.name, "s")
-	test.isEqual(len(decoded), 1)
+	test.isEqual(len(decoded), 2)
 }
