@@ -1,5 +1,17 @@
 # @milaboratories/pl-model-common
 
+## 1.58.0
+
+### Minor Changes
+
+- a8e8cbd: getLogHandle on a `StreamCollection/1` (the `fileStreams` entry of an exec with fallbacks) returns a composite log handle: every attempt's log in order, each failed attempt followed by a delimiter line built from its outcome (`--- attempt 0 (root) failed: SoftwareError, exit code 2 ---`), the last attempt live while it runs. `readText` and `lastLines` read it as one text, with offsets in the joined text. The handle keeps the `log+live://` / `log+ready://` prefixes, so `PlLogView` and `isLiveLog` work unchanged; `isCompositeLogHandle` tells it apart. A bare `StreamManager/2` gets the same handle as before. A stream whose file the run never wrote (the workflow SDK sets a JSON stand-in as its final content) reads as no log.
+
+## 1.57.0
+
+### Minor Changes
+
+- 067b04b: A dataset's enrichment is named by its column id. `DatasetOption.enrichments` and `DatasetSelection.enrichments` hold `{ id, label }` entries (`DatasetEnrichment`), where `id` is the id of the discovered column. `tableBuilder.addColumn` / `addColumns` take a column id — a block output or a discovered column — and `{ id, label }` entries. `EnrichmentRef`, `EnrichmentStep`, `LabeledEnrichmentRef`, `createEnrichmentRef` and `isEnrichmentRef` are removed; `tableBuilder` no longer takes `{ __isEnrichment: "v1" }` maps. A dataset selection saved with enrichments in the old format has to be picked again.
+
 ## 1.56.0
 
 ### Minor Changes

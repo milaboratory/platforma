@@ -1,5 +1,42 @@
 # @platforma-sdk/block-tools
 
+## 2.22.2
+
+### Patch Changes
+
+- Updated dependencies [a8e8cbd]
+  - @milaboratories/pl-model-common@1.58.0
+  - @milaboratories/pl-model-middle-layer@1.41.2
+  - @milaboratories/pl-model-backend@1.4.55
+
+## 2.22.1
+
+### Patch Changes
+
+- Updated dependencies [067b04b]
+  - @milaboratories/pl-model-common@1.57.0
+  - @milaboratories/pl-model-middle-layer@1.41.1
+  - @milaboratories/pl-model-backend@1.4.54
+
+## 2.22.0
+
+### Minor Changes
+
+- ad33d78: Blocks publish `@platforma-open` to npm.platforma.bio by default. A full `structure refresh` now adds `npm-own-registry-scopes: '@platforma-open'` to the generated `.github/workflows/build.yaml` unless the block's `.structure` has `"ownNpmRegistry": false` (opt-out, keeps the block on npmjs). `pnpm update-sdk` (`--update-deps-only`) does not rewrite `build.yaml`, so a block moves only on a full refresh. An explicit `"ownNpmRegistry": true` from the opt-in period is dropped from `.structure` on refresh; the block stays on the own registry. SDK-internal blocks (`etc/blocks`) are not affected.
+
+## 2.21.0
+
+### Minor Changes
+
+- f3ba2b0: Block CI can publish `@platforma-open` to npm.platforma.bio: set `"ownNpmRegistry": true` in the block's `.structure` and run `structure refresh` (`pnpm update-sdk`). The generated `.github/workflows/build.yaml` then passes `npm-own-registry-scopes: '@platforma-open'` to the shared CI. Without the setting the workflow is unchanged, byte for byte.
+
+## 2.20.6
+
+### Patch Changes
+
+- Updated dependencies [26adc15]
+  - @milaboratories/pl-model-middle-layer@1.41.0
+
 ## 2.20.5
 
 ### Patch Changes

@@ -1,5 +1,67 @@
 # @platforma-sdk/test
 
+## 1.94.1
+
+### Patch Changes
+
+- Updated dependencies [8e66bd2]
+  - @milaboratories/pl-middle-layer@2.8.7
+
+## 1.94.0
+
+### Patch Changes
+
+- Updated dependencies [a8e8cbd]
+  - @platforma-sdk/model@1.94.0
+  - @milaboratories/pl-middle-layer@2.8.6
+  - @milaboratories/pl-client@3.27.2
+  - @milaboratories/pl-tree@1.18.9
+
+## 1.93.0
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.8.5
+
+## 1.92.0
+
+### Patch Changes
+
+- Updated dependencies [de76be5]
+- Updated dependencies [067b04b]
+  - @platforma-sdk/model@1.92.0
+  - @milaboratories/pl-middle-layer@2.8.4
+  - @milaboratories/pl-client@3.27.1
+  - @milaboratories/pl-tree@1.18.8
+
+## 1.91.0
+
+### Patch Changes
+
+- Updated dependencies [976564c]
+  - @platforma-sdk/model@1.91.0
+  - @milaboratories/pl-middle-layer@2.8.3
+
+## 1.90.23
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.8.2
+
+## 1.90.22
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.8.1
+
+## 1.90.20
+
+### Patch Changes
+
+- Updated dependencies [26adc15]
+  - @milaboratories/pl-middle-layer@2.8.0
+  - @platforma-sdk/model@1.90.20
+
 ## 1.90.19
 
 ### Patch Changes

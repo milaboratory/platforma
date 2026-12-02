@@ -1,5 +1,97 @@
 # @milaboratories/pl-middle-layer
 
+## 2.8.7
+
+### Patch Changes
+
+- 8e66bd2: `createPFrame` registers a column passed by an overridden id with the spec that id describes, not the bare leaf spec. A PFrame has no query nodes to apply the overrides with, so two overridden views of one column used to register with identical specs. Ids carrying an axis filter keep the leaf spec, since the frame cannot slice the data to match. `createPTable` and `createPTableV2` are unchanged.
+
+## 2.8.6
+
+### Patch Changes
+
+- Updated dependencies [a8e8cbd]
+- Updated dependencies [25f446f]
+- Updated dependencies [b511609]
+  - @milaboratories/pl-drivers@2.1.0
+  - @milaboratories/pl-model-common@1.58.0
+  - @platforma-sdk/model@1.94.0
+  - @platforma-sdk/workflow-tengo@7.0.0
+  - @milaboratories/columns-collection-driver@0.3.2
+  - @milaboratories/pl-model-middle-layer@1.41.2
+  - @milaboratories/pf-spec-driver@1.6.4
+  - @milaboratories/pf-driver@1.9.22
+  - @milaboratories/pl-client@3.27.2
+  - @milaboratories/pl-crash-recorder@0.3.14
+  - @platforma-sdk/block-tools@2.22.2
+  - @milaboratories/pl-model-backend@1.4.55
+  - @milaboratories/pl-errors@1.4.70
+  - @milaboratories/pl-tree@1.18.9
+
+## 2.8.5
+
+### Patch Changes
+
+- Updated dependencies [1eb87ab]
+  - @milaboratories/pl-drivers@2.0.10
+
+## 2.8.4
+
+### Patch Changes
+
+- Updated dependencies [de76be5]
+- Updated dependencies [067b04b]
+  - @platforma-sdk/model@1.92.0
+  - @milaboratories/pl-model-common@1.57.0
+  - @platforma-sdk/workflow-tengo@6.25.0
+  - @milaboratories/columns-collection-driver@0.3.1
+  - @milaboratories/pl-model-middle-layer@1.41.1
+  - @milaboratories/pf-spec-driver@1.6.3
+  - @milaboratories/pf-driver@1.9.21
+  - @milaboratories/pl-client@3.27.1
+  - @milaboratories/pl-crash-recorder@0.3.13
+  - @milaboratories/pl-drivers@2.0.9
+  - @platforma-sdk/block-tools@2.22.1
+  - @milaboratories/pl-model-backend@1.4.54
+  - @milaboratories/pl-errors@1.4.69
+  - @milaboratories/pl-tree@1.18.8
+
+## 2.8.3
+
+### Patch Changes
+
+- Updated dependencies [976564c]
+  - @platforma-sdk/model@1.91.0
+
+## 2.8.2
+
+### Patch Changes
+
+- Updated dependencies [ad33d78]
+  - @platforma-sdk/block-tools@2.22.0
+
+## 2.8.1
+
+### Patch Changes
+
+- Updated dependencies [f3ba2b0]
+  - @platforma-sdk/block-tools@2.21.0
+
+## 2.8.0
+
+### Minor Changes
+
+- 26adc15: `BlockStatusSummary.usage`: the peak CPU and RAM of the block's jobs and what they were granted, summed over the runner's `exec/telemetry` readings. Absent until a job reports; only the k8s runner does.
+
+### Patch Changes
+
+- Updated dependencies [26adc15]
+  - @milaboratories/pl-model-middle-layer@1.41.0
+  - @milaboratories/pf-driver@1.9.20
+  - @platforma-sdk/model@1.90.20
+  - @platforma-sdk/block-tools@2.20.6
+  - @milaboratories/pf-spec-driver@1.6.2
+
 ## 2.7.12
 
 ### Patch Changes

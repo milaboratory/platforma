@@ -1,5 +1,63 @@
 # @platforma-sdk/pl-cli
 
+## 0.13.6
+
+### Patch Changes
+
+- Updated dependencies [8e66bd2]
+  - @milaboratories/pl-middle-layer@2.8.7
+
+## 0.13.5
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.8.6
+- @milaboratories/pl-client@3.27.2
+
+## 0.13.4
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.8.5
+
+## 0.13.3
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.8.4
+- @milaboratories/pl-client@3.27.1
+
+## 0.13.2
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.8.3
+
+## 0.13.1
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.8.2
+
+## 0.13.0
+
+### Minor Changes
+
+- 31e5ef7: The `pl-cli maintenance controller` commands are removed, because newer backends keep the resources fixup progress in a different place and `rerun-fixups` no longer had any effect.
+
+## 0.12.17
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.8.1
+
+## 0.12.16
+
+### Patch Changes
+
+- Updated dependencies [26adc15]
+  - @milaboratories/pl-middle-layer@2.8.0
+
 ## 0.12.15
 
 ### Patch Changes
