@@ -22,8 +22,11 @@ const designSpec = (label: string, id = label): PObjectSpec => ({
 
 const columnSpec: PObjectSpec = { kind: "PColumn", name: "pl7.app/abundance" };
 
-/** One pool entry: its spec, plus its content or the error its export failed with. */
-type Entry = { ref: PlRef; obj: PObjectSpec; data?: unknown };
+/**
+ * One pool entry: its spec, plus its content or the error its export failed with, and the ctx
+ * that holds it (production unless said otherwise).
+ */
+type Entry = { ref: PlRef; obj: PObjectSpec; data?: unknown; ctx?: "prod" | "staging" };
 
 /**
  * The pool as a block model sees it: specs by ref and the whole list, and each block's ctx to
@@ -34,15 +37,23 @@ function pool(entries: Entry[]) {
     getSpecsFromResultPool: () => ({ entries, isComplete: true }),
     getSpecFromResultPoolByRef: (blockId: string, name: string) =>
       entries.find((entry) => entry.ref.blockId === blockId && entry.ref.name === name)?.obj,
+    // a ctx handle here is "<blockId>/<prod|staging>"
     getUpstreamBlockCtx: () =>
       [...new Set(entries.map((entry) => entry.ref.blockId))].map((blockId) => ({
         blockId,
-        prodCtx: blockId,
+        prodCtx: `${blockId}/prod`,
+        stagingCtx: `${blockId}/staging`,
       })),
+    listInputFields: (handle: string) =>
+      entries
+        .filter((entry) => `${entry.ref.blockId}/${entry.ctx ?? "prod"}` === handle)
+        .flatMap((entry) => [`${entry.ref.name}.spec`, `${entry.ref.name}.data`]),
     // a traversal throws a field's error and is undefined for a field not set yet
-    resolveWithCommon: (blockId: string, _: unknown, step: { field: string }) => {
+    resolveWithCommon: (handle: string, _: unknown, step: { field: string }) => {
       const data = entries.find(
-        (entry) => entry.ref.blockId === blockId && `${entry.ref.name}.data` === step.field,
+        (entry) =>
+          `${entry.ref.blockId}/${entry.ctx ?? "prod"}` === handle &&
+          `${entry.ref.name}.data` === step.field,
       )?.data;
       if (data instanceof Error) throw data;
       return data === undefined ? undefined : JSON.stringify(data);
@@ -148,6 +159,26 @@ describe("ExperimentDesign.getData", () => {
       { ref: ref("design.d1"), obj: designSpec("Campaign 1"), data: new Error("export failed") },
     ]);
     expect(read).toThrow("export failed");
+  });
+
+  test("reads a design published only in staging", () => {
+    pool([
+      {
+        ref: ref("design.d1"),
+        obj: designSpec("Campaign 1"),
+        data: emptyDesign,
+        ctx: "staging",
+      },
+    ]);
+    expect(read()).toEqual(emptyDesign);
+  });
+
+  test("reads production over staging once production has the export", () => {
+    pool([
+      { ref: ref("design.d1"), obj: designSpec("Campaign 1"), ctx: "staging", data: { x: 1 } },
+      { ref: ref("design.d1"), obj: designSpec("Campaign 1"), data: emptyDesign },
+    ]);
+    expect(read()).toEqual(emptyDesign);
   });
 
   test("is undefined while the publishing block has no ctx yet", () => {

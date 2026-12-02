@@ -42,8 +42,22 @@ function readData(ref: PlRef): ExperimentDesignData | undefined {
   const block = getCfgRenderCtx()
     .getUpstreamBlockCtx()
     .find((b) => b.blockId === ref.blockId);
-  if (block?.prodCtx === undefined) return undefined;
-  const accessor = new TreeNodeAccessor(block.prodCtx, [ref.blockId, "prodCtx"]).traverse({
+  if (block === undefined) return undefined;
+  // As the pool does: production wins once it holds any field of the export, staging otherwise.
+  const prod =
+    block.prodCtx === undefined
+      ? undefined
+      : new TreeNodeAccessor(block.prodCtx, [ref.blockId, "prodCtx"]);
+  const inProd = prod
+    ?.listInputFields()
+    .some((field) => field === `${ref.name}.spec` || field === `${ref.name}.data`);
+  const ctx = inProd
+    ? prod
+    : block.stagingCtx === undefined
+      ? prod
+      : new TreeNodeAccessor(block.stagingCtx, [ref.blockId, "stagingCtx"]);
+  if (ctx === undefined) return undefined;
+  const accessor = ctx.traverse({
     field: `${ref.name}.data`,
     assertFieldType: "Input",
     allowPermanentAbsence: true,
