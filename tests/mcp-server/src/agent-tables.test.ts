@@ -172,6 +172,35 @@ test(
         ["D", null, "South"],
         ["E", null, "North"],
       ]);
+      // A discovered column alone: its rows are over `name`, the axis its linkers lead to, not
+      // over `region`, the axis of its own spec; a sort refers to the axis the rows are over.
+      const regionsByName = await call(client, "create_table", {
+        projectId,
+        columns: [viaA.columnId],
+        sort: [{ axis: "name", ascending: false }],
+      });
+      expect(regionsByName.rows).toBe(3);
+      const indexOf = (t: { columns: { name: string; index: number }[] }, name: string) => {
+        const found = t.columns.find((c) => c.name === name);
+        if (found === undefined) throw new Error(`No table column ${name}`);
+        return found.index;
+      };
+      const descending = await call(client, "query_table", {
+        pTableHandle: regionsByName.pTableHandle,
+        columns: [indexOf(regionsByName, "name"), indexOf(regionsByName, "regionName")],
+      });
+      expect(descending.rows).toEqual([
+        ["C", "South"],
+        ["B", "North"],
+        ["A", "North"],
+      ]);
+      const notRegion = await callError(client, "create_table", {
+        projectId,
+        columns: [viaA.columnId],
+        sort: [{ axis: "region" }],
+      });
+      expect(notRegion).toMatch(/no axis "region"[\s\S]*Its axes: name \(String\)/);
+
       // A discovered column is referred to by its id in a filter, too.
       const north = await call(client, "create_table", {
         projectId,
@@ -190,7 +219,7 @@ test(
       expect(await call(client, "drop_table", { pTableHandle: table.pTableHandle })).toEqual({
         dropped: false,
       });
-      for (const t of [byName, hidden, withRegion, north])
+      for (const t of [byName, hidden, withRegion, regionsByName, north])
         await call(client, "drop_table", { pTableHandle: t.pTableHandle });
 
       await call(client, "delete_project", { projectId });

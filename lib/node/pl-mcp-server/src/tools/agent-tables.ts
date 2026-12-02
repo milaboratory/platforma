@@ -1,6 +1,7 @@
 import type { PoolColumn, PoolTable, PoolTableRefusal } from "@milaboratories/pl-middle-layer";
 import {
   Annotation,
+  canonicalizeJson,
   getAxisId,
   isBooleanExpression,
   readAnnotation,
@@ -40,10 +41,13 @@ export const CREATE_TABLE_ROWS_TIMEOUT_MS = 20_000;
 
 // The definition an agent gives
 
-/** A column of the table by its pool id, or one of its axes by name (and domain, when needed). */
+/**
+ * A column of the table by its pool id, or one of its axes by name (and domain or context domain,
+ * when needed).
+ */
 export type TableColumnRef =
   | { column: ColumnUniversalId }
-  | { axis: string; domain?: Record<string, string> };
+  | { axis: string; domain?: Record<string, string>; contextDomain?: Record<string, string> };
 
 /** A leaf of a table filter: the `FilterSpec` leaves a query expression can express. */
 export type TableFilterLeaf = Exclude<
@@ -72,7 +76,11 @@ const domainInput = z.record(z.string(), z.string());
 
 const refInput: z.ZodType<TableColumnRef> = z.union([
   z.strictObject({ column: columnIdInput }),
-  z.strictObject({ axis: z.string().min(1), domain: domainInput.optional() }),
+  z.strictObject({
+    axis: z.string().min(1),
+    domain: domainInput.optional(),
+    contextDomain: domainInput.optional(),
+  }),
 ]);
 
 const leafInput = z.union([
@@ -150,7 +158,12 @@ export const tableSortInput: z.ZodType<TableSortKey[]> = z
   .array(
     z.union([
       z.strictObject({ column: columnIdInput, ...sortKeyFields }),
-      z.strictObject({ axis: z.string().min(1), domain: domainInput.optional(), ...sortKeyFields }),
+      z.strictObject({
+        axis: z.string().min(1),
+        domain: domainInput.optional(),
+        contextDomain: domainInput.optional(),
+        ...sortKeyFields,
+      }),
     ]),
   )
   .max(MAX_SORT_KEYS);
@@ -168,8 +181,8 @@ export class TableRequestError extends Error {
   }
 }
 
-/** The columns of a table and its definition, as {@link createTableDefinition} makes them. */
-export interface TableDefinition {
+/** The join of a table's columns, as {@link createTableJoin} makes it: no filter, no sort. */
+export interface TableJoin {
   def: PTableDefV2<ColumnUniversalId>;
   /** The pool columns the table reads, primary first. */
   columns: PoolColumn[];
@@ -182,20 +195,17 @@ export interface TableDefinition {
 export type TableColumnLookup = (id: ColumnUniversalId) => PoolColumn | undefined;
 
 /**
- * The definition of the table `request` asks for over the pool columns `lookUp` finds, built the
- * way a block's `createPTableDefV3` builds one: the primary columns inner- or full-joined,
- * secondary columns outer-joined onto them, then the filter, then the sort. Each column is
- * named by its id, discovered, filtered and overridden ids included: the middle layer builds the
- * query an id stands for.
+ * The join of the table `request` asks for over the pool columns `lookUp` finds, built the way a
+ * block's `createPTableDefV3` builds one: the primary columns inner- or full-joined, secondary
+ * columns outer-joined onto them. Each column is named by its id, discovered, filtered and
+ * overridden ids included: the middle layer builds the query an id stands for. The filter and sort
+ * come after the join is built ({@link filterAndSortTable}), since only the built join tells the
+ * axes its rows are over; the filter's size is checked here, before anything is built.
  *
  * @throws {TableRequestError} for a column not in the pool or named twice, columns that share no
- *   axis to join on, a filter or sort reference to a column not in the table or to an axis the
- *   table does not have or has more than one of by that name, and a filter over the limits
+ *   axis to join on, and a filter over the limits
  */
-export function createTableDefinition(
-  request: TableRequest,
-  lookUp: TableColumnLookup,
-): TableDefinition {
+export function createTableJoin(request: TableRequest, lookUp: TableColumnLookup): TableJoin {
   const primary = lookUpAll(request.columns, lookUp);
   const secondary = lookUpAll(request.secondary ?? [], lookUp);
   const unknown = [...primary.unknown, ...secondary.unknown];
@@ -216,6 +226,14 @@ export function createTableDefinition(
       "Name each column once, in `columns` or in `secondary`.",
     );
   checkJoin(primary.found, secondary.found, lookUp);
+  if (request.filter !== undefined) {
+    const nodes = countNodes(request.filter);
+    if (nodes > MAX_FILTER_NODES)
+      throw new TableRequestError(
+        `The filter has ${nodes} nodes; at most ${MAX_FILTER_NODES} are taken.`,
+        "Use `inSet` for a list of values, or a smaller filter.",
+      );
+  }
 
   let query: SpecQuery = {
     type: (request.join ?? "inner") === "inner" ? "innerJoin" : "fullJoin",
@@ -227,15 +245,34 @@ export function createTableDefinition(
       primary: { entry: query },
       secondary: secondary.found.map((c) => ({ entry: { type: "column", column: c.columnId } })),
     };
+  return { def: { query }, columns: all };
+}
 
-  const refs = new RefResolver(all);
+/** Whether `request` filters or sorts the rows of its join. */
+export function filtersOrSorts(request: Pick<TableRequest, "filter" | "sort">): boolean {
+  return request.filter !== undefined || (request.sort !== undefined && request.sort.length > 0);
+}
+
+/**
+ * The definition of the table `request` asks for: `join` (from {@link createTableJoin}), then its
+ * filter, then its sort. A column reference names one of the join's columns by its id; an axis
+ * reference names one of `joinSpec`'s axes, the spec the PFrame driver gives for the built join:
+ * the axes its rows are over, as the engine makes them. They are not the axes of the columns'
+ * specs: a discovered column's rows are over the axes its linkers lead to, and qualifications set
+ * an axis's `contextDomain`.
+ *
+ * @throws {TableRequestError} for a reference to a column not in the table, to an axis the table
+ *   does not have, or to an axis name more than one axis has, unless `domain` or `contextDomain`
+ *   says which
+ */
+export function filterAndSortTable(
+  join: TableJoin,
+  request: Pick<TableRequest, "filter" | "sort">,
+  joinSpec: readonly PTableColumnSpec[],
+): PTableDefV2<ColumnUniversalId> {
+  let query = join.def.query;
+  const refs = new RefResolver(join.columns, joinSpec);
   if (request.filter !== undefined) {
-    const nodes = countNodes(request.filter);
-    if (nodes > MAX_FILTER_NODES)
-      throw new TableRequestError(
-        `The filter has ${nodes} nodes; at most ${MAX_FILTER_NODES} are taken.`,
-        "Use `inSet` for a list of values, or a smaller filter.",
-      );
     const predicate = filterSpecToSpecQueryExpr(mapFilter(request.filter, (r) => refs.resolve(r)));
     if (!isBooleanExpression(predicate))
       throw new TableRequestError(
@@ -254,7 +291,7 @@ export function createTableDefinition(
         nullsFirst: key.nullsFirst ?? false,
       })),
     };
-  return { def: { query }, columns: all };
+  return { query };
 }
 
 function lookUpAll(ids: readonly ColumnUniversalId[], lookUp: TableColumnLookup) {
@@ -268,8 +305,12 @@ function lookUpAll(ids: readonly ColumnUniversalId[], lookUp: TableColumnLookup)
   return { found, unknown };
 }
 
-/** What joins axes: two axes join when their name, type and domain are the same. */
-function axisKey(axis: AxisSpec): string {
+/**
+ * What joins axes, for {@link checkJoin}: two axes join when their name, type and domain are the
+ * same. `contextDomain` is left out: it is matched by kinship (subset, superset, overlap), not
+ * equality, and the engine refuses what it cannot join.
+ */
+function joinKey(axis: AxisSpec): string {
   const id = getAxisId(axis);
   const domain = Object.entries(id.domain ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   return JSON.stringify([id.name, id.type, domain]);
@@ -277,7 +318,11 @@ function axisKey(axis: AxisSpec): string {
 
 function axisText(axis: AxisSpec): string {
   const domain = axis.domain !== undefined && Object.keys(axis.domain).length > 0;
-  return `${axis.name} (${axis.type}${domain ? `, domain ${JSON.stringify(axis.domain)}` : ""})`;
+  const context = axis.contextDomain !== undefined && Object.keys(axis.contextDomain).length > 0;
+  return (
+    `${axis.name} (${axis.type}${domain ? `, domain ${JSON.stringify(axis.domain)}` : ""}` +
+    `${context ? `, contextDomain ${JSON.stringify(axis.contextDomain)}` : ""})`
+  );
 }
 
 function columnText(c: PoolColumn): string {
@@ -303,7 +348,7 @@ function checkJoin(
   const keys = (c: PoolColumn) =>
     new Set(
       [c, ...(c.path ?? []).flatMap((id) => lookUp(id) ?? [])].flatMap((x) =>
-        x.spec.axesSpec.map(axisKey),
+        x.spec.axesSpec.map(joinKey),
       ),
     );
   const joined = [primary[0]];
@@ -342,7 +387,7 @@ function nearMisses(a: readonly PoolColumn[], b: readonly PoolColumn[]): string 
   const misses: string[] = [];
   for (const x of axesOf(b))
     for (const y of axesOf(a))
-      if (x.name === y.name && axisKey(x) !== axisKey(y)) {
+      if (x.name === y.name && joinKey(x) !== joinKey(y)) {
         const text = `${axisText(y)} and ${axisText(x)}`;
         if (!misses.includes(text)) misses.push(text);
       }
@@ -393,19 +438,27 @@ function refExpression(ref: QueryColumnId): SpecQueryExpression {
     : { type: "columnRef", value: ref.id };
 }
 
-/** Resolves the column and axis references of a filter or sort against the table's columns. */
+/**
+ * Resolves the column and axis references of a filter or sort: a column against the table's
+ * columns, an axis against the axes of the built join, each kept apart by its whole id (name,
+ * type, domain and context domain).
+ */
 class RefResolver {
   private readonly axes: { id: AxisId; spec: AxisSpec }[] = [];
 
-  constructor(private readonly columns: readonly PoolColumn[]) {
+  constructor(
+    private readonly columns: readonly PoolColumn[],
+    joinSpec: readonly PTableColumnSpec[],
+  ) {
     const seen = new Set<string>();
-    for (const c of columns)
-      for (const axis of c.spec.axesSpec) {
-        const key = axisKey(axis);
-        if (seen.has(key)) continue;
-        seen.add(key);
-        this.axes.push({ id: getAxisId(axis), spec: axis });
-      }
+    for (const s of joinSpec) {
+      if (s.type !== "axis") continue;
+      const id = getAxisId(s.spec);
+      const key = canonicalizeJson(id);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      this.axes.push({ id, spec: s.spec });
+    }
   }
 
   resolve(ref: TableColumnRef): QueryColumnId {
@@ -420,21 +473,29 @@ class RefResolver {
         );
       return { type: "column", id: column.columnId };
     }
-    const named = this.axes.filter((a) => a.id.name === ref.axis);
-    const matching = named.filter((a) =>
-      Object.entries(ref.domain ?? {}).every(([k, v]) => a.id.domain?.[k] === v),
+    const within = (want: Record<string, string> | undefined, has: Record<string, string> = {}) =>
+      Object.entries(want ?? {}).every(([k, v]) => has[k] === v);
+    const matching = this.axes.filter(
+      (a) =>
+        a.id.name === ref.axis &&
+        within(ref.domain, a.id.domain) &&
+        within(ref.contextDomain, a.id.contextDomain),
     );
     if (matching.length === 1) return { type: "axis", id: matching[0].id };
+    const asked = [
+      ref.domain !== undefined ? `domain ${JSON.stringify(ref.domain)}` : "",
+      ref.contextDomain !== undefined ? `contextDomain ${JSON.stringify(ref.contextDomain)}` : "",
+    ].filter((t) => t !== "");
     if (matching.length === 0)
       throw new TableRequestError(
         `The table has no axis ${JSON.stringify(ref.axis)}` +
-          (ref.domain !== undefined ? ` with domain ${JSON.stringify(ref.domain)}.` : "."),
+          (asked.length > 0 ? ` with ${asked.join(" and ")}.` : "."),
         `Its axes: ${this.axes.map((a) => axisText(a.spec)).join("; ")}.`,
       );
     throw new TableRequestError(
       `The table has ${matching.length} axes ${JSON.stringify(ref.axis)}: ` +
         `${matching.map((a) => axisText(a.spec)).join("; ")}.`,
-      "Add `domain` to the reference to say which one.",
+      "Add `domain` or `contextDomain` to the reference to say which one.",
     );
   }
 }
@@ -499,31 +560,44 @@ export async function createTableResult(
   } catch (err) {
     return errorResult(`Reading the result pool failed: ${errorMessage(err)}`);
   }
-  let definition: TableDefinition;
+  let join: TableJoin;
   try {
-    definition = createTableDefinition(request, (id) => found.get(id));
+    join = createTableJoin(request, (id) => found.get(id));
   } catch (err) {
     if (err instanceof TableRequestError) return errorResult(err.message, err.hint);
     throw err;
   }
+  const columns = [...found.values()];
 
-  const table = project.createPoolTable(definition.def);
-  let built: PoolTable;
-  try {
-    built = await table.getValue();
-  } catch (err) {
-    table.resetState();
-    return errorResult(
-      `The table could not be built: ${errorMessage(err)}`,
-      `Check the columns and the filter. ${JOIN_HINT}`,
-    );
-  }
-  if (built.type === "refused") {
-    table.resetState();
-    return refusedResult(built.refused, [...found.values()], blockTitle);
+  const joined = await buildTable(project, join.def, columns, blockTitle);
+  if (joined.type === "error") return joined.result;
+  let { table, handle } = joined;
+  if (filtersOrSorts(request)) {
+    // A filter or sort refers to the axes of the built join, which the columns' specs do not
+    // give: a discovered column's rows are over the axes its linkers lead to. The join is built
+    // first for its spec, and given back once the whole table is built over the same frame.
+    try {
+      let joinSpec: PTableColumnSpec[];
+      try {
+        joinSpec = await deps.driver.getSpec(joined.handle);
+      } catch (err) {
+        return errorResult(`Reading the axes of the joined columns failed: ${errorMessage(err)}`);
+      }
+      let def: PTableDefV2<ColumnUniversalId>;
+      try {
+        def = filterAndSortTable(join, request, joinSpec);
+      } catch (err) {
+        if (err instanceof TableRequestError) return errorResult(err.message, err.hint);
+        throw err;
+      }
+      const whole = await buildTable(project, def, columns, blockTitle);
+      if (whole.type === "error") return whole.result;
+      ({ table, handle } = whole);
+    } finally {
+      joined.table.resetState();
+    }
   }
 
-  const handle = built.handle;
   const added = deps.tables.add(projectId, handle, table, generation);
   if (added.type === "reset") {
     return errorResult(
@@ -598,6 +672,42 @@ export async function createTableResult(
       ...(s.type === "column" ? { columnId: s.id } : {}),
     })),
   });
+}
+
+/** What {@link buildTable} gives: the table and its handle, or the error to answer. */
+type BuiltTable =
+  | { type: "ok"; table: PoolTableComputable; handle: PTableHandle }
+  | { type: "error"; result: ReturnType<typeof errorResult> };
+
+/**
+ * Builds the table `def` defines; a table the engine or the middle layer refuses is given back,
+ * and the error says why, naming `columns` with the titles of their blocks.
+ */
+async function buildTable(
+  project: TableProject,
+  def: PTableDefV2<ColumnUniversalId>,
+  columns: readonly PoolColumn[],
+  blockTitle: BlockTitles,
+): Promise<BuiltTable> {
+  const table = project.createPoolTable(def);
+  let built: PoolTable;
+  try {
+    built = await table.getValue();
+  } catch (err) {
+    table.resetState();
+    return {
+      type: "error",
+      result: errorResult(
+        `The table could not be built: ${errorMessage(err)}`,
+        `Check the columns and the filter. ${JOIN_HINT}`,
+      ),
+    };
+  }
+  if (built.type === "refused") {
+    table.resetState();
+    return { type: "error", result: refusedResult(built.refused, columns, blockTitle) };
+  }
+  return { type: "ok", table, handle: built.handle };
 }
 
 /** Puts the pool columns `ids` stand for into `found`, by id; an unknown id is left out. */
@@ -677,8 +787,9 @@ function errorMessage(err: unknown): string {
 
 const REF_TEXT =
   'A reference is `{ column: "<columnId>" }` (a column of the table, by the id given in ' +
-  '`columns` or `secondary`) or `{ axis: "<axis name>", domain?: {…} }` (domain only when two ' +
-  "axes share the name).";
+  '`columns` or `secondary`) or `{ axis: "<axis name>", domain?: {…}, contextDomain?: {…} }`, ' +
+  "an axis the table's rows are over (a discovered column's rows are over the axes its linkers " +
+  "lead to); domain or contextDomain only when axes share the name.";
 
 export function registerAgentTableTools(server: ToolRegistrar, ctx: ToolContext): void {
   server.registerTool(
