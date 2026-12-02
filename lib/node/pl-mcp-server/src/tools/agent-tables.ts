@@ -3,7 +3,9 @@ import {
   Annotation,
   canonicalizeJson,
   getAxisId,
+  getNormalizedAxesList,
   isBooleanExpression,
+  LinkerMap,
   readAnnotation,
   type AxisId,
   type AxisSpec,
@@ -335,22 +337,53 @@ const JOIN_HINT =
   "each column's axes; pick columns over the same axis, or build a table per group.";
 
 /**
+ * The axes the rows of `c`'s query are over, as the engine makes them: a column's own axes, or,
+ * for a discovered id, the axes after each `linkerJoin` of its path, innermost first. A linker
+ * join joins the linker with the rows inside it and projects out the linker's one side, the group
+ * of the linker's axes those rows join on; the linker's other side takes its place. When a linker
+ * is not found, or it is not clear which of its sides the rows join on, its axes are all kept, so
+ * the check lets the engine decide rather than refuse a join that may be good.
+ */
+function rowAxes(c: PoolColumn, lookUp: TableColumnLookup): AxisSpec[] {
+  let axes: AxisSpec[] = c.spec.axesSpec;
+  for (const id of [...(c.path ?? [])].reverse()) {
+    const linker = lookUp(id)?.spec.axesSpec;
+    if (linker === undefined) return [...axes, ...(c.path ?? []).flatMap(axesOf(lookUp))];
+    const inner = new Set(axes.map(joinKey));
+    const sides = LinkerMap.getAxesGroups(getNormalizedAxesList(linker)).filter((g) =>
+      g.some((a) => inner.has(joinKey(a))),
+    );
+    const oneSide = new Set(sides.length === 1 ? sides[0].map(joinKey) : []);
+    const seen = new Set<string>();
+    axes = [...linker, ...axes].filter((a) => {
+      const key = joinKey(a);
+      if (oneSide.has(key) || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
+  return axes;
+}
+
+function axesOf(lookUp: TableColumnLookup) {
+  return (id: ColumnUniversalId): AxisSpec[] => lookUp(id)?.spec.axesSpec ?? [];
+}
+
+/**
  * Refuses columns that cannot be joined: primary columns that do not all connect through common
  * axes (their join would be every row of one times every row of the other), and secondary
- * columns with no axis in common with the primary ones. A column reached through linker columns
- * (a discovered id with a `path`) joins on the axes of its linkers too.
+ * columns with no axis in common with the primary ones. Each column joins on the axes its rows are
+ * over ({@link rowAxes}): for a column reached through linker columns, the axes its linkers lead
+ * to, not those of its own spec.
  */
 function checkJoin(
   primary: readonly PoolColumn[],
   secondary: readonly PoolColumn[],
   lookUp: TableColumnLookup,
 ): void {
-  const keys = (c: PoolColumn) =>
-    new Set(
-      [c, ...(c.path ?? []).flatMap((id) => lookUp(id) ?? [])].flatMap((x) =>
-        x.spec.axesSpec.map(joinKey),
-      ),
-    );
+  const axes = new Map([...primary, ...secondary].map((c) => [c, rowAxes(c, lookUp)]));
+  const axesOfAll = (cs: readonly PoolColumn[]) => cs.flatMap((c) => axes.get(c) ?? []);
+  const keys = (c: PoolColumn) => new Set((axes.get(c) ?? []).map(joinKey));
   const joined = [primary[0]];
   const joinedKeys = keys(primary[0]);
   let left = primary.slice(1);
@@ -369,24 +402,37 @@ function checkJoin(
   if (left.length > 0)
     throw new TableRequestError(
       `These columns share no axis with ${joined.map(columnText).join(", ")}, so they cannot be ` +
-        `joined: ${left.map(columnText).join(", ")}.${nearMisses(joined, left)}`,
+        `joined: ${left.map(columnText).join(", ")}.` +
+        `${nearMisses(axesOfAll(joined), axesOfAll(left))}${linkedText([...joined, ...left], axes)}`,
       JOIN_HINT,
     );
   const apart = secondary.filter((c) => ![...keys(c)].some((k) => joinedKeys.has(k)));
   if (apart.length > 0)
     throw new TableRequestError(
       `Secondary columns ${apart.map(columnText).join(", ")} share no axis with the primary ` +
-        `columns, so they cannot be joined onto them.${nearMisses(primary, apart)}`,
+        `columns, so they cannot be joined onto them.` +
+        `${nearMisses(axesOfAll(primary), axesOfAll(apart))}${linkedText(apart, axes)}`,
       JOIN_HINT,
     );
 }
 
+/** What the rows of the columns reached through linkers are over, said in a sentence each. */
+function linkedText(cs: readonly PoolColumn[], axes: ReadonlyMap<PoolColumn, AxisSpec[]>): string {
+  return cs
+    .filter((c) => (c.path ?? []).length > 0)
+    .map(
+      (c) =>
+        ` The rows of ${columnText(c)}, reached through linker columns, are over ` +
+        `${(axes.get(c) ?? []).map(axisText).join(", ")}.`,
+    )
+    .join("");
+}
+
 /** Axes of the same name on both sides that do not join, said in one sentence; or nothing. */
-function nearMisses(a: readonly PoolColumn[], b: readonly PoolColumn[]): string {
-  const axesOf = (cs: readonly PoolColumn[]) => cs.flatMap((c) => c.spec.axesSpec);
+function nearMisses(a: readonly AxisSpec[], b: readonly AxisSpec[]): string {
   const misses: string[] = [];
-  for (const x of axesOf(b))
-    for (const y of axesOf(a))
+  for (const x of b)
+    for (const y of a)
       if (x.name === y.name && joinKey(x) !== joinKey(y)) {
         const text = `${axisText(y)} and ${axisText(x)}`;
         if (!misses.includes(text)) misses.push(text);

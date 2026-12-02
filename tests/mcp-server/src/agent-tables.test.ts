@@ -200,6 +200,21 @@ test(
         sort: [{ axis: "region" }],
       });
       expect(notRegion).toMatch(/no axis "region"[\s\S]*Its axes: name \(String\)/);
+      // Nor does it join onto a column over `region`, though its spec and a linker of its are:
+      // refused, rather than joined into every row of one times every row of the other.
+      const population = entry(blocks[0], "population").columnId;
+      const byRegion = await callError(client, "create_table", {
+        projectId,
+        columns: [population],
+        secondary: [viaA.columnId],
+      });
+      expect(byRegion).toMatch(/share no axis[\s\S]*reached through linker columns, are over name/);
+      expect(
+        await callError(client, "create_table", {
+          projectId,
+          columns: [viaA.columnId, population],
+        }),
+      ).toMatch(/share no axis/);
 
       // A discovered column is referred to by its id in a filter, too.
       const north = await call(client, "create_table", {

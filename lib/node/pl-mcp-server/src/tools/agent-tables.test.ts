@@ -91,8 +91,45 @@ const DISCOVERED: PoolColumn = {
   spec: DESCRIPTION.spec,
 };
 
+// `regionName` is over `region`, reached from `name` through two linkers: name -> group, then
+// group -> region. Each linker join projects out the side it joins on, so the rows of its
+// discovered id are over `name`, not over `region`.
+const NAME: AxisSpec = { name: "name", type: "String" };
+const GROUP: AxisSpec = { name: "group", type: "String" };
+const REGION: AxisSpec = { name: "region", type: "String" };
+const VALUE = column("t", "value", [NAME], "Value");
+const NAME_GROUP = column("t", "nameGroup", [NAME, GROUP]);
+const GROUP_REGION = column("t", "groupRegion", [GROUP, REGION]);
+const REGION_NAME = column("t", "regionName", [REGION], "Region name");
+const REGION_SIZE = column("t", "regionSize", [REGION], "Region size");
+const REGION_BY_NAME: PoolColumn = {
+  columnId: createColumnDiscoveredId({
+    column: REGION_NAME.columnId,
+    path: [
+      { type: "linker", column: NAME_GROUP.columnId },
+      { type: "linker", column: GROUP_REGION.columnId },
+    ],
+  }),
+  exportName: "regionName",
+  path: [NAME_GROUP.columnId, GROUP_REGION.columnId],
+  producedBy: REGION_NAME.producedBy,
+  spec: REGION_NAME.spec,
+};
+
 /** Every column the fake project finds by id, those the listing leaves out included. */
-const BY_ID = [...POOL, HIDDEN, LINK, DESCRIPTION, DISCOVERED];
+const BY_ID = [
+  ...POOL,
+  HIDDEN,
+  LINK,
+  DESCRIPTION,
+  DISCOVERED,
+  VALUE,
+  NAME_GROUP,
+  GROUP_REGION,
+  REGION_NAME,
+  REGION_SIZE,
+  REGION_BY_NAME,
+];
 const lookUp = (id: ColumnUniversalId) => BY_ID.find((c) => c.columnId === id);
 
 /** A request over pool columns given whole. */
@@ -301,6 +338,21 @@ describe("the definition of a table", () => {
     // The same column as a leaf has no axis in common with `reads`.
     expect(refusal({ columns: [READS], secondary: [DESCRIPTION] })).toMatch(
       /Secondary columns .*Description.* share no axis with the primary/,
+    );
+    // Nor does the discovered one with a column over `donor`: the linker join projects it out.
+    expect(refusal({ columns: [DISCOVERED, DESCRIPTION] })).toMatch(/share no axis/);
+  });
+
+  test("a column reached through linkers joins on the axes its rows are over, not its spec's", () => {
+    // Over `name` through two linkers.
+    expect(() => define({ columns: [VALUE], secondary: [REGION_BY_NAME] })).not.toThrow();
+    expect(() => define({ columns: [VALUE, REGION_BY_NAME] })).not.toThrow();
+    // Not over `region`, though its spec and its second linker are.
+    expect(refusal({ columns: [REGION_SIZE], secondary: [REGION_BY_NAME] })).toMatch(
+      /Secondary columns .*Region name.* share no axis with the primary columns[\s\S]*rows of Region name .*, reached through linker columns, are over name \(String\)\./,
+    );
+    expect(refusal({ columns: [REGION_BY_NAME, REGION_SIZE] })).toMatch(
+      /These columns share no axis .*Region name.*: Region size/,
     );
   });
 
