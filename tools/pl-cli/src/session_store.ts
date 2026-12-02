@@ -45,8 +45,17 @@ interface InstanceEntry {
 }
 
 /** Content of the sessions file. */
+/** The session that commands without an address use. */
+export interface DefaultSessionRef {
+  instanceId: string;
+  login: string;
+}
+
 export interface SessionsFileData {
   version: 1;
+  /** The default session: commands without `--address` use its stored address. It is also the
+   * current session of its instance. Absent when no session is the default. */
+  current?: DefaultSessionRef;
   /** Sessions by the instance ID that the Backend returns in its ping answer. */
   instances: Record<string, InstanceEntry>;
 }
@@ -54,7 +63,10 @@ export interface SessionsFileData {
 /** One row of {@link SessionStore.list}. */
 export interface SessionListEntry {
   instanceId: string;
+  /** The current session of its instance: used when the address selects this instance. */
   current: boolean;
+  /** The default session: used when no address is given. */
+  default: boolean;
   session: StoredSession;
 }
 
@@ -116,7 +128,24 @@ export class SessionStore {
       instances[instanceId] =
         entry.current === undefined ? { sessions } : { current: entry.current, sessions };
     }
-    return { version: 1, instances };
+    const cur = data.current;
+    const current =
+      cur !== undefined &&
+      typeof cur.instanceId === "string" &&
+      typeof cur.login === "string" &&
+      Object.hasOwn(instances, cur.instanceId) &&
+      Object.hasOwn(instances[cur.instanceId].sessions, cur.login)
+        ? { instanceId: cur.instanceId, login: cur.login }
+        : undefined;
+    return current === undefined ? { version: 1, instances } : { version: 1, current, instances };
+  }
+
+  /** Returns the default session (for commands without an address), if any. */
+  getDefault(): { instanceId: string; session: StoredSession } | undefined {
+    const data = this.read();
+    if (data.current === undefined) return undefined;
+    const { instanceId, login } = data.current;
+    return { instanceId, session: data.instances[instanceId].sessions[login] };
   }
 
   /** Returns the session of `login` on the instance, or the current session when `login` is not given. */
@@ -139,18 +168,24 @@ export class SessionStore {
     for (const instanceId of Object.keys(data.instances).sort()) {
       const entry = data.instances[instanceId];
       for (const login of Object.keys(entry.sessions).sort())
-        rows.push({ instanceId, current: entry.current === login, session: entry.sessions[login] });
+        rows.push({
+          instanceId,
+          current: entry.current === login,
+          default: data.current?.instanceId === instanceId && data.current.login === login,
+          session: entry.sessions[login],
+        });
     }
     return rows;
   }
 
   /** Adds the session, or replaces the session of the same login on the instance.
-   * The session becomes current. */
+   * The session becomes current on its instance and the default session. */
   put(instanceId: string, session: StoredSession): void {
     this.update((data) => {
       const entry = (data.instances[instanceId] ??= { sessions: Object.create(null) });
       entry.sessions[session.login] = session;
       entry.current = session.login;
+      data.current = { instanceId, login: session.login };
     });
   }
 
@@ -164,19 +199,21 @@ export class SessionStore {
     });
   }
 
-  /** Makes the session of `login` current on the instance. */
+  /** Makes the session of `login` current on the instance and the default session. */
   select(instanceId: string, login: string): void {
     this.update((data) => {
       const entry = data.instances[instanceId];
       if (entry?.sessions[login] === undefined)
         throw new Error(`No stored session for login "${login}" on instance ${instanceId}.`);
       entry.current = login;
+      data.current = { instanceId, login };
     });
   }
 
   /** Removes the session of `login`, or the current session when `login` is not given.
    * Returns the removed session. When the current session is removed, the instance has no
-   * current session until the next sign-in or `select`. */
+   * current session until the next sign-in or `select`. When the default session is removed,
+   * there is no default session until then. */
   remove(instanceId: string, login?: string): StoredSession | undefined {
     let removed: StoredSession | undefined;
     this.update((data) => {
@@ -188,6 +225,8 @@ export class SessionStore {
       if (removed === undefined) return;
       delete entry.sessions[key];
       if (entry.current === key) delete entry.current;
+      if (data.current?.instanceId === instanceId && data.current.login === key)
+        delete data.current;
       if (Object.keys(entry.sessions).length === 0) delete data.instances[instanceId];
     });
     return removed;

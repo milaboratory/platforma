@@ -185,4 +185,29 @@ describe("SessionStore", () => {
       warn.mockRestore();
     }
   });
+
+  test("default session: set by put and select, cleared by remove, ignored when stale", () => {
+    const store = new SessionStore(path);
+    expect(store.getDefault()).toBeUndefined();
+    store.put("i1", session("alice"));
+    store.put("i2", session("bob"));
+    expect(store.getDefault()).toEqual({ instanceId: "i2", session: session("bob") });
+    store.select("i1", "alice");
+    expect(store.getDefault()?.instanceId).toBe("i1");
+    expect(store.list().map((r) => [r.session.login, r.default, r.current])).toEqual([
+      ["alice", true, true],
+      ["bob", false, true],
+    ]);
+    store.remove("i2", "bob");
+    expect(store.getDefault()?.session.login).toBe("alice");
+    store.remove("i1", "alice");
+    expect(store.getDefault()).toBeUndefined();
+
+    writeFileSync(
+      path,
+      JSON.stringify({ version: 1, current: { instanceId: "gone", login: "x" }, instances: {} }),
+      { mode: 0o600 },
+    );
+    expect(store.getDefault()).toBeUndefined();
+  });
 });

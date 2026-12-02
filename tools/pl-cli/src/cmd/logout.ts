@@ -7,31 +7,42 @@ import { SessionStore } from "../session_store";
 
 export default function logoutCommand(): Command {
   const cmd = new Command("logout").description(
-    "Remove the stored session of the Backend at the address (found by its instance ID). " +
-      "Removes the current session, or the session of --login. The Backend keeps the session " +
-      "until its token expires.",
+    "Remove a stored session. With --address: the current session of that Backend (found by its " +
+      "instance ID), or the session of --login. Without --address: the default session. The " +
+      "Backend keeps the session until its token expires.",
   );
   addOptions(cmd, AddressOptions());
   cmd.addOption(new Option("--login <login>", "Remove the session of this login"));
 
-  cmd.action(async (flags: { address: string; login?: string }) => {
+  cmd.action(async (flags: { address?: string; login?: string }) => {
     await logout(flags);
   });
   return cmd;
 }
 
 export async function logout(
-  flags: { address: string; login?: string },
+  flags: { address?: string; login?: string },
   store: SessionStore = new SessionStore(),
 ): Promise<void> {
-  const instanceId = await instanceIdOf(flags.address);
-  const removed = store.remove(instanceId, flags.login);
+  let instanceId: string;
+  let where: string;
+  if (flags.address !== undefined) {
+    instanceId = await instanceIdOf(flags.address);
+    where = `the Backend at ${redactAddress(flags.address)} (instance ${instanceId})`;
+  } else {
+    // No Backend call: the default session names its instance.
+    const def = store.getDefault();
+    if (def === undefined)
+      throw new Error("No default session. Give --address (or PL_ADDRESS) of the Backend.");
+    instanceId = def.instanceId;
+    where = `instance ${instanceId}`;
+  }
+  const login =
+    flags.login ?? (flags.address === undefined ? store.getDefault()?.session.login : undefined);
+  const removed = store.remove(instanceId, login);
   if (removed === undefined) {
-    const which =
-      flags.login === undefined ? "No current session" : `No session of "${flags.login}"`;
-    outputText(
-      `${which} is stored for the Backend at ${redactAddress(flags.address)} (instance ${instanceId}).`,
-    );
+    const which = login === undefined ? "No current session" : `No session of "${login}"`;
+    outputText(`${which} is stored for ${where}.`);
     return;
   }
   outputText(`Removed the session of "${removed.login}" on instance ${instanceId}.`);

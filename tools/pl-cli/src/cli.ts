@@ -34,6 +34,9 @@ Authentication, in order of precedence:
      (PL_ADMIN_USER/PL_ADMIN_PASSWORD, PL_USER/PL_PASSWORD): sign in with them.
   2. --admin-user or --user without a password: the stored session of that login.
   3. No credentials: the current stored session of the Backend instance.
+Without --address (and PL_ADDRESS), commands use the default session: its stored
+address, if the Backend there still has the same instance ID. "pl-cli login" and
+"pl-cli session select" set the default session.
 Credentials in the address URL (http://user:password@host) count as --user/--password.
 Environment variables count as the flags: a PL_USER or PL_ADMIN_USER in your shell
 selects that login's stored session, and PL_USER with PL_PASSWORD bypasses the

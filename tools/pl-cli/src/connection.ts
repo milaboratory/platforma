@@ -13,7 +13,9 @@ import { parsePlToken } from "./jwt";
 import { SessionStore, type StoredSession } from "./session_store";
 
 export interface PlConnectionOptions {
-  address: string;
+  /** Backend address. Absent: the stored address of the default session (see `pl-cli session
+   * select`), which is used only if the Backend there still has the same instance ID. */
+  address?: string;
   user?: string;
   password?: string;
   /** Store of sessions. Default: the store at the default path. `null`: do not use stored
@@ -86,15 +88,47 @@ export function requireInstanceId(instanceId: string | undefined): string {
  *
  * With `sessionStore: null`, rules 3 and 4 do not apply.
  *
+ * Without `address`, the connection goes to the stored address of the default session, and
+ * rules 3 and 4 use the instance of that session (rule 4: the default session itself). If the
+ * Backend at that address has another instance ID (an SSH tunnel now points elsewhere), the
+ * connection stops before it sends a token.
+ *
  * The instance comes from the ping answer of the Backend at `address`, so a session follows
  * its Backend, not its address.
  */
 export async function createPlConnection(opts: PlConnectionOptions): Promise<PlClient> {
-  const config: PlClientConfig = plAddressToConfig(opts.address);
-  const { unauth, instanceId: probedId } = await probeInstance(config);
+  let address = opts.address;
+  let defaultSession: { instanceId: string; login: string } | undefined;
+  if (address === undefined) {
+    if (opts.sessionStore === null)
+      throw new Error("Give the Backend address: --address or PL_ADDRESS.");
+    const def = (opts.sessionStore ?? new SessionStore()).getDefault();
+    if (def === undefined)
+      throw new SessionRequiredError(
+        "No Backend address and no default session. Give --address (or PL_ADDRESS), sign in with " +
+          '"pl-cli login -a <address> --method <id>", or select a stored session with ' +
+          '"pl-cli session select <login> -a <address>" (see "pl-cli session list").',
+      );
+    address = def.session.address;
+    defaultSession = { instanceId: def.instanceId, login: def.session.login };
+  }
 
-  const user = opts.user ?? config.user;
+  const config: PlClientConfig = plAddressToConfig(address);
+  const { unauth, instanceId: probedId } = await probeInstance(config);
+  if (defaultSession !== undefined && probedId !== defaultSession.instanceId) {
+    await unauth.ll.close();
+    throw new SessionRequiredError(
+      `The default session of "${defaultSession.login}" is for instance ` +
+        `${defaultSession.instanceId}, but the Backend at ${redactAddress(address)} is instance ` +
+        `${probedId ?? "(no instance ID)"}. No token was sent. Give --address of the Backend, ` +
+        'or select another session with "pl-cli session select".',
+    );
+  }
+
   const password = opts.password ?? config.password;
+  // Without an address, a missing login means the login of the default session.
+  const user =
+    opts.user ?? config.user ?? (password === undefined ? defaultSession?.login : undefined);
 
   let authInformation: AuthInformation;
   let login: string | undefined;
@@ -116,7 +150,7 @@ export async function createPlConnection(opts: PlConnectionOptions): Promise<PlC
     } else {
       const instanceId = requireInstanceId(probedId);
       store = opts.sessionStore ?? new SessionStore();
-      const stored = pickSession(store, instanceId, redactAddress(opts.address), user);
+      const stored = pickSession(store, instanceId, redactAddress(address), user);
       authInformation = { jwtToken: await renewIfDue(unauth, store, instanceId, stored, config) };
       login = stored.login;
       session = { instanceId, login };

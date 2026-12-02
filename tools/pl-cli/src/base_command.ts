@@ -9,12 +9,13 @@ import { getProjectListRid, navigateToUserRoot } from "./project_ops";
  * Credential precedence: `--admin-user` with `--admin-password` first, then `--user` with
  * `--password`. A login without a password (`--admin-user` or `--user` alone) selects the stored
  * session of that login. With no credentials, the current stored session of the Backend instance
- * is used. See {@link createPlConnection}.
+ * is used. Without an address, the default stored session gives the address (not with
+ * `--admin-password`). See {@link createPlConnection}.
  *
  * Callers own the returned client and must `await pl.close()` when done.
  */
 export async function connectClient(flags: {
-  address: string;
+  address?: string;
   user?: string;
   password?: string;
   adminUser?: string;
@@ -24,6 +25,8 @@ export async function connectClient(flags: {
     throw new Error("--admin-password needs --admin-user (or PL_ADMIN_USER).");
   }
   if (flags.adminUser && flags.adminPassword) {
+    if (flags.address === undefined)
+      throw new Error("Give the Backend address (--address or PL_ADDRESS) with admin credentials.");
     return createAdminPlConnection({
       address: flags.address,
       adminUser: flags.adminUser,
@@ -49,7 +52,7 @@ export async function connectClient(flags: {
  * Callers own the returned client and must `await pl.close()` when done.
  */
 export async function connect(flags: {
-  address: string;
+  address?: string;
   user?: string;
   password?: string;
   adminUser?: string;

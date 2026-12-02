@@ -539,4 +539,99 @@ describe("review fixes", () => {
     await cli("login", "-a", ADDR, "--list-methods");
     expect(out.join("\n")).toContain("advertises no login methods");
   });
+
+  describe("default session: commands without --address", () => {
+    const OTHER = "127.0.0.1:16346";
+
+    test("use the stored address and the default session; select changes it", async () => {
+      backends.set(ADDR, newFakeBackend("inst-A", { passwords: { alice: "secret", bob: "pw" } }));
+      backends.set(OTHER, newFakeBackend("inst-B", { passwords: { carol: "c" } }));
+      await cli("login", "-a", ADDR, "--method", "htpasswd", "-u", "alice", "-p", "secret");
+      await cli("login", "-a", ADDR, "--method", "htpasswd", "-u", "bob", "-p", "pw");
+      await cli("login", "-a", OTHER, "--method", "htpasswd", "-u", "carol", "-p", "c");
+
+      await connect({});
+      expect(initCalls.at(-1)).toEqual(
+        expect.objectContaining({ address: OTHER, jwtToken: store.get("inst-B", "carol")?.token }),
+      );
+
+      await cli("session", "select", "alice", "-a", ADDR);
+      await connectClient({});
+      expect(initCalls.at(-1)).toEqual(
+        expect.objectContaining({ address: ADDR, jwtToken: store.get("inst-A", "alice")?.token }),
+      );
+      // --user without an address: that login on the default session's instance.
+      await createPlConnection({ user: "bob" });
+      expect(initCalls.at(-1)?.jwtToken).toBe(store.get("inst-A", "bob")?.token);
+
+      // --address still selects by the instance there.
+      await createPlConnection({ address: OTHER });
+      expect(initCalls.at(-1)?.jwtToken).toBe(store.get("inst-B", "carol")?.token);
+
+      out.length = 0;
+      await cli("session", "list", "-f", "json");
+      const rows: { login: string; default: boolean; current: boolean }[] = JSON.parse(
+        out.join("\n"),
+      );
+      expect(rows.map((r) => [r.login, r.default, r.current])).toEqual([
+        ["alice", true, true],
+        ["bob", false, false],
+        ["carol", false, true],
+      ]);
+    });
+
+    test("another instance at the stored address: refuse and send no token", async () => {
+      backends.set(ADDR, newFakeBackend("inst-A"));
+      await cli("login", "-a", `http://alice:secret@${ADDR}`, "--method", "htpasswd");
+      // The tunnel now points to another Backend.
+      backends.set(ADDR, newFakeBackend("inst-B"));
+      initCalls.length = 0;
+      await expect(createPlConnection({})).rejects.toThrow(
+        /default session of "alice" is for instance inst-A, but the Backend at http:\/\/127\.0\.0\.1:16345 is instance inst-B\. No token was sent/,
+      );
+      expect(initCalls).toEqual([]);
+      expect(backends.get(ADDR)?.calls).toEqual(["ping"]);
+    });
+
+    test("no default session and no address: hint", async () => {
+      await expect(createPlConnection({})).rejects.toThrow(
+        /No Backend address and no default session[\s\S]*pl-cli login -a <address> --method <id>[\s\S]*pl-cli session select/,
+      );
+      await expect(createPlConnection({ sessionStore: null })).rejects.toThrow(/--address/);
+      await expect(connectClient({ adminUser: "root", adminPassword: "r" })).rejects.toThrow(
+        /address/,
+      );
+    });
+
+    test("logout without --address and session remove clear the default", async () => {
+      backends.set(ADDR, newFakeBackend("inst-A", { passwords: { alice: "secret", bob: "pw" } }));
+      await cli("login", "-a", ADDR, "--method", "htpasswd", "-u", "alice", "-p", "secret");
+      await cli("login", "-a", ADDR, "--method", "htpasswd", "-u", "bob", "-p", "pw");
+      backends.clear(); // logout without an address needs no Backend.
+      await cli("logout");
+      expect(store.getDefault()).toBeUndefined();
+      expect(store.logins("inst-A")).toEqual(["alice"]);
+
+      store.select("inst-A", "alice");
+      await cli("session", "remove", "alice", "--instance", "inst-A");
+      expect(store.getDefault()).toBeUndefined();
+      await expect(cli("logout")).rejects.toThrow(/No default session/);
+    });
+
+    test("--address is optional for commands, required for login", () => {
+      const program = buildProgram();
+      const find = (path: string[]) =>
+        path.reduce(
+          (cmd, name) => cmd?.commands.find((c) => c.name() === name),
+          program as typeof program | undefined,
+        );
+      const mandatory = (path: string[]) =>
+        find(path)?.options.find((o) => o.long === "--address")?.mandatory;
+      expect(mandatory(["project", "list"])).toBe(false);
+      expect(mandatory(["admin", "user-list"])).toBe(false);
+      expect(mandatory(["maintenance", "list-resources"])).toBe(false);
+      expect(mandatory(["logout"])).toBe(false);
+      expect(mandatory(["login"])).toBe(true);
+    });
+  });
 });

@@ -26,7 +26,7 @@ export default function loginCommand(): Command {
       `--list-methods. Needs Backend v${MinSessionBackendVersion} or newer.`,
   );
 
-  addOptions(cmd, AddressOptions());
+  addOptions(cmd, AddressOptions({ required: true }));
   cmd.addOption(
     new Option(
       "--method <id>",

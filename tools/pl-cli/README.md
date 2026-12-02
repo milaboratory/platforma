@@ -7,7 +7,8 @@ npx @platforma-sdk/pl-cli --help
 pl-cli <command> --help
 ```
 
-Give the Backend address with `-a, --address` or `PL_ADDRESS`.
+Give the Backend address with `-a, --address` or `PL_ADDRESS`. After `pl-cli login`, commands
+without an address use the address of the default session (see [Sessions](#sessions)).
 
 ## Sign In
 
@@ -38,7 +39,7 @@ Then sign in with one of them:
 ```sh
 pl-cli login -a https://platforma.example.com --method corp-sso   # SSO in the browser
 pl-cli login -a localhost:6345 --method ldap -u alice             # pl-cli asks for the password
-pl-cli project list -a localhost:6345                             # uses the stored session
+pl-cli project list                                               # uses the default session
 ```
 
 ### SSO
@@ -91,7 +92,11 @@ For each command, pl-cli selects credentials in this order:
 3. `--admin-user` or `--user` without a password: the stored session of that login.
 4. No credentials: the current stored session of the Backend instance.
 
-If no rule applies, the command stops and tells you to run `pl-cli login`.
+Without `--address`, the address comes from the default session, and rules 3 and 4 use its
+instance (rule 4: the default session). Admin credentials with a password need `--address`.
+
+If no rule applies, the command stops and tells you to run `pl-cli login` or
+`pl-cli session select`.
 
 Credentials in the address URL (`http://alice:password@host:6345`) count as `--user` and
 `--password`. Environment variables count as the flags. Thus a `PL_USER` or `PL_ADMIN_USER` in
@@ -108,17 +113,28 @@ address. Several Backends can answer on the same local address, for example thro
 Before each command, pl-cli pings the address, reads the instance ID and selects the session of that
 instance.
 
-One instance can have sessions of several logins. One of them is **current**: commands without
-credentials use it. A new `pl-cli login` makes its session current. `pl-cli session select` makes
-another session current. When you remove the current session, the instance has no current session
-until you sign in or select one. pl-cli does not switch to another login without your command.
+One instance can have sessions of several logins. pl-cli marks two kinds of session:
 
-| Command                                        | Result                                                                      |
-| ---------------------------------------------- | --------------------------------------------------------------------------- |
-| `pl-cli session list [-f json]`                | Shows instance ID, login, address, login method, expiry. Never shows tokens |
-| `pl-cli session select <login> -a <address>`   | Makes the session of `<login>` current on that Backend                      |
-| `pl-cli session remove <login> -a <address>`   | Removes the session of `<login>`                                            |
-| `pl-cli logout -a <address> [--login <login>]` | Removes the current session (or that of `<login>`) of that Backend          |
+- The **current** session of an instance: commands with `--address` and without credentials use
+  the current session of the instance at that address.
+- The **default** session (one for all instances): commands **without** `--address` use it. pl-cli
+  pings the address stored in the default session and uses the session only if the Backend there
+  has the same instance ID. If not (for example, an SSH tunnel now points to another Backend),
+  the command stops and sends no token.
+
+A new `pl-cli login` and `pl-cli session select` make the session both the current session of its
+instance and the default session. When you remove a session, it stops being current and default;
+pl-cli does not switch to another login without your command.
+
+The default session stores the address as `scheme://host:port` only. If you need address options
+(for example `?http-proxy=…`), give `--address` with each command.
+
+| Command                                          | Result                                                                               |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------ |
+| `pl-cli session list [-f json]`                  | Shows default, current, instance ID, login, address, login method, expiry. No tokens |
+| `pl-cli session select <login> -a <address>`     | Makes the session of `<login>` current on that Backend and the default session       |
+| `pl-cli session remove <login> -a <address>`     | Removes the session of `<login>`                                                     |
+| `pl-cli logout [-a <address>] [--login <login>]` | Removes the default session, or the current session (or `<login>`) of that Backend   |
 
 pl-cli does not send a stored token to an instance other than the one that issued it (the `iss`
 claim of the token). `pl-cli login` stores nothing if the token is not for the instance of the

@@ -6,7 +6,9 @@ import { SessionStore } from "../../session_store";
 
 export default function sessionListCommand(): Command {
   const cmd = new Command("list").description(
-    "List stored sessions: instance ID, login, address, login method and expiry. Never prints tokens.",
+    "List stored sessions: instance ID, login, address, login method and expiry. Never prints " +
+      "tokens. DEFAULT: the session that commands without --address use. CURRENT: the session " +
+      "that commands use when --address selects its instance.",
   );
   cmd.addOption(
     new Option("-f, --format <format>", "Output format").choices(["text", "json"]).default("text"),
@@ -22,7 +24,7 @@ export function sessionList(
   store: SessionStore = new SessionStore(),
 ): void {
   const now = Date.now();
-  const rows = store.list().map(({ instanceId, current, session }) => {
+  const rows = store.list().map(({ instanceId, current, default: isDefault, session }) => {
     let expiresAt: number | undefined;
     try {
       expiresAt = parsePlToken(session.token).expiresAt;
@@ -31,6 +33,7 @@ export function sessionList(
     }
     return {
       instanceId,
+      default: isDefault,
       current,
       login: session.login,
       // Files written by earlier versions can hold an address with credentials.
@@ -51,8 +54,9 @@ export function sessionList(
   }
   outputText(
     formatTable(
-      ["CURRENT", "INSTANCE", "LOGIN", "ADDRESS", "METHOD", "EXPIRES"],
+      ["DEFAULT", "CURRENT", "INSTANCE", "LOGIN", "ADDRESS", "METHOD", "EXPIRES"],
       rows.map((r) => [
+        r.default ? "*" : "",
         r.current ? "*" : "",
         r.instanceId,
         r.login,

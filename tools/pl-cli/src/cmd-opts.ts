@@ -9,12 +9,17 @@ export function addOptions(cmd: Command, ...optionGroups: Option[][]): Command {
   return cmd;
 }
 
-/** Server address only (for commands with a fixed output format). */
-export const AddressOptions = (): Option[] => [
-  new Option("-a, --address <url>", "Platforma server address")
-    .env("PL_ADDRESS")
-    .makeOptionMandatory(),
-];
+/** Server address. Optional by default: without it, commands use the address of the default
+ * stored session (see `pl-cli session select`). */
+export const AddressOptions = (opts: { required?: boolean } = {}): Option[] => {
+  const option = opts.required
+    ? new Option("-a, --address <url>", "Platforma server address").env("PL_ADDRESS")
+    : new Option(
+        "-a, --address <url>",
+        "Platforma server address. Default: the address of the default stored session",
+      ).env("PL_ADDRESS");
+  return [opts.required ? option.makeOptionMandatory() : option];
+};
 
 export const GlobalOptions = (
   formatDefault: OutputFormat = "text",
