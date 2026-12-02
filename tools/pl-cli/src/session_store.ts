@@ -1,0 +1,212 @@
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+
+/** Environment variable that overrides the location of the sessions file. */
+export const SessionsFileEnv = "PL_CLI_SESSIONS_FILE";
+
+/** Kind of the login method that issued a stored token. */
+export type SessionLoginKind = "sso" | "basic" | "token";
+
+/** One stored sign-in: the token that the Backend issued for one login on one Backend instance.
+ * The store never holds a password or a token of the identity provider. */
+export interface StoredSession {
+  /** The login that the token is for. */
+  login: string;
+  /** The address that was used to sign in. For information only: the instance ID selects the session. */
+  address: string;
+  /** The Platforma token (JWT) that the Backend issued. */
+  token: string;
+  /** The login method that issued the token, as the Backend advertises it. */
+  loginMethod?: { id: string; kind: SessionLoginKind };
+  /** Time of the sign-in, ISO 8601. */
+  createdAt: string;
+  /** Time of the last token change (sign-in or renewal), ISO 8601. */
+  updatedAt: string;
+}
+
+interface InstanceEntry {
+  /** The login of the session that commands use when no login is given. */
+  current?: string;
+  /** Sessions of this instance, by login. */
+  sessions: Record<string, StoredSession>;
+}
+
+/** Content of the sessions file. */
+export interface SessionsFileData {
+  version: 1;
+  /** Sessions by the instance ID that the Backend returns in its ping answer. */
+  instances: Record<string, InstanceEntry>;
+}
+
+/** One row of {@link SessionStore.list}. */
+export interface SessionListEntry {
+  instanceId: string;
+  current: boolean;
+  session: StoredSession;
+}
+
+/** Default location of the sessions file: `$PL_CLI_SESSIONS_FILE`, else `~/.platforma/pl-cli.sessions`. */
+export function defaultSessionsPath(): string {
+  const fromEnv = process.env[SessionsFileEnv];
+  if (fromEnv !== undefined && fromEnv !== "") return fromEnv;
+  return join(homedir(), ".platforma", "pl-cli.sessions");
+}
+
+const isPosix = process.platform !== "win32";
+
+/**
+ * Stores Backend sessions of pl-cli in one JSON file.
+ *
+ * Sessions are keyed by the instance ID of the Backend, not by its address: several Backends
+ * can answer on the same local address (for example, through SSH tunnels). Each instance can
+ * hold sessions of several logins; one of them is current.
+ *
+ * File protection: on POSIX systems the file has mode 0600 and a directory that the store
+ * creates has mode 0700. On Windows, Node.js cannot set these modes; the file is protected by
+ * the access rules of the user profile directory, where only the user and administrators can
+ * read it by default.
+ *
+ * Each change reads the file, changes it and writes it again through a temporary file and a
+ * rename, so a reader never sees a partly written file.
+ */
+export class SessionStore {
+  constructor(public readonly path: string = defaultSessionsPath()) {}
+
+  /** Reads the file. A missing file gives an empty store. */
+  read(): SessionsFileData {
+    if (!existsSync(this.path)) return { version: 1, instances: {} };
+    this.tightenFileMode();
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(readFileSync(this.path, "utf8"));
+    } catch (err) {
+      throw new Error(
+        `The sessions file ${this.path} is not valid JSON. Remove it and sign in again.`,
+        { cause: err },
+      );
+    }
+    const data = parsed as Partial<SessionsFileData>;
+    if (data?.version !== 1 || typeof data.instances !== "object" || data.instances === null)
+      throw new Error(
+        `The sessions file ${this.path} has an unknown format. Remove it and sign in again.`,
+      );
+    return data as SessionsFileData;
+  }
+
+  /** Returns the session of `login` on the instance, or the current session when `login` is not given. */
+  get(instanceId: string, login?: string): StoredSession | undefined {
+    const entry = this.read().instances[instanceId];
+    if (entry === undefined) return undefined;
+    const key = login ?? entry.current;
+    return key === undefined ? undefined : entry.sessions[key];
+  }
+
+  /** Returns the logins that have sessions on the instance. */
+  logins(instanceId: string): string[] {
+    return Object.keys(this.read().instances[instanceId]?.sessions ?? {}).sort();
+  }
+
+  /** Returns all sessions, sorted by instance ID and login. */
+  list(): SessionListEntry[] {
+    const data = this.read();
+    const rows: SessionListEntry[] = [];
+    for (const instanceId of Object.keys(data.instances).sort()) {
+      const entry = data.instances[instanceId];
+      for (const login of Object.keys(entry.sessions).sort())
+        rows.push({ instanceId, current: entry.current === login, session: entry.sessions[login] });
+    }
+    return rows;
+  }
+
+  /** Adds the session, or replaces the session of the same login on the instance.
+   * The session becomes current. */
+  put(instanceId: string, session: StoredSession): void {
+    this.update((data) => {
+      const entry = (data.instances[instanceId] ??= { sessions: {} });
+      entry.sessions[session.login] = session;
+      entry.current = session.login;
+    });
+  }
+
+  /** Replaces the token of an existing session after a renewal. Does nothing if the session is gone. */
+  updateToken(instanceId: string, login: string, token: string): void {
+    this.update((data) => {
+      const session = data.instances[instanceId]?.sessions[login];
+      if (session === undefined) return;
+      session.token = token;
+      session.updatedAt = new Date().toISOString();
+    });
+  }
+
+  /** Makes the session of `login` current on the instance. */
+  select(instanceId: string, login: string): void {
+    this.update((data) => {
+      const entry = data.instances[instanceId];
+      if (entry?.sessions[login] === undefined)
+        throw new Error(`No stored session for login "${login}" on instance ${instanceId}.`);
+      entry.current = login;
+    });
+  }
+
+  /** Removes the session of `login`, or the current session when `login` is not given.
+   * Returns the removed session. When the current session is removed, the instance has no
+   * current session until the next sign-in or `select`. */
+  remove(instanceId: string, login?: string): StoredSession | undefined {
+    let removed: StoredSession | undefined;
+    this.update((data) => {
+      const entry = data.instances[instanceId];
+      if (entry === undefined) return;
+      const key = login ?? entry.current;
+      if (key === undefined) return;
+      removed = entry.sessions[key];
+      if (removed === undefined) return;
+      delete entry.sessions[key];
+      if (entry.current === key) delete entry.current;
+      if (Object.keys(entry.sessions).length === 0) delete data.instances[instanceId];
+    });
+    return removed;
+  }
+
+  private update(change: (data: SessionsFileData) => void): void {
+    const data = this.read();
+    change(data);
+    this.write(data);
+  }
+
+  private write(data: SessionsFileData): void {
+    const dir = dirname(this.path);
+    // `mode` applies only to directories that mkdir creates; an existing directory keeps its mode.
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const tmp = `${this.path}.${process.pid}.tmp`;
+    try {
+      writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n", { mode: 0o600, flag: "w" });
+      // The umask can only remove bits; set the mode explicitly in case the temporary file existed.
+      if (isPosix) chmodSync(tmp, 0o600);
+      renameSync(tmp, this.path);
+    } catch (err) {
+      rmSync(tmp, { force: true });
+      throw err;
+    }
+  }
+
+  /** On POSIX, removes group and other access from a file that has it, and tells the user. */
+  private tightenFileMode(): void {
+    if (!isPosix) return;
+    const mode = statSync(this.path).mode & 0o777;
+    if ((mode & 0o077) === 0) return;
+    chmodSync(this.path, 0o600);
+    console.error(
+      `warning: the sessions file ${this.path} had mode ${mode.toString(8)}; changed it to 600.`,
+    );
+  }
+}

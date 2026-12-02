@@ -1,0 +1,136 @@
+# @platforma-sdk/pl-cli
+
+Command-line client for a Platforma Backend: projects, admin operations and maintenance.
+
+```sh
+npx @platforma-sdk/pl-cli --help
+pl-cli <command> --help
+```
+
+Give the Backend address with `-a, --address` or `PL_ADDRESS`.
+
+## Sign In
+
+Sign in one time with `pl-cli login`. pl-cli stores the session. Later commands to the same Backend
+use the stored session and do not ask for credentials.
+
+```sh
+pl-cli login -a https://platforma.example.com     # SSO, when the Backend offers it
+pl-cli login -a localhost:6345 -u alice           # login and password; pl-cli asks for the password
+pl-cli project list -a localhost:6345             # uses the stored session
+```
+
+### SSO
+
+`pl-cli login` uses the same flow as the Desktop App:
+
+1. pl-cli gets the SSO settings and a one-time nonce from the Backend.
+2. pl-cli listens on `127.0.0.1`, on the first free redirect port that the Backend advertises.
+3. pl-cli opens the sign-in page of the identity provider in the browser and prints its URL.
+   With `--no-browser`, pl-cli only prints the URL.
+4. The identity provider sends the browser back to `http://127.0.0.1:<port>/callback` with a code.
+5. pl-cli exchanges the code for tokens (PKCE, S256). It sends the client secret only when the
+   Backend gives one (confidential clients, for example Google).
+6. pl-cli sends the token response to the Backend and gets a Platforma token.
+
+The browser must reach the redirect port on the computer where pl-cli runs. When you work on a
+remote host over SSH, forward that port (for example `ssh -L 8085:127.0.0.1:8085 host`), or run
+`pl-cli login` on your own computer through an SSH tunnel to the Backend.
+
+`pl-cli login` waits 300 seconds for the sign-in. Change this with `--timeout <seconds>`.
+
+### Other Login Methods
+
+| Option                      | Result                                                                                         |
+| --------------------------- | ---------------------------------------------------------------------------------------------- |
+| (none)                      | SSO if the Backend offers it, else login and password                                          |
+| `-u, --user <login>`        | Login and password (static user list, LDAP). pl-cli asks for the password if `-p` is not given |
+| `-p, --password <password>` | Password, or the access token for a token login method                                         |
+| `--sso`                     | SSO, also when `--user` is given                                                               |
+| `--method <id>`             | The login method with this ID. The error message lists the IDs of the Backend                  |
+
+## Credential Precedence
+
+For each command, pl-cli selects credentials in this order:
+
+1. The Backend requires no authentication: anonymous access.
+2. `--admin-user` with `--admin-password` (admin commands), or `--user` with `--password`
+   (`PL_ADMIN_USER`/`PL_ADMIN_PASSWORD`, `PL_USER`/`PL_PASSWORD`): pl-cli signs in with them.
+   It does not read or change stored sessions.
+3. `--admin-user` or `--user` without a password: the stored session of that login.
+4. No credentials: the current stored session of the Backend instance.
+
+If no rule applies, the command stops and tells you to run `pl-cli login`.
+
+Admin commands accept the stored session of an admin user. The Backend checks the role.
+
+## Sessions
+
+pl-cli keys a session by the **instance ID** that the Backend returns in its ping answer, not by the
+address. Several Backends can answer on the same local address, for example through SSH tunnels.
+Before each command, pl-cli pings the address, reads the instance ID and selects the session of that
+instance.
+
+One instance can have sessions of several logins. One of them is **current**: commands without
+credentials use it. A new `pl-cli login` makes its session current. `pl-cli session select` makes
+another session current. When you remove the current session, the instance has no current session
+until you sign in or select one. pl-cli does not switch to another login without your command.
+
+| Command                                        | Result                                                                      |
+| ---------------------------------------------- | --------------------------------------------------------------------------- |
+| `pl-cli session list [-f json]`                | Shows instance ID, login, address, login method, expiry. Never shows tokens |
+| `pl-cli session select <login> -a <address>`   | Makes the session of `<login>` current on that Backend                      |
+| `pl-cli session remove <login> -a <address>`   | Removes the session of `<login>`                                            |
+| `pl-cli logout -a <address> [--login <login>]` | Removes the current session (or that of `<login>`) of that Backend          |
+
+`session select` and `session remove` also accept `--instance <id>` instead of an address. Use it
+when the Backend is not reachable.
+
+`logout` removes the session from the file only. The Backend has no call to close a session, so
+the token stays valid on the Backend until it expires.
+
+### What pl-cli Stores
+
+pl-cli stores only the Platforma token that the Backend issues. It never stores a password or the
+tokens of the identity provider. For SSO sessions, the Backend keeps the refresh token of the
+identity provider and uses it when it renews the Platforma token.
+
+### Session File
+
+The file is `~/.platforma/pl-cli.sessions` (JSON). Set `PL_CLI_SESSIONS_FILE` to use another path.
+
+- On Linux and macOS, the file has mode `0600`. If pl-cli creates the directory, the directory has
+  mode `0700`. If the file has a wider mode, pl-cli changes it to `0600` and shows a warning.
+- On Windows, Node.js cannot set these modes. The file is in your user profile, where by default
+  only you and administrators can read it.
+
+Format (version 1):
+
+```json
+{
+  "version": 1,
+  "instances": {
+    "<instance ID>": {
+      "current": "alice",
+      "sessions": {
+        "alice": {
+          "login": "alice",
+          "address": "https://platforma.example.com",
+          "token": "<Platforma JWT>",
+          "loginMethod": { "id": "sso", "kind": "sso" },
+          "createdAt": "2026-12-02T10:00:00.000Z",
+          "updatedAt": "2026-12-02T10:00:00.000Z"
+        }
+      }
+    }
+  }
+}
+```
+
+### Expiry and Renewal
+
+- When the token is past half of its lifetime, pl-cli renews it before the command, as the Desktop
+  App does, and saves the new token. The Backend must support token refresh (capability `auth:v2`).
+- When the token has expired, pl-cli does not send it. It tells you to run `pl-cli login`.
+- When the Backend refuses the token (for example, the SSO session ended at the identity provider),
+  pl-cli tells you to run `pl-cli login`.
