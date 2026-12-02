@@ -76,7 +76,6 @@ import {
   type BlockId,
   type ColumnLink,
   type ColumnUniversalId,
-  type PObjectId,
   type PTableDefV2,
 } from "@milaboratories/pl-model-common";
 import { activeConfigs } from "./active_cfg";
@@ -1239,13 +1238,13 @@ export class Project {
 
   /**
    * Returns a computable of a table over result-pool columns of the project, built by the PFrame
-   * driver from `def`, whose columns are the ids {@link getPoolColumns} lists (see
-   * {@link poolTable}). An unknown column, or one whose data is missing or not ready, is refused,
-   * and nothing is built. The table is built when the value is asked for and released by the
+   * driver from `def`, whose columns are the ids {@link getPoolColumns} lists, discovered ones
+   * included (see {@link poolTable}): the query of a rich id is built on the host. An unknown
+   * column, or one whose data is missing or not ready, is refused, and nothing is built. The table is built when the value is asked for and released by the
    * computable's `resetState()`; the computable is not kept by the project, so its owner must
    * reset it.
    */
-  public createPoolTable(def: PTableDefV2<PObjectId>): Computable<PoolTable> {
+  public createPoolTable(def: PTableDefV2<ColumnUniversalId>): Computable<PoolTable> {
     return poolTable(this.projectTree.entry(), def, this.env);
   }
 

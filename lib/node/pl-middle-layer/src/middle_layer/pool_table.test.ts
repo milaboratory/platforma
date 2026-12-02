@@ -1,7 +1,8 @@
 import {
+  createColumnDiscoveredId,
   createGlobalPObjectId,
+  type ColumnUniversalId,
   type PColumnSpec,
-  type PObjectId,
   type PTableDefV2,
   type PTableHandle,
 } from "@milaboratories/pl-model-common";
@@ -66,7 +67,7 @@ function project(a: Columns[string], b: Columns[string]) {
 const A = createGlobalPObjectId("one", "value");
 const B = createGlobalPObjectId("two", "value");
 
-function join(...ids: PObjectId[]): PTableDefV2<PObjectId> {
+function join(...ids: ColumnUniversalId[]): PTableDefV2<ColumnUniversalId> {
   return {
     query: {
       type: "innerJoin",
@@ -120,6 +121,53 @@ describe("poolTable", () => {
       type: "refused",
       refused: [{ columnId: B, issue: "failed", message: expect.stringContaining("boom") }],
     });
+    expect(built).toEqual([]);
+  });
+
+  test("a discovered id builds through its linker when both are ready", async () => {
+    const prj = project({ spec: SPEC, cells: ["1"] }, { spec: SPEC, cells: ["2"] });
+    const { env, built } = fakeEnv();
+    const discovered = createColumnDiscoveredId({
+      column: A,
+      path: [{ type: "linker", column: B }],
+    });
+    const table = poolTable(prj.tree().entry(), join(discovered), env);
+
+    expect(await table.getValue()).toEqual({ type: "ok", handle: HANDLE });
+    // The linker join the id stands for: the linker, then the leaf named by the whole id.
+    expect(built).toEqual([[B, discovered]]);
+    table.resetState();
+  });
+
+  test("a discovered id is refused by the readiness of its leaf, naming the whole id", async () => {
+    const prj = project(
+      { spec: SPEC, cells: ["1"], data: "notReady" },
+      { spec: SPEC, cells: ["2"] },
+    );
+    const { env, built } = fakeEnv();
+    const discovered = createColumnDiscoveredId({ column: A });
+    const value = await poolTable(prj.tree().entry(), join(discovered), env).getValue();
+
+    expect(value).toEqual({
+      type: "refused",
+      refused: [{ columnId: discovered, issue: "notReady" }],
+    });
+    expect(built).toEqual([]);
+  });
+
+  test("a linker a discovered id reads must be ready too", async () => {
+    const prj = project(
+      { spec: SPEC, cells: ["1"] },
+      { spec: SPEC, cells: ["2"], data: "missing" },
+    );
+    const { env, built } = fakeEnv();
+    const discovered = createColumnDiscoveredId({
+      column: A,
+      path: [{ type: "linker", column: B }],
+    });
+    const value = await poolTable(prj.tree().entry(), join(discovered), env).getValue();
+
+    expect(value).toEqual({ type: "refused", refused: [{ columnId: B, issue: "noData" }] });
     expect(built).toEqual([]);
   });
 

@@ -2,6 +2,9 @@ export { MiddleLayer } from "./middle_layer";
 export { BlockStorageChangedError, Project } from "./project";
 export type { PoolColumn, PoolColumns, PoolColumnsQuery } from "./pool_columns";
 export type { PoolTable, PoolTableIssue, PoolTableRefusal } from "./pool_table";
+// Not the qualification helpers: the package re-exports @platforma-sdk/model, which has its own.
+export { richColumnQuery, richColumnReferences, richTableDef } from "./rich_column_query";
+export type { LeafSpecOf } from "./rich_column_query";
 export type { PoolColumnIssue, PoolFrame, PoolFrameIssue, PoolFrameRefusal } from "./pool_frame";
 export type { AddBlockOps, MutateBlockStorageOps, UpdateBlockPackOps } from "./project";
 export type { DescribedBlockPack, KindDeclaration } from "./block_pack_description";
