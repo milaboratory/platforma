@@ -4,6 +4,7 @@ import { projectIdInput } from "./ids";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, textResult } from "./types";
 import { page, pagingArgs } from "./paging";
+import { exportProjectTemplate } from "./project-template";
 
 /** How many projects list_projects returns when the caller does not say. */
 export const LIST_PROJECTS_DEFAULT_LIMIT = 100;
@@ -99,6 +100,34 @@ export function registerProjectTools(server: ToolRegistrar, ctx: ToolContext): v
       }
       await ctx.callbacks.onProjectDeleted?.(projectId);
       return textResult({ ok: true });
+    },
+  );
+
+  server.registerTool(
+    "export_project_template",
+    {
+      title: "Export Project Template",
+      annotations: hints.read,
+      description:
+        "Export a project as a template file, to hand it over or reproduce it elsewhere: the " +
+        "`template-v1` YAML the application's Export Project as Template… writes, unchanged, so " +
+        "the application's import reads it. All or nothing: when any block cannot be written, " +
+        "nothing is exported and the error names every such block (id, label, reason).\n\n" +
+        "Returns `{ yaml, fileHandles }`. `fileHandles` lists each import file handle the params " +
+        "hold: `blockId`, `paramsPath`, `handle`, and the file it names (`localPath`, or " +
+        "`storage` and `storagePath`). Handles work only on the desktop that made them; on " +
+        "another, replace each with a handle of the file there (get_file_handles).",
+      inputSchema: z.object({ projectId: projectIdInput.describe("Project ID") }),
+    },
+    async ({ projectId }) => {
+      const ml = ctx.requireMl();
+      return await exportProjectTemplate(
+        {
+          resolveProject: (id) => ctx.resolveProject(id),
+          exportProjectAsTemplate: (id) => ml.exportProjectAsTemplate(id),
+        },
+        projectId,
+      );
     },
   );
 }
