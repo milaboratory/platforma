@@ -39,6 +39,10 @@ export const POOL_COLUMNS_MAX = 200;
 
 // Selectors, in the forms block models pass them. Typed against the SDK's types, so a schema that
 // drifts from them does not compile.
+//
+// The schemas used more than once carry an `id`: the JSON Schema a client is sent then defines each
+// once under `$defs` and refers to it, instead of repeating it at every use (40 kB of arguments for
+// list_pool_columns otherwise). The id is the name of the SDK type the schema stands for.
 
 /** A regular expression the pattern of a selector must compile to. */
 export function regexText(what: string) {
@@ -54,45 +58,52 @@ export function regexText(what: string) {
   });
 }
 
-const stringMatcher: z.ZodType<StringMatcher> = z.union([
-  z.strictObject({ type: z.literal("exact"), value: z.string() }),
-  z.strictObject({ type: z.literal("regex"), value: regexText("A `regex` matcher") }),
-]);
+const stringMatcher: z.ZodType<StringMatcher> = z
+  .union([
+    z.strictObject({ type: z.literal("exact"), value: z.string() }),
+    z.strictObject({ type: z.literal("regex"), value: regexText("A `regex` matcher") }),
+  ])
+  .meta({ id: "StringMatcher" });
 
 /** A plain string is a regular expression, as in the SDK. */
-const relaxedMatchers = z.union([
-  regexText("A plain-string matcher"),
-  stringMatcher,
-  z.array(z.union([regexText("A plain-string matcher"), stringMatcher])),
-]);
+const relaxedMatchers = z
+  .union([
+    regexText("A plain-string matcher"),
+    stringMatcher,
+    z.array(z.union([regexText("A plain-string matcher"), stringMatcher])),
+  ])
+  .meta({ id: "RelaxedStringMatchers" });
 
 const relaxedRecord = z.record(z.string(), relaxedMatchers);
-const valueType = z.enum(ValueType);
+const valueType = z.enum(ValueType).meta({ id: "ValueType" });
 const axisValueType = z.enum(["Int", "Long", "String"]);
 
-const relaxedAxisSelector: z.ZodType<RelaxedAxisSelector> = z.strictObject({
-  name: relaxedMatchers.optional(),
-  type: z.union([axisValueType, z.array(axisValueType)]).optional(),
-  domain: relaxedRecord.optional(),
-  contextDomain: relaxedRecord.optional(),
-  annotations: relaxedRecord.optional(),
-});
+const relaxedAxisSelector: z.ZodType<RelaxedAxisSelector> = z
+  .strictObject({
+    name: relaxedMatchers.optional(),
+    type: z.union([axisValueType, z.array(axisValueType)]).optional(),
+    domain: relaxedRecord.optional(),
+    contextDomain: relaxedRecord.optional(),
+    annotations: relaxedRecord.optional(),
+  })
+  .meta({ id: "RelaxedAxisSelector" });
 
-const relaxedColumnSelector: z.ZodType<RelaxedColumnSelector> = z.strictObject({
-  name: relaxedMatchers.optional(),
-  type: z.union([valueType, z.array(valueType)]).optional(),
-  domain: relaxedRecord.optional(),
-  contextDomain: relaxedRecord.optional(),
-  annotations: relaxedRecord.optional(),
-  axes: z.array(relaxedAxisSelector).optional(),
-  partialAxesMatch: z.boolean().optional(),
-});
+const relaxedColumnSelector: z.ZodType<RelaxedColumnSelector> = z
+  .strictObject({
+    name: relaxedMatchers.optional(),
+    type: z.union([valueType, z.array(valueType)]).optional(),
+    domain: relaxedRecord.optional(),
+    contextDomain: relaxedRecord.optional(),
+    annotations: relaxedRecord.optional(),
+    axes: z.array(relaxedAxisSelector).optional(),
+    partialAxesMatch: z.boolean().optional(),
+  })
+  .meta({ id: "RelaxedColumnSelector" });
 
 /** `ColumnSelector`: one selector or several, any of which may match. */
-export const columnSelectorInput: z.ZodType<ColumnSelector> = z.union([
-  relaxedColumnSelector,
-  z.array(relaxedColumnSelector),
-]);
+export const columnSelectorInput: z.ZodType<ColumnSelector> = z
+  .union([relaxedColumnSelector, z.array(relaxedColumnSelector)])
+  .meta({ id: "ColumnSelector" });
 
 /**
  * An anchor of `ColumnsCollection.discover`: the id of a column of the pool (its `columnId` as
@@ -129,18 +140,20 @@ const legacyAxisSelector = z.strictObject({
   contextDomain: stringRecord.optional(),
 });
 
-const legacyColumnSelector: z.ZodType<PColumnSelector> = z.strictObject({
-  name: z.string().optional(),
-  namePattern: regexText("`namePattern`").optional(),
-  type: z.union([valueType, z.array(valueType)]).optional(),
-  domain: stringRecord.optional(),
-  contextDomain: stringRecord.optional(),
-  axes: z.array(legacyAxisSelector).optional(),
-  partialAxesMatch: z.boolean().optional(),
-  annotations: stringRecord.optional(),
-  annotationPatterns: z.record(z.string(), regexText("An `annotationPatterns` value")).optional(),
-  matchStrategy: z.enum(["expectSingle", "expectMultiple", "takeFirst"]).optional(),
-});
+const legacyColumnSelector: z.ZodType<PColumnSelector> = z
+  .strictObject({
+    name: z.string().optional(),
+    namePattern: regexText("`namePattern`").optional(),
+    type: z.union([valueType, z.array(valueType)]).optional(),
+    domain: stringRecord.optional(),
+    contextDomain: stringRecord.optional(),
+    axes: z.array(legacyAxisSelector).optional(),
+    partialAxesMatch: z.boolean().optional(),
+    annotations: stringRecord.optional(),
+    annotationPatterns: z.record(z.string(), regexText("An `annotationPatterns` value")).optional(),
+    matchStrategy: z.enum(["expectSingle", "expectMultiple", "takeFirst"]).optional(),
+  })
+  .meta({ id: "PColumnSelector" });
 
 /** `PColumnSelector` or an array of them, as `resultPool.getOptions` takes them. */
 export const legacySelectorInput: z.ZodType<PColumnSelector | PColumnSelector[]> = z.union([
