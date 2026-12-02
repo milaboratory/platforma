@@ -14,7 +14,6 @@ import {
   type PColumnIdAndSpec,
   type PFrameDriver,
   createColumnValueIds,
-  extractPObjectId,
   isGlobalPObjectId,
   type PTableRecordFilter,
   type PTableShape,
@@ -424,11 +423,12 @@ export async function columnValuesResult(
     else values.push(v);
   }
   // A picked value is named by its ColumnValueId; only a column's own values have one, and only
-  // a column other blocks can refer to: one whose leaf is a block's export (GlobalPObjectId), not
-  // a column local to the block that made the frame.
+  // a column a block can use: a block's export itself (GlobalPObjectId). Not a column local to
+  // the block that made the frame, and not a filtered, overridden or discovered id over an
+  // export, since block workflows resolve leaf ids only.
   const valueColumn = axisSpec === undefined ? parseColumnId(columnId) : undefined;
   const valueIds =
-    valueColumn !== undefined && isGlobalPObjectId(extractPObjectId(valueColumn))
+    valueColumn !== undefined && isGlobalPObjectId(valueColumn)
       ? createColumnValueIds({ column: valueColumn, values: values.map(String) })
       : undefined;
   return textResult(
@@ -745,8 +745,10 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
         "block offers for a value of its data (a sample, a chain, a gene…). Result: `{ " +
         "columnId, axis?, valueType, count, overflow, naDropped?, values, valueIds? }`; " +
         "`valueIds` holds the ColumnValueId of each value, in the same order: copy it into a " +
-        "block that picks values. `valueIds` come only for columns other blocks can refer to " +
-        "(a block's export); a column local to one block, or an axis, gives none. `overflow: true` means there are more than `limit` values. " +
+        "block that picks values. `valueIds` come only for a block's export itself, the " +
+        "columns a block can use; a column local to one block, a filtered, overridden or " +
+        "discovered column, or an axis, gives none. `overflow: true` means there are more " +
+        "than `limit` values. " +
         "Missing values (NA) are left out. Column ids come from list_columns or the PFrame " +
         "summaries of get_block_outputs.",
       inputSchema: z.object({
