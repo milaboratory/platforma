@@ -4,7 +4,7 @@ import {
   getFileNameFromHandle,
   type ImportFileHandle,
 } from "@milaboratories/pl-model-common";
-import { isPlainObject } from "es-toolkit";
+import { isPlainObject } from "@milaboratories/helpers";
 import { awaitChangeOrWake, withDeadline } from "./settle";
 import { clip } from "./tokens";
 

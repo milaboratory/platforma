@@ -16,7 +16,7 @@ import {
 import * as fsp from "node:fs/promises";
 import * as path from "node:path";
 import { z } from "zod";
-import { clamp, isPlainObject, trim } from "es-toolkit";
+import { clamp, isPlainObject, trimChars } from "@milaboratories/helpers";
 import { projectIdInput } from "./ids";
 import { isImportHandle } from "./imports";
 import { expressionTimeoutText, safeEval, SandboxError, TIMEOUT } from "./sandbox";
@@ -327,7 +327,7 @@ export async function remoteFileHandles(
   paths: string[],
 ): Promise<HandleResult[]> {
   const folderOf = (p: string) => {
-    const trimmed = trim(p, "/");
+    const trimmed = trimChars(p, ["/"]);
     const slash = trimmed.lastIndexOf("/");
     return slash < 0 ? "" : trimmed.slice(0, slash);
   };
@@ -346,7 +346,7 @@ export async function remoteFileHandles(
       try {
         const { entries } = await listing;
         const entry = entries.find(
-          (e) => e.fullPath === p || trim(e.fullPath, "/") === trim(p, "/"),
+          (e) => e.fullPath === p || trimChars(e.fullPath, ["/"]) === trimChars(p, ["/"]),
         );
         if (entry === undefined) return { path: p, error: "No such file in the storage." };
         if (entry.type !== "file") return { path: p, error: "Not a file." };

@@ -1,6 +1,6 @@
 import { asBlockId } from "@milaboratories/pl-model-common";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { delay } from "es-toolkit";
+import { delay } from "@milaboratories/helpers";
 import type { SettleBlockState, SettleOverviewBlock, SettleProject } from "./settle";
 import {
   awaitBlockSettled,
