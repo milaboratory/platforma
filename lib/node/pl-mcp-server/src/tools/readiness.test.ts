@@ -160,7 +160,7 @@ describe("findBlock", () => {
 });
 
 describe("dedupeHandleSummaries", () => {
-  const table = (handle: string) => ({ _type: "PTable", handle, rows: 3, columns: [{ index: 0 }] });
+  const table = (handle: string) => ({ _type: "PTable", handle, columns: [{ index: 0 }] });
 
   test("a repeated handle is given by the path to its first summary", () => {
     expect(

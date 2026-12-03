@@ -106,6 +106,7 @@ function fakeDriver(options: { rows?: number; failGetData?: boolean; hangShape?:
   const calls = {
     unique: [] as { request: UniqueValuesRequest; signal?: AbortSignal }[],
     getData: [] as { columns: number[]; range: TableRange | undefined }[],
+    getShape: 0,
   };
   const unknownHandle = () => new PFrameDriverError("Invalid PFrame handle");
   const driver: DataQueryDriver = {
@@ -122,6 +123,7 @@ function fakeDriver(options: { rows?: number; failGetData?: boolean; hangShape?:
       return TABLE_SPEC;
     },
     getShape: async (_h, signal) => {
+      calls.getShape++;
       if (!options.hangShape) return { columns: 2, rows };
       // A shape read that only ends when its signal aborts.
       return await new Promise((_, reject) => {
@@ -559,8 +561,12 @@ describe("get_block_outputs", () => {
   };
 
   test("summaries carry column ids; failed and empty outputs carry their status", async () => {
-    const { driver } = fakeDriver();
+    const { driver, calls } = fakeDriver();
     const r = out(await blockOutputsResult(outputs, driver, { block, maxColumns: 2 })).outputs;
+    // Counting rows would build the whole join of a table: summaries do not.
+    expect(calls.getShape).toBe(0);
+    expect(r.table.a.rows).toBeUndefined();
+    expect(r.table.a.columnCount).toBe(2);
     expect(r.frame.columns[0]).toMatchObject({ columnId: C1, name: "pl7.app/vdj/sequence" });
     expect(r.table.a.columns[1]).toMatchObject({ columnId: C1, index: 1 });
     expect(r.table.b).toEqual({ sameAs: "table.a" });
@@ -577,20 +583,6 @@ describe("get_block_outputs", () => {
     expect(
       out(await blockOutputsResult(outputs, driver, { block, keys: ["nope"], maxColumns: 2 })),
     ).toMatch(/no outputs nope.*frame, table, broken, empty/s);
-  });
-
-  test("the table's size is read with the request's signal", async () => {
-    const { driver } = fakeDriver();
-    const signals: (AbortSignal | undefined)[] = [];
-    const getShape = driver.getShape;
-    driver.getShape = async (h, signal) => {
-      signals.push(signal);
-      return await getShape(h, signal);
-    };
-    const signal = new AbortController().signal;
-    await blockOutputsResult(outputs, driver, { block, maxColumns: 2 }, signal);
-    expect(signals.length).toBeGreaterThan(0);
-    expect(signals.every((s) => s === signal)).toBe(true);
   });
 
   test("keeps `__proto__` and `constructor` keys of an output's value", async () => {
