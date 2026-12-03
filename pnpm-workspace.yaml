@@ -39,6 +39,7 @@ packages:
   - lib/ptexter
 
   - lib/ui/uikit
+  - lib/ui/web-haptics-polyfill
 
   - lib/strings
 
