@@ -186,6 +186,29 @@ describe("set_block_data", () => {
     ]);
   });
 
+  test("an update expression that changes `data` in place writes every change", async () => {
+    const { project, writes } = stubProject(
+      storage({ a: 1, gone: true, nested: { b: 1 }, list: [1] }),
+    );
+    const result = await writeBlockData(
+      project,
+      author,
+      input({
+        update:
+          "(() => { data.a = 2; data.nested.b = 2; delete data.gone; data.added = 3; " +
+          "data.list.push(2); return data; })()",
+        removeKeys: ["gone"],
+      }),
+    );
+    expect(written(result)).toMatchObject({ unchanged: false });
+    expect(writes).toEqual([
+      {
+        operation: "update-block-data",
+        value: { a: 2, nested: { b: 2 }, list: [1, 2], added: 3 },
+      },
+    ]);
+  });
+
   test("data and update together, or neither, are refused", async () => {
     const { project, writes } = stubProject(storage({ a: 1 }));
     errorText(await writeBlockData(project, author, input({})));
