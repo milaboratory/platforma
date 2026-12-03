@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { BlockCodeFeatureFlags, BlockId } from "@milaboratories/pl-model-common";
 import type { Project } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
-import { isPlainObject } from "es-toolkit";
+import { isPlainObject } from "@milaboratories/helpers";
 import { projectIdInput, blockIdInput, pluginHandleInput } from "./ids";
 import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
 import {

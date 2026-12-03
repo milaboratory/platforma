@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import { asBlockId, type BlockCodeFeatureFlags } from "@milaboratories/pl-model-common";
 import { ModelAPIVersionMismatchError } from "@milaboratories/pl-errors";
 import type { BlockParamsModel, VersionedBlockData } from "@milaboratories/pl-middle-layer";
-import { isPlainObject } from "es-toolkit";
+import { isPlainObject } from "@milaboratories/helpers";
 import type { BlockParamsProject, SetBlockParamsInput } from "./block-params";
 import { writeBlockParams } from "./block-params";
 import type { WriteOutcome } from "./block-state";
