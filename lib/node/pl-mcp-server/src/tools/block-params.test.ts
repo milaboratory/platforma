@@ -7,6 +7,7 @@ import type {
   DescribedBlockPack,
   VersionedBlockData,
 } from "@milaboratories/pl-middle-layer";
+import { isPlainObject } from "es-toolkit";
 import type {
   BlockParamsProject,
   GetBlockContractDeps,
@@ -23,7 +24,6 @@ import { SDK_TYPES } from "./sdk-types";
 import type { BlockKindReference } from "@platforma-sdk/model";
 import type { WriteOutcome } from "./block-state";
 import { UNSUPPORTED_BLOCK_API_TEXT } from "./block-api";
-import { isRecord } from "./value-outline";
 
 const kind = "@platforma-open/org.numbers.kind@1.0.0" as BlockKindReference;
 const resolvedSpec: BlockPackSpecAny = {
@@ -343,24 +343,24 @@ function storage(value: unknown, dataVersion = "v2") {
 
 /** `templateParams` of the test block. */
 function templateParams(d: unknown): unknown {
-  if (!isRecord(d) || !Array.isArray(d.groups) || !isRecord(d.preset))
+  if (!isPlainObject(d) || !Array.isArray(d.groups) || !isPlainObject(d.preset))
     throw new Error("not the test block's data");
   return {
     threshold: d.threshold,
-    groups: d.groups.map((g: unknown) => (isRecord(g) ? { id: g.id, label: g.label } : g)),
+    groups: d.groups.map((g: unknown) => (isPlainObject(g) ? { id: g.id, label: g.label } : g)),
     ...(d.preset.type === "name" ? { preset: d.preset } : {}),
   };
 }
 
 /** `init` of the test block, data version v2; the kind accepts numeric thresholds only. */
 function init(p: unknown): VersionedBlockData {
-  if (!isRecord(p) || typeof p.threshold !== "number" || !Array.isArray(p.groups))
+  if (!isPlainObject(p) || typeof p.threshold !== "number" || !Array.isArray(p.groups))
     throw new Error("threshold must be a number");
   return {
     dataVersion: "v2",
     data: {
       threshold: p.threshold,
-      groups: p.groups.map((g: unknown) => (isRecord(g) ? { ...g, color: "auto" } : g)),
+      groups: p.groups.map((g: unknown) => (isPlainObject(g) ? { ...g, color: "auto" } : g)),
       preset: p.preset ?? { type: "name", name: "default" },
       ...(p.memGB !== undefined ? { memGB: p.memGB } : {}),
       view: { sort: "none" },
@@ -437,7 +437,7 @@ function errorText(outcome: WriteOutcome): string {
 /** The current params of the test block over `d`. */
 function paramsOf(d: Data) {
   const p = templateParams(d);
-  if (!isRecord(p)) throw new Error("params are an object");
+  if (!isPlainObject(p)) throw new Error("params are an object");
   return p;
 }
 
