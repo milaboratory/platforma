@@ -58,10 +58,10 @@ self.body(func(inputs) {
 	collections := is_undefined(inputs.streamCollections) ? {} : inputs.streamCollections
 
 	// attempt 0 has no attempt context; fallback attempts and restarts get it from the template
-	// that rendered them
+	// that rendered them. Its plan is the root, or the plan that runs in its place (runPlan).
 	ctx := inputs.attemptCtx
 	if is_undefined(ctx) {
-		ctx = { attempt: 0, plan: fallback.ROOT_PLAN, restart: 0, history: [] }
+		ctx = { attempt: 0, plan: is_undefined(inputs.runPlan) ? fallback.ROOT_PLAN : inputs.runPlan, restart: 0, history: [] }
 	}
 	// guaranteed by the outcome contract; a backend that published RunCommand v3 before it had the
 	// cap allows one attempt, the cautious reading

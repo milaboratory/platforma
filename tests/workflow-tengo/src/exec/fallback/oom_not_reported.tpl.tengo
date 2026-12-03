@@ -1,0 +1,54 @@
+/**
+ * An exec on a backend with RunCommand v3 that does not report OOM (the _oomFailReason(false) seam
+ * stands in for it): the OOM plan with the most RAM runs in place of the root, and the handlers of
+ * the other reasons stay. Each plan writes its own name to out.txt.
+ *
+ * inputs.nonce: string - keeps the pure exec.exec render from deduplicating against earlier runs
+ * inputs.policy: string - "oom": OOM handlers at two depths; "softwareError": the OOM plan exits 3
+ *        and the root's SoftwareError handler takes over; "noOom": no OOM handler
+ */
+
+self := import("@platforma-sdk/workflow-tengo:tpl")
+exec := import("@platforma-sdk/workflow-tengo:exec")
+assets := import("@platforma-sdk/workflow-tengo:assets")
+fmt := import("fmt")
+
+self.defineOutputs(["out", "attempts"])
+
+shellSw := assets.importSoftware("@platforma-open/milaboratories.software-test-utils:shell")
+
+self.body(func(inputs) {
+	shell := func(name, ram, exitCode) {
+		return exec.builder().
+			cpu(1).ram(ram).
+			software(shellSw).
+			arg("-c").
+			arg(fmt.sprintf("echo %s > out.txt; exit %d # %s", name, exitCode, inputs.nonce)).
+			inLightQueue().
+			saveFileContent("out.txt")
+	}
+
+	root := shell("root", "50Mi", 0)._oomFailReason(false)
+	if inputs.policy == "oom" {
+		more := shell("more", "100Mi", 0).
+			fallbacks({ OOM: [{ name: "most", builder: shell("most", "200Mi", 0) }] })
+		root.fallbacks({
+			OOM: [{ name: "more", builder: more }, { name: "less", builder: shell("less", "60Mi", 0) }],
+			SoftwareError: [{ name: "big", builder: shell("big", "1Gi", 0) }]
+		})
+	} else if inputs.policy == "softwareError" {
+		root.fallbacks({
+			OOM: [{ name: "more", builder: shell("more", "100Mi", 3) }],
+			SoftwareError: [{ exitCode: 3, name: "fix", builder: shell("fix", "50Mi", 0) }]
+		})
+	} else {
+		root.fallbacks({ SoftwareError: [{ name: "big", builder: shell("big", "1Gi", 0) }] })
+	}
+
+	res := root.run()
+
+	return {
+		out: res.getFileContent("out.txt"),
+		attempts: res.getAttempts()
+	}
+})

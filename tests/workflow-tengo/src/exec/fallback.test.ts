@@ -119,6 +119,44 @@ tplTest.concurrent.for([
   120_000,
 );
 
+// A backend with RunCommand v3 that does not report OOM (the seam stands in for it): an OOM would
+// read as UnknownError there, so the OOM plan with the most RAM runs in place of the root, and the
+// other reasons' handlers still fire; without OOM handlers the root runs as usual.
+tplTest.concurrent.for([
+  { policy: "oom", attempts: [{ attempt: 0, plan: "most", result: "success", exitCode: 0 }] },
+  {
+    policy: "softwareError",
+    attempts: [
+      { attempt: 0, plan: "more", result: "fail", reason: "SoftwareError", exitCode: 3 },
+      { attempt: 1, plan: "fix", result: "success", exitCode: 0 },
+    ],
+  },
+  { policy: "noOom", attempts: [{ attempt: 0, plan: "root", result: "success", exitCode: 0 }] },
+])(
+  "exec fallbacks: without the OOM fail reason the biggest OOM plan runs ($policy)",
+  async ({ policy, attempts }, { helper, expect }) => {
+    const result = await helper.renderTemplate(
+      false,
+      "exec.fallback.oom_not_reported",
+      ["out", "attempts"],
+      (tx) => ({
+        nonce: json(tx, randomUUID()),
+        policy: json(tx, policy),
+      }),
+    );
+
+    const out = await result.computeOutput("out", (a) => a?.getDataAsString()).awaitStableValue();
+    expect(out).toBe(`${attempts[attempts.length - 1].plan}\n`);
+
+    expect(
+      await result
+        .computeOutput("attempts", (a) => a?.getDataAsJson<Attempt[]>())
+        .awaitStableValue(),
+    ).toEqual(attempts);
+  },
+  120_000,
+);
+
 // A handler in a queue without RunCommand v3 (the seam stands in for it): the exec runs without
 // fallbacks, with a notice, instead of failing to render (spec §5)
 tplTest.concurrent(
