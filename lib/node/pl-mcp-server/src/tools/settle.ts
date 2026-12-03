@@ -1,5 +1,6 @@
 import { asBlockId, type BlockId } from "@milaboratories/pl-model-common";
-import { clamp, delay } from "es-toolkit";
+import { clamp } from "@milaboratories/helpers";
+import { delay } from "es-toolkit";
 
 /** What {@link awaitBlockSettled} reads of a block state. */
 export type SettleBlockState = {
