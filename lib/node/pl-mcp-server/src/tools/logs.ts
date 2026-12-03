@@ -16,8 +16,8 @@ export const LOGS_MAX_LIMIT = 100;
 /** How deep into an output value log handles are looked for. */
 const MAX_DEPTH = 8;
 
-/** The most nodes of all outputs of one block walked when looking for log handles. */
-const MAX_NODES = 20_000;
+/** The most arrays and objects of one output walked when looking for log handles. */
+export const MAX_NODES = 20_000;
 
 /** One log a block's outputs carry. */
 export type LogEntry = {
@@ -36,27 +36,38 @@ export function logKey(entry: Pick<LogEntry, "outputKey" | "path">): string {
   return [entry.outputKey, ...entry.path].join("/");
 }
 
+/** The log handles of a block's outputs, and the outputs whose walk stopped at a limit. */
+export type FoundLogs = { entries: LogEntry[]; cutOutputs: string[] };
+
 /**
  * Finds every log handle in a block's outputs (output key → `{ok, value}`), in output order:
  * the value itself, an entry of a `{ data: [{ key, value }] }` map (named by its key), or any
  * other place in arrays and objects. Failed outputs, entries that are not objects and keys that
- * are not arrays are passed over. The walk stops at {@link MAX_DEPTH} and {@link MAX_NODES}.
+ * are not arrays are passed over. The walk of each output stops at {@link MAX_DEPTH} and at
+ * {@link MAX_NODES} arrays and objects; values that cannot hold a handle (numbers, other strings)
+ * are not counted. An output whose walk stopped is in `cutOutputs`.
  */
-export function collectLogHandles(outputs: Record<string, unknown>): LogEntry[] {
-  const found: LogEntry[] = [];
+export function collectLogHandles(outputs: Record<string, unknown>): FoundLogs {
+  const entries: LogEntry[] = [];
+  const cutOutputs: string[] = [];
   let nodes = 0;
+  let cut = false;
 
   const walk = (outputKey: string, v: unknown, path: string[], depth: number): void => {
-    if (++nodes > MAX_NODES || depth > MAX_DEPTH) return;
     if (isAnyLogHandle(v)) {
-      found.push({ outputKey, path, handle: v });
+      entries.push({ outputKey, path, handle: v });
       return;
     }
-    if (Array.isArray(v)) {
+    const isArray = Array.isArray(v);
+    if (!isArray && !isRecord(v)) return;
+    if (++nodes > MAX_NODES || depth > MAX_DEPTH) {
+      cut = true;
+      return;
+    }
+    if (isArray) {
       v.forEach((item, i) => walk(outputKey, item, [...path, String(i)], depth + 1));
       return;
     }
-    if (!isRecord(v)) return;
     for (const [key, item] of Object.entries(v)) {
       if (key === "data" && Array.isArray(item)) {
         item.forEach((entry, i) => {
@@ -70,9 +81,22 @@ export function collectLogHandles(outputs: Record<string, unknown>): LogEntry[] 
 
   for (const [outputKey, output] of Object.entries(outputs)) {
     if (!isRecord(output) || output.ok !== true) continue;
+    nodes = 0;
+    cut = false;
     walk(outputKey, output.value, [], 0);
+    if (cut) cutOutputs.push(outputKey);
   }
-  return found;
+  return { entries, cutOutputs };
+}
+
+/** What the result says of outputs whose walk stopped at a limit. */
+export function cutNote(cutOutputs: string[]): string {
+  const [noun, verb, owner] =
+    cutOutputs.length > 1 ? ["Outputs", "are", "their"] : ["Output", "is", "its"];
+  return (
+    `${noun} ${cutOutputs.join(", ")} ${verb} too large or too deep to search whole: some of ` +
+    `${owner} logs may be missed.`
+  );
 }
 
 export function registerLogTools(server: ToolRegistrar, ctx: ToolContext): void {
@@ -112,11 +136,12 @@ export function registerLogTools(server: ToolRegistrar, ctx: ToolContext): void 
           );
 
         // Scan all outputs for log handles (log+ready:// or log+live://)
-        const logEntries = collectLogHandles(state.outputs);
+        const { entries: logEntries, cutOutputs } = collectLogHandles(state.outputs);
 
         if (logEntries.length === 0) {
           return errorResult(
-            "No log handles found in block outputs.",
+            "No log handles found in block outputs." +
+              (cutOutputs.length > 0 ? ` ${cutNote(cutOutputs)}` : ""),
             "This block may not produce logs, or it hasn't run yet. Use get_block_outputs to inspect available output types.",
           );
         }
@@ -146,7 +171,11 @@ export function registerLogTools(server: ToolRegistrar, ctx: ToolContext): void 
         }
 
         return textResult(
-          { logs: results, ...paging },
+          {
+            logs: results,
+            ...paging,
+            ...(cutOutputs.length > 0 ? { note: cutNote(cutOutputs) } : {}),
+          },
           {
             hint:
               "Ask for less: fewer `lines`, a smaller `limit` with `offset` to page, or " +
