@@ -22,7 +22,7 @@ import {
   type StringMatcher,
 } from "@milaboratories/pl-model-common";
 import { z } from "zod";
-import { blockIdInput, columnIdInput, parseColumnId, plRefObject, projectIdInput } from "./ids";
+import { blockIdInput, columnIdFromAgent, columnIdInput, plRefObject, projectIdInput } from "./ids";
 import { pagingArgs } from "./paging";
 import { findBlock, type BlockLookupProject } from "./readiness";
 import { expressionTimeoutText, safeEval } from "./sandbox";
@@ -111,7 +111,7 @@ export const poolAnchorInput = z
   .union([z.string(), plRefObject, relaxedColumnSelector])
   .transform((raw, ctx): AnchorEntry => {
     if (typeof raw !== "string" && !isPlRef(raw)) return raw;
-    const id = parseColumnId(raw);
+    const id = columnIdFromAgent(raw);
     if (id !== undefined && isPObjectId(id)) return id;
     ctx.addIssue({
       code: "custom",
