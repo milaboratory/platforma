@@ -120,8 +120,9 @@ export interface PlMcpServerOptions {
   callbacks?: PlMcpServerCallbacks;
   /**
    * Where the server writes what it does: a line per tool call, the errors of failed calls, slow
-   * calls, its start and stop, and the failures outside tool handlers. Argument values and the
-   * secret are never written. Without a logger the server writes nothing.
+   * calls, its start and stop, and the failures outside tool handlers. The secret and the values of
+   * secret arguments (`password` and the like) are never written; the error of a failed call is
+   * written as it is. Without a logger the server writes nothing.
    */
   logger?: MiLogger;
   /**
