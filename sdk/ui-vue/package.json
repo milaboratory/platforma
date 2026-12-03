@@ -27,6 +27,7 @@
     "@milaboratories/pf-spec-driver": "workspace:*",
     "@milaboratories/pl-model-common": "workspace:*",
     "@milaboratories/uikit": "workspace:*",
+    "@milaboratories/web-haptics-polyfill": "workspace:*",
     "@platforma-sdk/model": "workspace:*",
     "@types/d3-format": "catalog:",
     "@types/node": "catalog:",

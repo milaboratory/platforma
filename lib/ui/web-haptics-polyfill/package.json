@@ -1,0 +1,39 @@
+{
+  "name": "@milaboratories/web-haptics-polyfill",
+  "version": "0.0.0",
+  "description": "Polyfill of navigator.playHaptics (WICG Web Haptics) over a host-provided bridge",
+  "files": [
+    "./dist/**/*",
+    "./src/**/*"
+  ],
+  "type": "module",
+  "main": "./dist/index.js",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "sources": "./src/index.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "ts-builder build --target browser-lib",
+    "watch": "ts-builder build --target browser-lib --watch",
+    "check": "ts-builder check --target browser-lib",
+    "formatter:check": "ts-builder formatter --check",
+    "linter:check": "ts-builder linter --check",
+    "types:check": "ts-builder type-check --target browser-lib",
+    "test": "vitest run --coverage",
+    "do-pack": "shx rm -f *.tgz && pnpm pack && shx mv *.tgz package.tgz",
+    "fmt": "ts-builder format"
+  },
+  "devDependencies": {
+    "@milaboratories/build-configs": "workspace:*",
+    "@milaboratories/ts-builder": "workspace:*",
+    "@milaboratories/ts-configs": "workspace:*",
+    "@vitest/coverage-istanbul": "catalog:",
+    "jsdom": "catalog:",
+    "shx": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}
