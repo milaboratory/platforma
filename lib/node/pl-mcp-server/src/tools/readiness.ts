@@ -6,17 +6,20 @@ import { errorResult } from "./types";
 /**
  * Where a block stands, from the stored fields of its overview entry only (nothing is run):
  * `running`, `limbo` (its results are from before an upstream changed: an upstream failed, was
- * stopped or ran again), `up-to-date` (results match the configuration), `ready` (can run now),
+ * stopped or ran again), `failed` (the last run, of the current configuration, ended with errors
+ * in its outputs), `up-to-date` (results match the configuration), `ready` (can run now),
  * `blocked` (cannot run: its inputs or an upstream are not valid, or a reference is missing).
+ * A stale block whose outputs failed is `ready` or `blocked`: the failure is of an older
+ * configuration.
  */
-export type BlockStatus = "running" | "limbo" | "up-to-date" | "ready" | "blocked";
+export type BlockStatus = "running" | "limbo" | "failed" | "up-to-date" | "ready" | "blocked";
 
 export function blockStatus(
-  b: Pick<BlockStateOverview, "calculationStatus" | "stale" | "canRun">,
+  b: Pick<BlockStateOverview, "calculationStatus" | "stale" | "canRun" | "outputErrors">,
 ): BlockStatus {
   if (b.calculationStatus === "Running") return "running";
   if (b.calculationStatus === "Limbo") return "limbo";
-  if (b.calculationStatus === "Done" && !b.stale) return "up-to-date";
+  if (b.calculationStatus === "Done" && !b.stale) return b.outputErrors ? "failed" : "up-to-date";
   return b.canRun ? "ready" : "blocked";
 }
 
@@ -66,7 +69,13 @@ export type Readiness = {
 /** What {@link buildReadiness} reads of a block of the project overview. */
 export type ReadinessOverviewBlock = Pick<
   BlockStateOverview,
-  "id" | "calculationStatus" | "stale" | "canRun" | "missingReference" | "upstreams"
+  | "id"
+  | "calculationStatus"
+  | "stale"
+  | "canRun"
+  | "outputErrors"
+  | "missingReference"
+  | "upstreams"
 > & { title?: string; label?: string };
 
 /**

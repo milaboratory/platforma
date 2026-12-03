@@ -490,8 +490,10 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
       description:
         "Get the project's blocks in order, each with its status and what it depends on. " +
         "`status`: running, limbo (results from before an upstream changed: it failed, was " +
-        "stopped or ran again), up-to-date, ready (can run), blocked (cannot run: invalid " +
-        "inputs, an invalid upstream or a missing reference; get_block_state says why). " +
+        "stopped or ran again), failed (the last run ended with errors in its outputs; " +
+        "`outputsError` holds the error, get_block_state reads each output's), up-to-date, " +
+        "ready (can run), blocked (cannot run: invalid inputs, an invalid upstream or a " +
+        "missing reference; get_block_state says why). " +
         "Built from stored state; no block model is run.\n\n" +
         `Result: \`{ label, blocks, totalBlocks, offset, hasMore, notFound? }\`: at most ` +
         `${OVERVIEW_DEFAULT_LIMIT} blocks unless \`limit\` says otherwise; page with \`offset\`, ` +

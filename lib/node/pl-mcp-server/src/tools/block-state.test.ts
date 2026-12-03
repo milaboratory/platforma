@@ -379,13 +379,38 @@ describe("set_block_data", () => {
 
 describe("blockStatus", () => {
   test("derives the status from stored fields", () => {
-    const base = { calculationStatus: "NotCalculated", stale: true, canRun: true } as const;
+    const base = {
+      calculationStatus: "NotCalculated",
+      stale: true,
+      canRun: true,
+      outputErrors: false,
+    } as const;
     expect(blockStatus(base)).toBe("ready");
     expect(blockStatus({ ...base, canRun: false })).toBe("blocked");
     expect(blockStatus({ ...base, calculationStatus: "Running" })).toBe("running");
     expect(blockStatus({ ...base, calculationStatus: "Limbo" })).toBe("limbo");
     expect(blockStatus({ ...base, calculationStatus: "Done", stale: false })).toBe("up-to-date");
     expect(blockStatus({ ...base, calculationStatus: "Done", stale: true })).toBe("ready");
+  });
+
+  test.each([
+    { stale: false, outputErrors: false, canRun: false, status: "up-to-date" },
+    { stale: false, outputErrors: true, canRun: true, status: "failed" },
+    { stale: false, outputErrors: true, canRun: false, status: "failed" },
+    { stale: true, outputErrors: false, canRun: true, status: "ready" },
+    { stale: true, outputErrors: true, canRun: true, status: "ready" },
+    { stale: true, outputErrors: true, canRun: false, status: "blocked" },
+  ] as const)(
+    "a Done block, stale $stale, outputErrors $outputErrors, canRun $canRun, is $status",
+    ({ status, ...fields }) => {
+      expect(blockStatus({ calculationStatus: "Done", ...fields })).toBe(status);
+    },
+  );
+
+  test("outputErrors of a running block or one in limbo does not change its status", () => {
+    const failed = { stale: false, canRun: true, outputErrors: true } as const;
+    expect(blockStatus({ ...failed, calculationStatus: "Running" })).toBe("running");
+    expect(blockStatus({ ...failed, calculationStatus: "Limbo" })).toBe("limbo");
   });
 });
 
