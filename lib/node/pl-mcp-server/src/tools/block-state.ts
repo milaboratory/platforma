@@ -608,9 +608,9 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
         "back as `data`; or send `update`, an expression the server evaluates against the " +
         "current data. Not a patch: a write that leaves out a top-level key of the current data " +
         "is refused unless the key is named in `removeKeys`. A write equal to the current data " +
-        "is skipped (`unchanged: true`). Binary data reads as `{bytes: N}`; a write that puts " +
-        "that stub where the current data holds binary data is refused: use `update`, which " +
-        "runs on the stored value. The write re-derives the block's args; the block's " +
+        "is skipped (`unchanged: true`). Binary data reads as `{bytes: N}`, and a write stores " +
+        "that stub as it is: change such data with `update`, which runs on the stored value. " +
+        "The write re-derives the block's args; the block's " +
         "results, and those of blocks below it, become stale until they run again.\n\n" +
         "By default the call then waits (up to `timeout`) for the block's outputs to settle on " +
         "the new data: the pre-run outputs (option lists, previews) recompute without run_block.\n\n" +
