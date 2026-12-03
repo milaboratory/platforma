@@ -1,5 +1,6 @@
 import { asBlockId } from "@milaboratories/pl-model-common";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { delay } from "es-toolkit";
 import type { SettleBlockState, SettleOverviewBlock, SettleProject } from "./settle";
 import {
   awaitBlockSettled,
@@ -305,7 +306,3 @@ describe("helpers", () => {
     expect(clampWait(Number.NaN, 30_000, 1000, 120_000)).toBe(30_000);
   });
 });
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
