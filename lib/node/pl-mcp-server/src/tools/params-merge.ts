@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
+import { isPlainObject } from "es-toolkit";
 import { childPath, ownValue } from "./block-storage";
-import { isRecord } from "./value-outline";
 
 /** The outcome of {@link mergeThreeWay}. */
 export type MergeOutcome = {
@@ -45,7 +45,7 @@ function same(a: Slot, b: Slot): boolean {
 function mergeAt(path: string, base: Slot, theirs: Slot, ours: Slot, conflicts: string[]): Slot {
   if (same(base, theirs)) return ours;
   if (same(base, ours) || same(theirs, ours)) return theirs;
-  if (isRecord(base) && isRecord(theirs) && isRecord(ours))
+  if (isPlainObject(base) && isPlainObject(theirs) && isPlainObject(ours))
     return mergeRecords(path, base, theirs, ours, conflicts);
   if (Array.isArray(base) && Array.isArray(theirs) && Array.isArray(ours)) {
     const keyed = [base, theirs, ours].map(byId);
@@ -100,7 +100,7 @@ type Keyed = { order: string[]; ids: Map<string, unknown>; elements: Map<string,
 function byId(xs: unknown[]): Keyed | undefined {
   const keyed: Keyed = { order: [], ids: new Map(), elements: new Map() };
   for (const x of xs) {
-    if (!isRecord(x)) return undefined;
+    if (!isPlainObject(x)) return undefined;
     const id = ownValue(x, "id");
     if (typeof id !== "string" && typeof id !== "number") return undefined;
     const key = `${typeof id}:${id}`;

@@ -1,4 +1,5 @@
 import { asBlockId, type BlockId } from "@milaboratories/pl-model-common";
+import { clamp, delay } from "es-toolkit";
 
 /** What {@link awaitBlockSettled} reads of a block state. */
 export type SettleBlockState = {
@@ -150,7 +151,9 @@ export async function awaitChangeOrWake(
     clearTimeout(wakeTimer);
   }
   const spent = Date.now() - iterationStart;
-  if (spent < MIN_ITERATION_MS && !signal.aborted) await sleep(MIN_ITERATION_MS - spent, signal);
+  if (spent < MIN_ITERATION_MS && !signal.aborted)
+    // An abort ends the pause early (`delay` rejects then); the next look sees the signal.
+    await delay(MIN_ITERATION_MS - spent, { signal }).catch(() => {});
 }
 
 async function settleLoop<S extends SettleBlockState>(
@@ -246,18 +249,6 @@ export function upstreamOfMarker(marker: string | undefined): BlockId | undefine
   return id === undefined ? undefined : asBlockId(id);
 }
 
-function sleep(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(done, ms);
-    signal.addEventListener("abort", done, { once: true });
-    function done() {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", done);
-      resolve();
-    }
-  });
-}
-
 /** The context of a tool call, as far as a waiting tool uses it. */
 export type WaitContext = {
   mcpReq: {
@@ -320,5 +311,5 @@ export function clampWait(
   max: number,
 ): number {
   if (requested === undefined || !Number.isFinite(requested)) return fallback;
-  return Math.min(max, Math.max(min, Math.round(requested)));
+  return clamp(Math.round(requested), min, max);
 }
