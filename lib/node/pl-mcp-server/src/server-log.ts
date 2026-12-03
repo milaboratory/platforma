@@ -1,9 +1,9 @@
 import type { MiLogger } from "@milaboratories/helpers";
 import type { ProjectId } from "@milaboratories/pl-model-common";
-import { normalize, resolve } from "node:path";
+import { inspect } from "node:util";
 import type { McpInstanceId } from "./server";
 import type { ToolRegistrar } from "./tools/types";
-import { isTimedOutResult, transformFailureClass } from "./tools/types";
+import { isTimedOutResult } from "./tools/types";
 
 /**
  * A call taking longer than this many milliseconds is reported as slow, unless its tool is one of
@@ -20,32 +20,19 @@ const MAX_ID_LENGTH = 200;
 /** Longest error summary written to the first line of a failure; the whole text follows it. */
 const MAX_SUMMARY_LENGTH = 300;
 
-/** How many errors of a `cause` chain are written. */
-const MAX_CAUSE_DEPTH = 10;
-
-/** Top-level arguments that are written as they are, in their own fields: ids the log needs. */
-const ID_ARGUMENTS: ReadonlySet<string> = new Set(["projectId", "blockId"]);
+/**
+ * How deep an error is written: each error of a `cause` chain is one level, and so is each nested
+ * object in a property of an error. What lies deeper is written as its class only (`[Error]`).
+ */
+const MAX_ERROR_DEPTH = 6;
 
 /**
- * Top-level arguments that hold code. Besides the whole value, every name and string literal in the
- * code is removed from a line: an error quotes the part of the code that failed, not all of it.
+ * Top-level arguments whose values are secrets, by key name: their values are removed from the
+ * text of a failure like the secret of the server. `password` (of `connect_to_server`) is the one
+ * such argument a tool has now; the others are the names a credential would get. Block data is not
+ * searched: like the rest of the application's log, this one may quote it.
  */
-const CODE_ARGUMENTS: ReadonlySet<string> = new Set(["transform", "code"]);
-
-/** Shortest string removed from a line; a shorter one would hit ordinary words and says little. */
-const MIN_REDACTED_LENGTH = 3;
-
-/** Words of JavaScript itself, left in a line even when the code of an argument uses them. */
-const JS_WORDS: ReadonlySet<string> = new Set(
-  (
-    "async await break case catch class const continue debugger default delete else export " +
-    "extends false finally for function import instanceof let new null return static super " +
-    "switch this throw true try typeof undefined var void while with yield"
-  ).split(" "),
-);
-
-/** What replaces an argument value in a line. */
-const ARG_MARK = "<arg>";
+const SECRET_ARGUMENTS: ReadonlySet<string> = new Set(["password", "token", "secret", "apiKey"]);
 
 /** What replaces a secret in a line. */
 const SECRET_MARK = "<secret>";
@@ -90,8 +77,8 @@ export type ServerLogOptions = {
 type StartedCall = {
   id: string;
   /**
-   * The arguments, as the handler got them. They are not written: they are read only to remove
-   * their values from the text of a failure, and only when the call failed.
+   * The arguments, as the handler got them. They are not written: they are read only to find the
+   * values of secret arguments (see {@link SECRET_ARGUMENTS}), and only when the call failed.
    */
   args: unknown;
   tool: string;
@@ -113,11 +100,13 @@ type Finish = { thrown: false; result: unknown } | { thrown: true; error: unknow
  * failed, was slow or ran out of time, and lines for the server's start, stop and the failures
  * that happen outside tool handlers.
  *
- * Two rules hold for everything here. No argument value is ever written, only sizes, the names of
- * the top-level arguments and the project and block ids: the texts of errors, which quote what they
- * were given, are written with every argument value replaced by `<arg>`, and the error of a
- * `transform` only by its class. And nothing here throws: a logger that fails, or a value that
- * cannot be measured, costs a line or a field, never the call.
+ * Two rules hold for everything here. No secret is ever written: neither the secret of the server
+ * nor the value of a secret argument (see {@link SECRET_ARGUMENTS}); each is replaced with
+ * `<secret>`. The line of a call holds of its arguments only sizes, the names of the top-level
+ * ones and the project and block ids; the line of a failure holds the error as it is, which can
+ * quote other arguments and data, as the rest of the application's log does. And nothing here
+ * throws: a logger that fails, or a value that cannot be measured, costs a line or a field, never
+ * the call.
  */
 export class ServerLog {
   private readonly logger: MiLogger;
@@ -137,9 +126,7 @@ export class ServerLog {
     this.logger = options.logger;
     this.instanceId = options.instanceId;
     this.txCounters = options.txCounters ?? (() => undefined);
-    this.secrets = new Redactor(
-      (options.secrets ?? []).map((secret): [string, string] => [secret, SECRET_MARK]),
-    );
+    this.secrets = new Redactor(options.secrets ?? []);
     this.slowCallMs = options.slowCallMs ?? SLOW_CALL_MS;
     this.now = options.now ?? (() => performance.now());
   }
@@ -229,7 +216,7 @@ export class ServerLog {
           method,
           status,
           error: summary(this.secrets.redact(errorMessage(error))),
-        })}\n${this.secrets.redact(describeError(error))}`,
+        })}\n${this.secrets.redact(errorText(error))}`,
     );
   }
 
@@ -241,7 +228,7 @@ export class ServerLog {
         `mcp-sdk-error ${fields({
           id: this.instanceId,
           error: summary(this.secrets.redact(errorMessage(error))),
-        })}\n${this.secrets.redact(describeError(error))}`,
+        })}\n${this.secrets.redact(errorText(error))}`,
     );
   }
 
@@ -310,21 +297,11 @@ export class ServerLog {
 
     if (outcome !== "ok")
       this.write("error", () => {
-        // Values are removed from the whole texts, before any is cut: a value cut in two would no
-        // longer be found.
-        const transformClass = finish.thrown ? undefined : transformFailureClass(finish.result);
-        let text: string;
-        let message: string;
-        if (transformClass !== undefined) {
-          // The rest of the error of a transform can hold the data it ran on, such as a thrown
-          // value; the class is a word of a fixed set.
-          text = `Transform failed: ${transformClass}`;
-          message = text;
-        } else {
-          const redactor = this.redactorOf(call);
-          text = redactor.redact(failure ?? "");
-          message = finish.thrown ? redactor.redact(errorMessage(finish.error)) : text;
-        }
+        // Secrets are removed from the whole texts, before any is cut: a secret cut in two would
+        // no longer be found.
+        const secrets = this.secrets.with(secretArgumentValues(call.args));
+        const text = secrets.redact(failure ?? "");
+        const message = finish.thrown ? secrets.redact(errorMessage(finish.error)) : text;
         return `mcp-call-failed ${fields({
           ...subject,
           outcome,
@@ -341,15 +318,6 @@ export class ServerLog {
         "warn",
         () => `mcp-call-slow ${fields({ ...subject, ms, thresholdMs: this.slowCallMs })}`,
       );
-  }
-
-  /** Removes from a text the values of the arguments of `call`, and the secrets. */
-  private redactorOf(call: StartedCall): Redactor {
-    // A secret that is also an argument value is written as a secret.
-    return new Redactor([
-      ...this.secrets.entries(),
-      ...[...argumentValues(call.args)].map((value): [string, string] => [value, ARG_MARK]),
-    ]);
   }
 
   /**
@@ -426,168 +394,40 @@ function contentBytes(result: unknown): number | undefined {
   return bytes;
 }
 
-/**
- * The strings of the arguments of a call that must not reach a line: every string in them, as a
- * key of a nested object or as a value, at any depth; for the arguments that hold code also every
- * name and string literal in it (see {@link CODE_ARGUMENTS}). A string that may be a path also
- * gives the forms a tool may turn it into before an error quotes it (see {@link pathForms}). The
- * top-level `projectId` and `blockId` are left out: they are written as ids. Shorter strings than
- * {@link MIN_REDACTED_LENGTH} are left out too.
- */
-function argumentValues(args: unknown): Set<string> {
-  const values = new Set<string>();
-  const add = (text: string) => {
-    if (text.length < MIN_REDACTED_LENGTH) return;
-    values.add(text);
-    for (const form of pathForms(text)) if (form.length >= MIN_REDACTED_LENGTH) values.add(form);
-  };
-  const seen = new Set<object>();
-  const visit = (value: unknown): void => {
-    if (typeof value === "string") return add(value);
-    if (typeof value !== "object" || value === null || seen.has(value)) return;
-    seen.add(value);
-    if (Array.isArray(value)) {
-      for (const item of value) visit(item);
-      return;
-    }
-    if (!isRecord(value)) return;
-    for (const key of Object.keys(value)) {
-      add(key);
-      visit(value[key]);
-    }
-  };
-  if (!isRecord(args)) {
-    visit(args);
-    return values;
-  }
-  seen.add(args);
-  for (const [key, value] of Object.entries(args)) {
-    if (ID_ARGUMENTS.has(key) && typeof value === "string") continue;
-    visit(value);
-    if (CODE_ARGUMENTS.has(key) && typeof value === "string")
-      for (const token of codeTokens(value)) add(token);
-  }
-  return values;
-}
-
-/** A separator of a path, of POSIX or of Windows: a string without one is not taken for a path. */
-const PATH_SEPARATOR = /[\\/]/;
-
-/**
- * The forms a tool may turn a path argument into before using it: normalized (`a//b/../c` is
- * `a/c`) and resolved against the working directory. An error of the file system quotes the path
- * it was given, not the argument, so these are removed from a line too. Empty for a string with no
- * separator in it.
- */
-function pathForms(text: string): string[] {
-  if (!PATH_SEPARATOR.test(text)) return [];
-  return [normalize(text), resolve(text)].filter((form) => form !== text);
-}
-
-/** A name in code: an identifier, a property name. */
-const CODE_NAME = /[A-Za-z_$][\w$]*/g;
-
-/** A string literal in code, quoted by any of the three quotes; the text is the first group found. */
-const CODE_STRING = /"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|`((?:[^`\\]|\\.)*)`/g;
-
-/** The names and the texts of the string literals in `code`, but the words of JavaScript itself. */
-function codeTokens(code: string): string[] {
-  const tokens: string[] = [];
-  for (const [name] of code.matchAll(CODE_NAME)) if (!JS_WORDS.has(name)) tokens.push(name);
-  for (const match of code.matchAll(CODE_STRING)) {
-    const text = match[1] ?? match[2] ?? match[3];
-    if (text !== undefined) tokens.push(text);
-  }
-  return tokens;
-}
-
-/** How many first characters of a string {@link Redactor} looks its candidates up by. */
-const PREFIX_LENGTH = 3;
-
-/** The first {@link PREFIX_LENGTH} characters of `text` from `at`, as one number. */
-function prefixKey(text: string, at: number): number {
-  return (
-    text.charCodeAt(at) * 0x1_0000_0000 +
-    text.charCodeAt(at + 1) * 0x1_0000 +
-    text.charCodeAt(at + 2)
-  );
+/** The values of the secret arguments of a call (see {@link SECRET_ARGUMENTS}) that are strings. */
+function secretArgumentValues(args: unknown): string[] {
+  if (!isRecord(args)) return [];
+  return Object.entries(args)
+    .filter(([key]) => SECRET_ARGUMENTS.has(key))
+    .map(([, value]) => value)
+    .filter((value) => typeof value === "string");
 }
 
 /**
- * Replaces strings in a text with marks: each occurrence of a string with the mark given for it.
- * The text is read once, from the start; at each place the longest string that starts there is
- * replaced. So a string that contains another is replaced whole, and a mark already put in is
- * never matched again.
- *
- * A call can have thousands of strings and its error a stack of some kilobytes, so the strings are
- * not searched for one by one: at each place of the text only the strings that start with its
- * next {@link PREFIX_LENGTH} characters are tried.
+ * Replaces each of a few strings in a text with `<secret>`, the longest first, so a secret that
+ * contains another is replaced whole.
  */
 class Redactor {
-  /** The strings and their marks, in the order given; a string given twice keeps its first mark. */
-  private readonly marks = new Map<string, string>();
-  /** The strings of {@link PREFIX_LENGTH} characters or more by their first ones, longest first. */
-  private readonly byPrefix = new Map<number, string[]>();
-  /** The strings shorter than {@link PREFIX_LENGTH}, longest first: tried at every place. */
-  private readonly short: string[] = [];
+  private readonly secrets: readonly string[];
 
-  constructor(entries: Iterable<readonly [string, string]>) {
-    for (const [text, mark] of entries)
-      if (text.length > 0 && !this.marks.has(text)) this.marks.set(text, mark);
-    for (const text of this.marks.keys()) {
-      if (text.length < PREFIX_LENGTH) {
-        this.short.push(text);
-        continue;
-      }
-      const prefix = prefixKey(text, 0);
-      const bucket = this.byPrefix.get(prefix);
-      if (bucket === undefined) this.byPrefix.set(prefix, [text]);
-      else bucket.push(text);
-    }
-    const longestFirst = (a: string, b: string) => b.length - a.length;
-    for (const bucket of this.byPrefix.values()) bucket.sort(longestFirst);
-    this.short.sort(longestFirst);
+  constructor(secrets: Iterable<string>) {
+    this.secrets = [...new Set(secrets)]
+      .filter((secret) => secret.length > 0)
+      .sort((a, b) => b.length - a.length);
   }
 
-  /** The strings and their marks. */
-  entries(): [string, string][] {
-    return [...this.marks];
+  /** A redactor that removes `more` as well. */
+  with(more: Iterable<string>): Redactor {
+    return new Redactor([...this.secrets, ...more]);
   }
 
   redact(text: string): string;
   redact(text: string | undefined): string | undefined;
   redact(text: string | undefined): string | undefined {
-    if (text === undefined || this.marks.size === 0) return text;
-    const parts: string[] = [];
-    const lastPrefix = text.length - PREFIX_LENGTH;
-    let copied = 0;
-    let at = 0;
-    while (at < text.length) {
-      let found: string | undefined;
-      const bucket = at <= lastPrefix ? this.byPrefix.get(prefixKey(text, at)) : undefined;
-      if (bucket !== undefined)
-        for (const candidate of bucket)
-          if (text.startsWith(candidate, at)) {
-            found = candidate;
-            break;
-          }
-      if (found === undefined)
-        for (const candidate of this.short)
-          if (text.startsWith(candidate, at)) {
-            found = candidate;
-            break;
-          }
-      if (found === undefined) {
-        at++;
-        continue;
-      }
-      parts.push(text.slice(copied, at), this.marks.get(found) ?? ARG_MARK);
-      at += found.length;
-      copied = at;
-    }
-    if (copied === 0) return text;
-    parts.push(text.slice(copied));
-    return parts.join("");
+    if (text === undefined) return text;
+    let redacted = text;
+    for (const secret of this.secrets) redacted = redacted.replaceAll(secret, SECRET_MARK);
+    return redacted;
   }
 }
 
@@ -620,11 +460,12 @@ export function fields(values: Record<string, string | number | undefined>): str
 }
 
 /**
- * The text of a failed call: of a thrown error, the error with its causes; of a result with
- * `isError: true`, its text as the handler wrote it. `undefined` for a call that succeeded.
+ * The text of a failed call: of a thrown error, the error with its causes (see {@link errorText});
+ * of a result with `isError: true`, its text as the handler wrote it. `undefined` for a call that
+ * succeeded.
  */
 function failureOf(finish: Finish): string | undefined {
-  if (finish.thrown) return describeError(finish.error);
+  if (finish.thrown) return errorText(finish.error);
   const result = finish.result;
   if (!isRecord(result) || result.isError !== true) return undefined;
   const content = Array.isArray(result.content) ? result.content : [];
@@ -644,31 +485,11 @@ function describeValue(value: unknown): string {
 }
 
 /**
- * Writes an error with everything a reader needs to find where it came from: the name, the message
- * and the stack of the error and of every error in its `cause` chain.
+ * Writes an error with everything a reader needs to find where it came from, as Node writes it:
+ * the stack of the error, its other properties and every error of its `cause` chain with its
+ * stack, up to {@link MAX_ERROR_DEPTH}. A thrown string is written as it is.
  */
-export function describeError(error: unknown): string {
-  const parts: string[] = [];
-  const seen = new Set<unknown>();
-  let current: unknown = error;
-  for (let depth = 0; current !== undefined && current !== null; depth++) {
-    const prefix = depth === 0 ? "" : "Caused by: ";
-    if (seen.has(current) || depth >= MAX_CAUSE_DEPTH) {
-      parts.push(`${prefix}(the rest of the cause chain is left out)`);
-      break;
-    }
-    seen.add(current);
-    parts.push(prefix + describeOne(current));
-    current = current instanceof Error ? current.cause : undefined;
-  }
-  return parts.length > 0 ? parts.join("\n") : String(error);
-}
-
-function describeOne(error: unknown): string {
-  if (!(error instanceof Error)) return typeof error === "string" ? error : describeValue(error);
-  const head = `${error.name}: ${error.message}`;
-  const stack = error.stack;
-  if (stack === undefined || stack === "") return head;
-  // The stack of an error starts with its name and message, unless either was changed later.
-  return stack.includes(error.message) ? stack : `${head}\n${stack}`;
+function errorText(error: unknown): string {
+  if (typeof error === "string") return error;
+  return attempt(() => inspect(error, { colors: false, depth: MAX_ERROR_DEPTH })) ?? String(error);
 }

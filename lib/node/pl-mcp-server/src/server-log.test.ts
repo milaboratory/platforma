@@ -1,9 +1,8 @@
 import type { MiLogger } from "@milaboratories/helpers";
-import { resolve } from "node:path";
 import { describe, expect, test } from "vitest";
 import type { McpInstanceId } from "./server";
 import type { ServerLogOptions, TxCounters } from "./server-log";
-import { describeError, fields, ServerLog } from "./server-log";
+import { fields, ServerLog } from "./server-log";
 import { recordingLogger } from "./test/recording-logger";
 import { safeEval } from "./tools/sandbox";
 import {
@@ -12,7 +11,6 @@ import {
   textResult,
   timedOutResult,
   transformFailedResult,
-  transformFailureClass,
 } from "./tools/types";
 
 const instanceId = "mcp-1a2b3c4d" as McpInstanceId;
@@ -197,8 +195,8 @@ describe("a call that throws", () => {
     );
     const details = rest.join("\n");
     expect(details).toMatch(/^Error: Failed to add block\n\s+at /);
-    expect(details).toMatch(/\nCaused by: Error: transaction failed\n\s+at /);
-    expect(details).toMatch(/\nCaused by: TypeError: socket hang up\n\s+at /);
+    expect(details).toMatch(/\n\s+\[cause\]: Error: transaction failed\n\s+at /);
+    expect(details).toMatch(/\n\s+\[cause\]: TypeError: socket hang up\n\s+at /);
     // The stacks, not only the messages: this file is where the three errors were made.
     expect(details.match(/server-log\.test\.ts/g)?.length).toBeGreaterThanOrEqual(3);
   });
@@ -213,19 +211,31 @@ describe("a call that throws", () => {
 
     expect(at("error")).toEqual([
       'mcp-call-failed call=mcp-1a2b3c4d#1 tool=ping outcome=thrown argKeys="" error="just a string"\njust a string',
-      'mcp-call-failed call=mcp-1a2b3c4d#2 tool=ping outcome=thrown argKeys="" error="{\\"code\\":7}"\n{"code":7}',
+      'mcp-call-failed call=mcp-1a2b3c4d#2 tool=ping outcome=thrown argKeys="" error="{\\"code\\":7}"\n{ code: 7 }',
     ]);
   });
 
-  test("stops at a cause chain that loops", () => {
+  test("stops at a cause chain that loops", async () => {
+    const { log, at, throwing } = logOnManualClock();
     const a = new Error("a");
     const b = new Error("b", { cause: a });
     a.cause = b;
 
-    const described = describeError(a);
+    await expect(log.run("ping", undefined, throwing(a))).rejects.toBe(a);
 
-    expect(described.match(/Caused by: /g)).toHaveLength(2);
-    expect(described).toMatch(/Caused by: \(the rest of the cause chain is left out\)$/);
+    expect(at("error")[0]).toMatch(/\[Circular \*1\]/);
+  });
+
+  test("stops at a cause chain that is too long", async () => {
+    const { log, at, throwing } = logOnManualClock();
+    let error = new Error("cause 0");
+    for (let i = 1; i <= 20; i++) error = new Error(`cause ${i}`, { cause: error });
+
+    await expect(log.run("ping", undefined, throwing(error))).rejects.toBe(error);
+
+    const written = at("error")[0] ?? "";
+    expect(written).toContain("cause 20");
+    expect(written).not.toContain("cause 0\n");
   });
 });
 
@@ -415,43 +425,25 @@ describe("commit conflicts of the backend client", () => {
 });
 
 describe("argument values", () => {
-  const password = "correct-horse-battery-staple";
-  const sampleName = "patient-4711-relapse";
-  const nestedKey = "donorKeyZurich";
-  const path = "/Users/someone/secret-study/reads_R1.fastq.gz";
   const args = {
     projectId: "p-1",
     blockId: "b-1",
     addr: "https://pl.example.org:6345",
     login: "someone@example.org",
-    password,
-    data: { [nestedKey]: { name: sampleName, files: [path] } },
-    code: `window.reveal("${sampleName}")`,
+    password: "correct-horse-battery-staple",
+    data: { name: "sample-a", files: ["/data/reads_R1.fastq.gz"] },
   };
 
-  test("never reach the log, whatever the outcome", async () => {
-    const { log, lines, everything, returning, throwing } = logOnManualClock({ slowCallMs: 1 });
+  test("are not written in the line of a call: only the ids, the size and the names", async () => {
+    const { log, everything, returning } = logOnManualClock();
 
     await log.run("connect_to_server", args, returning(textResult({ status: "connected" }), 5));
-    await log.run("set_block_data", args, returning(errorResult("Block is not ready."), 5));
-    await expect(
-      log.run("set_block_data", args, throwing(new Error("Not connected to a server."), 5)),
-    ).rejects.toThrow("Not connected");
-    await log.run("await_block_done", args, returning(timedOutResult({ status: "Running" }), 5));
 
-    // Every kind of line was written: one per call, two failures, three slow calls, one timeout.
-    expect(lines.map((line) => line.level).toSorted()).toEqual([
-      ...Array<string>(2).fill("error"),
-      ...Array<string>(4).fill("info"),
-      ...Array<string>(4).fill("warn"),
-    ]);
     const written = everything();
-    for (const value of [password, sampleName, nestedKey, path, args.addr, args.login, "reveal"])
+    for (const value of [args.password, args.addr, args.login, "sample-a", "reads_R1"])
       expect(written).not.toContain(value);
-    // What is written about the arguments: the two ids, the size and the top-level names.
     expect(written).toContain("project=p-1 block=b-1");
     expect(written).toContain(`argsBytes=${Buffer.byteLength(JSON.stringify(args))}`);
-    expect(written).toContain("argKeys=projectId,blockId,addr,login,password,data,code");
   });
 
   test("an id that is not a plain token is quoted and cut, so the line stays one line", async () => {
@@ -472,217 +464,118 @@ describe("argument values", () => {
   });
 });
 
-describe("argument values in the text of a failure", () => {
-  /** What a tool with a `transform` does: runs it on `context`, and on failure says so. */
-  const transforming =
-    (transform: string, context: Record<string, unknown>, timeout = 5000) =>
-    async () => {
-      try {
-        return textResult(await safeEval(transform, context, timeout));
-      } catch (e: unknown) {
-        return transformFailedResult(e, "Check your JS expression syntax.");
-      }
-    };
-
-  /** The text of the first content item of a result: what the agent reads. */
-  const agentText = (result: { content: { text: string }[] }): string =>
-    result.content[0]?.text ?? "";
-
-  test("of a transform are not written: only that it failed and the class of the error", async () => {
-    const { log, at, everything } = logOnManualClock();
-    const blockData = { donors: { "donor-zurich-17": { file: "/data/secret-study/R1.fastq.gz" } } };
-    const call = (transform: string, timeout?: number) =>
-      log.run(
-        "get_block_state",
-        { projectId: "p-1", blockId: "b-1", transform, transformTimeout: 5000 },
-        transforming(transform, { data: blockData }, timeout),
-      );
-
-    const typeError = await call("data.samples.patient_4711_relapse.file");
-    const referenceError = await call("unknownSampleZurich + 1");
-    const thrownData = await call("(() => { throw data })()");
-    await call("(() => { while (true) {} })()", 10);
-
-    // The agent reads the whole error, the log does not.
-    expect(agentText(typeError)).toContain("'patient_4711_relapse'");
-    expect(agentText(referenceError)).toContain("unknownSampleZurich");
-    expect(agentText(thrownData)).toContain("donor-zurich-17");
-    expect(at("error")).toEqual(
-      ["TypeError", "ReferenceError", "Thrown value", "timeout"].map(
-        (errorClass, i) =>
-          `mcp-call-failed call=mcp-1a2b3c4d#${i + 1} tool=get_block_state project=p-1 block=b-1 ` +
-          "outcome=error argKeys=projectId,blockId,transform,transformTimeout " +
-          `error="Transform failed: ${errorClass}"\nTransform failed: ${errorClass}`,
-      ),
-    );
-    for (const value of ["patient_4711_relapse", "unknownSampleZurich", "donor-zurich-17", "R1."])
-      expect(everything()).not.toContain(value);
-  });
-
-  test("of a transform are recognised by how the result was made, not by what it says", async () => {
-    const { log, at } = logOnManualClock();
-    const named = await safeEval(
-      "(() => { const e = new Error('x'); e.name = 'donor_17'; throw e })()",
-      {},
-      5000,
-    ).catch((e: unknown) => e);
-
-    expect(transformFailureClass(transformFailedResult(named, "hint"))).toBe("Error");
-    expect(transformFailureClass(transformFailedResult(new SyntaxError("bad JSON"), "hint"))).toBe(
-      "SyntaxError",
-    );
-    expect(transformFailureClass(transformFailedResult("a string", "hint"))).toBe("Thrown value");
-    expect(transformFailureClass(errorResult("Transform failed: TypeError: x"))).toBeUndefined();
-
-    // A result that only says it is a failed transform is written as any other error, redacted.
-    await log.run("get_block_state", { transform: "data.sampleZurich" }, async () =>
-      errorResult("Transform failed: TypeError: no sampleZurich"),
-    );
-    expect(at("error")[0]).toContain("\nTransform failed: TypeError: no <arg>");
-  });
-
-  test("thrown by a handler are replaced, in the message, the stack and every cause", async () => {
-    const { log, at, everything, throwing } = logOnManualClock();
+describe("the text of a failure", () => {
+  test("is written as it is, argument values included", async () => {
+    const { log, at, returning, throwing } = logOnManualClock();
     const folder = "/Users/someone/blocks/missing-dev-block";
-    const password = "correct-horse-battery-staple";
-    const error = new Error(`Block folder ${folder} does not exist`, {
-      cause: new Error(`login with ${password} refused`),
-    });
 
+    await log.run(
+      "set_block_data",
+      { data: { name: "sample-a" } },
+      returning(errorResult("No sample sample-a in the block.")),
+    );
     await expect(
       log.run(
         "add_block",
-        { projectId: "p-1", label: "Enter", spec: { type: "dev-v2", folder }, password },
-        throwing(error),
+        { spec: { type: "dev-v2", folder } },
+        throwing(new Error(`Block folder ${folder} does not exist`)),
       ),
-    ).rejects.toBe(error);
+    ).rejects.toThrow();
 
-    const written = everything();
-    expect(written).not.toContain(folder);
-    expect(written).not.toContain(password);
-    const [head, ...rest] = (at("error")[0] ?? "").split("\n");
-    // `folder` goes too: the key of a nested object is removed like a value, as block data can
-    // be keyed by sample names.
-    expect(parse(head ?? "").error).toBe("Block <arg> <arg> does not exist");
-    const details = rest.join("\n");
-    expect(details).toMatch(/^Error: Block <arg> <arg> does not exist\n\s+at /);
-    expect(details).toMatch(/\nCaused by: Error: login with <arg> refused\n\s+at /);
-    // The stacks are kept.
-    expect(details.match(/server-log\.test\.ts/g)?.length).toBeGreaterThanOrEqual(2);
+    const [returned, thrown] = at("error");
+    expect(returned).toBe(
+      'mcp-call-failed call=mcp-1a2b3c4d#1 tool=set_block_data outcome=error argKeys=data error="No sample sample-a in the block."\n' +
+        "No sample sample-a in the block.",
+    );
+    expect(parse(thrown ?? "").error).toBe(`Block folder ${folder} does not exist`);
+    expect(thrown).toContain(`\nError: Block folder ${folder} does not exist\n`);
   });
 
-  test("returned in an error result are replaced, the ids are not", async () => {
-    const { log, at, returning } = logOnManualClock();
-    const password = "correct-horse-battery-staple";
+  test("of a transform is written whole, as the agent gets it", async () => {
+    const { log, at } = logOnManualClock();
+    const transform = "data.samples.sample_a.file";
+    let agentText = "";
+
+    await log.run("get_block_state", { projectId: "p-1", blockId: "b-1", transform }, async () => {
+      try {
+        return textResult(await safeEval(transform, { data: {} }, 5000));
+      } catch (e: unknown) {
+        const result = transformFailedResult(e, "Check your JS expression syntax.");
+        agentText = result.content[0]?.text ?? "";
+        return result;
+      }
+    });
+
+    expect(agentText).toMatch(/^Transform failed: TypeError: .*sample_a/);
+    expect(at("error")[0]).toContain(`\n${agentText}`);
+    expect(parse(at("error")[0] ?? "").error).toBe(agentText.split("\n", 1)[0]);
+  });
+});
+
+describe("a secret argument", () => {
+  const password = "correct-horse-battery-staple";
+
+  test("never reaches any line, whatever the outcome", async () => {
+    const { log, lines, everything, returning, throwing } = logOnManualClock({ slowCallMs: 1 });
+    const args = { projectId: "p-1", login: "someone", password };
+
+    await log.run("connect_to_server", args, returning(textResult({ status: "connected" }), 5));
+    await log.run(
+      "connect_to_server",
+      args,
+      returning(errorResult(`login someone with ${password} failed`), 5),
+    );
+    await expect(
+      log.run(
+        "connect_to_server",
+        args,
+        throwing(
+          new Error(`Cannot connect with ${password}`, {
+            cause: new Error(`refused: ${password}`),
+          }),
+          5,
+        ),
+      ),
+    ).rejects.toThrow();
+    await log.run("await_block_done", args, returning(timedOutResult({ status: password }), 5));
+
+    // Every kind of line was written: one per call, two failures, three slow calls, one timeout.
+    expect(lines.map((line) => line.level).toSorted()).toEqual([
+      ...Array<string>(2).fill("error"),
+      ...Array<string>(4).fill("info"),
+      ...Array<string>(4).fill("warn"),
+    ]);
+    const written = everything();
+    expect(written).not.toContain(password);
+    expect(written).toContain("login someone with <secret> failed");
+    expect(written).toContain("Cannot connect with <secret>");
+    expect(written).toContain("refused: <secret>");
+    expect(written).toContain("argKeys=projectId,login,password");
+  });
+
+  test("is removed before the text is cut, so no part of it is left", async () => {
+    const { log, at, everything, returning } = logOnManualClock();
 
     await log.run(
       "connect_to_server",
-      { projectId: "p-17", blockId: "b-17", login: "someone", password },
-      returning(errorResult(`p-17/b-17: login someone with ${password} failed`)),
+      { password },
+      returning(errorResult(`${"z".repeat(290)}${password}`)),
     );
 
-    expect(at("error")).toEqual([
-      "mcp-call-failed call=mcp-1a2b3c4d#1 tool=connect_to_server project=p-17 block=b-17 " +
-        'outcome=error argKeys=projectId,blockId,login,password error="p-17/b-17: login <arg> with <arg> failed"\n' +
-        "p-17/b-17: login <arg> with <arg> failed",
-    ]);
+    expect(everything()).not.toContain(password.slice(0, 8));
+    expect(parse(at("error")[0] ?? "").error).toBe(`${"z".repeat(290)}<secret>`);
   });
 
-  test("are replaced before the text is cut, so no part of a value is left", async () => {
-    const { log, at, everything, returning } = logOnManualClock();
-    const value = `sample-${"q".repeat(40)}`;
-
-    await log.run(
-      "set_block_data",
-      { data: { name: value } },
-      returning(errorResult(`${"z".repeat(290)}${value}`)),
-    );
-
-    expect(everything()).not.toContain("sample-");
-    expect(parse(at("error")[0] ?? "").error).toBe(`${"z".repeat(290)}<arg>`);
-  });
-
-  test("are found at any depth, as values and as keys", async () => {
-    const { log, everything, returning } = logOnManualClock();
-    const args = {
-      data: { donors: [{ "donor-key-zurich": { files: [["/deep/reads_R1.fastq.gz"]] } }] },
-    };
-
-    await log.run(
-      "set_block_data",
-      args,
-      returning(errorResult("no file /deep/reads_R1.fastq.gz under donor-key-zurich")),
-    );
-
-    expect(everything()).toContain("no file <arg> under <arg>");
-  });
-
-  test("that contain one another are replaced whole", async () => {
+  test("is found by its name; other arguments and nested keys are left", async () => {
     const { log, everything, returning } = logOnManualClock();
 
     await log.run(
       "set_block_data",
-      { data: { inner: "zurich", outer: "donor-zurich-17" } },
-      returning(errorResult("bad value donor-zurich-17, and zurich")),
+      { token: "tok-123456", data: { password: "nested-value" }, password: 17 },
+      returning(errorResult("tok-123456 nested-value 17")),
     );
 
-    expect(everything()).toContain("bad value <arg>, and <arg>");
-  });
-
-  test("of code are replaced name by name, but the words of JavaScript", async () => {
-    const { log, everything, throwing } = logOnManualClock();
-    const code = 'window.revealSample("donor 17 relapse", null)';
-
-    await expect(
-      log.run(
-        "execute_js",
-        { code },
-        throwing(
-          new TypeError(
-            "window.revealSample is not a function, called with donor 17 relapse and null",
-          ),
-        ),
-      ),
-    ).rejects.toThrow();
-
-    expect(everything()).toContain(
-      "TypeError: <arg>.<arg> is not a function, called with <arg> and null",
-    );
-  });
-
-  test("that are paths are replaced in the forms a tool turns them into", async () => {
-    const { log, everything, throwing } = logOnManualClock();
-    const savePath = "/private-study//patient-4711/./result.png";
-    const relative = "study-zurich/donor-17.png";
-
-    await expect(
-      log.run(
-        "capture_screenshot",
-        { savePath, other: relative },
-        throwing(
-          new Error(
-            `EACCES: permission denied, open '${resolve(savePath)}' or '${resolve(relative)}'`,
-          ),
-        ),
-      ),
-    ).rejects.toThrow();
-
-    const written = everything();
-    expect(written).toContain("EACCES: permission denied, open '<arg>' or '<arg>'");
-    for (const value of ["patient-4711", "study-zurich", "donor-17"])
-      expect(written).not.toContain(value);
-  });
-
-  test("shorter than three characters are left, they would hit ordinary words", async () => {
-    const { log, everything, returning } = logOnManualClock();
-
-    await log.run(
-      "set_block_data",
-      { data: { a: "in", b: 17 } },
-      returning(errorResult("not in range")),
-    );
-
-    expect(everything()).toContain("\nnot in range");
+    expect(everything()).toContain("\n<secret> nested-value 17");
   });
 });
 
@@ -894,13 +787,13 @@ describe("the server's own lines", () => {
 
     expect(lines.map((line) => line.level)).toEqual(["error", "error", "error"]);
     expect(lines[0]?.text).toMatch(
-      /^mcp-request-failed id=mcp-1a2b3c4d method=POST status=500 error="Cannot serve"\nError: Cannot serve\n\s+at [^]*\nCaused by: Error: stream closed\n\s+at /,
+      /^mcp-request-failed id=mcp-1a2b3c4d method=POST status=500 error="Cannot serve"\nError: Cannot serve\n\s+at [^]*\n\s+\[cause\]: Error: stream closed\n\s+at /,
     );
     expect(lines[1]?.text).toBe(
       'mcp-request-failed id=mcp-1a2b3c4d method=POST error="torn down"\ntorn down',
     );
     expect(lines[2]?.text).toMatch(
-      /^mcp-sdk-error id=mcp-1a2b3c4d error="Cannot serve"\nError: Cannot serve\n[^]*\nCaused by: Error: stream closed\n/,
+      /^mcp-sdk-error id=mcp-1a2b3c4d error="Cannot serve"\nError: Cannot serve\n[^]*\n\s+\[cause\]: Error: stream closed\n/,
     );
   });
 });

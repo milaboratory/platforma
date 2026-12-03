@@ -54,7 +54,7 @@ test("the server logs every call of a session", { timeout: 60_000 }, async () =>
       }),
     );
     // Two transforms that fail: one quotes a name from the expression, one throws the block data.
-    // The agent reads both errors whole.
+    // The agent reads both errors whole, and so does the log.
     const failTransform = async (transform: string) =>
       expectToolError(
         await client.callTool({
@@ -115,12 +115,12 @@ test("the server logs every call of a session", { timeout: 60_000 }, async () =>
     }
 
     // Every call that failed has a second line. The one that threw has the error the client saw and
-    // where it was thrown; a failed transform only the class of its error.
+    // where it was thrown; a failed transform the whole error the agent read.
     const errors = log.filter((line) => line.level === "error");
     expect(errors).toHaveLength(3);
-    expect(errors.slice(1).map((line) => line.text.split("\n").slice(1))).toEqual([
-      ["Transform failed: TypeError"],
-      ["Transform failed: Thrown value"],
+    expect(errors.slice(1).map((line) => line.text.split("\n").slice(1).join("\n"))).toEqual([
+      quotingName,
+      throwingData,
     ]);
     const [head, ...details] = (errors[0]?.text ?? "").split("\n");
     expect(head?.startsWith("mcp-call-failed ")).toBe(true);
@@ -136,21 +136,15 @@ test("the server logs every call of a session", { timeout: 60_000 }, async () =>
     expect(details[0]).toBe(`Error: ${failure}`);
     expect(details.slice(1).join("\n")).toMatch(/^\s+at .*\n\s+at /);
 
-    // Nothing else was worth a line, and neither block data nor the secret got into one. A call can
-    // take over 5 s on a slow machine, so a slow call is the one warning allowed.
+    // Nothing else was worth a line, and the secret got into none. The call lines hold no argument
+    // values. A call can take over 5 s on a slow machine, so a slow call is the one warning allowed.
     expect(
       log.filter((line) => line.level === "warn" && !line.text.startsWith("mcp-call-slow ")),
     ).toEqual([]);
+    const callLines = calls.map((line) => line.text).join("\n");
+    for (const value of ["4711", "4714", "Call Log Test", "Enter Numbers", "enter-numbers"])
+      expect(callLines).not.toContain(value);
     const written = log.map((line) => line.text).join("\n");
-    for (const value of [
-      "4711",
-      "4714",
-      "patient_4711_relapse",
-      "Call Log Test",
-      "Enter Numbers",
-      "enter-numbers",
-    ])
-      expect(written).not.toContain(value);
     const secret = new URL(serverUrl).pathname.split("/")[1] ?? "";
     expect(secret).toHaveLength(32);
     expect(written).not.toContain(secret);
