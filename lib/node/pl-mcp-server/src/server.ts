@@ -31,10 +31,6 @@ import { pendingUploadsOfProject } from "./tools/imports";
 
 export interface PlMcpServerCallbacks {
   onProjectCreated?: (projectId: ProjectId) => void | Promise<void>;
-  /** @deprecated Never called: the server has no tool that opens a project. */
-  onProjectOpened?: (projectId: ProjectId) => void | Promise<void>;
-  /** @deprecated Never called: the server has no tool that closes a project. */
-  onProjectClosed?: (projectId: ProjectId) => void | Promise<void>;
   onProjectDeleted?: (projectId: ProjectId) => void | Promise<void>;
   /** List available blocks from all configured registries. */
   listAvailableBlocks?: (query?: string) => Promise<unknown[]>;
