@@ -1,5 +1,11 @@
 # @platforma-sdk/block-tools
 
+## 2.23.0
+
+### Minor Changes
+
+- f8700df: Registry v2 and local dev block packs are prepared without parsing the workflow; it is loaded when the template is cached. block-tools adds `RegistryV2Reader.getManifest`.
+
 ## 2.22.6
 
 ### Patch Changes

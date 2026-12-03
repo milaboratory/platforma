@@ -52,7 +52,7 @@
     "vitest": "catalog:"
   },
   "peerDependencies": {
-    "@milaboratories/pl-middle-layer": ">=2.10.0",
+    "@milaboratories/pl-middle-layer": ">=2.10.1",
     "@platforma-sdk/model": ">=1.96.4"
   },
   "engines": {

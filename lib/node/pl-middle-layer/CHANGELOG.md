@@ -1,5 +1,13 @@
 # @milaboratories/pl-middle-layer
 
+## 2.10.1
+
+### Patch Changes
+
+- f8700df: Registry v2 and local dev block packs are prepared without parsing the workflow; it is loaded when the template is cached. block-tools adds `RegistryV2Reader.getManifest`.
+- Updated dependencies [f8700df]
+  - @platforma-sdk/block-tools@2.23.0
+
 ## 2.10.0
 
 ### Minor Changes

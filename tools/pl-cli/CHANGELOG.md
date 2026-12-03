@@ -1,5 +1,12 @@
 # @platforma-sdk/pl-cli
 
+## 0.14.6
+
+### Patch Changes
+
+- Updated dependencies [f8700df]
+  - @milaboratories/pl-middle-layer@2.10.1
+
 ## 0.14.5
 
 ### Patch Changes
