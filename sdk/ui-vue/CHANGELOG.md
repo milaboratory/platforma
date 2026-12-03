@@ -1,5 +1,13 @@
 # @platforma-sdk/ui-vue
 
+## 1.96.4
+
+### Patch Changes
+
+- @platforma-sdk/model@1.96.4
+- @milaboratories/pf-spec-driver@1.6.7
+- @milaboratories/uikit@2.18.4
+
 ## 1.96.1
 
 ### Patch Changes
