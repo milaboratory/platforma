@@ -1,5 +1,11 @@
 # @platforma-sdk/test
 
+## 1.96.3
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.9.1
+
 ## 1.96.2
 
 ### Patch Changes
