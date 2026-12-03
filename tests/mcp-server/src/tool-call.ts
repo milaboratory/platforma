@@ -18,3 +18,15 @@ export function parseResult(result: unknown): unknown {
     throw new Error(`Tool returned an error: ${text}`);
   return JSON.parse(text);
 }
+
+/**
+ * Reads the message of an error a tool returned.
+ *
+ * @throws when the tool succeeded
+ */
+export function expectToolError(result: unknown): string {
+  const text = firstText(result);
+  if ((result as ToolCallResult).isError !== true)
+    throw new Error(`Expected the tool to return an error, got: ${text}`);
+  return text;
+}

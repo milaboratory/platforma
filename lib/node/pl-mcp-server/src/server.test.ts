@@ -138,6 +138,7 @@ describe.each(eras)("to a $era client", (era) => {
         "get_block_info",
         "get_block_logs",
         "get_block_outputs",
+        "get_block_params",
         "get_block_state",
         "get_connection_status",
         "get_project_overview",
@@ -193,6 +194,7 @@ describe.each(eras)("to a $era client", (era) => {
       "get_block_info",
       "get_block_logs",
       "get_block_outputs",
+      "get_block_params",
       "get_block_state",
       "get_connection_status",
       "get_project_overview",
@@ -231,8 +233,8 @@ describe.each(eras)("to a $era client", (era) => {
     });
 
     test("an optional argument keeps its description", () => {
-      expect(inputSchemaOf("list_available_blocks").properties?.query).toMatchObject({
-        description: "Filter blocks by name (case-insensitive substring match)",
+      expect(inputSchemaOf("add_block").properties?.params).toMatchObject({
+        description: "Initialization params of the block's kind. Omit for the default state.",
       });
     });
 
