@@ -1,26 +1,27 @@
 import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import type { ToolContext } from "./types";
-import { errorResult } from "./types";
+import type { ToolContext, ToolRegistrar } from "./types";
+import { errorResult, hints } from "./types";
 
-export function registerScreenshotTool(server: McpServer, ctx: ToolContext): void {
+export function registerScreenshotTool(server: ToolRegistrar, ctx: ToolContext): void {
   server.registerTool(
     "capture_screenshot",
     {
+      title: "Capture Screenshot",
+      annotations: hints.additive,
       description:
         "Capture a screenshot of the current application window. Optionally save to a file.",
-      inputSchema: {
+      inputSchema: z.object({
         savePath: z
           .string()
           .optional()
           .describe(
             "Absolute file path to save the screenshot as PNG. If omitted, returns the image inline only.",
           ),
-      },
+      }),
     },
-    async ({ savePath }: { savePath?: string }) => {
+    async ({ savePath }) => {
       if (!ctx.callbacks.captureScreenshot) {
         return errorResult(
           "Screenshot capture is not available.",
@@ -31,7 +32,11 @@ export function registerScreenshotTool(server: McpServer, ctx: ToolContext): voi
 
       if (savePath) {
         const absPath = resolve(savePath);
-        await writeFile(absPath, Buffer.from(base64Png, "base64"), { flag: "wx" });
+        try {
+          await writeFile(absPath, Buffer.from(base64Png, "base64"), { flag: "wx" });
+        } catch (e: unknown) {
+          return saveFailedResult(e);
+        }
         return {
           content: [
             { type: "image" as const, data: base64Png, mimeType: "image/png" },
@@ -44,5 +49,13 @@ export function registerScreenshotTool(server: McpServer, ctx: ToolContext): voi
         content: [{ type: "image" as const, data: base64Png, mimeType: "image/png" }],
       };
     },
+  );
+}
+
+/** The result of a screenshot that could not be saved: the error of the file system, as it is. */
+function saveFailedResult(error: unknown) {
+  return errorResult(
+    `Could not save the screenshot: ${error instanceof Error ? error.message : String(error)}`,
+    "Check that the folder exists and is writable and that no file exists at the path; the screenshot is not overwritten.",
   );
 }

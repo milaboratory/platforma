@@ -1,5 +1,19 @@
 # @milaboratories/pl-tree
 
+## 1.18.13
+
+### Patch Changes
+
+- Updated dependencies [d71bf58]
+  - @milaboratories/pl-errors@1.5.0
+
+## 1.18.12
+
+### Patch Changes
+
+- @milaboratories/pl-client@3.28.2
+- @milaboratories/pl-errors@1.4.73
+
 ## 1.18.11
 
 ### Patch Changes

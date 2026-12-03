@@ -1,12 +1,16 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import type { ToolContext } from "./types";
-import { textResult } from "./types";
+import { projectIdInput } from "./ids";
+import type { ToolContext, ToolRegistrar } from "./types";
+import { hints, textResult } from "./types";
 
-export function registerProjectTools(server: McpServer, ctx: ToolContext): void {
+export function registerProjectTools(server: ToolRegistrar, ctx: ToolContext): void {
   server.registerTool(
     "list_projects",
-    { description: "List all projects with their IDs, labels, and status" },
+    {
+      title: "List Projects",
+      annotations: hints.read,
+      description: "List all projects with their IDs, labels, and status",
+    },
     async () => {
       const ml = ctx.requireMl();
       await ml.projectList.refreshState();
@@ -26,8 +30,11 @@ export function registerProjectTools(server: McpServer, ctx: ToolContext): void 
   server.registerTool(
     "create_project",
     {
-      description: "Create a new project",
-      inputSchema: { label: z.string().describe("Project name") },
+      title: "Create Project",
+      annotations: hints.additive,
+      description:
+        "Create a new, empty project and return its ID. Call open_project before adding blocks to it.",
+      inputSchema: z.object({ label: z.string().describe("Project name") }),
     },
     async ({ label }) => {
       const projectId = await ctx.requireMl().createProject({ label });
@@ -39,10 +46,12 @@ export function registerProjectTools(server: McpServer, ctx: ToolContext): void 
   server.registerTool(
     "open_project",
     {
+      title: "Open Project",
+      annotations: hints.idempotent,
       description: "Open a project for editing. Required before working with blocks.",
-      inputSchema: {
-        projectId: z.string().describe("Project ID from list_projects or create_project"),
-      },
+      inputSchema: z.object({
+        projectId: projectIdInput.describe("Project ID from list_projects or create_project"),
+      }),
     },
     async ({ projectId }) => {
       const entry = await ctx.resolveProject(projectId);
@@ -55,8 +64,11 @@ export function registerProjectTools(server: McpServer, ctx: ToolContext): void 
   server.registerTool(
     "close_project",
     {
-      description: "Close an opened project, releasing its resources",
-      inputSchema: { projectId: z.string().describe("Project ID") },
+      title: "Close Project",
+      annotations: hints.idempotent,
+      description:
+        "Close an opened project, releasing its resources in the application. Nothing is deleted.",
+      inputSchema: z.object({ projectId: projectIdInput.describe("Project ID") }),
     },
     async ({ projectId }) => {
       const entry = await ctx.resolveProject(projectId);
@@ -69,8 +81,10 @@ export function registerProjectTools(server: McpServer, ctx: ToolContext): void 
   server.registerTool(
     "delete_project",
     {
+      title: "Delete Project",
+      annotations: hints.destructive,
       description: "Delete a project permanently. The project must be closed first.",
-      inputSchema: { projectId: z.string().describe("Project ID") },
+      inputSchema: z.object({ projectId: projectIdInput.describe("Project ID") }),
     },
     async ({ projectId }) => {
       const entry = await ctx.resolveProject(projectId);

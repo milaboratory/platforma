@@ -1,14 +1,21 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { toNodeHandler } from "@modelcontextprotocol/node";
+import { createMcpHandler, McpServer, type McpHttpHandler } from "@modelcontextprotocol/server";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { randomUUID } from "node:crypto";
+import type { MiLogger } from "@milaboratories/helpers";
 import type { MiddleLayer } from "@milaboratories/pl-middle-layer";
-import type { Branded } from "@milaboratories/pl-model-common";
-import type { ToolContext } from "./tools/types";
+import type { BlockId, Branded, ProjectId } from "@milaboratories/pl-model-common";
+import { version } from "../package.json";
+import { SERVER_INSTRUCTIONS } from "./instructions";
+import type { TxCounters } from "./server-log";
+import { ServerLog } from "./server-log";
+import type { ToolContext, ToolRegistrar } from "./tools/types";
+import { authorMarkerSource } from "./tools/types";
 import { registerPingTool } from "./tools/ping";
 import { registerConnectionTools } from "./tools/connection";
 import { registerProjectTools } from "./tools/projects";
 import { registerBlockTools } from "./tools/blocks";
+import { registerBlockParamsTools } from "./tools/block-params";
 import { registerBlockStateTools } from "./tools/block-state";
 import { registerBlockActionContextTools } from "./tools/block-action-context";
 import { registerAwaitTools } from "./tools/await";
@@ -18,10 +25,10 @@ import { registerScreenshotTool } from "./tools/screenshot";
 import { registerUIInteractionTools } from "./tools/ui-interaction";
 
 export interface PlMcpServerCallbacks {
-  onProjectCreated?: (projectId: string) => void | Promise<void>;
-  onProjectOpened?: (projectId: string) => void | Promise<void>;
-  onProjectClosed?: (projectId: string) => void | Promise<void>;
-  onProjectDeleted?: (projectId: string) => void | Promise<void>;
+  onProjectCreated?: (projectId: ProjectId) => void | Promise<void>;
+  onProjectOpened?: (projectId: ProjectId) => void | Promise<void>;
+  onProjectClosed?: (projectId: ProjectId) => void | Promise<void>;
+  onProjectDeleted?: (projectId: ProjectId) => void | Promise<void>;
   /** Capture the current application window as a PNG screenshot. Returns base64-encoded PNG. */
   captureScreenshot?: () => Promise<string>;
   /** Send an input event to the application window. */
@@ -34,12 +41,12 @@ export interface PlMcpServerCallbacks {
    */
   executeJavaScript?: (
     code: string,
-    target?: { projectId: string; blockId: string },
+    target?: { projectId: ProjectId; blockId: BlockId },
   ) => Promise<unknown>;
   /** List available blocks from all configured registries. */
   listAvailableBlocks?: (query?: string) => Promise<unknown[]>;
   /** Navigate the desktop UI to show a specific block. */
-  selectBlock?: (projectId: string, blockId: string) => Promise<void>;
+  selectBlock?: (projectId: ProjectId, blockId: BlockId) => Promise<void>;
   /** Read recent lines from the application log. */
   readAppLog?: (lines: number, search?: string) => Promise<string>;
   /** List saved server connections. */
@@ -78,6 +85,17 @@ export interface ServerConnection {
 /** Branded type for the MCP server URL secret path segment. */
 export type McpSecret = Branded<string, "McpSecret">;
 
+/**
+ * Id of one server instance, `mcp-<8 hex>`: the author id of every write the instance makes and the
+ * first part of every call id in its log.
+ */
+export type McpInstanceId = Branded<string, "McpInstanceId">;
+
+/** Makes the id of a new server instance. */
+function newMcpInstanceId(): McpInstanceId {
+  return `mcp-${randomUUID().slice(0, 8)}` as McpInstanceId;
+}
+
 export interface PlMcpServerOptions {
   /** MiddleLayer instance providing access to projects, blocks, etc. Optional — server can start without it. */
   middleLayer?: MiddleLayer;
@@ -87,6 +105,13 @@ export interface PlMcpServerOptions {
   secret: McpSecret;
   /** Optional callbacks for project lifecycle events (e.g. to sync UI state). */
   callbacks?: PlMcpServerCallbacks;
+  /**
+   * Where the server writes what it does: a line per tool call, the errors of failed calls, slow
+   * calls, its start and stop, and the failures outside tool handlers. The secret and the values of
+   * secret arguments (`password` and the like) are never written; the error of a failed call is
+   * written as it is. Without a logger the server writes nothing.
+   */
+  logger?: MiLogger;
 }
 
 export class PlMcpServer {
@@ -95,13 +120,40 @@ export class PlMcpServer {
   private readonly secret: McpSecret;
   private readonly callbacks: PlMcpServerCallbacks;
   private httpServer: Server | undefined;
-  private readonly transports = new Map<string, StreamableHTTPServerTransport>();
+  /** Serves the MCP requests of the running HTTP server. */
+  private handler: McpHttpHandler | undefined;
+  /**
+   * What the tools work with. One per server instance, so every write made through MCP carries the
+   * same author id, whichever client and connection it came from.
+   */
+  private readonly toolContext: ToolContext;
+  /** Writes the server's log; absent when the server was given no logger. */
+  private readonly log: ServerLog | undefined;
 
   constructor(options: PlMcpServerOptions) {
     this.ml = options.middleLayer ?? null;
     this.port = options.port;
     this.secret = options.secret;
     this.callbacks = options.callbacks ?? {};
+    // Also the first part of every call id in the log, which ties a logged call to the writes it
+    // made.
+    const instanceId = newMcpInstanceId();
+    this.log = options.logger
+      ? new ServerLog({
+          logger: options.logger,
+          instanceId,
+          txCounters: () => this.txCounters(),
+          secrets: [this.secret],
+        })
+      : undefined;
+    this.toolContext = {
+      getMl: () => this.ml,
+      requireMl: () => this.requireMl(),
+      resolveProject: (id) => this.resolveProject(id),
+      getOpenedProject: (id) => this.getOpenedProject(id),
+      callbacks: this.callbacks,
+      getAuthorMarker: authorMarkerSource(instanceId),
+    };
   }
 
   /** Set or update the MiddleLayer instance (e.g. after connecting to a server). */
@@ -120,7 +172,20 @@ export class PlMcpServer {
 
     const expectedPath = `/${this.secret}/mcp`;
 
-    this.httpServer = createServer(async (req: IncomingMessage, res: ServerResponse) => {
+    // Nothing is kept between requests: every request is answered by an MCP server made for it.
+    // Clients of the 2025 protocol revisions are served the same way, without a session.
+    const handler = createMcpHandler(() => this.createMcpServer(), {
+      // A tool can hold a request for minutes (a wait for a block). Answering as an event stream
+      // with keep-alives is what keeps a client from timing out while it waits for the headers;
+      // without this a 2026-07-28 request gets one JSON body, and no bytes until the tool returns.
+      responseMode: "sse",
+      // Errors the handler has nobody to answer with, and requests it refused.
+      onerror: (error) => this.log?.sdkError(error),
+    });
+    const serveMcp = toNodeHandler(handler);
+    this.handler = handler;
+
+    const requestHandler = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
       try {
         // Origin validation — only allow localhost
         if (req.headers.origin !== undefined) {
@@ -145,41 +210,20 @@ export class PlMcpServer {
           return;
         }
 
-        // Route to existing session transport
-        const sessionId = req.headers["mcp-session-id"] as string | undefined;
-        if (sessionId && this.transports.has(sessionId)) {
-          await this.transports.get(sessionId)!.handleRequest(req, res);
-          return;
-        }
-
-        // New session — create transport and connect MCP server
-        const transport = new StreamableHTTPServerTransport({
-          sessionIdGenerator: () => randomUUID(),
-        });
-        transport.onclose = () => {
-          const sid = transport.sessionId;
-          if (sid) this.transports.delete(sid);
-        };
-
-        const server = this.createMcpServer();
-        await server.connect(transport);
-        await transport.handleRequest(req, res);
-
-        const sid = transport.sessionId;
-        if (sid) this.transports.set(sid, transport);
-      } catch {
+        await serveMcp(req, res);
+      } catch (error: unknown) {
+        // With the headers already sent there is no status left to answer with.
+        this.log?.requestFailed(req.method, res.headersSent ? undefined : 500, error);
         if (!res.headersSent) {
           res.writeHead(500, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ error: "Internal Server Error" }));
         }
       }
-    });
+    };
+
+    this.httpServer = createServer(requestHandler);
 
     const maxRetries = 10;
-    const requestHandler = this.httpServer.listeners("request")[0] as (
-      req: IncomingMessage,
-      res: ServerResponse,
-    ) => void;
     for (let attempt = 0; attempt < maxRetries; attempt++) {
       const server = this.httpServer;
       try {
@@ -192,6 +236,7 @@ export class PlMcpServer {
         if (addr && typeof addr === "object") {
           this.port = addr.port;
         }
+        this.log?.serverStarted(this.port, version);
         return;
       } catch (err: unknown) {
         if (
@@ -205,55 +250,54 @@ export class PlMcpServer {
           this.port++;
           continue;
         }
+        // Nothing is listening: leave the instance as it was before the call, so that `stop()`
+        // has nothing to close and a later `start()` is not refused as already running.
+        this.httpServer = undefined;
+        this.handler = undefined;
         throw err;
       }
     }
   }
 
   async stop(): Promise<void> {
-    for (const transport of this.transports.values()) {
-      await transport.close();
-    }
-    this.transports.clear();
+    const handler = this.handler;
+    this.handler = undefined;
+    await handler?.close();
 
     const server = this.httpServer;
     if (server) {
       await new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));
+        // Requests still being answered would keep the server open until they finish, and a
+        // request waiting for a block can take long.
+        server.closeAllConnections();
       });
       this.httpServer = undefined;
+      this.log?.serverStopped(this.port);
     }
   }
 
   private createMcpServer(): McpServer {
-    const sessionId = randomUUID().slice(0, 8);
-    const server = new McpServer({ name: "pl", version: "0.1.0" }, { capabilities: { tools: {} } });
-    this.registerTools(server, sessionId);
+    const server = new McpServer(
+      { name: "pl", title: "Platforma", version },
+      // The set of tools never changes while the server runs.
+      { capabilities: { tools: { listChanged: false } }, instructions: SERVER_INSTRUCTIONS },
+    );
+    this.registerTools(server);
     return server;
   }
 
-  private registerTools(server: McpServer, sessionId: string): void {
-    const authorId = `mcp-${sessionId}`;
-    let localVersion = 0;
-    const ctx: ToolContext = {
-      getMl: () => this.ml,
-      requireMl: () => this.requireMl(),
-      resolveProject: (id) => this.resolveProject(id),
-      getOpenedProject: (id) => this.getOpenedProject(id),
-      callbacks: this.callbacks,
-      getAuthorMarker: () => ({ authorId, localVersion: ++localVersion }),
-    };
-    registerPingTool(server, ctx);
-    registerConnectionTools(server, ctx);
-    registerProjectTools(server, ctx);
-    registerBlockTools(server, ctx);
-    registerBlockStateTools(server, ctx);
-    registerBlockActionContextTools(server, ctx);
-    registerAwaitTools(server, ctx);
-    registerLogTools(server, ctx);
-    registerDataQueryTools(server, ctx);
-    registerScreenshotTool(server, ctx);
-    registerUIInteractionTools(server, ctx);
+  private registerTools(server: McpServer): void {
+    // The tools are registered through the log, which puts itself around every call. Nothing below
+    // sees the server itself, so a tool added here cannot be left out of the log.
+    registerAllTools(this.log ? this.log.registrar(server) : server, this.toolContext);
+  }
+
+  /** The counters of the backend client in use, for the log; `undefined` when not connected. */
+  private txCounters(): TxCounters | undefined {
+    const pl = this.ml?.pl;
+    if (pl === undefined) return undefined;
+    return { client: pl, conflicts: pl.txConflictStat.txCount };
   }
 
   /** Throws if MiddleLayer is not available (not connected to a server). */
@@ -263,7 +307,7 @@ export class PlMcpServer {
   }
 
   /** Resolves a project from the list by its projectId. */
-  private async resolveProject(projectId: string) {
+  private async resolveProject(projectId: ProjectId) {
     const ml = this.requireMl();
     await ml.projectList.refreshState();
     const projects = await ml.projectList.awaitStableValue();
@@ -273,9 +317,25 @@ export class PlMcpServer {
   }
 
   /** Gets an opened project by projectId. */
-  private async getOpenedProject(projectId: string) {
+  private async getOpenedProject(projectId: ProjectId) {
     const ml = this.requireMl();
     const entry = await this.resolveProject(projectId);
     return ml.getOpenedProject(entry.id);
   }
+}
+
+/** Registers every tool of the server with `tools`. */
+function registerAllTools(tools: ToolRegistrar, ctx: ToolContext): void {
+  registerPingTool(tools, ctx);
+  registerConnectionTools(tools, ctx);
+  registerProjectTools(tools, ctx);
+  registerBlockTools(tools, ctx);
+  registerBlockParamsTools(tools, ctx);
+  registerBlockStateTools(tools, ctx);
+  registerBlockActionContextTools(tools, ctx);
+  registerAwaitTools(tools, ctx);
+  registerLogTools(tools, ctx);
+  registerDataQueryTools(tools, ctx);
+  registerScreenshotTool(tools, ctx);
+  registerUIInteractionTools(tools, ctx);
 }

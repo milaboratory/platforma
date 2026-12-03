@@ -1,21 +1,23 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { deriveDataFromStorage } from "@platforma-sdk/model";
 import { ModelAPIVersionMismatchError } from "@milaboratories/pl-errors";
 import { z } from "zod";
-import type { ToolContext } from "./types";
+import { projectIdInput, blockIdInput } from "./ids";
+import type { ToolContext, ToolRegistrar } from "./types";
 import { summarizeOutputs } from "./tokens";
 import { safeEval } from "./sandbox";
-import { errorResult, textResult } from "./types";
+import { errorResult, hints, textResult, transformFailedResult } from "./types";
 
-export function registerBlockStateTools(server: McpServer, ctx: ToolContext): void {
+export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext): void {
   server.registerTool(
     "get_project_overview",
     {
+      title: "Get Project Overview",
+      annotations: hints.read,
       description:
         "Get project overview with all blocks and their statuses (calculationStatus, canRun, stale, errors, upstreams/downstreams)",
-      inputSchema: {
-        projectId: z.string().describe("Project ID (must be opened)"),
-      },
+      inputSchema: z.object({
+        projectId: projectIdInput.describe("Project ID (must be opened)"),
+      }),
     },
     async ({ projectId }) => {
       const project = await ctx.getOpenedProject(projectId);
@@ -41,6 +43,8 @@ export function registerBlockStateTools(server: McpServer, ctx: ToolContext): vo
   server.registerTool(
     "get_block_state",
     {
+      title: "Get Block State",
+      annotations: hints.read,
       description:
         "Get block state. Returns block args (data) and a concise output summary with token estimates by default. " +
         "Use `transform` to extract specific data server-side without loading full outputs into context.\n\n" +
@@ -49,9 +53,9 @@ export function registerBlockStateTools(server: McpServer, ctx: ToolContext): vo
         "- `outputs.logs?.value` — get one specific output value\n" +
         "- `data` — get only block args\n" +
         "- `({ preset: outputs.preset?.value, qc: outputs.qc?.value })` — get specific outputs",
-      inputSchema: {
-        projectId: z.string().describe("Project ID"),
-        blockId: z.string().describe("Block ID"),
+      inputSchema: z.object({
+        projectId: projectIdInput.describe("Project ID"),
+        blockId: blockIdInput.describe("Block ID"),
         transform: z
           .string()
           .optional()
@@ -65,7 +69,7 @@ export function registerBlockStateTools(server: McpServer, ctx: ToolContext): vo
           .optional()
           .default(5000)
           .describe("Timeout in ms for transform evaluation (default 5000)."),
-      },
+      }),
     },
     async ({ projectId, blockId, transform, transformTimeout }) => {
       const project = await ctx.getOpenedProject(projectId);
@@ -80,8 +84,8 @@ export function registerBlockStateTools(server: McpServer, ctx: ToolContext): vo
           );
           return textResult(result);
         } catch (e: unknown) {
-          return errorResult(
-            `Transform failed: ${e instanceof Error ? e.message : String(e)}`,
+          return transformFailedResult(
+            e,
             "Check your JS expression syntax. Available variables: data, outputs.",
           );
         }
@@ -96,12 +100,14 @@ export function registerBlockStateTools(server: McpServer, ctx: ToolContext): vo
   server.registerTool(
     "set_block_data",
     {
+      title: "Set Block Data",
+      annotations: hints.destructive,
       description: "Set the user-facing data of a block (triggers args derivation and staging)",
-      inputSchema: {
-        projectId: z.string().describe("Project ID"),
-        blockId: z.string().describe("Block ID"),
-        data: z.record(z.unknown()).describe("Block data object"),
-      },
+      inputSchema: z.object({
+        projectId: projectIdInput.describe("Project ID"),
+        blockId: blockIdInput.describe("Block ID"),
+        data: z.record(z.string(), z.unknown()).describe("Block data object"),
+      }),
     },
     async ({ projectId, blockId, data }) => {
       const project = await ctx.getOpenedProject(projectId);

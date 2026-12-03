@@ -1,57 +1,190 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { BlockPackSpecAny } from "@milaboratories/pl-middle-layer";
+import type { BlockPackSpecAny, Project } from "@milaboratories/pl-middle-layer";
+import { BlockKindRef, CentralBlockRegistry } from "@milaboratories/pl-middle-layer";
+import { BlockInitParamsRejectedError } from "@milaboratories/pl-errors";
+import type { BlockKindReference } from "@platforma-sdk/model";
 import { z } from "zod";
-import type { ToolContext } from "./types";
-import { errorResult, textResult } from "./types";
+import { projectIdInput, blockIdInput } from "./ids";
+import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
+import { errorResult, hints, textResult } from "./types";
+import { SUPPORTED_BLOCK_API, unsupportedBlockApiResult } from "./block-api";
 
-export function registerBlockTools(server: McpServer, ctx: ToolContext): void {
+/** Where a kind is resolved when the caller names no registry. */
+function centralBlockRegistryUrl(): string {
+  if (CentralBlockRegistry.type !== "remote-v2")
+    throw new Error("The central block registry is expected to be a v2 remote registry.");
+  return CentralBlockRegistry.url;
+}
+
+function errorMessage(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+const addBlockInput = z.object({
+  projectId: projectIdInput.describe("Project ID (must be opened)"),
+  label: z.string().describe("Block label"),
+  spec: z
+    .union([
+      z.object({
+        type: z.literal("kind"),
+        kind: z
+          .string()
+          .describe(
+            'Block kind reference "<package name>@<version or range>", ' +
+              'e.g. "@platforma-open/milaboratories.samples-and-data.kind@1.2.0"',
+          ),
+        registryUrl: z
+          .string()
+          .optional()
+          .describe("Registry to resolve the kind in (default: the central block registry)"),
+        allowUnstable: z
+          .boolean()
+          .optional()
+          .describe("Also consider blocks not published to the stable channel"),
+      }),
+      z.object({
+        type: z.literal("from-registry-v2"),
+        registryUrl: z.string().describe("Registry URL"),
+        id: z.object({
+          organization: z.string(),
+          name: z.string(),
+          version: z.string(),
+        }),
+      }),
+      z.object({
+        type: z.literal("dev-v2"),
+        folder: z.string().describe("Path to block folder"),
+      }),
+    ])
+    .describe("Which block to add"),
+  params: z
+    .record(z.string(), z.unknown())
+    .optional()
+    .describe("Initialization params of the block's kind. Omit for the default state."),
+  blockIds: z
+    .record(z.string(), blockIdInput)
+    .optional()
+    .describe(
+      "Ids used inside `params` in place of block ids, each mapped to a block id of this " +
+        "project. Needed only when `params` do not already hold ids of this project.",
+    ),
+  before: blockIdInput
+    .optional()
+    .describe("ID of the block to insert the new block before (default: add at the end)"),
+});
+
+/** Input of the `add_block` tool. */
+export type AddBlockInput = z.infer<typeof addBlockInput>;
+
+/** What `add_block` needs from the application. */
+export type AddBlockDeps = {
+  project: Pick<Project, "addBlock">;
+  /** Resolves a kind reference to the block implementing it; throws when there is none. */
+  resolveKind: (
+    kind: BlockKindReference,
+    registryUrl: string | undefined,
+    allowUnstable: boolean,
+  ) => Promise<BlockPackSpecAny>;
+  author: AuthorMarker;
+};
+
+/**
+ * Adds the block the input describes, started from its params when it carries them. Every way the
+ * block can be refused comes back as an error result saying nothing was created.
+ */
+export async function addBlock(deps: AddBlockDeps, input: AddBlockInput) {
+  const { label, spec, params, blockIds, before } = input;
+
+  let blockPackSpec: BlockPackSpecAny;
+  if (spec.type === "kind") {
+    try {
+      blockPackSpec = await deps.resolveKind(
+        BlockKindRef.parse(spec.kind),
+        spec.registryUrl,
+        spec.allowUnstable ?? false,
+      );
+    } catch (e: unknown) {
+      return errorResult(
+        `Kind "${spec.kind}" was not resolved to a block: ${errorMessage(e)}. Nothing was created.`,
+        "Check the kind name and version. Pass allowUnstable: true if the block is not " +
+          "published to the stable channel, or registryUrl if it lives in another registry.",
+      );
+    }
+  } else {
+    blockPackSpec = spec;
+  }
+
+  try {
+    const blockId = await deps.project.addBlock(
+      label,
+      blockPackSpec,
+      before,
+      deps.author,
+      undefined,
+      {
+        init: params === undefined ? undefined : { params, blockIds },
+        requireModelAPIVersion: SUPPORTED_BLOCK_API,
+      },
+    );
+    return textResult({ blockId });
+  } catch (e: unknown) {
+    const unsupported = unsupportedBlockApiResult(e);
+    if (unsupported) return unsupported;
+    if (e instanceof BlockInitParamsRejectedError)
+      return errorResult(
+        `The block did not accept the params: ${e.reason}. Nothing was created.`,
+        "Fix the params and call add_block again. get_block_params on a configured block " +
+          "of the same kind shows the expected shape.",
+      );
+    throw e;
+  }
+}
+
+export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): void {
   server.registerTool(
     "add_block",
     {
+      title: "Add Block",
+      annotations: hints.additive,
       description:
-        "Add a block to an opened project. Spec can be from-registry-v2 (for published blocks) or dev-v2 (for local dev blocks).",
-      inputSchema: {
-        projectId: z.string().describe("Project ID (must be opened)"),
-        label: z.string().describe("Block label"),
-        spec: z
-          .union([
-            z.object({
-              type: z.literal("from-registry-v2"),
-              registryUrl: z.string().describe("Registry URL"),
-              id: z.object({
-                organization: z.string(),
-                name: z.string(),
-                version: z.string(),
-              }),
-            }),
-            z.object({
-              type: z.literal("dev-v2"),
-              folder: z.string().describe("Path to block folder"),
-            }),
-          ])
-          .describe("Block pack specification"),
-      },
+        "Add a block to an opened project, optionally configured from initialization params.\n\n" +
+        "`spec` names the block: `kind` (a block kind reference, resolved to the newest block " +
+        "implementing it), `from-registry-v2` (an exact published block) or `dev-v2` (a local dev " +
+        "block folder).\n\n" +
+        "`params` are the initialization params of the block's kind: the block's own model checks " +
+        "them and builds its initial state from them. Without `params` the block starts in its " +
+        "default state. get_block_params shows the params of an existing block.\n\n" +
+        "References to other blocks inside `params` must hold real block ids of this project, " +
+        "copied from tool results. Params copied from another project or a template hold other " +
+        "ids: map each of them to a block of this project with `blockIds`.\n\n" +
+        "Only blocks on the current block API can be added. On any error nothing is created.",
+      inputSchema: addBlockInput,
     },
-    async ({ projectId, label, spec }) => {
-      const project = await ctx.getOpenedProject(projectId);
-      const blockId = await project.addBlock(
-        label,
-        spec as BlockPackSpecAny,
-        undefined,
-        ctx.getAuthorMarker(),
+    async (input) => {
+      const ml = ctx.requireMl();
+      return await addBlock(
+        {
+          project: await ctx.getOpenedProject(input.projectId),
+          resolveKind: (kind, registryUrl, allowUnstable) =>
+            ml.blockRegistryProvider
+              .getRegistry(registryUrl ?? centralBlockRegistryUrl())
+              .resolveKind(kind, { allowUnstable }),
+          author: ctx.getAuthorMarker(),
+        },
+        input,
       );
-      return textResult({ blockId });
     },
   );
 
   server.registerTool(
     "update_block",
     {
+      title: "Update Block",
+      annotations: hints.destructive,
       description:
         "Update an existing block's pack (reload from registry or dev folder). Use after rebuilding a dev block to pick up changes without removing/re-adding it.",
-      inputSchema: {
-        projectId: z.string().describe("Project ID (must be opened)"),
-        blockId: z.string().describe("Block ID to update"),
+      inputSchema: z.object({
+        projectId: projectIdInput.describe("Project ID (must be opened)"),
+        blockId: blockIdInput.describe("Block ID to update"),
         spec: z
           .union([
             z.object({
@@ -73,7 +206,7 @@ export function registerBlockTools(server: McpServer, ctx: ToolContext): void {
           .boolean()
           .optional()
           .describe("Reset block arguments to initial values (default: false)"),
-      },
+      }),
     },
     async ({ projectId, blockId, spec, resetArgs }) => {
       const project = await ctx.getOpenedProject(projectId);
@@ -90,11 +223,14 @@ export function registerBlockTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     "remove_block",
     {
-      description: "Remove a block from an opened project",
-      inputSchema: {
-        projectId: z.string().describe("Project ID"),
-        blockId: z.string().describe("Block ID to remove"),
-      },
+      title: "Remove Block",
+      annotations: hints.destructive,
+      description:
+        "Remove a block from an opened project, with its configuration and results. Blocks below that refer to it are left with a missing reference.",
+      inputSchema: z.object({
+        projectId: projectIdInput.describe("Project ID"),
+        blockId: blockIdInput.describe("Block ID to remove"),
+      }),
     },
     async ({ projectId, blockId }) => {
       const project = await ctx.getOpenedProject(projectId);
@@ -106,11 +242,15 @@ export function registerBlockTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     "run_block",
     {
-      description: "Run a block. Stale upstream blocks are started automatically.",
-      inputSchema: {
-        projectId: z.string().describe("Project ID"),
-        blockId: z.string().describe("Block ID to run"),
-      },
+      title: "Run Block",
+      // Starts work like an additive tool, but replaces results and stops blocks computing below.
+      annotations: { ...hints.additive, destructiveHint: true },
+      description:
+        "Run a block. Stale upstream blocks are started automatically. A run replaces the previous results of each block it starts; downstream blocks that are still computing are stopped and their unfinished work is lost.",
+      inputSchema: z.object({
+        projectId: projectIdInput.describe("Project ID"),
+        blockId: blockIdInput.describe("Block ID to run"),
+      }),
     },
     async ({ projectId, blockId }) => {
       const project = await ctx.getOpenedProject(projectId);
@@ -122,11 +262,13 @@ export function registerBlockTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     "stop_block",
     {
-      description: "Stop a running block",
-      inputSchema: {
-        projectId: z.string().describe("Project ID"),
-        blockId: z.string().describe("Block ID to stop"),
-      },
+      title: "Stop Block",
+      annotations: hints.destructive,
+      description: "Stop the computation of a running block. Use run_block to start it again.",
+      inputSchema: z.object({
+        projectId: projectIdInput.describe("Project ID"),
+        blockId: blockIdInput.describe("Block ID to stop"),
+      }),
     },
     async ({ projectId, blockId }) => {
       const project = await ctx.getOpenedProject(projectId);
@@ -138,11 +280,13 @@ export function registerBlockTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     "reorder_blocks",
     {
+      title: "Reorder Blocks",
+      annotations: hints.destructive,
       description: "Reorder blocks in a project. Must provide ALL block IDs in the desired order.",
-      inputSchema: {
-        projectId: z.string().describe("Project ID"),
-        blockIds: z.array(z.string()).describe("All block IDs in the desired order"),
-      },
+      inputSchema: z.object({
+        projectId: projectIdInput.describe("Project ID"),
+        blockIds: z.array(blockIdInput).describe("All block IDs in the desired order"),
+      }),
     },
     async ({ projectId, blockIds }) => {
       const project = await ctx.getOpenedProject(projectId);
@@ -154,14 +298,16 @@ export function registerBlockTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     "list_available_blocks",
     {
+      title: "List Available Blocks",
+      annotations: hints.read,
       description:
         "List available blocks from configured registries. Optional query to filter by name.",
-      inputSchema: {
+      inputSchema: z.object({
         query: z
           .string()
           .optional()
           .describe("Filter blocks by name (case-insensitive substring match)"),
-      },
+      }),
     },
     async ({ query }) => {
       if (!ctx.callbacks.listAvailableBlocks) {
@@ -178,14 +324,16 @@ export function registerBlockTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     "get_block_info",
     {
+      title: "Get Block Info",
+      annotations: hints.read,
       description:
         "Get detailed info about a specific block package from the registry. Use list_available_blocks first to find the block.",
-      inputSchema: {
+      inputSchema: z.object({
         registryUrl: z.string().describe("Registry URL (from list_available_blocks)"),
         organization: z.string().describe("Organization name"),
         name: z.string().describe("Block package name"),
         version: z.string().describe("Block version"),
-      },
+      }),
     },
     async ({ registryUrl, organization, name, version }) => {
       if (!ctx.callbacks.getBlockInfo) {
@@ -202,11 +350,13 @@ export function registerBlockTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     "select_block",
     {
+      title: "Show Block in the Application",
+      annotations: hints.idempotent,
       description: "Navigate the desktop UI to show a specific block's interface",
-      inputSchema: {
-        projectId: z.string().describe("Project ID"),
-        blockId: z.string().describe("Block ID to display"),
-      },
+      inputSchema: z.object({
+        projectId: projectIdInput.describe("Project ID"),
+        blockId: blockIdInput.describe("Block ID to display"),
+      }),
     },
     async ({ projectId, blockId }) => {
       if (!ctx.callbacks.selectBlock) {

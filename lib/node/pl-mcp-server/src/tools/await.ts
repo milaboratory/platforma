@@ -1,23 +1,25 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { isTimeoutError } from "@milaboratories/pl-middle-layer";
 import { deriveDataFromStorage } from "@platforma-sdk/model";
 import { z } from "zod";
-import type { ToolContext } from "./types";
+import { projectIdInput, blockIdInput } from "./ids";
+import type { ToolContext, ToolRegistrar } from "./types";
 import { summarizeOutputs } from "./tokens";
 import { safeEval } from "./sandbox";
-import { errorResult, textResult } from "./types";
+import { errorResult, hints, textResult, timedOutResult, transformFailedResult } from "./types";
 
-export function registerAwaitTools(server: McpServer, ctx: ToolContext): void {
+export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): void {
   server.registerTool(
     "await_block_done",
     {
+      title: "Wait for Block",
+      annotations: hints.read,
       description:
         "Wait for a block to finish computation and outputs to stabilize. " +
         "Returns block status, data, and concise output summary with token estimates. " +
         "Use `transform` to extract specific data server-side on completion.",
-      inputSchema: {
-        projectId: z.string().describe("Project ID"),
-        blockId: z.string().describe("Block ID to wait for"),
+      inputSchema: z.object({
+        projectId: projectIdInput.describe("Project ID"),
+        blockId: blockIdInput.describe("Block ID to wait for"),
         timeout: z.number().optional().default(120000).describe("Timeout in ms (default 120000)"),
         transform: z
           .string()
@@ -32,7 +34,7 @@ export function registerAwaitTools(server: McpServer, ctx: ToolContext): void {
           .optional()
           .default(5000)
           .describe("Timeout in ms for transform evaluation (default 5000)."),
-      },
+      }),
     },
     async ({ projectId, blockId, timeout, transform, transformTimeout }) => {
       const project = await ctx.getOpenedProject(projectId);
@@ -73,8 +75,7 @@ export function registerAwaitTools(server: McpServer, ctx: ToolContext): void {
               .awaitStableValue(AbortSignal.timeout(remaining));
           } catch (e: unknown) {
             if (isTimeoutError(e)) {
-              return textResult({
-                timedOut: true,
+              return timedOutResult({
                 status: "Done",
                 note: "Computation done but outputs did not stabilize in time. Retry with a longer timeout.",
               });
@@ -108,8 +109,8 @@ export function registerAwaitTools(server: McpServer, ctx: ToolContext): void {
               );
               return textResult({ status: "Done", block: blockInfo, result });
             } catch (e: unknown) {
-              return errorResult(
-                `Transform failed: ${e instanceof Error ? e.message : String(e)}`,
+              return transformFailedResult(
+                e,
                 "Check your JS expression syntax. Available variables: data, outputs, block.",
               );
             }
@@ -141,8 +142,7 @@ export function registerAwaitTools(server: McpServer, ctx: ToolContext): void {
       // Timed out while running
       const overview = await project.overview.getValue();
       const block = overview?.blocks.find((b) => b.id === blockId);
-      return textResult({
-        timedOut: true,
+      return timedOutResult({
         status: block?.calculationStatus ?? "Unknown",
         hint: "The block is still running. Call await_block_done again with a longer timeout.",
       });

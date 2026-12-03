@@ -2,21 +2,122 @@ import type {
   AuthorMarker,
   MiddleLayer,
   Project,
+  ProjectId,
   ProjectListEntry,
 } from "@milaboratories/pl-middle-layer";
-import type { PlMcpServerCallbacks } from "../server";
+import type {
+  Icon,
+  RegisteredTool,
+  ScopeChallengeHandler,
+  StandardSchemaWithJSON,
+  ToolAnnotations,
+  ToolCallback,
+} from "@modelcontextprotocol/server";
+import type { McpInstanceId, PlMcpServerCallbacks } from "../server";
 
 export type { AuthorMarker };
 
 export interface ToolContext {
   getMl: () => MiddleLayer | null;
   requireMl: () => MiddleLayer;
-  resolveProject: (projectId: string) => Promise<ProjectListEntry>;
-  getOpenedProject: (projectId: string) => Promise<Project>;
+  resolveProject: (projectId: ProjectId) => Promise<ProjectListEntry>;
+  getOpenedProject: (projectId: ProjectId) => Promise<Project>;
   callbacks: PlMcpServerCallbacks;
-  /** Returns an AuthorMarker with auto-incrementing localVersion for this MCP session. */
+  /**
+   * Returns the marker for the next write made through MCP. All writes of one server instance carry
+   * the same `authorId`, whichever client asked for them, and a `localVersion` that grows with
+   * every call.
+   */
   getAuthorMarker: () => AuthorMarker;
 }
+
+/**
+ * What a tool is registered with: the `registerTool` of an `McpServer`, in its form that takes
+ * schemas. The `register*Tools` functions get this and not the server, so that every tool they
+ * register goes through whatever the server put around the registration (the call log).
+ */
+export interface ToolRegistrar {
+  registerTool<
+    OutputArgs extends StandardSchemaWithJSON,
+    InputArgs extends StandardSchemaWithJSON | undefined = undefined,
+  >(
+    name: string,
+    config: {
+      title?: string;
+      description?: string;
+      inputSchema?: InputArgs;
+      outputSchema?: OutputArgs;
+      annotations?: ToolAnnotations;
+      icons?: Icon[];
+      scopeChallenge?: ScopeChallengeHandler;
+      _meta?: Record<string, unknown>;
+    },
+    cb: ToolCallback<InputArgs>,
+  ): RegisteredTool;
+}
+
+/**
+ * Makes the author markers of one writer: every call returns a marker with `authorId` and the next
+ * `localVersion`, counted from 1.
+ */
+export function authorMarkerSource(authorId: McpInstanceId): () => AuthorMarker {
+  let localVersion = 0;
+  return () => ({ authorId, localVersion: ++localVersion });
+}
+
+/**
+ * The four behaviour hints of a tool, all stated. A client reads a missing hint as the worst case
+ * (not read-only, destructive, not idempotent, open world), so no tool leaves one out.
+ */
+export type ToolHints = {
+  /** The tool changes nothing. */
+  readOnlyHint: boolean;
+  /** The tool may replace or discard existing data or work, not only add to it. */
+  destructiveHint: boolean;
+  /** Calling the tool again with the same arguments changes nothing further. */
+  idempotentHint: boolean;
+  /** The tool reaches beyond the application and the backend it is connected to. */
+  openWorldHint: boolean;
+};
+
+/** The hint sets tools choose from. A tool that fits none spreads the nearest one and overrides. */
+export const hints = {
+  /** Reads state; safe to call in parallel and to repeat. */
+  read: {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
+  /** Adds something or starts something; a second call does it again. Loses nothing. */
+  additive: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: false,
+  },
+  /** Puts the application into a state; a second call changes nothing. Loses nothing. */
+  idempotent: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
+  /** Replaces or discards data, configuration or running work; a second call changes nothing more. */
+  destructive: {
+    readOnlyHint: false,
+    destructiveHint: true,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
+  /** Acts on the application window or runs given code: the effect depends on what it hits. */
+  unpredictable: {
+    readOnlyHint: false,
+    destructiveHint: true,
+    idempotentHint: false,
+    openWorldHint: false,
+  },
+} as const satisfies Record<string, ToolHints>;
 
 export function textResult(data: unknown) {
   return {
@@ -31,4 +132,34 @@ export function errorResult(message: string, hint?: string) {
     content: [{ type: "text" as const, text }],
     isError: true,
   };
+}
+
+/** The results made by {@link timedOutResult}. */
+const timedOutResults = new WeakSet<object>();
+
+/**
+ * Returns the result of a tool that waited for something and ran out of time: the JSON of `data`
+ * with `timedOut: true` in front. It is not an error result, the caller is expected to wait again.
+ * The server's log recognises such a result with {@link isTimedOutResult}.
+ */
+export function timedOutResult(data: Record<string, unknown>) {
+  const result = textResult({ timedOut: true, ...data });
+  timedOutResults.add(result);
+  return result;
+}
+
+/** Whether `result` was made by {@link timedOutResult}. */
+export function isTimedOutResult(result: unknown): boolean {
+  return typeof result === "object" && result !== null && timedOutResults.has(result);
+}
+
+/**
+ * Returns the error result of a tool whose `transform` failed: `Transform failed: ` and the whole
+ * error, then `hint`. The agent needs the whole error to fix its expression.
+ */
+export function transformFailedResult(error: unknown, hint: string) {
+  return errorResult(
+    `Transform failed: ${error instanceof Error ? error.message : String(error)}`,
+    hint,
+  );
 }

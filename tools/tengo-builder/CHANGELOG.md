@@ -1,5 +1,11 @@
 # @platforma-sdk/tengo-builder
 
+## 4.1.33
+
+### Patch Changes
+
+- @milaboratories/pl-model-backend@1.4.58
+
 ## 4.1.32
 
 ### Patch Changes

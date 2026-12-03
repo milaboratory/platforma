@@ -1,6 +1,6 @@
 {
   "name": "@milaboratories/pf-spec-driver",
-  "version": "1.6.5",
+  "version": "1.6.6",
   "description": "PSpecDriver implementation: a handle pool and error handling over pf-spec",
   "keywords": [],
   "license": "UNLICENSED",

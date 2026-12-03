@@ -1,5 +1,22 @@
 # @platforma-sdk/test
 
+## 1.96.2
+
+### Patch Changes
+
+- Updated dependencies [d71bf58]
+  - @milaboratories/pl-middle-layer@2.9.0
+  - @milaboratories/pl-tree@1.18.13
+
+## 1.96.1
+
+### Patch Changes
+
+- @milaboratories/pl-client@3.28.2
+- @milaboratories/pl-middle-layer@2.8.10
+- @platforma-sdk/model@1.96.1
+- @milaboratories/pl-tree@1.18.12
+
 ## 1.95.0
 
 ### Patch Changes

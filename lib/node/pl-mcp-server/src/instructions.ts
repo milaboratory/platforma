@@ -1,0 +1,24 @@
+/**
+ * What a client is told about the server before it has seen any tool: what the server is for and
+ * the order the tools are used in. Clients that load tools on demand show the model this text and
+ * the tool names only, so the order of work has to be readable from here.
+ *
+ * Kept under 4096 characters, the length some clients cut instructions at, with the order of work
+ * first. It repeats nothing a tool description says about that tool's own arguments.
+ */
+export const SERVER_INSTRUCTIONS = `Platforma Desktop: build and run data analysis projects. A project is an ordered list of blocks; each block is one analysis step with its own configuration, and reads the results of blocks above it.
+
+Order of work:
+1. Connection: get_connection_status. If not connected: list_connections, then connect_to_server.
+2. Project: list_projects or create_project, then open_project. Every block tool needs an opened project.
+3. Add blocks: list_available_blocks finds a block; add_block adds it, with params to configure it at creation. Add blocks in the order the data flows.
+4. Configure a block: get_block_state returns the block's data and outputs. Change the data and write the whole object back with set_block_data. The choices a block offers for its inputs (datasets, columns of blocks above) are in its outputs: get_block_outputs.
+5. Check and run: get_project_overview shows for each block whether its inputs are valid and whether it can run. run_block starts a block together with the stale blocks above it; await_block_done waits for it.
+6. Results: get_block_outputs, then list_columns and query_table for tables, get_block_logs for logs.
+
+Rules:
+- Project ids, block ids, references to blocks and columns, and table handles come from tool results. Copy them; do not compose them.
+- set_block_data replaces the block's data: send the whole object, not the changed part.
+- Changing a block's data can make its results, and the results of blocks that read them, stale until they run again.
+- Only blocks on the current block API can be added.
+- capture_screenshot, click, type_text, press_key, scroll, execute_js and select_block drive the application window. They are for testing the application; configuring and running blocks does not need them.`;

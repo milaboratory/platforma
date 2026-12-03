@@ -1,25 +1,27 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { isAnyLogHandle } from "@milaboratories/pl-model-common";
 import type { AnyLogHandle } from "@milaboratories/pl-model-common";
 import { z } from "zod";
-import type { ToolContext } from "./types";
-import { errorResult, textResult } from "./types";
+import { projectIdInput, blockIdInput } from "./ids";
+import type { ToolContext, ToolRegistrar } from "./types";
+import { errorResult, hints, textResult } from "./types";
 
-export function registerLogTools(server: McpServer, ctx: ToolContext): void {
+export function registerLogTools(server: ToolRegistrar, ctx: ToolContext): void {
   server.registerTool(
     "get_block_logs",
     {
+      title: "Get Block Logs",
+      annotations: hints.read,
       description:
         "Read execution logs for a block. Extracts log handles from block outputs and reads log content. Returns logs keyed by sample/run ID.",
-      inputSchema: {
-        projectId: z.string().describe("Project ID"),
-        blockId: z.string().describe("Block ID"),
+      inputSchema: z.object({
+        projectId: projectIdInput.describe("Project ID"),
+        blockId: blockIdInput.describe("Block ID"),
         lines: z.number().optional().default(100).describe("Number of lines per log (default 100)"),
         sampleId: z
           .string()
           .optional()
           .describe("Specific sample/key to read logs for (reads all if omitted)"),
-      },
+      }),
     },
     async ({ projectId, blockId, lines, sampleId }) => {
       const project = await ctx.getOpenedProject(projectId);
@@ -77,11 +79,13 @@ export function registerLogTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
     "get_app_log",
     {
+      title: "Get Application Log",
+      annotations: hints.read,
       description: "Read recent lines from the application log. Useful for debugging errors.",
-      inputSchema: {
+      inputSchema: z.object({
         lines: z.number().optional().default(50).describe("Number of lines to return (default 50)"),
         search: z.string().optional().describe("Filter lines containing this substring"),
-      },
+      }),
     },
     async ({ lines, search }) => {
       if (!ctx.callbacks.readAppLog) {
