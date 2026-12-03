@@ -1,11 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  contextFor,
-  MAX_EXPRESSION_TIMEOUT_MS,
-  safeEval,
-  SandboxError,
-  staticKeysOf,
-} from "./sandbox";
+import { MAX_EXPRESSION_TIMEOUT_MS, safeEval, SandboxError } from "./sandbox";
 
 const TIMEOUT = 5000;
 
@@ -118,12 +112,6 @@ describe("safeEval", () => {
     expect(await safeEval("rows.length + 1", ROWS, TIMEOUT)).toBe(3);
   });
 
-  it("reports a failed context setup with the real error", async () => {
-    const message = await failureMessage('"not-an-identifier"', { "not-an-identifier": 1 });
-    expect(message).toMatch(/^Context setup failed: SyntaxError: /);
-    expect(message).not.toContain("single expression");
-  });
-
   it("says that the setup step timed out", async () => {
     // QuickJS calls the interrupt handler once when an evaluation starts, so a deadline already in the past
     // stops the setup step.
@@ -158,9 +146,6 @@ describe("safeEval", () => {
       "Error",
     );
     expect(await failureClass(ENDLESS_LOOP, {}, 50)).toBe("timeout");
-    expect(await failureClass('"not-an-identifier"', { "not-an-identifier": 1 })).toBe(
-      "SyntaxError",
-    );
   });
 
   it.each([
@@ -173,7 +158,6 @@ describe("safeEval", () => {
     ["thrown function", "(() => { throw function f() {}; })()", {}, TIMEOUT],
     ["value JSON cannot hold", "10n", {}, TIMEOUT],
     ["endless loop", ENDLESS_LOOP, {}, 50],
-    ["context setup", '"not-an-identifier"', { "not-an-identifier": 1 }, TIMEOUT],
     [
       "error without name or message",
       '(() => { const e = new Error(""); e.name = ""; throw e; })()',
@@ -222,100 +206,28 @@ describe("safeEval", () => {
   it("gives only the outputs the expression reads by name", async () => {
     const big = "x".repeat(20 * 1024 * 1024);
     const outputs = { qc: { ok: true, value: 7 }, table: { ok: true, value: big } };
-    expect(await safeEval("outputs.qc?.value", { outputs }, TIMEOUT, { narrow: ["outputs"] })).toBe(
-      7,
+    expect(await safeEval("outputs.qc?.value", { outputs }, TIMEOUT)).toBe(7);
+    expect(await safeEval('outputs["qc"].value + 1', { outputs }, TIMEOUT)).toBe(8);
+    // A key computed at run time is read alone too.
+    expect(await safeEval('outputs["q" + "c"].value', { outputs }, TIMEOUT)).toBe(7);
+    expect(await safeEval("Object.keys(outputs)", { outputs }, TIMEOUT)).toEqual(["qc", "table"]);
+  });
+
+  it("reads a record as a plain object: keys, `in`, spread, JSON", async () => {
+    const data = JSON.parse('{"a": 1, "__proto__": {"b": 2}}') as Record<string, unknown>;
+    expect(await safeEval('"a" in data && !("z" in data)', { data }, TIMEOUT)).toBe(true);
+    expect(await safeEval("({ ...data, c: 3 })", { data }, TIMEOUT)).toEqual(
+      JSON.parse('{"a": 1, "__proto__": {"b": 2}, "c": 3}'),
     );
-    expect(
-      await safeEval('outputs["qc"].value + 1', { outputs }, TIMEOUT, { narrow: ["outputs"] }),
-    ).toBe(8);
+    expect(await safeEval("JSON.stringify(data)", { data }, TIMEOUT)).toBe(JSON.stringify(data));
+    expect(await safeEval("data.hasOwnProperty('a')", { data }, TIMEOUT)).toBe(true);
   });
 
   it("says how to read less when the values do not fit in the sandbox", async () => {
     const big = "x".repeat(20 * 1024 * 1024);
     const outputs = { qc: { ok: true, value: 7 }, table: { ok: true, value: big } };
-    const message = await failureMessage("Object.keys(outputs)", { outputs });
-    expect(message).toMatch(/^Context setup failed: .*out of memory/i);
+    const message = await failureMessage("Object.values(outputs)", { outputs });
+    expect(message).toMatch(/out of memory/i);
     expect(message).toContain("outputs.<key>?.value");
-  });
-});
-
-describe("contextFor", () => {
-  const context = { data: { a: 1 }, plugins: { p: 1 }, outputs: { x: 1, y: 2 } };
-
-  it("keeps the variables the expression names", () => {
-    expect(contextFor("data.a", context)).toEqual({ data: { a: 1 } });
-    expect(contextFor("({ d: data, o: outputs })", context)).toEqual({
-      data: { a: 1 },
-      outputs: { x: 1, y: 2 },
-    });
-    // A longer name that contains a variable's name is not that variable.
-    expect(contextFor("metadata", context)).toEqual({});
-  });
-
-  it("narrows a record to the keys read by name, only when every use reads one", () => {
-    expect(contextFor("outputs.x", context, ["outputs"])).toEqual({ outputs: { x: 1 } });
-    expect(contextFor("outputs?.x ?? outputs['y']", context, ["outputs"])).toEqual({
-      outputs: { x: 1, y: 2 },
-    });
-    expect(contextFor("Object.keys(outputs)", context, ["outputs"])).toEqual({
-      outputs: { x: 1, y: 2 },
-    });
-    expect(contextFor("outputs.x", context)).toEqual({ outputs: { x: 1, y: 2 } });
-  });
-
-  it("keeps keys named with characters outside ASCII", async () => {
-    const params = { café: 1, caf: 2, other: 3 };
-    expect(contextFor("params.café", { params }, ["params"])).toEqual({ params: { café: 1 } });
-    expect(await safeEval("params.café", { params }, TIMEOUT, { narrow: ["params"] })).toBe(1);
-    // A key with an escape is not read with certainty: the whole record is kept.
-    expect(contextFor("params.caf\\u00e9", { params }, ["params"])).toEqual({ params });
-    // A longer name that contains a variable's name is not that variable, whatever its letters.
-    expect(contextFor("éparams", { params })).toEqual({});
-  });
-
-  it("narrows the records of the shapes a transform reads them in", () => {
-    const outputs = { "a b": 1, x: 2, y: 3 };
-    expect(contextFor('outputs["a b"]', { outputs }, ["outputs"])).toEqual({
-      outputs: { "a b": 1 },
-    });
-    expect(contextFor("outputs?.x", { outputs }, ["outputs"])).toEqual({ outputs: { x: 2 } });
-    const data = { x: 1, y: 2 };
-    expect(contextFor("data.x // comment", { data }, ["data"])).toEqual({ data: { x: 1 } });
-  });
-});
-
-describe("staticKeysOf", () => {
-  it.each([
-    ["outputs.a", ["a"]],
-    ["outputs?.a?.value", ["a"]],
-    ['outputs["b c"]', ["b c"]],
-    ["outputs?.['a']", ["a"]],
-    ["outputs.a.value + outputs.b.value", ["a", "b"]],
-    // `.outputs` of another value is not the variable.
-    ["block.outputs.length + outputs.a", ["a"]],
-    ["outputs.café", ["café"]],
-    ["outputs?.ключ", ["ключ"]],
-    ["outputs.$a_1", ["$a_1"]],
-    ["outputs.\u{1d465}", ["\u{1d465}"]],
-    ["outputs.a // comment", ["a"]],
-  ])("%s reads %j", (expression, keys) => {
-    expect([...(staticKeysOf(expression, "outputs") ?? [])].toSorted()).toEqual(keys);
-  });
-
-  it.each([
-    "outputs",
-    "outputs[k]",
-    "({ ...outputs })",
-    "Object.keys(outputs)",
-    "f(outputs).a",
-    // Uses that cannot be read with certainty.
-    "outputs.caf\\u00e9",
-    'outputs["a\\"b"]',
-    "outputs[`a`]",
-    "outputs?.(1)",
-    "outputs?.[k]",
-    "outputs./* c */a",
-  ])("%s reads it whole", (expression) => {
-    expect(staticKeysOf(expression, "outputs")).toBeUndefined();
   });
 });

@@ -7,6 +7,7 @@ import { projectIdInput, blockIdInput } from "./ids";
 import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, textResult } from "./types";
 import {
+  oneAtATime,
   readinessOf,
   type ReadinessProject,
   settleAfterChange,
@@ -17,7 +18,6 @@ import {
 import { blockStatus, type BlockLookupProject, findBlock, unknownBlockResult } from "./readiness";
 import { clampWait } from "./settle";
 import { page, pagingArgs } from "./paging";
-import { writeQueueOf } from "./write-queue";
 import { isBlockInitParamsRejectedError } from "./errors";
 import { SUPPORTED_BLOCK_API, unsupportedBlockApiResult } from "./block-api";
 
@@ -116,15 +116,6 @@ export type AddBlockDeps = {
   ) => Promise<BlockPackSpecAny>;
   author: AuthorMarker;
 };
-
-/**
- * Adds the block the input describes, started from its params when it carries them, and returns
- * the result of the tool without waiting for the block: {@link addNewBlock}.
- */
-export async function addBlock(deps: AddBlockDeps, input: Omit<AddBlockInput, "wait" | "timeout">) {
-  const added = await addNewBlock(deps, input);
-  return "result" in added ? added.result : textResult({ blockId: added.blockId });
-}
 
 /**
  * Adds the block the input describes, started from its params when it carries them. Every way the
@@ -241,7 +232,7 @@ export async function updateBlockResult(
   const { error } = await findBlock(project, projectId, blockId, { nothingChanged: true });
   if (error) return error;
   try {
-    await writeQueueOf(project).run({ blockId }, () =>
+    await oneAtATime(project, blockId, () =>
       project.updateBlockPack(blockId, input.spec, input.resetArgs ?? false, author, {
         requireModelAPIVersion: SUPPORTED_BLOCK_API,
       }),
@@ -297,12 +288,7 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
         }
         const added = await addNewBlock(
           {
-            // A new block changes the block list: the add runs alone among this server's
-            // changes of the project (the kind is resolved before, outside the queue).
-            project: {
-              addBlock: (...args) =>
-                writeQueueOf(project).run("project", () => project.addBlock(...args)),
-            },
+            project,
             resolveKind: (kind, registryUrl, allowUnstable) =>
               ml.blockRegistryProvider
                 .getRegistry(registryUrl ?? centralBlockRegistryUrl())
@@ -396,7 +382,7 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
       return await ctx.withProject(projectId, async (project) => {
         const { error } = await findBlock(project, projectId, blockId, { nothingChanged: true });
         if (error) return error;
-        await writeQueueOf(project).run({ blockId }, () =>
+        await oneAtATime(project, blockId, () =>
           project.deleteBlock(blockId, ctx.getAuthorMarker()),
         );
         return textResult({ ok: true });
@@ -468,9 +454,7 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
         const known = new Set(overview?.blocks.map((b) => b.id));
         const unknown = blockIds.find((id) => !known.has(id));
         if (unknown !== undefined) return unknownBlockResult(projectId, unknown, true);
-        await writeQueueOf(project).run("project", () =>
-          project.reorderBlocks(blockIds, ctx.getAuthorMarker()),
-        );
+        await project.reorderBlocks(blockIds, ctx.getAuthorMarker());
         return textResult({ ok: true });
       });
     },

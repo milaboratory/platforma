@@ -26,7 +26,6 @@ type WriteResult = {
   waitedMs: number;
   readiness: Readiness;
   outputs: { key: string; status: string }[];
-  superseded?: boolean;
   note?: string;
   pendingOutputs?: string[];
 };

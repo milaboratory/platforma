@@ -1164,11 +1164,10 @@ export class MiddleLayer {
    *
    * A loaded project is taken from every holder: each {@link ProjectHandle} ends with `deleted`
    * and the project is destroyed, with no snapshot. Holds do not prevent the delete unless
-   * `refuseIfHeldBy` is given. Acquires of the project that come during the delete wait for it.
+   * `refuseIfHeldBy` is given. Holds taken during the delete end with it too.
    *
    * @param options.refuseIfHeldBy refuse the delete when it returns `true` for the label of any
-   *   holder of the project, a holder whose acquire is still loading the project included. The
-   *   check and the delete are one step: no acquire comes in between.
+   *   holder of the project.
    * @throws {@link ProjectInUseError} when refused; the project is left as it was
    */
   public async deleteProject(
@@ -1807,13 +1806,6 @@ export class MiddleLayer {
   private readonly projectSlots = new ProjectSlots<Project>({
     load: async (id, onGone) =>
       await Project.init(this.env, id, await this.resolveProjectId(id), onGone),
-    isDeleted: async (id) => {
-      const listed = await this.pl.withReadTx("MLIsProjectListed", async (tx) =>
-        (await listedById(tx, this.projectListResourceId)).has(id),
-      );
-      if (!listed) this.projectIdCache.delete(id);
-      return !listed;
-    },
     trackSnapshotWrite: (write) => this.trackSnapshotWrite(write),
     publish: (open) => this.openedProjectsList.setValue(open),
     logger: {
@@ -1884,10 +1876,7 @@ export class MiddleLayer {
     return await describeBlockPack(this.env.bpPreparer, this.blockRegistryProvider, spec);
   }
 
-  /**
-   * Labels of the holds on a project: one per live hold and one per acquire still loading it.
-   * Empty when nobody holds or acquires it.
-   */
+  /** Labels of the live holds on a project, one per hold; empty when nobody holds it. */
   public projectHolders(id: ProjectId): ProjectHolder[] {
     return this.projectSlots.holders(id);
   }

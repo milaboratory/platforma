@@ -1,9 +1,10 @@
 export { MiddleLayer } from "./middle_layer";
-export { BlockStorageChangedError, Project } from "./project";
+export { Project } from "./project";
 export type { PoolColumn, PoolColumns, PoolColumnsQuery } from "./pool_columns";
 export type { PoolColumnIssue, PoolFrame, PoolFrameIssue, PoolFrameRefusal } from "./pool_frame";
-export type { AddBlockOps, MutateBlockStorageOps, UpdateBlockPackOps } from "./project";
+export type { AddBlockOps, UpdateBlockPackOps } from "./project";
 export type { DescribedBlockPack, KindDeclaration } from "./block_pack_description";
+export { KindContractFileName } from "@platforma-sdk/block-tools";
 export type { ProjectHandle, ProjectHandleEnd, ProjectHolder } from "./project_holds";
 export { asProjectHolder, isProjectInUseError, ProjectInUseError } from "./project_holds";
 export * from "./driver_kit";

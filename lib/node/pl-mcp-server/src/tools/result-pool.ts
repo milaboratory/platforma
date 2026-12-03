@@ -409,7 +409,6 @@ export async function poolColumnResult(
             producedBy,
           },
           input.transformTimeout ?? DEFAULT_TRANSFORM_TIMEOUT,
-          { narrow: ["spec"] },
         ),
       );
     } catch (e: unknown) {
