@@ -134,6 +134,10 @@ const OUT_OF_MEMORY_HINT =
  * use, so a variable the expression does not read is never copied in. A plain-object variable is
  * a Proxy that reads one key at a time: `outputs.qc?.value` copies `qc` only, `Object.keys(outputs)`
  * the keys only, a spread or `JSON.stringify(outputs)` all of it. Values are copied as JSON.
+ *
+ * Writes behave as on a plain object. A value read once is kept, so a change inside it stays. The
+ * first change of the record itself (a key set, added or deleted, or the record frozen) copies
+ * every key into the Proxy's target, which from then on is the record. A global can be assigned.
  */
 const CONTEXT_SETUP = `(() => {
   const value = globalThis.__plValue, keysOf = globalThis.__plKeys;
@@ -143,19 +147,35 @@ const CONTEXT_SETUP = `(() => {
   const record = (name) => {
     const cache = new Map();
     let keys;
+    // Set by the first change: the target then holds every key and answers for the record.
+    let copied = false;
     const keyList = () => (keys ??= JSON.parse(keysOf(name)));
-    const own = (k) => typeof k === "string" && keyList().includes(k);
+    const own = (k) => !copied && typeof k === "string" && keyList().includes(k);
     const read = (k) => {
       if (!cache.has(k)) cache.set(k, parse(value(name, k)));
       return cache.get(k);
     };
+    const copy = (t) => {
+      if (copied) return;
+      for (const k of keyList())
+        Object.defineProperty(t, k, {
+          value: read(k), writable: true, enumerable: true, configurable: true,
+        });
+      copied = true;
+    };
     return new Proxy({}, {
       get: (t, k, r) => (own(k) ? read(k) : Reflect.get(t, k, r)),
       has: (t, k) => own(k) || Reflect.has(t, k),
-      ownKeys: () => [...keyList()],
+      ownKeys: (t) => (copied ? Reflect.ownKeys(t) : [...keyList()]),
       // An accessor, so that listing the keys (Object.keys) reads no value.
       getOwnPropertyDescriptor: (t, k) =>
-        own(k) ? { get: () => read(k), enumerable: true, configurable: true } : undefined,
+        own(k)
+          ? { get: () => read(k), enumerable: true, configurable: true }
+          : Reflect.getOwnPropertyDescriptor(t, k),
+      set: (t, k, v, r) => (copy(t), Reflect.set(t, k, v, r)),
+      defineProperty: (t, k, d) => (copy(t), Reflect.defineProperty(t, k, d)),
+      deleteProperty: (t, k) => (copy(t), Reflect.deleteProperty(t, k)),
+      preventExtensions: (t) => (copy(t), Reflect.preventExtensions(t)),
     });
   };
   for (const [name, isRecord] of JSON.parse(keysOf())) {
@@ -165,6 +185,7 @@ const CONTEXT_SETUP = `(() => {
         if (!done) { v = isRecord ? record(name) : parse(value(name)); done = true; }
         return v;
       },
+      set: (next) => { v = next; done = true; },
     });
   }
 })()`;

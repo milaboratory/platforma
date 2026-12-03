@@ -557,6 +557,17 @@ describe("set_block_params", () => {
     expect(writes[0].value).toEqual(data({ threshold: 6 }));
   });
 
+  test("an update expression that changes `params` in place writes the change", async () => {
+    const { project, writes } = stubProject(storage(data({ threshold: 3 })));
+    const result = await writeBlockParams(
+      project,
+      author,
+      input({ update: "(() => { params.threshold = 6; return params; })()" }),
+    );
+    expect(unchanged(result)).toBe(false);
+    expect(writes[0].value).toEqual(data({ threshold: 6 }));
+  });
+
   test("params equal to the current ones write nothing", async () => {
     const { project, writes } = stubProject(storage(data()));
     const result = await writeBlockParams(project, author, input({ params: paramsOf(data()) }));
