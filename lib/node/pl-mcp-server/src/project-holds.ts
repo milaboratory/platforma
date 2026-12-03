@@ -14,7 +14,7 @@ export interface HoldSource<P> {
 }
 
 /** Why {@link ProjectHolds} gave a kept hold back. */
-export type KeptHoldRelease = "idle" | "release-all" | "dropped";
+export type KeptHoldRelease = "idle" | "release-all";
 
 export interface ProjectHoldsOptions {
   /** The holder every hold is taken under. */
@@ -25,7 +25,7 @@ export interface ProjectHoldsOptions {
   onRelease?: (id: ProjectId, reason: KeptHoldRelease) => void;
 }
 
-type Kept<P> = { source: HoldSource<P>; hold: Hold<P>; timer: NodeJS.Timeout };
+type Kept<P> = { hold: Hold<P>; timer: NodeJS.Timeout };
 
 /**
  * The MCP server's holds on projects.
@@ -50,7 +50,7 @@ export class ProjectHolds<P> {
     try {
       return await fn(hold.project);
     } finally {
-      if (generation === this.generation) this.keep(source, id, hold);
+      if (generation === this.generation) this.keep(id, hold);
       else void hold.release();
     }
   }
@@ -64,18 +64,8 @@ export class ProjectHolds<P> {
     for (const id of this.kept.keys()) this.release(id, "release-all");
   }
 
-  /** The projects held between calls. */
-  get keptProjects(): ProjectId[] {
-    return [...this.kept.keys()];
-  }
-
   /** Makes the hold of a finished call the kept one, or gives it back when one is kept already. */
-  private keep(source: HoldSource<P>, id: ProjectId, hold: Hold<P>): void {
-    const current = this.kept.get(id);
-    if (current !== undefined && (current.source !== source || current.hold.ended)) {
-      // Kept on a middle layer that is no longer the server's, or ended under us.
-      this.release(id, "dropped");
-    }
+  private keep(id: ProjectId, hold: Hold<P>): void {
     if (hold.ended) return;
 
     const kept = this.kept.get(id);
@@ -86,7 +76,6 @@ export class ProjectHolds<P> {
     }
 
     const entry: Kept<P> = {
-      source,
       hold,
       timer: setTimeout(() => {
         if (this.kept.get(id) === entry) this.release(id, "idle");

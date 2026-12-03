@@ -606,7 +606,6 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
         const { error } = await findBlock(project, projectId, blockId);
         if (error) return error;
         const state = await project.getBlockState(blockId).getValue();
-        ctx.rememberHandles(projectId, state.outputs);
         if (transform) {
           const storage = readStorageView(state.blockStorage);
           try {

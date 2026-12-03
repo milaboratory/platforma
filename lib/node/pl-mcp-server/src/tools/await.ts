@@ -121,7 +121,6 @@ export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): voi
           waitForRun: true,
           onProgress: progressReporter(call, "Waiting for the block to finish"),
         });
-        ctx.rememberHandles(projectId, settle.state.outputs);
 
         if (settle.stoppedBy === "block-gone")
           return errorResult(
