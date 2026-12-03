@@ -22,7 +22,7 @@ export type DataVersion = string | number | undefined;
 
 /** The stored `__dataVersion` of `entry`. */
 function dataVersionOf(entry: unknown): DataVersion {
-  if (!isRecord(entry)) return undefined;
+  if (!isPlainObject(entry)) return undefined;
   const version = entry.__dataVersion;
   return typeof version === "string" || typeof version === "number" ? version : undefined;
 }
