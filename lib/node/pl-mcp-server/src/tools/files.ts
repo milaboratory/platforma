@@ -16,6 +16,7 @@ import {
 import * as fsp from "node:fs/promises";
 import * as path from "node:path";
 import { z } from "zod";
+import { clamp, isPlainObject, trim } from "es-toolkit";
 import { projectIdInput } from "./ids";
 import { isImportHandle } from "./imports";
 import { expressionTimeoutText, safeEval, SandboxError, TIMEOUT } from "./sandbox";
@@ -28,7 +29,6 @@ import {
   textResult,
   transformFailedResult,
 } from "./types";
-import { isRecord } from "./value-outline";
 
 /** Entries `list_files` gives by default. */
 export const LIST_DEFAULT_LIMIT = 100;
@@ -225,7 +225,7 @@ export async function pageEntries<E extends { name: string; type: "file" | "dir"
 /** The page size asked for, clamped to `[1, LIST_MAX_LIMIT]`. */
 export function clampLimit(limit: number | undefined, fallback: number, max: number): number {
   if (limit === undefined || !Number.isFinite(limit)) return fallback;
-  return Math.min(max, Math.max(1, Math.floor(limit)));
+  return clamp(Math.floor(limit), 1, max);
 }
 
 /**
@@ -316,10 +316,6 @@ export async function localFileHandle(ls: FileLsDriver, p: string): Promise<Hand
   }
 }
 
-function trimSlashes(p: string): string {
-  return p.replace(/^\/+|\/+$/g, "");
-}
-
 /**
  * The `index://` handles of files of a remote storage. A handle carries what the storage's
  * listing gives, so the folder of each file is listed (once per folder) and the file looked up in
@@ -331,7 +327,7 @@ export async function remoteFileHandles(
   paths: string[],
 ): Promise<HandleResult[]> {
   const folderOf = (p: string) => {
-    const trimmed = trimSlashes(p);
+    const trimmed = trim(p, "/");
     const slash = trimmed.lastIndexOf("/");
     return slash < 0 ? "" : trimmed.slice(0, slash);
   };
@@ -350,7 +346,7 @@ export async function remoteFileHandles(
       try {
         const { entries } = await listing;
         const entry = entries.find(
-          (e) => e.fullPath === p || trimSlashes(e.fullPath) === trimSlashes(p),
+          (e) => e.fullPath === p || trim(e.fullPath, "/") === trim(p, "/"),
         );
         if (entry === undefined) return { path: p, error: "No such file in the storage." };
         if (entry.type !== "file") return { path: p, error: "Not a file." };
@@ -372,8 +368,8 @@ export function clampRange(
   length: number,
   size: number,
 ): { from: number; to: number } {
-  const from = Math.min(Math.max(0, offset), size);
-  return { from, to: Math.min(from + Math.max(0, length), size) };
+  const from = clamp(offset, 0, size);
+  return { from, to: clamp(from + length, from, size) };
 }
 
 /** The most bytes of one UTF-8 character: the shortest read, so that text always advances. */
@@ -560,7 +556,7 @@ export function importHandlesIn(value: unknown): FoundHandle[] {
   const walk = (v: unknown, p: string) => {
     if (isImportHandle(v)) found.push({ path: p || "(root)", handle: v });
     else if (Array.isArray(v)) v.forEach((item, i) => walk(item, `${p}[${i}]`));
-    else if (isRecord(v))
+    else if (isPlainObject(v))
       for (const [k, item] of Object.entries(v))
         walk(
           item,
@@ -787,7 +783,7 @@ export async function readFileResult(
   const max = input.transform !== undefined ? READ_MAX_TRANSFORM_BYTES : READ_MAX_BYTES;
   // A text read takes at least one whole character; a base64 read returns bytes as they are.
   const min = input.base64 === true ? 1 : UTF8_MAX_BYTES;
-  const length = Math.min(max, Math.max(min, Math.floor(input.length ?? READ_DEFAULT_BYTES)));
+  const length = clamp(Math.floor(input.length ?? READ_DEFAULT_BYTES), min, max);
   const range = clampRange(Math.floor(input.offset ?? 0), length, source.size);
   let bytes: Uint8Array;
   try {
