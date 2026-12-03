@@ -435,6 +435,23 @@ describe("read_file", () => {
     );
   });
 
+  test("a local read that never ends returns once the signal aborts", async () => {
+    const h = uploadHandle("/mnt/hung/a.csv");
+    const { ls } = fakeLs({}, { [h]: Buffer.from("a,b\n") });
+    let asked = false;
+    ls.getLocalFileContent = () => {
+      asked = true;
+      return new Promise<Uint8Array>(() => {});
+    };
+    const controller = new AbortController();
+    const pending = readFileResult(ls, noBlob, { handle: h }, controller.signal);
+    await vi.waitFor(() => expect(asked).toBe(true));
+    controller.abort();
+    const r = out(await pending);
+    expect(r).toMatch(/^ERROR: Read failed: /);
+    expect(r).toContain("took too long or was cancelled");
+  });
+
   test("an index:// handle is refused with the way to its content", async () => {
     const { ls } = fakeLs();
     const r = out(await readFileResult(ls, noBlob, { handle: indexHandle("x") }, signal));

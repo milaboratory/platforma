@@ -459,19 +459,37 @@ type ReadSource = {
   read(range: { from: number; to: number }): Promise<Uint8Array>;
 };
 
-/** Reads ranges of a local file through the ls driver, by its import handle. */
+/**
+ * Reads ranges of a local file through the ls driver, by its import handle. The driver takes no
+ * signal, so the wait for a read ends when `signal` aborts; the read itself goes on and closes its
+ * file.
+ */
 function localSource(
   ls: FileLsDriver,
   kind: "local" | "upload",
   handle: LocalImportFileHandle,
   size: number,
+  signal: AbortSignal,
 ): ReadSource {
   return {
     kind,
     size,
     read: (range) =>
-      ls.getLocalFileContent(handle, { offset: range.from, length: range.to - range.from }),
+      raceAbort(
+        ls.getLocalFileContent(handle, { offset: range.from, length: range.to - range.from }),
+        signal,
+      ),
   };
+}
+
+/** `work`, or a rejection with the reason of `signal` when it aborts first. */
+function raceAbort<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+  });
 }
 
 /** The error a `read_file` of an `index://` handle gets. */
@@ -495,13 +513,13 @@ async function resolveSource(
     if (!path.isAbsolute(p)) return errorResult(`Not an absolute path: ${p}`);
     const st = await fsp.stat(p);
     if (!st.isFile()) return errorResult(`Not a file: ${p}`);
-    return localSource(ls, "local", await ls.getLocalFileHandle(p), st.size);
+    return localSource(ls, "local", await ls.getLocalFileHandle(p), st.size, signal);
   }
   const handle = input.handle ?? "";
   if (isImportHandle(handle)) {
     if (isImportFileHandleIndex(handle)) return errorResult(INDEX_HANDLE_ERROR, INDEX_HANDLE_HINT);
     const upload = handle as LocalImportFileHandle;
-    return localSource(ls, "upload", upload, await ls.getLocalFileSize(upload));
+    return localSource(ls, "upload", upload, await ls.getLocalFileSize(upload), signal);
   }
   const parsed = parseBlobHandle(handle);
   if (parsed !== undefined) {
@@ -770,7 +788,12 @@ export async function readFileResult(
   try {
     bytes = range.to > range.from ? await source.read(range) : new Uint8Array(0);
   } catch (e: unknown) {
-    return errorResult(`Read failed: ${errorText(e)}`);
+    return errorResult(
+      `Read failed: ${errorText(e)}`,
+      signal.aborted
+        ? "The read took too long or was cancelled: try again, or read a smaller range."
+        : undefined,
+    );
   }
   // A base64 read returns the bytes of the range as they are: text only when they are whole
   // characters.
