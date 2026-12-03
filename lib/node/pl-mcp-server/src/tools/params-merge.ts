@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { isPlainObject } from "es-toolkit";
+import { isPlainObject } from "@milaboratories/helpers";
 import { childPath, ownValue } from "./block-storage";
 
 /** The outcome of {@link mergeThreeWay}. */
