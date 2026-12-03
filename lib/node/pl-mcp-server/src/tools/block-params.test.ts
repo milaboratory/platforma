@@ -7,7 +7,7 @@ import type {
   DescribedBlockPack,
   VersionedBlockData,
 } from "@milaboratories/pl-middle-layer";
-import { isPlainObject } from "es-toolkit";
+import { isPlainObject } from "@milaboratories/helpers";
 import type {
   BlockParamsProject,
   GetBlockContractDeps,
