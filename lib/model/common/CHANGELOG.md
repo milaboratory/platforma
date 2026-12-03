@@ -1,5 +1,11 @@
 # @milaboratories/pl-model-common
 
+## 1.60.0
+
+### Minor Changes
+
+- 6829a2c: `BlockId`: a branded string for the id of a block within its project, with `asBlockId` to brand a string already known to be one.
+
 ## 1.59.0
 
 ### Minor Changes

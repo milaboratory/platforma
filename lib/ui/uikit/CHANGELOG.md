@@ -1,5 +1,11 @@
 # @milaboratories/uikit
 
+## 2.18.3
+
+### Patch Changes
+
+- @platforma-sdk/model@1.96.1
+
 ## 2.18.2
 
 ### Patch Changes
