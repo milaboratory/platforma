@@ -23,6 +23,7 @@ import {
   type UniqueValuesResponse,
 } from "@milaboratories/pl-model-common";
 import { z } from "zod";
+import { clamp, isPlainObject } from "es-toolkit";
 import {
   blockIdInput,
   columnIdFromAgent,
@@ -43,7 +44,6 @@ import {
 } from "./types";
 import { findBlock } from "./readiness";
 import { clipMiddle, failedOutputsNote, outputErrorText, summarizeOutputs } from "./tokens";
-import { isRecord } from "./value-outline";
 
 const HEX_HASH_RE = /^[a-f0-9]{64}$/;
 
@@ -251,7 +251,7 @@ export type DataQueryDriver = Pick<PFrameDriver, "getSpec" | "listColumns"> & {
 
 function clampInt(v: number | undefined, fallback: number, min: number, max: number): number {
   if (v === undefined || !Number.isFinite(v)) return fallback;
-  return Math.min(max, Math.max(min, Math.floor(v)));
+  return clamp(Math.floor(v), min, max);
 }
 
 /** Options of {@link listColumnsResult}. */
@@ -616,7 +616,7 @@ export async function blockOutputsResult(
             : { status, note: failedOutputsNote(1, key) };
       continue;
     }
-    const value = isRecord(output) ? output.value : undefined;
+    const value = isPlainObject(output) ? output.value : undefined;
     result[key] = await resolveHandlesInValue(value, driver, options.maxColumns, cache);
   }
 
