@@ -34,6 +34,7 @@
     "@milaboratories/pl-model-common": "workspace:*",
     "@modelcontextprotocol/node": "catalog:",
     "@modelcontextprotocol/server": "catalog:",
+    "es-toolkit": "catalog:",
     "quickjs-emscripten": "catalog:",
     "zod": "catalog:zod4"
   },

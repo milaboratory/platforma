@@ -1,6 +1,7 @@
 import type { MiLogger } from "@milaboratories/helpers";
 import type { ProjectId } from "@milaboratories/pl-model-common";
 import { inspect } from "node:util";
+import { isPlainObject, isPromise } from "es-toolkit";
 import type { McpInstanceId } from "./server";
 import type { ToolRegistrar } from "./tools/types";
 import { isTimedOutResult } from "./tools/types";
@@ -278,7 +279,7 @@ export class ServerLog {
     attempt(() => {
       call.projectId = stringProperty(args, "projectId");
       call.blockId = stringProperty(args, "blockId");
-      call.argKeys = isRecord(args) ? Object.keys(args) : [];
+      call.argKeys = isPlainObject(args) ? Object.keys(args) : [];
       call.argsBytes = jsonBytes(args);
     });
     attempt(() => {
@@ -363,7 +364,7 @@ export class ServerLog {
       // The texts in a line were redacted before they were cut; this pass over the whole line is
       // for anything that still holds a secret.
       const returned: unknown = this.logger[level](this.secrets.redact(line()));
-      if (isThenable(returned)) void returned.then(undefined, () => {});
+      if (isPromise(returned)) void returned.then(undefined, () => {});
     } catch {
       // A line is lost. The call it describes must not be.
     }
@@ -379,21 +380,8 @@ function attempt<T>(fn: () => T): T | undefined {
   }
 }
 
-function isThenable(value: unknown): value is PromiseLike<unknown> {
-  return (
-    (typeof value === "object" || typeof value === "function") &&
-    value !== null &&
-    "then" in value &&
-    typeof value.then === "function"
-  );
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function stringProperty(value: unknown, key: string): string | undefined {
-  if (!isRecord(value)) return undefined;
+  if (!isPlainObject(value)) return undefined;
   const property = value[key];
   return typeof property === "string" ? property : undefined;
 }
@@ -412,13 +400,13 @@ function jsonBytes(value: unknown): number {
  * not a tool result.
  */
 function contentBytes(result: unknown): number | undefined {
-  if (!isRecord(result) || !Array.isArray(result.content)) return undefined;
+  if (!isPlainObject(result) || !Array.isArray(result.content)) return undefined;
   const textBytes = (text: string | undefined) =>
     text === undefined ? 0 : Buffer.byteLength(text);
   const dataLength = (data: string | undefined) => data?.length ?? 0;
   let bytes = 0;
   for (const item of result.content) {
-    const resource = isRecord(item) ? item.resource : undefined;
+    const resource = isPlainObject(item) ? item.resource : undefined;
     bytes +=
       textBytes(stringProperty(item, "text")) +
       dataLength(stringProperty(item, "data")) +
@@ -430,7 +418,7 @@ function contentBytes(result: unknown): number | undefined {
 
 /** The values of the secret arguments of a call (see {@link SECRET_ARGUMENTS}) that are strings. */
 function secretArgumentValues(args: unknown): string[] {
-  if (!isRecord(args)) return [];
+  if (!isPlainObject(args)) return [];
   return Object.entries(args)
     .filter(([key]) => SECRET_ARGUMENTS.has(key))
     .map(([, value]) => value)
@@ -510,7 +498,7 @@ export function fields(values: Record<string, string | number | undefined>): str
 function failureOf(finish: Finish): string | undefined {
   if (finish.thrown) return errorText(finish.error);
   const result = finish.result;
-  if (!isRecord(result) || result.isError !== true) return undefined;
+  if (!isPlainObject(result) || result.isError !== true) return undefined;
   const content = Array.isArray(result.content) ? result.content : [];
   return content
     .map((item: unknown) => stringProperty(item, "text"))

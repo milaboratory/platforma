@@ -1,12 +1,12 @@
 import { isAnyLogHandle } from "@milaboratories/pl-model-common";
 import type { AnyLogHandle } from "@milaboratories/pl-model-common";
 import { z } from "zod";
+import { isPlainObject } from "es-toolkit";
 import { projectIdInput, blockIdInput } from "./ids";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, textResult } from "./types";
 import { findBlock } from "./readiness";
 import { page, pagingArgs } from "./paging";
-import { isRecord } from "./value-outline";
 
 /** How many logs get_block_logs reads when the caller does not say. */
 export const LOGS_DEFAULT_LIMIT = 10;
@@ -59,7 +59,7 @@ export function collectLogHandles(outputs: Record<string, unknown>): FoundLogs {
       return;
     }
     const isArray = Array.isArray(v);
-    if (!isArray && !isRecord(v)) return;
+    if (!isArray && !isPlainObject(v)) return;
     if (++nodes > MAX_NODES || depth > MAX_DEPTH) {
       cut = true;
       return;
@@ -71,7 +71,7 @@ export function collectLogHandles(outputs: Record<string, unknown>): FoundLogs {
     for (const [key, item] of Object.entries(v)) {
       if (key === "data" && Array.isArray(item)) {
         item.forEach((entry, i) => {
-          if (isRecord(entry) && Array.isArray(entry.key))
+          if (isPlainObject(entry) && Array.isArray(entry.key))
             walk(outputKey, entry.value, [...path, ...entry.key.map(String)], depth + 1);
           else walk(outputKey, entry, [...path, "data", String(i)], depth + 1);
         });
@@ -80,7 +80,7 @@ export function collectLogHandles(outputs: Record<string, unknown>): FoundLogs {
   };
 
   for (const [outputKey, output] of Object.entries(outputs)) {
-    if (!isRecord(output) || output.ok !== true) continue;
+    if (!isPlainObject(output) || output.ok !== true) continue;
     nodes = 0;
     cut = false;
     walk(outputKey, output.value, [], 0);

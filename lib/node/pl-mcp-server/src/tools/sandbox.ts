@@ -1,4 +1,5 @@
 import { getQuickJS, type QuickJSHandle, type QuickJSRuntime } from "quickjs-emscripten";
+import { isPlainObject } from "es-toolkit";
 
 /** The size of the sandbox's memory, in bytes. */
 const MEMORY_LIMIT = 1024 * 1024 * 16;
@@ -190,10 +191,6 @@ const CONTEXT_SETUP = `(() => {
   }
 })()`;
 
-function isPlainRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
-}
-
 /**
  * Evaluate a JS expression in a QuickJS sandbox.
  * Variables from `context` are globals read from the host when the expression reads them (see
@@ -238,7 +235,7 @@ export async function safeEval(
     const valueOf = vm.newFunction("__plValue", (nameHandle, keyHandle) => {
       const value = context[vm.getString(nameHandle)];
       const json = JSON.stringify(
-        keyHandle === undefined || !isPlainRecord(value)
+        keyHandle === undefined || !isPlainObject(value)
           ? value
           : (Object.getOwnPropertyDescriptor(value, vm.getString(keyHandle))?.value as unknown),
       );
@@ -247,7 +244,7 @@ export async function safeEval(
     const keysOf = vm.newFunction("__plKeys", (nameHandle) => {
       const keys =
         nameHandle === undefined
-          ? Object.entries(context).map(([name, value]) => [name, isPlainRecord(value)])
+          ? Object.entries(context).map(([name, value]) => [name, isPlainObject(value)])
           : Object.keys(context[vm.getString(nameHandle)] as object);
       return vm.newString(JSON.stringify(keys));
     });
