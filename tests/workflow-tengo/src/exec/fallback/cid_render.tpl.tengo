@@ -27,7 +27,8 @@ self.body(func(inputs) {
 		saveStdoutStream()
 	if inputs.withFallbacks == true {
 		handlerMem := is_undefined(inputs.handlerMem) ? "128MiB" : inputs.handlerMem
-		b.fallbacks({ OOM: [{ name: "moreRam", builder: b.copy().mem(handlerMem) }] })
+		// pinned to a backend that reports OOM: the CID must not depend on the backend
+		b._oomFailReason(true).fallbacks({ OOM: [{ name: "moreRam", builder: b.copy().mem(handlerMem) }] })
 	}
 	res := b.run()
 

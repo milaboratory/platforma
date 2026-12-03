@@ -117,7 +117,8 @@ inputSchema := {
 	"previousOutcome,?": "any",
 	"streamCollections,?": "any",
 	"execImplTpl,?": "any",
-	// RunCommand v2 only: the fallback plan run in place of the root, for the attempts output
+	// the fallback plan run in place of the root (a backend without RunCommand v3, or one that does
+	// not report OOM), for the attempts output
 	"runPlan,?": "string",
 
 	// Meta inputs
@@ -417,7 +418,7 @@ self.body(func(inputs) {
 		settings: raw.settings.getValue(),
 		implInputs: implInputs
 	}
-	for name in ["wdProcessors", "fallbackPlans", "fallbackPolicy", "attemptCtx", "streamCollections", "execImplTpl"] {
+	for name in ["wdProcessors", "fallbackPlans", "fallbackPolicy", "attemptCtx", "streamCollections", "execImplTpl", "runPlan"] {
 		if !is_undefined(raw[name]) {
 			routerInputs[name] = raw[name].getValue()
 		}
