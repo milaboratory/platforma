@@ -2011,17 +2011,35 @@ _makeBuilder := func(st) {
 			ll.print(fmt.sprintf("exec.builder: the backend does not report OOM, the plan %q runs instead of the root", chosen.plan))
 
 			handlers := {}
-			for reason, entries in st.fallbacks {
-				if reason != "OOM" {
-					handlers[reason] = entries
-				}
-			}
+			// plan key -> builder id of the start plan's handlers: a root handler whose name the
+			// start plan already gives to another builder would make one policy name two plans
+			keys := {}
 			own := start._fallbackEntries()
 			if !is_undefined(own) {
 				for reason, entries in own {
 					if reason != "OOM" {
 						handlers[reason] = entries
+						for i, e in entries {
+							keys[fallback.planKey(reason, i, e)] = e.builder._execBuilderId()
+						}
 					}
+				}
+			}
+			for reason, entries in st.fallbacks {
+				if reason == "OOM" || !is_undefined(handlers[reason]) {
+					continue
+				}
+				clash := undefined
+				for i, e in entries {
+					id := keys[fallback.planKey(reason, i, e)]
+					if !is_undefined(id) && id != e.builder._execBuilderId() {
+						clash = fallback.planKey(reason, i, e)
+					}
+				}
+				if is_undefined(clash) {
+					handlers[reason] = entries
+				} else {
+					ll.print(fmt.sprintf("exec.builder: the root's %s handlers are left out: plan %q of the start plan is another builder", reason, clash))
 				}
 			}
 

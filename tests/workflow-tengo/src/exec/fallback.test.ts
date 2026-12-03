@@ -132,6 +132,16 @@ tplTest.concurrent.for([
     ],
   },
   { policy: "noOom", attempts: [{ attempt: 0, plan: "root", result: "success", exitCode: 0 }] },
+  // the root's "recover" and the OOM plan's own "recover" are two builders: the root's is left out
+  { policy: "clash", attempts: [{ attempt: 0, plan: "more", result: "success", exitCode: 0 }] },
+  // a fallback plan with OOM handlers also starts from its biggest OOM plan, and is named after it
+  {
+    policy: "gpu",
+    attempts: [
+      { attempt: 0, plan: "root", result: "fail", reason: "GPUMissed" },
+      { attempt: 1, plan: "cpuMore", result: "success", exitCode: 0 },
+    ],
+  },
 ])(
   "exec fallbacks: without the OOM fail reason the biggest OOM plan runs ($policy)",
   async ({ policy, attempts }, { helper, expect }) => {
