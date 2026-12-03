@@ -64,6 +64,7 @@
 - `@platforma-sdk/test` = `sdk/test`
 - `@platforma-sdk/workflow-tengo` = `sdk/workflow-tengo`
 - `@milaboratories/uikit` = `lib/ui/uikit`
+- `@milaboratories/web-haptics-polyfill` = `lib/ui/web-haptics-polyfill`
 - `@milaboratories/sequences` = `lib/util/sequences`
 - `@milaboratories/helpers` = `lib/util/helpers`
 - `@milaboratories/biowasm-tools` = `lib/other/biowasm-tools`

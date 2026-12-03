@@ -10,6 +10,13 @@ permissions:
   id-token: write
   contents: read
 
+# A new push to a PR cancels the run of the previous push. Superseded runs
+# otherwise keep their k8s e2e backends and jobs on the shared CI nodes and
+# slow down every other run there.
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 env:
   BODY_LIMIT: "1048576000"
 
