@@ -68,6 +68,7 @@ function block(id: string, overrides: Partial<FakeBlock> = {}): FakeBlock {
     calculationStatus: "NotCalculated",
     stale: true,
     canRun: true,
+    outputErrors: false,
     missingReference: false,
     upstreams: [],
     ...overrides,
