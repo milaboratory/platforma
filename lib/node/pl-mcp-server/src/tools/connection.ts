@@ -1,9 +1,8 @@
-import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import type { ToolContext } from "./types";
+import type { ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, textResult } from "./types";
 
-export function registerConnectionTools(server: McpServer, ctx: ToolContext): void {
+export function registerConnectionTools(server: ToolRegistrar, ctx: ToolContext): void {
   server.registerTool(
     "get_connection_status",
     {

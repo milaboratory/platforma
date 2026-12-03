@@ -1,10 +1,9 @@
-import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { projectIdInput } from "./ids";
-import type { ToolContext } from "./types";
+import type { ToolContext, ToolRegistrar } from "./types";
 import { hints, textResult } from "./types";
 
-export function registerProjectTools(server: McpServer, ctx: ToolContext): void {
+export function registerProjectTools(server: ToolRegistrar, ctx: ToolContext): void {
   server.registerTool(
     "list_projects",
     {

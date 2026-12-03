@@ -1,8 +1,7 @@
-import type { McpServer } from "@modelcontextprotocol/server";
 import type { BlockActionContextNode } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
 import { projectIdInput, blockIdInput } from "./ids";
-import type { ToolContext } from "./types";
+import type { ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, textResult } from "./types";
 
 /** An action context tree node as the tool returns it: cut to the requested depth and history. */
@@ -57,7 +56,7 @@ export function limitBlockActionContextTree(
   return limited;
 }
 
-export function registerBlockActionContextTools(server: McpServer, ctx: ToolContext): void {
+export function registerBlockActionContextTools(server: ToolRegistrar, ctx: ToolContext): void {
   server.registerTool(
     "get_block_action_context",
     {

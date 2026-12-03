@@ -1,4 +1,3 @@
-import type { McpServer } from "@modelcontextprotocol/server";
 import type {
   PFrameHandle,
   PTableHandle,
@@ -13,9 +12,9 @@ import {
 } from "@milaboratories/pl-model-common";
 import { z } from "zod";
 import { projectIdInput, blockIdInput } from "./ids";
-import type { ToolContext } from "./types";
+import type { ToolContext, ToolRegistrar } from "./types";
 import { safeEval } from "./sandbox";
-import { errorResult, hints, textResult } from "./types";
+import { errorResult, hints, textResult, transformFailedResult } from "./types";
 
 const HEX_HASH_RE = /^[a-f0-9]{64}$/;
 
@@ -119,7 +118,7 @@ function vectorToJson(vector: PTableVector, rows: number): (string | number | nu
   return result;
 }
 
-export function registerDataQueryTools(server: McpServer, ctx: ToolContext): void {
+export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext): void {
   server.registerTool(
     "get_block_outputs",
     {
@@ -297,8 +296,8 @@ export function registerDataQueryTools(server: McpServer, ctx: ToolContext): voi
           );
           return textResult(result);
         } catch (e: unknown) {
-          return errorResult(
-            `Transform failed: ${e instanceof Error ? e.message : String(e)}`,
+          return transformFailedResult(
+            e,
             "Check your JS expression syntax. Available variables: rows, columns, offset, rowCount.",
           );
         }

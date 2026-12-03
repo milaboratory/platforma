@@ -1,12 +1,11 @@
-import type { McpServer } from "@modelcontextprotocol/server";
 import { isAnyLogHandle } from "@milaboratories/pl-model-common";
 import type { AnyLogHandle } from "@milaboratories/pl-model-common";
 import { z } from "zod";
 import { projectIdInput, blockIdInput } from "./ids";
-import type { ToolContext } from "./types";
+import type { ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, textResult } from "./types";
 
-export function registerLogTools(server: McpServer, ctx: ToolContext): void {
+export function registerLogTools(server: ToolRegistrar, ctx: ToolContext): void {
   server.registerTool(
     "get_block_logs",
     {

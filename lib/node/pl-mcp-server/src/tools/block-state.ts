@@ -1,14 +1,13 @@
-import type { McpServer } from "@modelcontextprotocol/server";
 import { deriveDataFromStorage } from "@platforma-sdk/model";
 import { ModelAPIVersionMismatchError } from "@milaboratories/pl-errors";
 import { z } from "zod";
 import { projectIdInput, blockIdInput } from "./ids";
-import type { ToolContext } from "./types";
+import type { ToolContext, ToolRegistrar } from "./types";
 import { summarizeOutputs } from "./tokens";
 import { safeEval } from "./sandbox";
-import { errorResult, hints, textResult } from "./types";
+import { errorResult, hints, textResult, transformFailedResult } from "./types";
 
-export function registerBlockStateTools(server: McpServer, ctx: ToolContext): void {
+export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext): void {
   server.registerTool(
     "get_project_overview",
     {
@@ -85,8 +84,8 @@ export function registerBlockStateTools(server: McpServer, ctx: ToolContext): vo
           );
           return textResult(result);
         } catch (e: unknown) {
-          return errorResult(
-            `Transform failed: ${e instanceof Error ? e.message : String(e)}`,
+          return transformFailedResult(
+            e,
             "Check your JS expression syntax. Available variables: data, outputs.",
           );
         }

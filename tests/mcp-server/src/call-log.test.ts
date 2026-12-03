@@ -1,0 +1,159 @@
+import { test, expect } from "vitest";
+import { withMcpServer } from "./with-mcp";
+import { expectToolError, parseResult } from "./tool-call";
+import path from "node:path";
+
+const enterNumbersBlockFolder = path.resolve(
+  import.meta.dirname,
+  "..",
+  "..",
+  "..",
+  "etc",
+  "blocks",
+  "enter-numbers",
+  "block",
+);
+
+/** Reads the `key=value` fields of the first line of a log entry. */
+function fields(entry: string): Record<string, string> {
+  const firstLine = entry.split("\n", 1)[0] ?? "";
+  const parsed: Record<string, string> = {};
+  for (const match of firstLine.matchAll(/(\w+)=("(?:[^"\\]|\\.)*"|\S*)/g)) {
+    const [, key, value] = match;
+    if (key === undefined || value === undefined) continue;
+    parsed[key] = value.startsWith('"') ? String(JSON.parse(value)) : value;
+  }
+  return parsed;
+}
+
+test("the server logs every call of a session", { timeout: 60_000 }, async () => {
+  await withMcpServer(async ({ client, log, serverUrl }) => {
+    const { projectId } = parseResult(
+      await client.callTool({ name: "create_project", arguments: { label: "Call Log Test" } }),
+    ) as { projectId: string };
+    await client.callTool({ name: "open_project", arguments: { projectId } });
+    const { blockId } = parseResult(
+      await client.callTool({
+        name: "add_block",
+        arguments: {
+          projectId,
+          label: "Enter Numbers",
+          spec: { type: "dev-v2", folder: enterNumbersBlockFolder },
+        },
+      }),
+    ) as { blockId: string };
+    parseResult(
+      await client.callTool({
+        name: "set_block_data",
+        arguments: { projectId, blockId, data: { numbers: [4711, 4712, 4713] } },
+      }),
+    );
+    const failure = expectToolError(
+      await client.callTool({
+        name: "set_block_data",
+        arguments: { projectId, blockId: "no-such-block", data: { numbers: [4714] } },
+      }),
+    );
+    // Two transforms that fail: one quotes a name from the expression, one throws the block data.
+    // The agent reads both errors whole, and so does the log.
+    const failTransform = async (transform: string) =>
+      expectToolError(
+        await client.callTool({
+          name: "get_block_state",
+          arguments: { projectId, blockId, transform },
+        }),
+      );
+    const quotingName = await failTransform("data.samples.patient_4711_relapse.file");
+    const throwingData = await failTransform("(() => { throw data })()");
+    expect(quotingName).toContain("patient_4711_relapse");
+    expect(throwingData).toContain("4711");
+    await client.callTool({ name: "close_project", arguments: { projectId } });
+    await client.callTool({ name: "delete_project", arguments: { projectId } });
+
+    // One info line per call, in the order the calls were made.
+    const calls = log.filter((line) => line.text.startsWith("mcp-call "));
+    expect(calls.map((line) => line.level)).toEqual(Array(9).fill("info"));
+    const instance = /^mcp-[0-9a-f]{8}$/.exec(
+      fields(calls[0]?.text ?? "").call?.split("#")[0] ?? "",
+    );
+    expect(instance).not.toBeNull();
+    expect(calls.map((line) => fields(line.text))).toMatchObject([
+      { call: `${instance?.[0]}#1`, tool: "create_project", outcome: "ok" },
+      { call: `${instance?.[0]}#2`, tool: "open_project", project: projectId, outcome: "ok" },
+      { call: `${instance?.[0]}#3`, tool: "add_block", project: projectId, outcome: "ok" },
+      {
+        call: `${instance?.[0]}#4`,
+        tool: "set_block_data",
+        project: projectId,
+        block: blockId,
+        outcome: "ok",
+      },
+      {
+        call: `${instance?.[0]}#5`,
+        tool: "set_block_data",
+        project: projectId,
+        block: "no-such-block",
+        outcome: "thrown",
+        resultBytes: "0",
+      },
+      ...[6, 7].map((n) => ({
+        call: `${instance?.[0]}#${n}`,
+        tool: "get_block_state",
+        project: projectId,
+        block: blockId,
+        outcome: "error",
+      })),
+      { call: `${instance?.[0]}#8`, tool: "close_project", project: projectId, outcome: "ok" },
+      { call: `${instance?.[0]}#9`, tool: "delete_project", project: projectId, outcome: "ok" },
+    ]);
+    // The project did not exist yet when `create_project` was called.
+    expect(fields(calls[0]?.text ?? "")).not.toHaveProperty("project");
+    for (const line of calls) {
+      const call = fields(line.text);
+      expect(call.inflight).toBe("0");
+      for (const size of [call.argsBytes, call.ms, call.resultBytes]) expect(size).toMatch(/^\d+$/);
+      // With a backend connected every call says how many commit conflicts happened meanwhile.
+      // How many there are depends on what else the backend client was doing, so only the
+      // presence of the number is checked.
+      expect(call.txConflictsDuring).toMatch(/^\d+$/);
+    }
+
+    // Every call that failed has a second line. The one that threw has the error the client saw and
+    // where it was thrown; a failed transform the whole error the agent read.
+    const errors = log.filter((line) => line.level === "error");
+    expect(errors).toHaveLength(3);
+    expect(errors.slice(1).map((line) => line.text.split("\n").slice(1).join("\n"))).toEqual([
+      quotingName,
+      throwingData,
+    ]);
+    const [head, ...details] = (errors[0]?.text ?? "").split("\n");
+    expect(head?.startsWith("mcp-call-failed ")).toBe(true);
+    expect(fields(head ?? "")).toEqual({
+      call: `${instance?.[0]}#5`,
+      tool: "set_block_data",
+      project: projectId,
+      block: "no-such-block",
+      outcome: "thrown",
+      argKeys: "projectId,blockId,data",
+      error: failure,
+    });
+    expect(details[0]).toBe(`Error: ${failure}`);
+    expect(details.slice(1).join("\n")).toMatch(/^\s+at .*\n\s+at /);
+
+    // Nothing else was worth a line, and the secret got into none. The call lines hold no argument
+    // values. A call can take over 5 s on a slow machine, so a slow call is the one warning allowed.
+    expect(
+      log.filter((line) => line.level === "warn" && !line.text.startsWith("mcp-call-slow ")),
+    ).toEqual([]);
+    const callLines = calls.map((line) => line.text).join("\n");
+    for (const value of ["4711", "4714", "Call Log Test", "Enter Numbers", "enter-numbers"])
+      expect(callLines).not.toContain(value);
+    const written = log.map((line) => line.text).join("\n");
+    const secret = new URL(serverUrl).pathname.split("/")[1] ?? "";
+    expect(secret).toHaveLength(32);
+    expect(written).not.toContain(secret);
+    expect(log[0]?.text).toMatch(
+      new RegExp(`^mcp-server-start id=${instance?.[0]} port=${new URL(serverUrl).port} `),
+    );
+  });
+});

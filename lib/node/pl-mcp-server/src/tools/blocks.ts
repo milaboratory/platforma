@@ -1,11 +1,10 @@
-import type { McpServer } from "@modelcontextprotocol/server";
 import type { BlockPackSpecAny, Project } from "@milaboratories/pl-middle-layer";
 import { BlockKindRef, CentralBlockRegistry } from "@milaboratories/pl-middle-layer";
 import { BlockInitParamsRejectedError } from "@milaboratories/pl-errors";
 import type { BlockKindReference } from "@platforma-sdk/model";
 import { z } from "zod";
 import { projectIdInput, blockIdInput } from "./ids";
-import type { AuthorMarker, ToolContext } from "./types";
+import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, textResult } from "./types";
 import { SUPPORTED_BLOCK_API, unsupportedBlockApiResult } from "./block-api";
 
@@ -140,7 +139,7 @@ export async function addBlock(deps: AddBlockDeps, input: AddBlockInput) {
   }
 }
 
-export function registerBlockTools(server: McpServer, ctx: ToolContext): void {
+export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): void {
   server.registerTool(
     "add_block",
     {
