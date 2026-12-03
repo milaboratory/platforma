@@ -24,7 +24,12 @@ export {
 export * from "./block_storage_facade";
 export { BlockModelV3 } from "./block_model";
 export type { PluginRecord, ParamsInput } from "./block_model";
-export { DataModel, DataModelBuilder } from "./block_migrations";
+export {
+  DataModel,
+  DataModelBuilder,
+  type DataApplyParamsFn,
+  type DataModelInitOptions,
+} from "./block_migrations";
 export {
   type PluginData,
   type PluginParams,

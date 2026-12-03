@@ -3,6 +3,7 @@ import type {
   BlockPackSpecAny,
   BlockParamsModel,
   DescribedBlockPack,
+  VersionedBlockData,
 } from "@milaboratories/pl-middle-layer";
 import { BlockKindRef } from "@milaboratories/pl-middle-layer";
 import type { BlockKindReference } from "@platforma-sdk/model";
@@ -99,11 +100,13 @@ export async function setBlockParams(
 }
 
 /**
- * Writes a block's configuration as its kind's params (D-040, Q-047). The new data is a three-way
- * merge ({@link mergeThreeWay}): base `init(p0)` from the current params `p0 = templateParams(data)`,
- * theirs `init(p1)` from the new params, ours the current data. Refused, with nothing written, when
- * the block gives no params, its data waits for a migration, the kind rejects `p1`, the merge
- * conflicts, or the merged data does not give back the params of `init(p1)`.
+ * Writes a block's configuration as its kind's params (D-040, Q-047, D-045). A block whose model
+ * declares `applyParams` puts the new params `p1` onto its current data itself. For any other
+ * block the new data is a three-way merge ({@link mergeThreeWay}): base `init(p0)` from the current
+ * params `p0 = templateParams(data)`, theirs `init(p1)` from the new params, ours the current data.
+ * Refused, with nothing written, when the block gives no params, its data waits for a migration,
+ * the kind rejects `p1`, the merge conflicts, or the new data does not give back the params of
+ * `init(p1)`.
  *
  * The write is {@link writeBlockData}'s: one at a time per block, on the condition that the data
  * is still the one the merge was computed from; a retry derives `p0` and merges again on the newer
@@ -190,6 +193,8 @@ async function mergeParams(
   const p1 = await newParams(p0.value, input);
   if (p1.kind === "refused") return p1;
 
+  if (model.appliesParams) return appliedParams(model, current, dataVersion, p1.params);
+
   const base = model.dataOf(p0.value);
   if (base.error !== undefined)
     return refuse(
@@ -229,8 +234,84 @@ async function mergeParams(
 
   // The merged data must give back what the new params alone give: otherwise the merge kept
   // something of the current data that overrides the new params.
-  const wanted = model.paramsOf(theirs.value);
-  const got = model.paramsOf({ dataVersion, data: merged });
+  const refused = givesParamsBack(model, theirs.value, { dataVersion, data: merged }, (paths) =>
+    errorResult(
+      "The block's data merged with the new params would not give these params back; they " +
+        `differ at ${paths}. Nothing was changed.`,
+      USE_SET_BLOCK_DATA,
+    ),
+  );
+  if (refused !== undefined) return refused;
+
+  return { kind: "next", next: merged };
+}
+
+/**
+ * The data a block that declares `applyParams` writes: `applyParams(current, p1)`, by the block's
+ * own model (D-045). Refused, as the merge is, when the block rejects the params, its data waits
+ * for a migration, or the new data does not give back the params `init(p1)` gives.
+ */
+function appliedParams(
+  model: BlockParamsModel,
+  current: unknown,
+  dataVersion: string,
+  p1: unknown,
+): WriteRefused | { kind: "next"; next: unknown } {
+  const theirs = model.dataOf(p1);
+  if (theirs.error !== undefined)
+    return refuse(
+      errorResult(
+        `The block does not accept these params: ${theirs.error.message}. Nothing was changed.`,
+        "get_block_params gives the current params; change them and send them whole.",
+      ),
+    );
+  if (theirs.value.dataVersion !== dataVersion)
+    return refuse(
+      errorResult(
+        `The block's data is at version ${dataVersion}; its model builds version ` +
+          `${theirs.value.dataVersion}, so the data waits for a migration. Nothing was changed.`,
+        USE_SET_BLOCK_DATA,
+      ),
+    );
+
+  const next = model.applyParams({ dataVersion, data: current }, p1);
+  if (next.error !== undefined)
+    return refuse(
+      errorResult(
+        `The block's applyParams could not put these params onto its data: ${next.error.message}. ` +
+          "Nothing was changed.",
+        USE_SET_BLOCK_DATA,
+      ),
+    );
+
+  // The law the server keeps checking: params put onto any data project back as they do onto
+  // the defaults. A block that breaks it would write data that does not say what was asked.
+  const refused = givesParamsBack(model, theirs.value, next.value, (paths) =>
+    errorResult(
+      "The block's applyParams does not give its params back: the data it builds from the " +
+        `current data and these params gives other params than these, at ${paths}. Nothing was ` +
+        "changed.",
+      USE_SET_BLOCK_DATA,
+    ),
+  );
+  if (refused !== undefined) return refused;
+
+  return { kind: "next", next: next.value.data };
+}
+
+/**
+ * Nothing when `next` gives back the params `theirs` (the data of the new params alone) gives;
+ * otherwise the refusal `differ` makes of the named paths where they differ, or one naming why
+ * params could not be derived.
+ */
+function givesParamsBack(
+  model: BlockParamsModel,
+  theirs: VersionedBlockData,
+  next: VersionedBlockData,
+  differ: (paths: string) => ReturnType<typeof errorResult>,
+): WriteRefused | undefined {
+  const wanted = model.paramsOf(theirs);
+  const got = model.paramsOf(next);
   if (wanted.error !== undefined || got.error !== undefined)
     return refuse(
       errorResult(
@@ -241,16 +322,11 @@ async function mergeParams(
     );
   if (!deepEqual(wanted.value, got.value))
     return refuse(
-      errorResult(
-        "The block's data merged with the new params would not give these params back; they " +
-          "differ at " +
-          `${named(diffValues(wanted.value, got.value, MAX_NAMED_PATHS).changes.map((c) => c.path))}. ` +
-          "Nothing was changed.",
-        USE_SET_BLOCK_DATA,
+      differ(
+        named(diffValues(wanted.value, got.value, MAX_NAMED_PATHS).changes.map((c) => c.path)),
       ),
     );
-
-  return { kind: "next", next: merged };
+  return undefined;
 }
 
 /** The new params: `params`, or the value of `update` over the current params `p0`. */
@@ -552,16 +628,17 @@ export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext
       description:
         "Configure a block through its kind's params, the values get_block_params returns. " +
         "Send the whole new `params`, or `update`, an expression the server evaluates against " +
-        "the current params. The block's own model builds data from the new params, and the " +
-        "server merges it into the current data: what the params changed is written, the rest " +
+        "the current params. A block that puts params onto its data itself does so; for any " +
+        "other, its model builds data from the new params and the server merges it into the " +
+        "current data. Either way what the params changed is written, the rest " +
         "(view state such as table filters and plot settings) is kept. Elements of lists that " +
-        "carry an `id` follow their id. A write equal to the current data is skipped " +
+        "carry an `id` follow their id in the merge. A write equal to the current data is skipped " +
         "(`unchanged: true`). The write re-derives the block's args; the block's results, and " +
         "those of blocks below it, become stale until they run again.\n\n" +
         "Refused, with nothing changed, when the block is not on the current block API, gives no " +
         "params, its data waits for a " +
         "migration, the block rejects the params, the new params change a part of the data that " +
-        "also holds other changes, or the merged data would not give the params back; the error " +
+        "also holds other changes, or the new data would not give the params back; the error " +
         "names the paths. set_block_data writes the data directly then. Keys the kind accepts " +
         "but its params leave out are written too and do not show in get_block_params " +
         "afterwards: file handles (from get_file_handles), per-sample values, resource " +

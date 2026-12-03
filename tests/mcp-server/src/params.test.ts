@@ -272,6 +272,82 @@ test(
   },
 );
 
+// Sum Numbers declares `applyParams`, so the block puts the params onto its data itself; Enter
+// Numbers above goes through the server's merge.
+test(
+  "set_block_params lets a block that declares applyParams put the params onto its data",
+  { timeout: 60_000 },
+  async () => {
+    await withMcpServer(async ({ client }) => {
+      const projectId = await newProject(client, "Params: applyParams");
+
+      const numbersIds: string[] = [];
+      for (const numbers of [[1, 2], [3]]) {
+        const { blockId } = (await call(client, "add_block", {
+          projectId,
+          label: "Enter Numbers",
+          spec: enterNumbersSpec,
+          params: { numbers },
+        })) as { blockId: string };
+        numbersIds.push(blockId);
+      }
+      const [first, second] = numbersIds.map((id) => ({
+        __isRef: true,
+        blockId: id,
+        name: "numbers",
+      }));
+
+      const { blockId } = (await call(client, "add_block", {
+        projectId,
+        label: "Sum Numbers",
+        spec: sumNumbersSpec,
+        params: { sources: [first] },
+      })) as { blockId: string };
+      expect(await blockData(client, projectId, blockId)).toEqual({ sources: [first] });
+
+      // `note` is data the kind's params do not describe; the block's applyParams keeps it.
+      await call(client, "set_block_data", {
+        projectId,
+        blockId,
+        data: { sources: [first], note: "kept" },
+        wait: false,
+      });
+
+      const written = (await call(client, "set_block_params", {
+        projectId,
+        blockId,
+        params: { sources: [second] },
+      })) as Record<string, unknown>;
+      expect(written).toMatchObject({ ok: true });
+      expect(await blockData(client, projectId, blockId)).toEqual({
+        sources: [second],
+        note: "kept",
+      });
+
+      // The readable reference spelling is expanded before the block sees the params.
+      await call(client, "set_block_params", {
+        projectId,
+        blockId,
+        update: `({ sources: [...params.sources, { block: "${numbersIds[0]}", name: "numbers" }] })`,
+        wait: false,
+      });
+      const { params } = (await call(client, "get_block_params", { projectId, blockId })) as {
+        params: unknown;
+      };
+      expect(params).toEqual({ sources: [second, first] });
+      expect(await blockData(client, projectId, blockId)).toMatchObject({ note: "kept" });
+
+      const same = (await call(client, "set_block_params", {
+        projectId,
+        blockId,
+        params: { sources: [second, first] },
+        wait: false,
+      })) as Record<string, unknown>;
+      expect(same).toMatchObject({ ok: true, unchanged: true });
+    });
+  },
+);
+
 // Reads the central block registry: the kind resolves to a published block, whose kind files are
 // read from the registry. This version was published before kinds carried a declaration.
 test(

@@ -501,6 +501,80 @@ export function createInitialStorageFromParams(
 }
 
 // =============================================================================
+// Params onto Live Data
+// =============================================================================
+
+/** Dependencies for putting params onto a block's live data. */
+export interface ApplyParamsHooks {
+  /** The data model's current version: the one `applyParams` takes and returns. */
+  dataVersion: string;
+  /** The block's `applyParams`, given data at {@link ApplyParamsHooks.dataVersion}. */
+  applyParams: (data: unknown, params: unknown) => DataVersioned<unknown>;
+  /** The kind's runtime params check; its output is what `applyParams` gets. */
+  parseInitializationParams: (value: unknown) => unknown;
+}
+
+/**
+ * Puts params onto the block's live data with the block's own `applyParams`, the
+ * `__pl_storage_applyParams` callback.
+ *
+ * The params are checked as {@link createInitialStorageFromParams} checks them: the readable
+ * reference spelling is expanded, then the kind's parser runs and its output is what
+ * `applyParams` gets. They are live params, so no reference is relocated.
+ *
+ * The data is refused unless it is at the data model's current version: `applyParams` is written
+ * against that type, and migrating here would leave plugin transfers half done. Everything but the
+ * block's data — its version, plugins, registry — is kept as it is.
+ *
+ * @param storageJson - Current storage as JSON string
+ * @param paramsJson - The new params as JSON string, whole
+ * @param hooks - The block's `applyParams`, its data version, the kind's parser
+ * @returns The storage with the params applied, or why there is none
+ */
+export function applyParamsToStorage(
+  storageJson: string,
+  paramsJson: string,
+  hooks: ApplyParamsHooks,
+): ParamsStorageResult {
+  let params: unknown;
+  try {
+    params = JSON.parse(paramsJson);
+  } catch (e) {
+    return { error: `params are not valid JSON: ${messageOf(e)}` };
+  }
+
+  const { storage, data } = normalizeStorage(storageJson);
+  if (storage.__dataVersion !== hooks.dataVersion)
+    return {
+      error:
+        `the block's data is at version ${storage.__dataVersion}, while applyParams() ` +
+        `takes version ${hooks.dataVersion}: the data waits for a migration`,
+    };
+
+  try {
+    params = expandTemplateRefs(params);
+  } catch (e) {
+    return { error: `the params' references could not be read: ${messageOf(e)}` };
+  }
+  const checked = validateTemplateParams(params, hooks.parseInitializationParams);
+  if (checked.error !== undefined) return { error: checked.error };
+
+  let applied: DataVersioned<unknown>;
+  try {
+    applied = hooks.applyParams(data, checked.value);
+  } catch (e) {
+    return { error: `applyParams() threw on the given params: ${messageOf(e)}` };
+  }
+  return {
+    storageJson: stringifyJson({
+      ...storage,
+      __dataVersion: applied.version,
+      __data: applied.data,
+    }),
+  };
+}
+
+// =============================================================================
 // Args Derivation from Storage
 // =============================================================================
 

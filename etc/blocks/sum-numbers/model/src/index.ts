@@ -15,11 +15,15 @@ export const BlockData = z.object({
 
 export type BlockData = z.infer<typeof BlockData>;
 
-// `params` is optional — a block may be created without a template supplying
-// them — so every kind-declared field keeps a fallback default.
+// The block puts its params onto live data itself: `applyParams` writes the one field
+// the kind's params describe and keeps the rest. Data from params is
+// `applyParams(defaults, params)`, so `init` gives the defaults only. Enter Numbers keeps
+// an `init(params)` alone, so both ways of writing params stay covered by the tests.
 const dataModel = new DataModelBuilder({ kind })
   .from<BlockData>("v1")
-  .init(({ params }) => ({ sources: params?.sources ?? undefined }));
+  .init(() => ({ sources: undefined }), {
+    applyParams: (data, params) => ({ ...data, sources: params.sources }),
+  });
 
 export const platforma = BlockModelV3.create({ dataModel, kind })
 

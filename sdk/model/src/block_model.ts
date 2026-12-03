@@ -33,6 +33,7 @@ import {
   migrateStorage,
   createInitialStorage,
   createInitialStorageFromParams,
+  applyParamsToStorage,
   validateTemplateParamsJson,
   deriveArgsFromStorage,
   derivePrerunArgsFromStorage,
@@ -51,6 +52,7 @@ import {
   BLOCK_STORAGE_FACADE_VERSION,
   BlockStorageFacadeCallbacks,
   BlockStorageFacadeHandles,
+  BlockStorageFacadeOptionalHandles,
   registerFacadeCallbacks,
 } from "./block_storage_facade";
 
@@ -814,6 +816,16 @@ export class BlockModelV3<
         }),
       [BlockStorageFacadeCallbacks.InitializationParamsValidate]: (paramsJson) =>
         validateTemplateParamsJson(paramsJson, parseInitializationParams),
+      // Only for a data model that declares `applyParams`: the callback's absence is how the
+      // middle layer knows to build data from params some other way.
+      [BlockStorageFacadeCallbacks.StorageApplyParams]: dataModel.appliesParams
+        ? (storageJson, paramsJson) =>
+            applyParamsToStorage(storageJson, paramsJson, {
+              dataVersion: dataModel.version,
+              applyParams: (data, params) => dataModel.applyParams(data, params),
+              parseInitializationParams,
+            })
+        : undefined,
     });
 
     // Register plugin input and output lambdas
@@ -855,7 +867,17 @@ export class BlockModelV3<
           outputs: allOutputs,
           enrichmentTargets: this.config.enrichmentTargets,
           featureFlags: this.config.featureFlags,
-          blockLifecycleCallbacks: { ...BlockStorageFacadeHandles },
+          blockLifecycleCallbacks: {
+            ...BlockStorageFacadeHandles,
+            ...(dataModel.appliesParams
+              ? {
+                  [BlockStorageFacadeCallbacks.StorageApplyParams]:
+                    BlockStorageFacadeOptionalHandles[
+                      BlockStorageFacadeCallbacks.StorageApplyParams
+                    ],
+                }
+              : {}),
+          },
         },
 
         // Block-kind identity, baked at the container level beside `code`
