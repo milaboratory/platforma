@@ -32,18 +32,24 @@ jobs:
         with:
           app-id: ${{ secrets.GH_ZEN_APP_ID }}
           private-key: ${{ secrets.GH_ZEN_APP_PRIVATE_KEY }}
+          # pl too: the chart comes from there
+          owner: milaboratory
+          repositories: platforma,pl
 
       - uses: actions/checkout@v4
         with:
           token: ${{ steps.app-token.outputs.token }}
 
-      # The public mirror of helm/charts in milaboratory/pl, synced on every push to pl main.
+      # The chart of pl main, the same source as the image (PL_IMAGE_TAG: main): the chart and the
+      # backend change together, so a chart from anywhere else can drift from the image.
       - name: Checkout helm chart
         uses: actions/checkout@v4
         with:
-          repository: milaboratory/platforma-helm
-          path: _helm
-          sparse-checkout: charts/platforma
+          repository: milaboratory/pl
+          ref: main
+          token: ${{ steps.app-token.outputs.token }}
+          path: _pl
+          sparse-checkout: helm/charts/platforma
 
       - uses: ./.github/actions/setup
         with:
@@ -94,7 +100,7 @@ jobs:
           HELM_DRIVER: configmap
           SLOT_VALUES: ${{ steps.slot.outputs.values-file }}
         run: |
-          helm upgrade --install "${HELM_RELEASE_NAME}" _helm/charts/platforma \
+          helm upgrade --install "${HELM_RELEASE_NAME}" _pl/helm/charts/platforma \
             --values .github/k8s-e2e/values_ci_k8s-s3.yaml \
             --values "${SLOT_VALUES}" \
             --set image.repository="${PL_IMAGE_REPOSITORY}" \
