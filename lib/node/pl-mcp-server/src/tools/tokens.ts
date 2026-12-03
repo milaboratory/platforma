@@ -70,21 +70,6 @@ export function estimateTokens(value: unknown, nodeLimit = NODE_LIMIT): number |
   return overflow ? `>${tokens} (truncated at ${nodeLimit} nodes)` : tokens;
 }
 
-/** The most characters of error text get_block_outputs gives per output it was not asked for by key. */
-export const OUTPUT_ERROR_CHARS = 400;
-
-/**
- * The most outputs of one get_block_outputs call, without `keys`, that carry error text; the rest
- * the status only.
- */
-export const OUTPUT_ERROR_TEXTS = 10;
-
-/**
- * The most characters of error text one get_block_outputs call gives, shared by the failed outputs
- * it was asked for by key: well under the server's result limit, `RESULT_CHAR_LIMIT`.
- */
-export const NAMED_OUTPUT_ERRORS_CHARS = 40_000;
-
 /** One block output, summed up without its value or its error. */
 export type OutputSummary = {
   key: string;

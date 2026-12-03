@@ -22,7 +22,6 @@ import {
   QUERY_MAX_ROWS,
   queryTableResult,
 } from "./data-query";
-import { NAMED_OUTPUT_ERRORS_CHARS, OUTPUT_ERROR_CHARS } from "./tokens";
 
 /** The JSON of a tool result, or its error text prefixed with `ERROR: `. */
 function out(result: { content: { text: string }[]; isError?: boolean }): any {
@@ -438,41 +437,27 @@ describe("get_block_outputs", () => {
 
   test("summaries carry column ids; failed and empty outputs carry their status", async () => {
     const { driver } = fakeDriver();
-    const r = out(
-      await blockOutputsResult(outputs, driver, { maxColumns: 2, resolveHandles: "full" }),
-    );
+    const r = out(await blockOutputsResult(outputs, driver, { maxColumns: 2 }));
     expect(r.frame.columns[0]).toMatchObject({
       columnId: C1,
       name: "pl7.app/vdj/sequence",
     });
     expect(r.table.a.columns[1]).toMatchObject({ columnId: C1, index: 1 });
     expect(r.table.b).toEqual({ sameAs: "table.a" });
-    expect(r.broken).toEqual({ status: "error", error: "upstream failed" });
+    expect(r.broken).toMatchObject({ status: "error" });
     expect(r.empty).toEqual({ status: "ok" });
   });
 
   test("`keys` picks outputs; unknown keys are an error naming the outputs", async () => {
     const { driver } = fakeDriver();
-    const r = out(
-      await blockOutputsResult(outputs, driver, {
-        keys: ["broken"],
-        maxColumns: 2,
-        resolveHandles: "full",
-      }),
-    );
+    const r = out(await blockOutputsResult(outputs, driver, { keys: ["broken"], maxColumns: 2 }));
     expect(Object.keys(r)).toEqual(["broken"]);
     expect(
-      out(
-        await blockOutputsResult(outputs, driver, {
-          keys: ["nope"],
-          maxColumns: 2,
-          resolveHandles: "full",
-        }),
-      ),
+      out(await blockOutputsResult(outputs, driver, { keys: ["nope"], maxColumns: 2 })),
     ).toMatch(/no outputs nope.*frame, table, broken, empty/s);
   });
 
-  test("an output named in `keys` gives its error whole; unnamed, it is cut short", async () => {
+  test("an output named in `keys` gives its error; unnamed, a note says how to read it", async () => {
     const { driver } = fakeDriver();
     const chain = `${"run failed in a step above\n".repeat(40)}caused by: out of memory`;
     const failed = { ok: false, errors: [{ message: chain }] };
@@ -480,42 +465,13 @@ describe("get_block_outputs", () => {
       await blockOutputsResult({ main: failed, other: failed }, driver, {
         keys: ["main"],
         maxColumns: 2,
-        resolveHandles: "full",
       }),
     );
     expect(named).toEqual({ main: { status: "error", error: chain } });
     const all = out(
-      await blockOutputsResult({ main: failed, other: failed }, driver, {
-        maxColumns: 2,
-        resolveHandles: "full",
-      }),
+      await blockOutputsResult({ main: failed, other: failed }, driver, { maxColumns: 2 }),
     );
-    expect(all.main.error).toHaveLength(OUTPUT_ERROR_CHARS);
-    expect(all.main.error).not.toContain("out of memory");
-  });
-
-  test("named errors over the budget share it, each keeping its end", async () => {
-    const { driver } = fakeDriver();
-    const long = { ok: false, errors: [{ message: `${"x".repeat(30_000)} root cause` }] };
-    const r = out(
-      await blockOutputsResult({ a: long, b: long }, driver, {
-        keys: ["a", "b"],
-        maxColumns: 2,
-        resolveHandles: "full",
-      }),
-    );
-    for (const key of ["a", "b"]) {
-      expect(r[key].error).toHaveLength(NAMED_OUTPUT_ERRORS_CHARS / 2);
-      expect(r[key].error.endsWith("x root cause")).toBe(true);
-    }
-  });
-
-  test("`resolveHandles: none` leaves handles as they are", async () => {
-    const { driver } = fakeDriver();
-    const r = out(
-      await blockOutputsResult(outputs, driver, { maxColumns: 2, resolveHandles: "none" }),
-    );
-    expect(r.frame).toBe(FRAME);
-    expect(r.table).toEqual({ a: TABLE, b: TABLE });
+    expect(all.main.error).toBeUndefined();
+    expect(all.main.note).toContain('keys: ["main"]');
   });
 });

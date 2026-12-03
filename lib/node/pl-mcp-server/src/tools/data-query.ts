@@ -33,18 +33,16 @@ import {
 } from "./ids";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { safeEval } from "./sandbox";
-import { errorResult, hints, readSignal, textResult, transformFailedResult } from "./types";
-import { findBlock } from "./readiness";
 import {
-  clip,
-  clipMiddle,
-  NAMED_OUTPUT_ERRORS_CHARS,
-  OUTPUT_ERROR_CHARS,
-  OUTPUT_ERROR_TEXTS,
-  outputErrorText,
-  summarizeOutputs,
-  type OutputSummary,
-} from "./tokens";
+  errorResult,
+  hints,
+  readSignal,
+  RESULT_CHAR_LIMIT,
+  textResult,
+  transformFailedResult,
+} from "./types";
+import { findBlock } from "./readiness";
+import { clipMiddle, failedOutputsNote, outputErrorText, summarizeOutputs } from "./tokens";
 import { isRecord } from "./value-outline";
 
 const HEX_HASH_RE = /^[a-f0-9]{64}$/;
@@ -575,37 +573,16 @@ export async function queryTableResult(
 export type BlockOutputsOptions = {
   keys?: string[];
   maxColumns: number;
-  /** `full`: PFrame and PTable handles become summaries; `none`: handles stay as they are. */
-  resolveHandles: "full" | "none";
 };
 
-/**
- * The error texts of the failed outputs among `selected`, by output key. Outputs the caller named
- * give theirs whole, unless together they pass {@link NAMED_OUTPUT_ERRORS_CHARS}: then each is cut
- * in the middle to its share, keeping the root cause at the end. Otherwise the first
- * {@link OUTPUT_ERROR_TEXTS} give theirs cut at {@link OUTPUT_ERROR_CHARS}.
- */
-function outputErrors(
-  selected: Record<string, unknown>,
-  summaries: Map<string, OutputSummary>,
-  named: boolean,
-): Map<string, string> {
-  const texts: [string, string][] = [];
-  for (const [key, output] of Object.entries(selected)) {
-    if (summaries.get(key)?.status !== "error") continue;
-    if (!named && texts.length >= OUTPUT_ERROR_TEXTS) break;
-    const text = outputErrorText(output);
-    if (text !== undefined) texts.push([key, text]);
-  }
-  if (!named) return new Map(texts.map(([key, text]) => [key, clip(text, OUTPUT_ERROR_CHARS)]));
-  const share = Math.floor(NAMED_OUTPUT_ERRORS_CHARS / Math.max(1, texts.length));
-  return new Map(texts.map(([key, text]) => [key, clipMiddle(text, share)]));
-}
+/** The most characters of the error text of one output named in `keys`; it is cut in the middle. */
+export const NAMED_OUTPUT_ERROR_CHARS = RESULT_CHAR_LIMIT / 2;
 
 /**
  * The outputs of a block for `get_block_outputs`: output key → value, PFrame and PTable handles
- * summed up (once per handle). An output that failed, or has no value, gives its `status` and the
- * error text instead ({@link outputErrors}).
+ * summed up (once per handle). An output that failed, or has no value, gives its `status`
+ * instead; a failed output named in `keys` also its error text, one not named a note saying how
+ * to read it.
  */
 export async function blockOutputsResult(
   outputs: Record<string, unknown>,
@@ -625,28 +602,27 @@ export async function blockOutputsResult(
   const selected = Object.fromEntries(keys.map((k) => [k, outputs[k]]));
   const summaries = new Map(summarizeOutputs(selected).map((s) => [s.key, s]));
   const cache = new Map<string, unknown>();
-  const errorOf = outputErrors(selected, summaries, options.keys !== undefined);
 
   const result: Record<string, unknown> = {};
   for (const key of keys) {
     const output = selected[key];
-    const value = isRecord(output) ? output.value : undefined;
     const summary = summaries.get(key);
     if (summary === undefined || !summary.hasValue) {
-      const error = errorOf.get(key);
-      result[key] = {
-        status: summary?.status ?? "error",
-        ...(error !== undefined ? { error } : {}),
-      };
+      const status = summary?.status ?? "error";
+      const error = status === "error" ? outputErrorText(output) : undefined;
+      result[key] =
+        error === undefined
+          ? { status }
+          : options.keys !== undefined
+            ? { status, error: clipMiddle(error, NAMED_OUTPUT_ERROR_CHARS) }
+            : { status, note: failedOutputsNote(1, key) };
       continue;
     }
-    result[key] =
-      options.resolveHandles === "full"
-        ? await resolveHandlesInValue(value, driver, options.maxColumns, cache)
-        : value;
+    const value = isRecord(output) ? output.value : undefined;
+    result[key] = await resolveHandlesInValue(value, driver, options.maxColumns, cache);
   }
 
-  return textResult(options.resolveHandles === "full" ? dedupeHandleSummaries(result) : result, {
+  return textResult(dedupeHandleSummaries(result), {
     hint:
       "Ask for fewer outputs (`keys`), a smaller `maxColumns`, or read one output with " +
       "get_block_state `transform`, e.g. `outputs.<key>?.value`.",
@@ -675,9 +651,8 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
         "`columnId`, for get_column_values) and row counts; " +
         'a handle already summed up earlier appears as `{ sameAs: "<path>" }`, the path to its summary ' +
         "in this result written as a JS accessor (`main.table`, `list[0]`). " +
-        "An output that failed or has no value gives `{ status, error? }` instead: status " +
-        "error with the error text (whole for an output named in `keys`, else cut short), or " +
-        "pending. " +
+        "An output that failed or has no value gives `{ status }` instead (error or pending); a " +
+        "failed one named in `keys` adds its `error` text. " +
         "Use this to discover block results and available data before querying tables.",
       inputSchema: z.object({
         projectId: projectIdInput.describe("Project ID"),
@@ -691,16 +666,9 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
           .optional()
           .default(30)
           .describe("Max columns to show per PFrame/PTable summary (default 30)."),
-        resolveHandles: z
-          .enum(["full", "none"])
-          .optional()
-          .describe(
-            "`full` (default): PFrame and PTable handles become summaries; `none`: they stay " +
-              "handle strings, which is faster.",
-          ),
       }),
     },
-    async ({ projectId, blockId, keys, maxColumns, resolveHandles }) => {
+    async ({ projectId, blockId, keys, maxColumns }) => {
       return await ctx.withProject(projectId, async (project) => {
         const { error } = await findBlock(project, projectId, blockId);
         if (error) return error;
@@ -710,11 +678,7 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
             "Block has no outputs yet.",
             "The block may not have been run. Use get_project_overview to check its calculationStatus, then run_block if needed.",
           );
-        return await blockOutputsResult(state.outputs, driver(), {
-          keys,
-          maxColumns,
-          resolveHandles: resolveHandles ?? "full",
-        });
+        return await blockOutputsResult(state.outputs, driver(), { keys, maxColumns });
       });
     },
   );
