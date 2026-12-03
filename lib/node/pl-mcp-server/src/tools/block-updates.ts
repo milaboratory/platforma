@@ -20,8 +20,7 @@ import {
 import { clampWait, progressReporter, withDeadline } from "./settle";
 import { clip } from "./tokens";
 import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
-import { errorResult, hints, RESULT_CHAR_LIMIT, textResult } from "./types";
-import { jsonChars } from "./value-outline";
+import { errorResult, hints, textResult } from "./types";
 
 /** How many blocks list_block_updates returns when the caller does not say. */
 export const BLOCK_UPDATES_DEFAULT_LIMIT = 50;
@@ -42,12 +41,6 @@ export const UPDATE_BLOCKER_CHARS = 200;
 
 /** The most characters of a registry URL, folder or pack URL in `from` and `to`. */
 const UPDATE_SOURCE_CHARS = 300;
-
-/**
- * The most characters of the answer of update_blocks. Well under {@link RESULT_CHAR_LIMIT}, so the
- * answer is never replaced by an outline: a call that changed the project always says how.
- */
-export const UPDATE_ANSWER_CHARS = Math.floor((RESULT_CHAR_LIMIT * 2) / 3);
 
 /** The release line of an update the registry offers, against the block's current version. */
 export type UpdateLevel = "major" | "minor" | "patch";
@@ -367,8 +360,7 @@ class StoppedWhileWaiting extends Error {
  * only. While the update check is not in, `all: "recommended"` changes
  * nothing and says so, and a block named with `recommended` or a release line is skipped. Stops
  * starting blocks on `signal` or after `timeoutMs`, checked again when a block's turn
- * starts: the blocks still waiting are `skipped`. Runs nothing. The answer is bounded
- * (see {@link boundedAnswer}).
+ * starts: the blocks still waiting are `skipped`. Runs nothing.
  */
 export async function updateBlocks(
   project: UpdateBlocksProject,
@@ -490,71 +482,26 @@ export async function updateBlocks(
     report(`${nameOf(outcome)}: ${outcome.status}`);
   }
 
-  return textResult(
-    boundedAnswer(
-      plan.map((s) => s.outcome),
-      stoppedBy,
-    ),
-  );
-}
-
-/** What an answer cut to size says of the blocks it leaves out. */
-export const OMITTED_NOTE =
-  "The answer is cut to size: `omitted` blocks, done or unchanged first, are left out. " +
-  "list_block_updates and get_block_state show the current state of every block.";
-
-/** What an answer that cut the readiness of updated blocks to their status says. */
-const READINESS_CUT_NOTE =
-  "The readiness of updated blocks is cut to its status; get_block_state gives it in full.";
-
-/**
- * The answer of update_blocks, bounded by {@link UPDATE_ANSWER_CHARS} whatever the batch: the
- * counts always; each block as a {@link BlockUpdateEntry} with its texts cut. When the entries
- * still do not fit, the updated blocks lose their readiness but its status, and then entries are
- * left out, the failed and skipped kept first, and counted in `omitted`.
- */
-function boundedAnswer(outcomes: BlockUpdateOutcome[], stoppedBy: StopReason | undefined) {
+  const outcomes = plan.map((s) => s.outcome);
   const count = (status: UpdateStatus) => outcomes.filter((o) => o.status === status).length;
-  const head = {
-    done: count("done"),
-    failed: count("failed"),
-    skipped: count("skipped"),
-    unchanged: count("unchanged"),
-    ...(stoppedBy !== undefined ? { stoppedBy } : {}),
-  };
-  if (outcomes.length === 0)
-    return { blocks: [], ...head, note: "No block of the project has a recommended update." };
-
-  const entries = outcomes.map(entryOf);
-  const fits = (blocks: BlockUpdateEntry[], extra: object = {}) =>
-    jsonChars({ blocks, ...head, ...extra }) <= UPDATE_ANSWER_CHARS;
-  if (fits(entries)) return { blocks: entries, ...head };
-
-  const lean = entries.map((e): BlockUpdateEntry =>
-    e.readiness === undefined ? e : { ...e, readiness: { status: e.readiness.status } },
+  return textResult(
+    {
+      blocks: outcomes.map(entryOf),
+      done: count("done"),
+      failed: count("failed"),
+      skipped: count("skipped"),
+      unchanged: count("unchanged"),
+      ...(stoppedBy !== undefined ? { stoppedBy } : {}),
+      ...(outcomes.length === 0
+        ? { note: "No block of the project has a recommended update." }
+        : {}),
+    },
+    {
+      hint:
+        "The updates were applied as far as they went; list_block_updates and get_block_state " +
+        "show the current state of each block.",
+    },
   );
-  const leanNote = { note: READINESS_CUT_NOTE };
-  if (fits(lean, leanNote)) return { blocks: lean, ...head, ...leanNote };
-
-  const cutNote = {
-    omitted: lean.length,
-    note: `${OMITTED_NOTE} ${READINESS_CUT_NOTE}`,
-  };
-  const urgent = (e: BlockUpdateEntry) => e.status === "failed" || e.status === "skipped";
-  const byPriority = [
-    ...lean.flatMap((e, i) => (urgent(e) ? [i] : [])),
-    ...lean.flatMap((e, i) => (urgent(e) ? [] : [i])),
-  ];
-  let chars = jsonChars({ blocks: [], ...head, ...cutNote });
-  const kept = new Set<number>();
-  for (const i of byPriority) {
-    const size = jsonChars(lean[i]) + 1;
-    if (chars + size > UPDATE_ANSWER_CHARS) continue;
-    chars += size;
-    kept.add(i);
-  }
-  const blocks = lean.filter((_, i) => kept.has(i));
-  return { blocks, ...head, ...cutNote, omitted: lean.length - blocks.length };
 }
 
 /** One outcome with its texts cut and its readiness summed up. */
@@ -749,8 +696,7 @@ export function registerBlockUpdateTools(server: ToolRegistrar, ctx: ToolContext
         "Updates run nothing: results of the old version stay until the block runs again. " +
         "Each updated block comes back with its readiness: a new version may need data " +
         "changes, and the readiness says what to fix (set_block_params, set_block_data) before " +
-        "run_block. The " +
-        "application's open views of an updated block reload.\n\n" +
+        "run_block. The application's open views of an updated block reload.\n\n" +
         `The call stops at \`timeout\` (default ${AWAIT_DEFAULT_MS} ms, at most ${AWAIT_MAX_MS}) ` +
         "or when cancelled: the block being updated finishes, the blocks still waiting are " +
         "`skipped`; call again for them. The call first waits for the application's check of " +
@@ -758,12 +704,10 @@ export function registerBlockUpdateTools(server: ToolRegistrar, ctx: ToolContext
         "and blocks named with `recommended` or a release line are `skipped`. Progress " +
         "notifications count the blocks.\n\n" +
         "Result: `{ blocks: [{ blockId, label, from, to, status, reason?, readiness? }], done, " +
-        "failed, skipped, unchanged, stoppedBy?, omitted?, note? }`; status is done, failed, " +
+        "failed, skipped, unchanged, stoppedBy?, note? }`; status is done, failed, " +
         "skipped or unchanged (already on that version, or nothing recommended). Labels and " +
         "reasons are cut short; `readiness` is the status and at most " +
-        `${UPDATE_READINESS_BLOCKERS} blockers (get_block_state gives it in full). A large ` +
-        "batch's answer leaves blocks out, done and unchanged first, and counts them in " +
-        "`omitted`; list_block_updates and get_block_state show the current state.",
+        `${UPDATE_READINESS_BLOCKERS} blockers (get_block_state gives it in full).`,
       inputSchema: z.object({
         projectId: projectIdInput.describe("Project ID"),
         updates: z
