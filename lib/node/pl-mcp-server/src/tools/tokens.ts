@@ -78,8 +78,6 @@ export type OutputSummary = {
    * stable); `ok`: it is computed.
    */
   status: "ok" | "pending" | "error";
-  /** @deprecated Kept for one release: `status !== "error"`. */
-  ok: boolean;
   hasValue: boolean;
   tokensEstimate?: number | string;
 };
@@ -103,7 +101,6 @@ export function summarizeOutputs(outputs: Record<string, unknown> | undefined): 
     const summary: OutputSummary = {
       key,
       status: !ok ? "error" : "stable" in o && o.stable === false ? "pending" : "ok",
-      ok,
       hasValue,
     };
     if (hasValue) summary.tokensEstimate = estimateTokens(value);

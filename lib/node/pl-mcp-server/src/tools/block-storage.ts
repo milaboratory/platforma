@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { PluginHandle, PluginName } from "@platforma-sdk/model";
 import { isBlockStorage } from "@platforma-sdk/model";
 import { estimateTokens, outputsView, type OutputsView } from "./tokens";
@@ -130,24 +131,6 @@ export function blockView(state: { blockStorage: unknown; outputs?: unknown }): 
   return view;
 }
 
-/** Whether `a` and `b` are the same JSON value. Key order of objects does not matter. */
-export function deepEqual(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  if (Array.isArray(a)) {
-    if (!Array.isArray(b) || a.length !== b.length) return false;
-    return a.every((item, i) => deepEqual(item, b[i]));
-  }
-  if (isRecord(a)) {
-    if (!isRecord(b) || Array.isArray(b)) return false;
-    // A key holding `undefined` is no key in JSON.
-    const aKeys = Object.keys(a).filter((k) => a[k] !== undefined);
-    const bKeys = Object.keys(b).filter((k) => b[k] !== undefined);
-    if (aKeys.length !== bKeys.length) return false;
-    return aKeys.every((k) => Object.hasOwn(b, k) && deepEqual(a[k], b[k]));
-  }
-  return false;
-}
-
 /** The top-level keys of `before` that `after` does not have. Both are read as JSON objects. */
 export function missingTopLevelKeys(before: unknown, after: unknown): string[] {
   if (!isRecord(before)) return [];
@@ -204,7 +187,7 @@ export function diffValues(before: unknown, after: unknown, limit = MAX_CHANGES)
   };
 
   function walk(path: string, a: unknown, b: unknown): void {
-    if (deepEqual(a, b)) return;
+    if (isDeepStrictEqual(a, b)) return;
     if (a === undefined) return push({ path, op: "add", to: small(b) });
     if (b === undefined) return push({ path, op: "remove", from: small(a) });
     if (Array.isArray(a) && Array.isArray(b)) {

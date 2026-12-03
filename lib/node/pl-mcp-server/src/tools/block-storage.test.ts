@@ -1,7 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
   blockView,
-  deepEqual,
   diffValues,
   missingTopLevelKeys,
   pluginOf,
@@ -76,7 +75,7 @@ describe("blockView", () => {
       dataVersion: "v3",
       data: { a: 1 },
       plugins: { counter: { name: "counterPlugin", dataVersion: "v1", data: { count: 1 } } },
-      outputs: [{ key: "x", status: "ok", ok: true, hasValue: true, tokensEstimate: 1 }],
+      outputs: [{ key: "x", status: "ok", hasValue: true, tokensEstimate: 1 }],
     });
   });
 
@@ -87,9 +86,9 @@ describe("blockView", () => {
       outputs: { x: { ok: true, value: 5, stable: true }, main: failed, table: failed },
     });
     expect(view.outputs).toEqual([
-      { key: "x", status: "ok", ok: true, hasValue: true, tokensEstimate: 1 },
-      { key: "main", status: "error", ok: false, hasValue: false },
-      { key: "table", status: "error", ok: false, hasValue: false },
+      { key: "x", status: "ok", hasValue: true, tokensEstimate: 1 },
+      { key: "main", status: "error", hasValue: false },
+      { key: "table", status: "error", hasValue: false },
     ]);
     expect(JSON.stringify(view)).not.toContain("out of memory");
     expect(view.outputsNote).toBe(
@@ -117,14 +116,7 @@ describe("blockView", () => {
   });
 });
 
-describe("deepEqual and missingTopLevelKeys", () => {
-  test("key order does not matter, undefined keys are no keys", () => {
-    expect(deepEqual({ a: 1, b: [1, { c: 2 }] }, { b: [1, { c: 2 }], a: 1 })).toBe(true);
-    expect(deepEqual({ a: 1, u: undefined }, { a: 1 })).toBe(true);
-    expect(deepEqual([1, 2], [2, 1])).toBe(false);
-    expect(deepEqual({ a: [] }, { a: {} })).toBe(false);
-  });
-
+describe("missingTopLevelKeys", () => {
   test("lists the dropped top-level keys", () => {
     expect(missingTopLevelKeys({ a: 1, b: 2, c: 3 }, { a: 1 })).toEqual(["b", "c"]);
     expect(missingTopLevelKeys({ a: 1 }, { a: 2, d: 4 })).toEqual([]);

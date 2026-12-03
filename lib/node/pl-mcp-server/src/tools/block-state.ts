@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { BlockCodeFeatureFlags, BlockId } from "@milaboratories/pl-model-common";
 import type { Project } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
@@ -5,7 +6,6 @@ import { projectIdInput, blockIdInput, pluginHandleInput } from "./ids";
 import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
 import {
   blockView,
-  deepEqual,
   diffValues,
   missingTopLevelKeys,
   pluginOf,
@@ -234,7 +234,7 @@ async function writeNow(
   const planned = await planWrite(state.blockStorage, input);
   if (planned.kind !== "write") return planned;
   const { current, next } = planned;
-  if (deepEqual(current, next))
+  if (isDeepStrictEqual(current, next))
     return { kind: "written", unchanged: true, changes: { changes: [] } };
 
   const payload =

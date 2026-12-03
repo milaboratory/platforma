@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { BlockId } from "@milaboratories/pl-model-common";
 import type { BlockParamsModel } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
@@ -18,7 +19,7 @@ import {
   WRITE_WAIT_MIN_MS,
   writeBlockData,
 } from "./block-state";
-import { deepEqual, diffValues, readStorageView } from "./block-storage";
+import { diffValues, readStorageView } from "./block-storage";
 import { clampWait } from "./settle";
 import { safeEval } from "./sandbox";
 import { unsupportedBlockApiResult } from "./block-api";
@@ -207,7 +208,7 @@ async function mergeParams(
         USE_SET_BLOCK_DATA,
       ),
     );
-  if (!deepEqual(wanted.value, got.value))
+  if (!isDeepStrictEqual(wanted.value, got.value))
     return refuse(
       errorResult(
         "The block's data merged with the new params would not give these params back; they " +
