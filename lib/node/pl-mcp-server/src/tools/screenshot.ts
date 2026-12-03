@@ -52,24 +52,10 @@ export function registerScreenshotTool(server: ToolRegistrar, ctx: ToolContext):
   );
 }
 
-/**
- * The result of a screenshot that could not be saved. It names the error code of the file system
- * only: the message of the error quotes the path, which may name private data, and the result of a
- * failed call reaches the server's log.
- */
+/** The result of a screenshot that could not be saved: the error of the file system, as it is. */
 function saveFailedResult(error: unknown) {
-  const code = errorCode(error);
   return errorResult(
-    `Could not save the screenshot${code === undefined ? "" : ` (${code})`}.`,
+    `Could not save the screenshot: ${error instanceof Error ? error.message : String(error)}`,
     "Check that the folder exists and is writable and that no file exists at the path; the screenshot is not overwritten.",
   );
-}
-
-/** What the code of a system error looks like; any other text is not written. */
-const ERROR_CODE = /^[A-Z][A-Z0-9_]{0,31}$/;
-
-/** The `code` of a Node.js system error, such as `ENOENT`; `undefined` for any other value. */
-function errorCode(error: unknown): string | undefined {
-  if (typeof error !== "object" || error === null || !("code" in error)) return undefined;
-  return typeof error.code === "string" && ERROR_CODE.test(error.code) ? error.code : undefined;
 }
