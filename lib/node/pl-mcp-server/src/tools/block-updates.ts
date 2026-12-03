@@ -1,19 +1,12 @@
-import {
-  asBlockId,
-  type BlockCodeFeatureFlags,
-  type BlockId,
-  type ProjectId,
-} from "@milaboratories/pl-model-common";
+import { asBlockId, type BlockId, type ProjectId } from "@milaboratories/pl-model-common";
 import type {
   BlockPackSpec,
   BlockPackSpecAny,
   BlockStateOverview,
-  MiddleLayer,
   VersionLock,
 } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
 import { AWAIT_DEFAULT_MS, AWAIT_MAX_MS, AWAIT_MIN_MS } from "./await";
-import { isOnSupportedBlockApi, UNSUPPORTED_BLOCK_API_TEXT } from "./block-api";
 import { readinessOf, type ReadinessProject } from "./block-state";
 import { applyBlockPack, type BlockPackProject, updateBlockSpecInput } from "./blocks";
 import { blockIdInput, projectIdInput } from "./ids";
@@ -68,40 +61,19 @@ export type PackSource =
   | { source: "dev"; folder: string }
   | { source: "pack"; packUrl: string };
 
-/**
- * Whether the application can run a block pack, by the pack's feature flags:
- * - `ok`: it meets every requirement of the pack;
- * - `needs-newer-app`: it does not meet every requirement, and refuses the pack;
- * - `unknown`: the flags are not known without downloading the pack (the registry's listing
- *   gives them only for the newest version of each channel; a pack from a folder has none there).
- */
-export type Compatibility = "ok" | "needs-newer-app" | "unknown";
-
-/** What is known of whether a block pack can be updated to, before it is downloaded. */
-export type CandidateCheck = {
-  compatibility: Compatibility;
-  /**
-   * `unsupported`: the pack is on block API 1, which this server refuses to write (the
-   * application itself may still run it). Only stated where the flags are known.
-   */
-  blockApi?: "unsupported";
-};
-
 /** One version a block can be updated to. */
 export type UpdateCandidate = {
   version: string;
   level: UpdateLevel;
   /** The block pack spec to update to, as update_block takes it. */
   spec: BlockPackSpec;
-} & Partial<CandidateCheck>;
+};
 
 /**
  * The update the application recommends: the newest the block's `versionLock` allows, or for a
  * block from a local folder, the newer build in that folder (`rebuilt`).
  */
-export type RecommendedUpdate =
-  | UpdateCandidate
-  | ({ level: "rebuilt"; spec: BlockPackSpec } & Partial<CandidateCheck>);
+export type RecommendedUpdate = UpdateCandidate | { level: "rebuilt"; spec: BlockPackSpec };
 
 /** The updates of one block, as list_block_updates gives them. */
 export type BlockUpdates = {
@@ -251,67 +223,6 @@ function hasUpdate(updates: BlockUpdates): boolean {
   return updates.recommended !== undefined || updates.available.length > 0;
 }
 
-/**
- * The feature flags of a block pack, when they are known without downloading the pack;
- * `undefined` otherwise.
- */
-export type PackFlagsLookup = (
-  spec: BlockPackSpecAny,
-) => Promise<BlockCodeFeatureFlags | undefined>;
-
-/** Whether the application meets every requirement among `flags`. */
-export type RunsFlags = (flags: BlockCodeFeatureFlags) => boolean;
-
-/** Checks a block pack before it is downloaded: see {@link CandidateCheck}. */
-export type CandidateChecker = (spec: BlockPackSpecAny) => Promise<CandidateCheck>;
-
-/**
- * Whether the middle layer runs a pack with these flags, by its own check
- * (`MiddleLayer.checkBlockCompatibility`): the capabilities it enforces when it loads a pack,
- * those the application added included.
- */
-export function mlRunsFlags(ml: Pick<MiddleLayer, "checkBlockCompatibility">): RunsFlags {
-  return (flags) => ml.checkBlockCompatibility(flags);
-}
-
-/** A {@link CandidateChecker} from the flags `flagsOf` knows and whether `runs` meets them. */
-export function candidateChecker(flagsOf: PackFlagsLookup, runs: RunsFlags): CandidateChecker {
-  return async (spec) => {
-    const flags = await flagsOf(spec);
-    if (flags === undefined) return { compatibility: "unknown" };
-    return {
-      compatibility: runs(flags) ? "ok" : "needs-newer-app",
-      ...(isOnSupportedBlockApi(flags) ? {} : { blockApi: "unsupported" }),
-    };
-  };
-}
-
-/** The refusal of an update to a version the application cannot run. */
-export const NEEDS_NEWER_APP_TEXT =
-  "This version needs a newer version of the application; nothing was changed.";
-
-/** Why an update to a pack with `check` is refused; `undefined` when it is not. */
-export function refusalOf(check: CandidateCheck): string | undefined {
-  if (check.compatibility === "needs-newer-app") return NEEDS_NEWER_APP_TEXT;
-  if (check.blockApi === "unsupported") return UNSUPPORTED_BLOCK_API_TEXT;
-  return undefined;
-}
-
-/** Adds to the candidates of `updates` what `check` knows of them. */
-async function checkCandidates(
-  updates: BlockUpdates,
-  check: CandidateChecker,
-): Promise<BlockUpdates> {
-  const withCheck = async <C extends { spec: BlockPackSpec }>(candidate: C): Promise<C> => ({
-    ...candidate,
-    ...(await check(candidate.spec)),
-  });
-  const available = await Promise.all(updates.available.map(withCheck));
-  const recommended =
-    updates.recommended === undefined ? undefined : await withCheck(updates.recommended);
-  return { ...updates, available, ...(recommended !== undefined ? { recommended } : {}) };
-}
-
 /** The input of list_block_updates. */
 export type ListBlockUpdatesInput = {
   projectId: ProjectId;
@@ -329,7 +240,6 @@ export type ListBlockUpdatesInput = {
 export async function listBlockUpdates(
   project: UpdatesProject,
   input: ListBlockUpdatesInput,
-  check: CandidateChecker,
   options: { updateCheckMs?: number; signal?: AbortSignal } = {},
 ) {
   const { overview, checked } = await overviewWithUpdates(
@@ -350,10 +260,9 @@ export async function listBlockUpdates(
     input.offset,
     input.limit ?? BLOCK_UPDATES_DEFAULT_LIMIT,
   );
-  const blocks = await Promise.all(items.map((u) => checkCandidates(u, check)));
   return textResult(
     {
-      blocks,
+      blocks: items,
       ...paging,
       ...(notFound.length > 0 ? { notFound } : {}),
       ...(checked ? {} : { updateCheck: "pending", note: UPDATE_CHECK_PENDING_NOTE }),
@@ -365,51 +274,6 @@ export async function listBlockUpdates(
     },
   );
 }
-
-/**
- * The flags of registry packs from the registry's block listing (the listing the application's
- * update check reads, cached by the registry reader): known for a version that is the newest of
- * one of the registry's channels, `undefined` for any other version, a pack from a folder, or a
- * registry that cannot be read (an address it cannot read from included). Listings are read once
- * per registry for one lookup function.
- */
-export function registryFlagsLookup(ml: RegistryListings): PackFlagsLookup {
-  const listings = new Map<string, Promise<RegistryListing | undefined>>();
-  const listingOf = (registryUrl: string) => {
-    let listing = listings.get(registryUrl);
-    if (listing === undefined) {
-      // Making the reader throws for an address it cannot read (`ftp://…`): unknown flags too.
-      listing = (async () =>
-        await ml.blockRegistryProvider.getRegistry(registryUrl).listBlockPacks())().catch(
-        () => undefined,
-      );
-      listings.set(registryUrl, listing);
-    }
-    return listing;
-  };
-  return async (spec) => {
-    if (spec.type !== "from-registry-v2") return undefined;
-    const listing = await listingOf(spec.registryUrl);
-    const pack = listing?.find(
-      (p) => p.id.organization === spec.id.organization && p.id.name === spec.id.name,
-    );
-    if (pack === undefined) return undefined;
-    for (const latest of Object.values(pack.latestByChannel))
-      if (latest.id.version === spec.id.version) return latest.featureFlags;
-    return undefined;
-  };
-}
-
-type RegistryListing = Awaited<
-  ReturnType<ReturnType<MiddleLayer["blockRegistryProvider"]["getRegistry"]>["listBlockPacks"]>
->;
-
-/** The registry readers {@link registryFlagsLookup} reads listings with; a middle layer has them. */
-export type RegistryListings = {
-  blockRegistryProvider: {
-    getRegistry(registryUrl: string): { listBlockPacks(): Promise<RegistryListing> };
-  };
-};
 
 /** The pack spec an update target names explicitly. */
 export type UpdateSpec = z.infer<typeof updateBlockSpecInput>;
@@ -461,8 +325,6 @@ export type UpdateBlocksProject = UpdatesProject & BlockPackProject & ReadinessP
 
 /** How update_blocks runs. */
 export type UpdateBlocksOptions = {
-  /** Checks each target before it is applied; a target known to be refused fails its block. */
-  check: CandidateChecker;
   /** The marker of the next write; one per block updated. */
   author: () => AuthorMarker;
   /**
@@ -501,8 +363,8 @@ class StoppedWhileWaiting extends Error {
 /**
  * Updates blocks of a project, one at a time, top to bottom, each through {@link applyBlockPack}.
  * Each target is resolved from the project overview first, once the application's update check
- * is in (see {@link overviewWithUpdates}); a target the block does not have, or that cannot be
- * checked, fails that block only. While the update check is not in, `all: "recommended"` changes
+ * is in (see {@link overviewWithUpdates}); a target the block does not have fails that block
+ * only. While the update check is not in, `all: "recommended"` changes
  * nothing and says so, and a block named with `recommended` or a release line is skipped. Stops
  * starting blocks on `signal` or after `timeoutMs`, checked again when a block's turn
  * starts: the blocks still waiting are `skipped`. Runs nothing. The answer is bounded
@@ -557,14 +419,11 @@ export async function updateBlocks(
       : overview.blocks.filter(isInUpdateAll).map((b) => [b.id, "recommended"]),
   );
   // Top to bottom, whatever order the caller named the blocks in.
-  const plan = await Promise.all(
-    overview.blocks.flatMap((b): Promise<PlannedUpdate>[] => {
-      const to = targets.get(b.id);
-      if (to === undefined) return [];
-      if (!checked && typeof to === "string") return [Promise.resolve(checkPending(b))];
-      return [planUpdate(b, to, options.check)];
-    }),
-  );
+  const plan = overview.blocks.flatMap((b): PlannedUpdate[] => {
+    const to = targets.get(b.id);
+    if (to === undefined) return [];
+    return [!checked && typeof to === "string" ? checkPending(b) : planUpdate(b, to)];
+  });
 
   const total = plan.length;
   let over = 0;
@@ -765,14 +624,9 @@ function checkPending(block: UpdatesOverviewBlock): PlannedUpdate {
 }
 
 /**
- * Resolves what one block is updated to, from its overview entry, and fails it when the target is
- * known to be refused or cannot be checked.
+ * Resolves what one block is updated to, from its overview entry.
  */
-async function planUpdate(
-  block: UpdatesOverviewBlock,
-  to: UpdateTarget,
-  check: CandidateChecker,
-): Promise<PlannedUpdate> {
+function planUpdate(block: UpdatesOverviewBlock, to: UpdateTarget): PlannedUpdate {
   const updates = blockUpdatesOf(block);
   const outcome: BlockUpdateOutcome = {
     blockId: updates.blockId,
@@ -815,17 +669,6 @@ async function planUpdate(
     outcome.reason = "The block is already on this version.";
     return { outcome };
   }
-  let refused: string | undefined;
-  try {
-    refused = refusalOf(await check(spec));
-  } catch (e: unknown) {
-    refused = `The target could not be checked: ${e instanceof Error ? e.message : String(e)}`;
-  }
-  if (refused !== undefined) {
-    outcome.status = "failed";
-    outcome.reason = refused;
-    return { outcome };
-  }
   return { outcome, spec };
 }
 
@@ -866,16 +709,6 @@ export function countProgressReporter(
   };
 }
 
-/**
- * The {@link CandidateChecker} of the tools: flags from the registry's listing, judged by the
- * middle layer's own capabilities. One per call, so each registry's listing is read once a call.
- */
-function mlCandidateChecker(
-  ml: Pick<MiddleLayer, "blockRegistryProvider" | "checkBlockCompatibility">,
-): CandidateChecker {
-  return candidateChecker(registryFlagsLookup(ml), mlRunsFlags(ml));
-}
-
 export const updateTargetInput = z.union([
   z.enum(["recommended", "patch", "minor", "major"]),
   updateBlockSpecInput,
@@ -895,12 +728,7 @@ export function registerBlockUpdateTools(server: ToolRegistrar, ctx: ToolContext
         "suggests: the newest the block's `versionLock` allows, unless the user skipped it; " +
         '`level: "rebuilt"` for a block from a local folder that holds a newer build). ' +
         "`incompatible: true`: the block's current version does not work with this application. " +
-        "Each candidate has `compatibility`: `ok`, `needs-newer-app` (the application cannot run " +
-        "that version: it needs a newer version of the application) or `unknown` (the " +
-        "registry tells it only for the newest version of each channel). " +
-        '`blockApi: "unsupported"` marks a version on block API 1, which the update tools ' +
-        "refuse though the application may run it. update_blocks refuses both. Facts only: " +
-        "nothing is changed and no block is downloaded.\n\n" +
+        "Facts only: nothing is changed and no block is downloaded.\n\n" +
         "By default only blocks with an update are listed; `all: true` lists every block. " +
         "update_blocks applies updates to a project's blocks; update_block moves one block to " +
         "a given pack (a dev block after a rebuild, too).\n\n" +
@@ -923,9 +751,8 @@ export function registerBlockUpdateTools(server: ToolRegistrar, ctx: ToolContext
       }),
     },
     async (input, call) => {
-      const check = mlCandidateChecker(ctx.requireMl());
       return await ctx.withProject(input.projectId, (project) =>
-        listBlockUpdates(project, input, check, { signal: call.mcpReq.signal }),
+        listBlockUpdates(project, input, { signal: call.mcpReq.signal }),
       );
     },
   );
@@ -940,13 +767,11 @@ export function registerBlockUpdateTools(server: ToolRegistrar, ctx: ToolContext
         "to move each to: `recommended`, the newest `patch`, `minor` or `major` version " +
         '(list_block_updates shows them), or a block pack spec; or `all: "recommended"` takes ' +
         "every block with a recommended registry update, as the application's Update All: not " +
-        "dev blocks, blocks from a local pack, or incompatible blocks. Blocks are updated one at a time, top to " +
-        "bottom, the same way update_block updates one; their data is kept and migrated by the " +
-        "new version. A block whose target is not available, is known not to run in this " +
-        "application (`needs-newer-app`) or is on block API 1, or whose new pack is refused, " +
-        "fails with the reason and is left as it was; the others go on. Compatibility is known " +
-        "only for the newest version of each channel: an older target is applied, and the " +
-        "application still refuses it at load if it cannot run it.\n\n" +
+        "dev blocks, blocks from a local pack, or incompatible blocks. Blocks are updated one at a " +
+        "time, top to bottom, the same way update_block updates one; their data is kept and " +
+        "migrated by the new version. A block whose target is not available or whose new pack " +
+        "is refused (it needs a newer application, or is on block API 1) fails with the reason " +
+        "and is left as it was; the others go on.\n\n" +
         "Updates run nothing: results of the old version stay until the block runs again. " +
         "Each updated block comes back with its readiness: a new version may need data " +
         "changes, and the readiness says what to fix (set_block_params, set_block_data) before " +
@@ -997,7 +822,6 @@ export function registerBlockUpdateTools(server: ToolRegistrar, ctx: ToolContext
     async ({ timeout, ...input }, call) => {
       return await ctx.withProject(input.projectId, (project) =>
         updateBlocks(project, input, {
-          check: mlCandidateChecker(ctx.requireMl()),
           author: ctx.getAuthorMarker,
           timeoutMs: clampWait(timeout, AWAIT_DEFAULT_MS, AWAIT_MIN_MS, AWAIT_MAX_MS),
           signal: call.mcpReq.signal,
