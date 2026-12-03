@@ -338,9 +338,9 @@ export interface BlockStorageFacade {
   /**
    * Put params onto the block's live data with the block's own `applyParams`.
    *
-   * Registered, and listed in the block's config, only when the data model declares
-   * `applyParams`; a block without it, or bundled with an older SDK, has no such callback, and
-   * the caller builds data from params with
+   * Registered, and listed in the block's config, only when the block declares `applyParams`
+   * (`BlockModelV3.applyParams`); a block without it, or bundled with an older SDK, has no such
+   * callback, and the caller builds data from params with
    * {@link BlockStorageFacadeCallbacks.StorageInitialFromParams} instead.
    *
    * The params get what the from-params path gives them: the readable reference spelling is

@@ -42,7 +42,7 @@ export interface BlockParamsModel {
   dataOf(params: unknown): ResultOrError<VersionedBlockData>;
 
   /**
-   * Whether the block's data model declares `applyParams`, putting its params onto live data
+   * Whether the block declares `applyParams`, putting its params onto live data
    * itself. For such a block {@link dataOf} is `applyParams(defaults, params)`.
    */
   readonly appliesParams: boolean;

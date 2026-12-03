@@ -508,7 +508,7 @@ export class ProjectHelper {
       };
     }
 
-    // Registered only by a data model that declares `applyParams`; anything else builds data
+    // Registered only by a block that declares `applyParams`; anything else builds data
     // from params with `init` instead, which is the caller's call to make.
     const callback =
       blockConfig.blockLifecycleCallbacks[BlockStorageFacadeCallbacks.StorageApplyParams];

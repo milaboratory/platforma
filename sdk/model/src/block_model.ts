@@ -137,6 +137,8 @@ interface BlockModelV3Config<
   prerunArgsIssues: ((input: { prerunArgs: unknown; data: unknown }) => ArgsIssue[]) | undefined;
   /** Projects block data back to this kind's params for template export. */
   deriveTemplateParams: ((data: Data) => Params) | undefined;
+  /** Puts this kind's params onto live block data; the inverse of `deriveTemplateParams`. */
+  applyParams: ((data: Data, params: Params) => Data) | undefined;
   /**
    * The kind's runtime check for params supplied by a template. Read off the compiled
    * kind rather than declared per block: the params contract belongs to the kind, and
@@ -242,6 +244,7 @@ export class BlockModelV3<
       derivePrerunArgs: undefined,
       prerunArgsIssues: undefined,
       deriveTemplateParams: undefined,
+      applyParams: undefined,
       plugins: {},
     });
   }
@@ -477,8 +480,9 @@ export class BlockModelV3<
    * Sets the function that projects block data back to this kind's params, for
    * exporting the project as a template.
    *
-   * The inverse of the data model's `init`: `init` builds data from `params`, this
-   * recovers the `params` that would rebuild the current data. Return only params
+   * The inverse of how params become data — {@link applyParams} when the block declares it,
+   * the data model's `init` otherwise: this recovers the `params` that would rebuild the
+   * current data. Return only params
    * — runtime and derived state is dropped, and the exporter supplies the rest of
    * the entry (`id`, `kind`), which this lambda cannot set.
    *
@@ -507,6 +511,75 @@ export class BlockModelV3<
     return new BlockModelV3<Args, OutputsCfg, Data, Href, Plugins, Transfers, Params, PrerunArgs>({
       ...this.config,
       deriveTemplateParams: fn,
+    });
+  }
+
+  /**
+   * Sets the function that puts this kind's params onto live block data: the data the block
+   * would have, were it configured with `params`. Together with {@link templateParams} it is a
+   * pair — `templateParams` projects data onto params, `applyParams` writes params back onto data.
+   *
+   * Everything the params describe is written from `params`; everything they do not describe
+   * (files, per-item values, view state, edits made in the UI) is kept from `data`.
+   *
+   * Declaring it makes it the one way params become data. Data built from params (template
+   * apply, creation with params) is `applyParams(defaults, params)`, `defaults` being the data
+   * model's default data (its `init` called without params); a write of params onto an existing
+   * block (the MCP `set_block_params`) is `applyParams(current, params)`. Both run after the
+   * kind's parser has accepted the params. Without it, data from params is the data model's
+   * `init` called with them, as before.
+   *
+   * Params are whole, not a patch: a key absent from `params` is the kind's "unset", and
+   * `applyParams` writes that into the data rather than leaving the old value.
+   *
+   * Laws the block keeps:
+   * - `templateParams(applyParams(d, p))` equals `templateParams(applyParams(defaults, p))` for
+   *   any data `d` (the projection may leave out what does not travel, such as files);
+   * - `applyParams(d, templateParams(d))` equals `d`.
+   * The middle layer checks the first on every write of params and refuses one that breaks it.
+   *
+   * A shallow spread such as `({ ...data, ...params })` is usually wrong. It overwrites whole
+   * values the params describe only in part — a list of items replaces the items in data along
+   * with their files and view state — and it leaves in place what a key absent from `params`
+   * should unset. Write each field the params describe, and match list items by their id.
+   *
+   * The parameter types are the kind's `Params` and the data model's data, so the function is
+   * checked against the same contract as {@link templateParams}.
+   *
+   * @example
+   * // Params: { samples: { id: string; label: string; threshold?: number }[] }
+   * // Data:   { samples: { id; label; threshold; file?: ImportFileHandle; expanded: boolean }[];
+   * //           tab: string }
+   * BlockModelV3.create({ dataModel, kind })
+   *   .args((data) => ({ samples: data.samples }))
+   *   .templateParams((data) => ({
+   *     samples: data.samples.map(({ id, label, threshold }) => ({ id, label, threshold })),
+   *   }))
+   *   .applyParams((data, params) => {
+   *     const current = new Map(data.samples.map((s) => [s.id, s]));
+   *     return {
+   *       ...data, // `tab` and anything else the params do not describe
+   *       // The list is the params': a sample absent from them is removed.
+   *       samples: params.samples.map((p) => {
+   *         const kept = current.get(p.id); // per-sample state the params do not describe
+   *         return {
+   *           id: p.id,
+   *           label: p.label,
+   *           threshold: p.threshold ?? DEFAULT_THRESHOLD, // absent means unset, not unchanged
+   *           file: kept?.file,
+   *           expanded: kept?.expanded ?? false,
+   *         };
+   *       }),
+   *     };
+   *   })
+   *   .done();
+   */
+  public applyParams(
+    fn: (data: Data, params: Params) => Data,
+  ): BlockModelV3<Args, OutputsCfg, Data, Href, Plugins, Transfers, Params, PrerunArgs> {
+    return new BlockModelV3<Args, OutputsCfg, Data, Href, Plugins, Transfers, Params, PrerunArgs>({
+      ...this.config,
+      applyParams: fn,
     });
   }
 
@@ -764,8 +837,15 @@ export class BlockModelV3<
       derivePrerunArgs,
       prerunArgsIssues,
       deriveTemplateParams,
+      applyParams,
       parseInitializationParams,
     } = this.config;
+
+    // The block's `applyParams` with its types erased, as the callbacks hand it data and params
+    // that arrive as JSON. The params have passed the kind's parser by the time it runs.
+    const applyParamsErased = applyParams as
+      | ((data: unknown, params: unknown) => unknown)
+      | undefined;
 
     function getPlugin(handle: PluginHandle): PluginRecord {
       const plugin = plugins[handle];
@@ -809,23 +889,36 @@ export class BlockModelV3<
         ),
       [BlockStorageFacadeCallbacks.StorageInitialFromParams]: (paramsJson, blockIdsJson) =>
         createInitialStorageFromParams(paramsJson, blockIdsJson, {
-          getBlockDataFromParams: (params) => dataModel.getDataFromParams(params),
+          // With `applyParams` declared, data from params is `applyParams(defaults, params)`.
+          getBlockDataFromParams: (params) => {
+            if (applyParamsErased === undefined || params === undefined)
+              return dataModel.getDataFromParams(params);
+            const defaults = dataModel.getDefaultData();
+            return {
+              version: defaults.version,
+              data: applyParamsErased(defaults.data, params),
+            };
+          },
           getPluginRegistry: () => pluginRegistry,
           createPluginData: (handle) => getPlugin(handle).model.getDefaultData(),
           parseInitializationParams,
         }),
       [BlockStorageFacadeCallbacks.InitializationParamsValidate]: (paramsJson) =>
         validateTemplateParamsJson(paramsJson, parseInitializationParams),
-      // Only for a data model that declares `applyParams`: the callback's absence is how the
+      // Only for a block that declares `applyParams`: the callback's absence is how the
       // middle layer knows to build data from params some other way.
-      [BlockStorageFacadeCallbacks.StorageApplyParams]: dataModel.appliesParams
-        ? (storageJson, paramsJson) =>
-            applyParamsToStorage(storageJson, paramsJson, {
-              dataVersion: dataModel.version,
-              applyParams: (data, params) => dataModel.applyParams(data, params),
-              parseInitializationParams,
-            })
-        : undefined,
+      [BlockStorageFacadeCallbacks.StorageApplyParams]:
+        applyParamsErased === undefined
+          ? undefined
+          : (storageJson, paramsJson) =>
+              applyParamsToStorage(storageJson, paramsJson, {
+                dataVersion: dataModel.version,
+                applyParams: (data, params) => ({
+                  version: dataModel.version,
+                  data: applyParamsErased(data, params),
+                }),
+                parseInitializationParams,
+              }),
     });
 
     // Register plugin input and output lambdas
@@ -869,7 +962,7 @@ export class BlockModelV3<
           featureFlags: this.config.featureFlags,
           blockLifecycleCallbacks: {
             ...BlockStorageFacadeHandles,
-            ...(dataModel.appliesParams
+            ...(applyParams !== undefined
               ? {
                   [BlockStorageFacadeCallbacks.StorageApplyParams]:
                     BlockStorageFacadeOptionalHandles[
@@ -970,6 +1063,7 @@ type _ConfigTest = Expect<
         | ((input: { prerunArgs: unknown; data: unknown }) => ArgsIssue[])
         | undefined;
       deriveTemplateParams: ((data: _TestData) => unknown) | undefined;
+      applyParams: ((data: _TestData, params: unknown) => _TestData) | undefined;
       parseInitializationParams: (value: unknown) => unknown;
       dataModel: DataModel<_TestData, unknown, {}>;
       kind: BlockKindReference | undefined;

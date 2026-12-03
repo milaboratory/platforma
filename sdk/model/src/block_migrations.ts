@@ -12,39 +12,6 @@ export type DataMigrateFn<From, To> = (prev: Readonly<From>) => To;
  */
 export type DataCreateFn<T, Params = never> = (args: { params?: Params }) => T;
 export type DataRecoverFn<T> = (version: DataVersionKey, data: unknown) => T;
-/**
- * Puts a block kind's params onto the block's live data: the data the block would have, were it
- * configured with `params`. What the params do not describe (files, per-sample values, view
- * state, edits made in the UI) is the block's to keep. See {@link DataModelInitOptions.applyParams}.
- */
-export type DataApplyParamsFn<T, Params> = (data: Readonly<T>, params: Params) => T;
-
-/**
- * Options of `init()` beyond the defaults factory.
- *
- * `applyParams` is accepted only from a builder that carries a kind: a block without one has no
- * params to apply.
- */
-export type DataModelInitOptions<T, Params> = {
-  /**
-   * Put the kind's params onto live data, keeping what the params do not describe.
-   *
-   * Declaring it makes it the one way params become data: data built from params is
-   * `applyParams(defaults, params)`, where `defaults` is the `init()` factory called without
-   * params. Template apply, creation with params and writes of params onto an existing block
-   * (the MCP `set_block_params`) all run it, after the kind's parser has accepted the params.
-   *
-   * Laws the block keeps, with `templateParams` its projection of data back onto params:
-   * - `templateParams(applyParams(d, p))` equals `templateParams(applyParams(defaults, p))`
-   *   for any data `d` (the projection may leave out what does not travel, such as files);
-   * - `applyParams(d, templateParams(d))` equals `d`.
-   * The middle layer checks the first on every write of params and refuses one that breaks it.
-   *
-   * Params are whole, not a patch: a key absent from `params` is the kind's "unset", and
-   * `applyParams` puts that into the data.
-   */
-  applyParams?: [Params] extends [never] ? never : DataApplyParamsFn<T, Params>;
-};
 
 /**
  * The compiled block-kind object a block declares — exactly the output of
@@ -175,8 +142,6 @@ type BuilderState<S> = KindWiring &
      * kind's own parser is what recovers it.
      */
     initialDataFn: DataCreateFn<S, unknown>;
-    /** The block's `applyParams`, if declared; params erased to `unknown` as above. */
-    applyParamsFn?: DataApplyParamsFn<S, unknown>;
   };
 
 /**
@@ -260,32 +225,15 @@ abstract class MigrationChainBase<
   /**
    * Finalize the DataModel with initial data factory.
    *
-   * With only a factory, data from params is the factory called with them. With
-   * `options.applyParams`, the factory gives the defaults (it is called without params) and data
-   * from params is `applyParams(defaults, params)`; see {@link DataModelInitOptions.applyParams}.
-   *
    * @param initialData - Factory function returning the initial state
-   * @param options - `applyParams`, for a builder that carries a kind
    * @returns Finalized DataModel instance
-   *
-   * @example
-   * // Params `{ threshold?: number }`; data also holds view state the params do not describe.
-   * new DataModelBuilder({ kind })
-   *   .from<BlockData>("v1")
-   *   .init(() => ({ threshold: 1, view: { sort: "asc" } }), {
-   *     applyParams: (data, params) => ({ ...data, threshold: params.threshold ?? 1 }),
-   *   });
    */
-  init(
-    initialData: DataCreateFn<Current, Params>,
-    options?: DataModelInitOptions<Current, Params>,
-  ): DataModel<Current, Params, Transfers> {
+  init(initialData: DataCreateFn<Current, Params>): DataModel<Current, Params, Transfers> {
     return DataModel[FROM_BUILDER]<Current, Params, Transfers>({
       versionChain: this.versionChain,
       steps: this.migrationSteps,
       transferSteps: this.transferSteps,
       initialDataFn: initialData as DataCreateFn<Current, unknown>,
-      applyParamsFn: options?.applyParams as DataApplyParamsFn<Current, unknown> | undefined,
       kindRef: this.kindRef,
       parseInitializationParams: this.parseInitializationParams,
       ...this.recoverState(),
@@ -693,7 +641,6 @@ export class DataModel<State, Params = never, Transfers extends Record<string, u
   private readonly steps: MigrationStep[];
   private readonly transferSteps: TransferStep[];
   private readonly initialDataFn: DataCreateFn<State, unknown>;
-  private readonly applyParamsFn?: DataApplyParamsFn<State, unknown>;
   private readonly recoverFn: (version: DataVersionKey, data: unknown) => unknown;
   private readonly recoverFromIndex: number;
   /** Reference to the block kind this data model was built for, if any. */
@@ -706,7 +653,6 @@ export class DataModel<State, Params = never, Transfers extends Record<string, u
     steps,
     transferSteps = [],
     initialDataFn,
-    applyParamsFn,
     kindRef,
     parseInitializationParams,
     recoverFn = defaultRecover,
@@ -720,7 +666,6 @@ export class DataModel<State, Params = never, Transfers extends Record<string, u
     this.steps = steps;
     this.transferSteps = transferSteps;
     this.initialDataFn = initialDataFn;
-    this.applyParamsFn = applyParamsFn;
     this._kindRef = kindRef;
     this._parseInitializationParams = parseInitializationParams;
     this.recoverFn = recoverFn;
@@ -782,14 +727,6 @@ export class DataModel<State, Params = never, Transfers extends Record<string, u
   }
 
   /**
-   * Whether the block declares `applyParams` (see {@link DataModelInitOptions.applyParams}).
-   * @internal
-   */
-  get appliesParams(): boolean {
-    return this.applyParamsFn !== undefined;
-  }
-
-  /**
    * Get initial data built from params, wrapped with current version.
    *
    * The counterpart of {@link getDefaultData} for a block created from a template
@@ -799,34 +736,12 @@ export class DataModel<State, Params = never, Transfers extends Record<string, u
    * caller decides which contract it is asking for, and a block that cannot honour
    * params must not silently look like one that can.
    *
-   * A block that declares `applyParams` gets `applyParams(defaults, params)` instead, the
-   * defaults being the factory called without params; with `params` undefined, the defaults.
-   *
    * References inside `params` are already resolved to the target project's
    * concrete ids by the time they get here; the factory never sees a
    * template-local one.
    */
   getDataFromParams(params: unknown): DataVersioned<State> {
-    if (this.applyParamsFn === undefined)
-      return makeVersionedData(this.latestVersion, this.initialDataFn({ params }));
-    const defaults = this.initialDataFn({});
-    if (params === undefined) return makeVersionedData(this.latestVersion, defaults);
-    return makeVersionedData(this.latestVersion, this.applyParamsFn(defaults, params));
-  }
-
-  /**
-   * Put params onto live data with the block's `applyParams`, wrapped with current version.
-   *
-   * `data` must be at the current version: `applyParams` is written against the latest data
-   * type. The params must have passed the kind's parser.
-   *
-   * @throws If the block declares no `applyParams`, or if it throws
-   * @internal
-   */
-  applyParams(data: unknown, params: unknown): DataVersioned<State> {
-    if (this.applyParamsFn === undefined)
-      throw new Error("This block's data model declares no applyParams");
-    return makeVersionedData(this.latestVersion, this.applyParamsFn(data as State, params));
+    return makeVersionedData(this.latestVersion, this.initialDataFn({ params }));
   }
 
   private recoverFrom(data: unknown, version: DataVersionKey): DataVersioned<State> {
