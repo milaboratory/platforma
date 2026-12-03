@@ -538,11 +538,6 @@ test("readKindFile reads the files of a published kind version", async () => {
     expect(
       await reader.readKindFile(`${kindTestKindNpmName}@2.0.0` as BlockKindReference, "kind.d.ts"),
     ).toBeUndefined();
-    // Only exact versions and plain file names.
-    await expect(
-      reader.readKindFile(`${kindTestKindNpmName}@^1.0.0` as BlockKindReference, "kind.d.ts"),
-    ).rejects.toThrow(/exact version/);
-    await expect(reader.readKindFile(ref, "../overview.json")).rejects.toThrow(/file name/);
     // The URL names the same file.
     expect(reader.kindFileUrl(ref, "kind.d.ts")).toBe(
       `file://${storagePath}/kinds/kindorg/kindpkg/1.0.0/kind.d.ts`,

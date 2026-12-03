@@ -2,7 +2,7 @@ import type { BlockId, ProjectId } from "@milaboratories/pl-model-common";
 import type { BlockReadiness, BlockStateOverview } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
 import { blockIdInput, projectIdInput } from "./ids";
-import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
+import type { ToolContext, ToolRegistrar } from "./types";
 import { blockView, readStorageView } from "./block-storage";
 import { readinessOf } from "./block-state";
 import { awaitImportsDone } from "./imports";
@@ -59,7 +59,6 @@ export type AwaitOverviewBlock = Pick<
 
 /** What `await_block_done` reads of a block state. */
 export type AwaitBlockState = {
-  author?: AuthorMarker | undefined;
   outputs?: Record<string, unknown> | undefined;
   blockStorage: unknown;
 };
@@ -146,12 +145,12 @@ async function stoppedAnswer(
  * output still computing may be the one that names the files, so no imports count as done only
  * once the outputs settled (or wait for a block above that is running or has not run). A block
  * somebody runs while that wait goes on is then waited for as a run, within the same deadline,
- * so the answer never says a running block has not run. `onOutputs` is told about every block state's outputs read.
+ * so the answer never says a running block has not run.
  */
 export async function awaitBlockDone(
   project: AwaitProject,
   input: AwaitInput,
-  options: { call?: WaitContext; onOutputs?: (outputs: unknown) => void } = {},
+  options: { call?: WaitContext } = {},
 ): Promise<AwaitResult> {
   const { projectId, blockId, transform, waitForImports } = input;
   const { call } = options;
@@ -180,7 +179,6 @@ export async function awaitBlockDone(
       signal,
       onProgress: progress("Waiting for the block's imports"),
     });
-    options.onOutputs?.(imports.state.outputs);
     if (imports.done) return { state: imports.state };
     // The status may have changed while the imports were waited for: somebody ran the block.
     const now = (await statusNow()) ?? status;
@@ -213,7 +211,6 @@ export async function awaitBlockDone(
       waitForRun: false,
       onProgress: progress("Waiting for the block's outputs to settle"),
     });
-    options.onOutputs?.(outputs.state.outputs);
     if (outputs.stoppedBy === "block-gone") return blockGone();
     if (outputs.stoppedBy === "timeout" || outputs.stoppedBy === "aborted")
       return timedOutResult({
@@ -287,7 +284,6 @@ export async function awaitBlockDone(
       waitForRun: true,
       onProgress: progress("Waiting for the block to finish"),
     });
-    options.onOutputs?.(settle.state.outputs);
 
     if (settle.stoppedBy === "block-gone") return blockGone();
     if (settle.stoppedBy === "not-calculated") return await stopped("NotCalculated");
@@ -413,10 +409,7 @@ export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): voi
     },
     async (input, call) => {
       return await ctx.withProject(input.projectId, (project) =>
-        awaitBlockDone(project, input, {
-          call,
-          onOutputs: (outputs) => ctx.rememberHandles(input.projectId, outputs),
-        }),
+        awaitBlockDone(project, input, { call }),
       );
     },
   );

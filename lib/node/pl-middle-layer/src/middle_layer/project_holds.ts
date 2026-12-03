@@ -45,7 +45,7 @@ export interface ProjectHandle extends AsyncDisposable {
 
 /**
  * Thrown by a delete that was told to refuse while the project is held: the project is untouched.
- * `holders` are the labels of the holds (finished or still loading) that caused the refusal.
+ * `holders` are the labels of the holds that caused the refusal.
  */
 export class ProjectInUseError extends Error {
   override name = "ProjectInUseError";
@@ -73,12 +73,6 @@ export interface SlotProject {
 export interface ProjectSlotsDeps<P extends SlotProject> {
   /** Loads a project. The loaded project calls `onGone` when it finds it was deleted elsewhere. */
   load: (id: ProjectId, onGone: (project: P) => void) => Promise<P>;
-  /**
-   * Asked after a load failed: whether the project is gone from the project list. A project
-   * deleted while it loads fails the load with whatever the backend said; it is reported as not
-   * found instead. Resolves `false` when it cannot tell.
-   */
-  isDeleted: (id: ProjectId) => Promise<boolean>;
   /** Keeps a close-boundary snapshot write, so the middle layer's close can drain it. */
   trackSnapshotWrite: (write: Promise<void>) => void;
   /** Receives the ids of the open projects every time that set changes. */
@@ -159,48 +153,30 @@ const noop = () => {};
  */
 export class ProjectSlots<P extends SlotProject> {
   private readonly slots = new Map<ProjectId, Slot<P>>();
-  /** The labels of the acquires not answered yet, per project; a label once per acquire. */
-  private readonly pending = new Map<ProjectId, ProjectHolder[]>();
-  /** The deletes in flight, per project. Acquires of the project wait for them. */
-  private readonly deletes = new Map<ProjectId, Promise<void>>();
   private closing = false;
 
   constructor(private readonly deps: ProjectSlotsDeps<P>) {}
 
-  /**
-   * Takes a hold on the project, loading it when nobody holds it. From the call on, `holder` is
-   * among the project's {@link holders}, also while the project loads.
-   */
+  /** Takes a hold on the project, loading it when nobody holds it. */
   async acquire(id: ProjectId, holder: ProjectHolder): Promise<SlotHandle<P>> {
-    if (this.closing) throw new Error("Middle layer is closed");
-    this.addPending(id, holder);
-    try {
-      for (;;) {
-        if (this.closing) throw new Error("Middle layer is closed");
-        const deleting = this.deletes.get(id);
-        if (deleting !== undefined) {
-          await deleting;
-          continue;
-        }
-        const slot = this.slots.get(id) ?? this.startLoad(id, holder);
-        if (slot.state === "closing") {
-          await slot.closed;
-          continue;
-        }
-        if (slot.state === "loading") {
-          slot.waiting++;
-          try {
-            await slot.load;
-          } finally {
-            slot.waiting--;
-          }
-          // A finished load leaves the slot open unless it was evicted meanwhile.
-          if (slot.evicted !== undefined) throw evictionError(id, slot.evicted);
-        }
-        return this.addHold(slot, id, holder);
+    for (;;) {
+      if (this.closing) throw new Error("Middle layer is closed");
+      const slot = this.slots.get(id) ?? this.startLoad(id, holder);
+      if (slot.state === "closing") {
+        await slot.closed;
+        continue;
       }
-    } finally {
-      this.removePending(id, holder);
+      if (slot.state === "loading") {
+        slot.waiting++;
+        try {
+          await slot.load;
+        } finally {
+          slot.waiting--;
+        }
+        // A finished load leaves the slot open unless it was evicted meanwhile.
+        if (slot.evicted !== undefined) throw evictionError(id, slot.evicted);
+      }
+      return this.addHold(slot, id, holder);
     }
   }
 
@@ -210,52 +186,31 @@ export class ProjectSlots<P extends SlotProject> {
     return slot?.state === "open" ? slot.project : undefined;
   }
 
-  /**
-   * Labels of the live holds on the project and of the acquires of it not answered yet, one per
-   * hold or acquire; empty when nobody holds or acquires it.
-   */
+  /** Labels of the live holds on the project, one per hold; empty when nobody holds it. */
   holders(id: ProjectId): ProjectHolder[] {
     const slot = this.slots.get(id);
-    const held = slot === undefined ? [] : [...slot.holds].map((h) => h.holder);
-    return [...held, ...(this.pending.get(id) ?? [])];
+    return slot === undefined ? [] : [...slot.holds].map((h) => h.holder);
   }
 
   /**
    * Deletes the project with `remove` (the backend write) and takes it from every holder, as
-   * {@link evict} with `deleted` does. Acquires of the project that come while it runs wait for it,
-   * and then find the project gone.
+   * {@link evict} with `deleted` does: holds taken while `remove` runs end too, and a load in
+   * flight is discarded.
    *
    * With `refuseIfHeldBy`, the delete is refused with a {@link ProjectInUseError}, and `remove`
-   * not run, when any of the {@link holders} at the start, loading ones included, is one it
-   * returns `true` for. The check and the start of the delete happen at once: no acquire comes in
-   * between.
+   * not run, when any of the {@link holders} at the start is one it returns `true` for.
    */
   async delete(
     id: ProjectId,
     remove: () => Promise<void>,
     refuseIfHeldBy?: (holder: ProjectHolder) => boolean,
   ): Promise<void> {
-    // One delete of a project at a time; a later one finds the project gone.
-    for (let earlier = this.deletes.get(id); earlier !== undefined; earlier = this.deletes.get(id))
-      await earlier;
     if (refuseIfHeldBy !== undefined) {
       const refused = this.holders(id).filter(refuseIfHeldBy);
       if (refused.length > 0) throw new ProjectInUseError(id, refused);
     }
-    let evicted: Promise<void> = Promise.resolve();
-    const run = (async () => {
-      await remove();
-      // Before the waiting acquires go on, so none of them gets a hold that is ending.
-      evicted = this.evict(id, "deleted");
-    })();
-    const gate = run.then(noop, noop);
-    this.deletes.set(id, gate);
-    try {
-      await run;
-    } finally {
-      if (this.deletes.get(id) === gate) this.deletes.delete(id);
-    }
-    await evicted;
+    await remove();
+    await this.evict(id, "deleted");
   }
 
   /**
@@ -313,10 +268,8 @@ export class ProjectSlots<P extends SlotProject> {
       try {
         project = await this.deps.load(id, (p) => this.onGone(id, p));
       } catch (e: unknown) {
-        // A load that failed because the project was deleted under it says so plainly, also when
-        // the delete was not seen here yet.
+        // A load that failed because the project was deleted under it says so plainly.
         if (s.evicted !== undefined) throw evictionError(id, s.evicted);
-        if (await this.isDeleted(id)) throw notListedError("Project", id);
         throw e;
       }
       if (s.evicted !== undefined) {
@@ -372,28 +325,6 @@ export class ProjectSlots<P extends SlotProject> {
         `project ${id}: destroyed (${cause}${holder === undefined ? "" : ` by ${holder}`})`,
       );
     })();
-  }
-
-  private async isDeleted(id: ProjectId): Promise<boolean> {
-    try {
-      return await this.deps.isDeleted(id);
-    } catch {
-      return false;
-    }
-  }
-
-  private addPending(id: ProjectId, holder: ProjectHolder): void {
-    const labels = this.pending.get(id);
-    if (labels === undefined) this.pending.set(id, [holder]);
-    else labels.push(holder);
-  }
-
-  private removePending(id: ProjectId, holder: ProjectHolder): void {
-    const labels = this.pending.get(id);
-    if (labels === undefined) return;
-    const at = labels.indexOf(holder);
-    if (at >= 0) labels.splice(at, 1);
-    if (labels.length === 0) this.pending.delete(id);
   }
 
   private onGone(id: ProjectId, project: P): void {

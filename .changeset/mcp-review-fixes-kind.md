@@ -8,7 +8,7 @@ Kind files are read more robustly, and fixes from review.
 
 Block tools:
 
-- `RegistryV2Reader.readKindFile`: the absence of a kind file is kept for 10 minutes (`cacheAbsentKindFileFor`), not for the life of the reader, since a publish in progress uploads a version's files one by one. A caller's `signal` stops that caller's wait only; the read, shared with other callers, goes on. An aborted read is not retried. `getKindOverview` retries the read only, not content that does not parse, and an abort is not retried and not reported as a registry error.
+- `RegistryV2Reader`: an aborted read of a kind file is not retried. `getKindOverview` retries the read only, not content that does not parse, and an abort is not retried and not reported as a registry error.
 
 Middle layer:
 

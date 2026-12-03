@@ -47,8 +47,6 @@ function setup(
   options: {
     /** Runs at the end of a load, before it returns the project. */
     beforeLoaded?: (project: FakeProject, onGone: (p: FakeProject) => void) => void;
-    /** What the project list says after a failed load. */
-    deleted?: () => boolean;
   } = {},
 ) {
   const loads: Deferred<void>[] = [];
@@ -66,7 +64,6 @@ function setup(
       options.beforeLoaded?.(project, onGone);
       return project;
     },
-    isDeleted: async () => options.deleted?.() ?? false,
     trackSnapshotWrite: () => {},
     publish: (open) => published.push(open),
     logger: { info: () => {}, warn: () => {} },
@@ -257,40 +254,11 @@ describe("ProjectSlots", () => {
     expect(slots.holders(ID)).toEqual([]);
   });
 
-  test("a load that fails because the project was deleted meanwhile says not found", async () => {
-    let deleted = false;
-    const { slots, loads } = setup({ deleted: () => deleted });
-    const acquire = slots.acquire(ID, asProjectHolder("a"));
-    await settle();
-    deleted = true;
-    loads[0].reject(new Error("resource 0x1 not found on the backend"));
-    await expect(acquire).rejects.toThrow(`Project ${ID} not found in the project list.`);
-
-    // A project still listed fails with what the load said.
-    deleted = false;
-    const again = slots.acquire(ID, asProjectHolder("b"));
-    await settle();
-    loads[1].reject(new Error("connection lost"));
-    await expect(again).rejects.toThrow("connection lost");
-  });
-
-  test("holders counts acquires still loading the project", async () => {
-    const { slots, loads } = setup();
-    const a = slots.acquire(ID, asProjectHolder("a"));
-    const b = slots.acquire(ID, asProjectHolder("b"));
-    expect(slots.holders(ID).sort()).toEqual(["a", "b"]);
-    await settle();
-    loads[0].resolve();
-    await Promise.all([a, b]);
-    expect(slots.holders(ID).sort()).toEqual(["a", "b"]);
-  });
-
-  test("a refused delete removes nothing and leaves an acquire in flight alone", async () => {
-    const { slots, loads, projects } = setup();
-    const loading = slots.acquire(ID, asProjectHolder("desktop"));
-    await settle();
+  test("a refused delete removes nothing and leaves the holds alone", async () => {
+    const s = setup();
+    const [tab] = await opened(s, "desktop");
     let removed = false;
-    const refused = slots.delete(
+    const refused = s.slots.delete(
       ID,
       async () => {
         removed = true;
@@ -301,11 +269,7 @@ describe("ProjectSlots", () => {
     await expect(refused).rejects.toMatchObject({ holders: ["desktop"] });
     expect(isProjectInUseError(await refused.catch((e: unknown) => e))).toBe(true);
     expect(removed).toBe(false);
-
-    loads[0].resolve();
-    const handle = await loading;
-    expect(handle.ended).toBe(false);
-    expect(handle.project).toBe(projects[0]);
+    expect(tab.ended).toBe(false);
   });
 
   test("a delete is not refused by the holds it allows, and ends them with deleted", async () => {
@@ -319,30 +283,6 @@ describe("ProjectSlots", () => {
     expect(mine.signal.reason).toBe("deleted");
     expect(s.projects[0].destroyed).toBe(true);
     expect(s.projects[0].snapshots).toBe(0);
-  });
-
-  test("an acquire during a delete waits for it, and then finds the project gone", async () => {
-    let deleted = false;
-    const s = setup({ deleted: () => deleted });
-    const [held] = await opened(s, "mcp:me");
-    const write = deferred<void>();
-    const deleting = s.slots.delete(ID, async () => {
-      await write.promise;
-      deleted = true;
-    });
-    await settle();
-    const late = s.slots.acquire(ID, asProjectHolder("desktop"));
-    await settle();
-    // Held back: no load, no hold on the project being deleted.
-    expect(s.loads).toHaveLength(1);
-    expect(held.ended).toBe(false);
-
-    write.resolve();
-    await deleting;
-    expect(held.signal.reason).toBe("deleted");
-    await settle();
-    s.loads[1].reject(new Error("resource gone"));
-    await expect(late).rejects.toThrow(/not found/);
   });
 
   test("a delete whose write fails leaves the project and its holds as they were", async () => {

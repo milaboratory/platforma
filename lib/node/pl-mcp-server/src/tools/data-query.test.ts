@@ -22,7 +22,6 @@ import {
   QUERY_MAX_ROWS,
   queryTableResult,
 } from "./data-query";
-import { NAMED_OUTPUT_ERRORS_CHARS, OUTPUT_ERROR_CHARS } from "./tokens";
 
 /** The JSON of a tool result, or its error text prefixed with `ERROR: `. */
 function out(result: { content: { text: string }[]; isError?: boolean }): any {
@@ -356,7 +355,6 @@ describe("query_table", () => {
     pTableHandle: TABLE,
     offset: 0,
     limit: 50,
-    maxLimit: 1000,
     transformTimeout: 5000,
   };
 
@@ -371,11 +369,9 @@ describe("query_table", () => {
     expect(first).toMatchObject({ rowCount: 50, totalRows: 120, hasMore: true, nextOffset: 50 });
   });
 
-  test("the row cap is 10000 whatever maxLimit says", async () => {
+  test("the row cap is 10000 whatever limit says", async () => {
     const { driver, calls } = fakeDriver();
-    const r = out(
-      await queryTableResult(driver, { ...base, columns: [0], limit: 50_000, maxLimit: 50_000 }),
-    );
+    const r = out(await queryTableResult(driver, { ...base, columns: [0], limit: 50_000 }));
     expect(calls.getData[0].range).toEqual({ offset: 0, length: QUERY_MAX_ROWS });
     // 10000 rows are over the result size limit: the answer is their outline.
     expect(r.resultTooLarge).toBe(true);
@@ -384,7 +380,6 @@ describe("query_table", () => {
         ...base,
         columns: [0],
         limit: 50_000,
-        maxLimit: 50_000,
         transform: "({ rowCount, totalRows })",
       }),
     );
@@ -470,36 +465,22 @@ describe("get_block_outputs", () => {
 
   test("summaries carry column ids; failed and empty outputs carry their status", async () => {
     const { driver } = fakeDriver();
-    const r = out(
-      await blockOutputsResult(outputs, driver, { block, maxColumns: 2, resolveHandles: "full" }),
-    ).outputs;
+    const r = out(await blockOutputsResult(outputs, driver, { block, maxColumns: 2 })).outputs;
     expect(r.frame.columns[0]).toMatchObject({ columnId: C1, name: "pl7.app/vdj/sequence" });
     expect(r.table.a.columns[1]).toMatchObject({ columnId: C1, index: 1 });
     expect(r.table.b).toEqual({ sameAs: "table.a" });
-    expect(r.broken).toEqual({ ok: false, status: "error", error: "upstream failed" });
-    expect(r.empty).toEqual({ ok: true, status: "ok" });
+    expect(r.broken).toMatchObject({ status: "error" });
+    expect(r.empty).toEqual({ status: "ok" });
   });
 
   test("`keys` picks outputs; unknown keys are an error naming the outputs", async () => {
     const { driver } = fakeDriver();
     const r = out(
-      await blockOutputsResult(outputs, driver, {
-        block,
-        keys: ["broken"],
-        maxColumns: 2,
-        resolveHandles: "full",
-      }),
+      await blockOutputsResult(outputs, driver, { block, keys: ["broken"], maxColumns: 2 }),
     ).outputs;
     expect(Object.keys(r)).toEqual(["broken"]);
     expect(
-      out(
-        await blockOutputsResult(outputs, driver, {
-          block,
-          keys: ["nope"],
-          maxColumns: 2,
-          resolveHandles: "full",
-        }),
-      ),
+      out(await blockOutputsResult(outputs, driver, { block, keys: ["nope"], maxColumns: 2 })),
     ).toMatch(/no outputs nope.*frame, table, broken, empty/s);
   });
 
@@ -512,12 +493,7 @@ describe("get_block_outputs", () => {
       return await getShape(h, signal);
     };
     const signal = new AbortController().signal;
-    await blockOutputsResult(
-      outputs,
-      driver,
-      { block, maxColumns: 2, resolveHandles: "full" },
-      signal,
-    );
+    await blockOutputsResult(outputs, driver, { block, maxColumns: 2 }, signal);
     expect(signals.length).toBeGreaterThan(0);
     expect(signals.every((s) => s === signal)).toBe(true);
   });
@@ -526,17 +502,13 @@ describe("get_block_outputs", () => {
     const { driver } = fakeDriver();
     const value: unknown = JSON.parse('{"__proto__": {"a": 1}, "constructor": 2}');
     const r = out(
-      await blockOutputsResult({ data: { ok: true, value } }, driver, {
-        block,
-        maxColumns: 2,
-        resolveHandles: "full",
-      }),
+      await blockOutputsResult({ data: { ok: true, value } }, driver, { block, maxColumns: 2 }),
     ).outputs;
     expect(Object.keys(r.data)).toEqual(["__proto__", "constructor"]);
     expect(JSON.stringify(r.data)).toBe('{"__proto__":{"a":1},"constructor":2}');
   });
 
-  test("an output named in `keys` gives its error whole; unnamed, it is cut short", async () => {
+  test("an output named in `keys` gives its error; unnamed, a note says how to read it", async () => {
     const { driver } = fakeDriver();
     const chain = `${"run failed in a step above\n".repeat(40)}caused by: out of memory`;
     const failed = { ok: false, errors: [{ message: chain }] };
@@ -545,50 +517,19 @@ describe("get_block_outputs", () => {
         block,
         keys: ["main"],
         maxColumns: 2,
-        resolveHandles: "full",
       }),
     ).outputs;
-    expect(named).toEqual({ main: { ok: false, status: "error", error: chain } });
+    expect(named).toEqual({ main: { status: "error", error: chain } });
     const all = out(
-      await blockOutputsResult({ main: failed, other: failed }, driver, {
-        block,
-        maxColumns: 2,
-        resolveHandles: "full",
-      }),
+      await blockOutputsResult({ main: failed, other: failed }, driver, { block, maxColumns: 2 }),
     ).outputs;
-    expect(all.main.error).toHaveLength(OUTPUT_ERROR_CHARS);
-    expect(all.main.error).not.toContain("out of memory");
-  });
-
-  test("named errors over the budget share it, each keeping its end", async () => {
-    const { driver } = fakeDriver();
-    const long = { ok: false, errors: [{ message: `${"x".repeat(30_000)} root cause` }] };
-    const r = out(
-      await blockOutputsResult({ a: long, b: long }, driver, {
-        block,
-        keys: ["a", "b"],
-        maxColumns: 2,
-        resolveHandles: "full",
-      }),
-    ).outputs;
-    for (const key of ["a", "b"]) {
-      expect(r[key].error).toHaveLength(NAMED_OUTPUT_ERRORS_CHARS / 2);
-      expect(r[key].error.endsWith("x root cause")).toBe(true);
-    }
-  });
-
-  test("`resolveHandles: none` leaves handles as they are", async () => {
-    const { driver } = fakeDriver();
-    const r = out(
-      await blockOutputsResult(outputs, driver, { block, maxColumns: 2, resolveHandles: "none" }),
-    ).outputs;
-    expect(r.frame).toBe(FRAME);
-    expect(r.table).toEqual({ a: TABLE, b: TABLE });
+    expect(all.main.error).toBeUndefined();
+    expect(all.main.note).toContain('keys: ["main"]');
   });
 
   test("the result says where the block's run stands, and when its results are stale", async () => {
     const { driver } = fakeDriver();
-    const options = { maxColumns: 2, resolveHandles: "none" as const };
+    const options = { maxColumns: 2 };
     expect(out(await blockOutputsResult(outputs, driver, { ...options, block }))).toMatchObject({
       calculationStatus: "Done",
       stale: false,

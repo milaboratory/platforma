@@ -3,10 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { rolldown } from "rolldown";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import {
-  createRolldownBlockKindConfig,
-  KIND_DECLARATION_MARKER,
-} from "./createRolldownBlockKindConfig";
+import { createRolldownBlockKindConfig } from "./createRolldownBlockKindConfig";
 
 /** A file of the fixture kind package, by its path inside the package. */
 const files: Record<string, string> = {
@@ -48,7 +45,7 @@ const files: Record<string, string> = {
   ].join("\n"),
   "node_modules/@platforma-sdk/model/index.js":
     "export function defineKind(name) { return { name, parse: (value) => value }; }\n",
-  // A third-party package: its types are written out in kind.d.ts.
+  // A third-party package: its types are written out in contract.d.ts.
   "node_modules/levels/package.json": JSON.stringify({
     name: "levels",
     version: "1.0.0",
@@ -82,18 +79,17 @@ async function buildKind(): Promise<void> {
   }
 }
 
-test("a kind builds a self-contained kind.js and a one-file kind.d.ts importing the SDK", async () => {
+test("a kind builds a self-contained kind.js and a one-file contract.d.ts importing the SDK", async () => {
   await buildKind();
 
   const dist = await fs.readdir(path.join(dir, "dist"));
-  expect(dist.filter((f) => f.endsWith(".d.ts"))).toEqual(["kind.d.ts"]);
+  expect(dist.filter((f) => f.endsWith(".d.ts"))).toEqual(["contract.d.ts"]);
 
   const kindJs = await fs.readFile(path.join(dir, "dist/kind.js"), "utf8");
   expect(kindJs).not.toMatch(/from\s+["']/);
   expect(kindJs).toContain("function defineKind");
 
-  const kindDts = await fs.readFile(path.join(dir, "dist/kind.d.ts"), "utf8");
-  expect(kindDts.split("\n")[0]).toBe(KIND_DECLARATION_MARKER);
+  const kindDts = await fs.readFile(path.join(dir, "dist/contract.d.ts"), "utf8");
   // The kind's own types and third-party ones are written out, with their docs.
   expect(kindDts).toContain("/** What a block of this kind is created with. */");
   expect(kindDts).toMatch(/type Params = \{\s*input\?: PlRef;\s*level\?: Level;\s*\};/);
@@ -103,25 +99,4 @@ test("a kind builds a self-contained kind.js and a one-file kind.d.ts importing 
   expect(kindDts).toMatch(/^import \{ PlRef \} from "@platforma-sdk\/model";$/m);
   expect(kindDts).not.toContain("__isRef");
   expect(kindDts).not.toContain("./params");
-});
-
-test("the marker is the first line also when the declaration starts with a doc comment", async () => {
-  // No import line: the SDK type is named inline, and the file opens with the params' doc.
-  await fs.writeFile(
-    path.join(dir, "src/index.ts"),
-    [
-      'import { defineKind } from "@platforma-sdk/model";',
-      "/** What a block of this kind is created with. */",
-      "export type Params = { count?: number };",
-      'export const kind = defineKind<Params>("@platforma-open/test.fixture.kind");',
-    ].join("\n"),
-  );
-
-  await buildKind();
-
-  const kindDts = await fs.readFile(path.join(dir, "dist/kind.d.ts"), "utf8");
-  expect(kindDts.split("\n").slice(0, 2)).toEqual([
-    KIND_DECLARATION_MARKER,
-    "/** What a block of this kind is created with. */",
-  ]);
 });
