@@ -427,7 +427,6 @@ export async function blockParamsResult(
         transform,
         { kind: initialization.kind, params: initialization.params },
         transformTimeout,
-        { narrow: ["params"] },
       ),
     );
   } catch (e: unknown) {

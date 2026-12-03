@@ -327,7 +327,6 @@ export async function awaitBlockDone(
             block: info,
           },
           input.transformTimeout ?? DEFAULT_TRANSFORM_TIMEOUT,
-          { narrow: ["outputs"] },
         );
         return textResult({ status: "Done", block: info, ...staleResults(block), result });
       } catch (e: unknown) {

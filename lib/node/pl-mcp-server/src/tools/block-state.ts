@@ -660,7 +660,6 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
                 outputs: state.outputs,
               },
               transformTimeout,
-              { narrow: ["outputs", "plugins"] },
             );
             return textResult(result);
           } catch (e: unknown) {
