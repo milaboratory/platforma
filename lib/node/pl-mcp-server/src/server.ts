@@ -3,10 +3,12 @@ import { createMcpHandler, McpServer, type McpHttpHandler } from "@modelcontextp
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { randomUUID } from "node:crypto";
 import type { MiLogger } from "@milaboratories/helpers";
-import type { MiddleLayer } from "@milaboratories/pl-middle-layer";
+import { asProjectHolder } from "@milaboratories/pl-middle-layer";
+import type { MiddleLayer, Project } from "@milaboratories/pl-middle-layer";
 import type { BlockId, Branded, ProjectId } from "@milaboratories/pl-model-common";
 import { version } from "../package.json";
 import { SERVER_INSTRUCTIONS } from "./instructions";
+import { ProjectHolds } from "./project-holds";
 import type { TxCounters } from "./server-log";
 import { ServerLog } from "./server-log";
 import type { ToolContext, ToolRegistrar } from "./tools/types";
@@ -26,8 +28,6 @@ import { registerUIInteractionTools } from "./tools/ui-interaction";
 
 export interface PlMcpServerCallbacks {
   onProjectCreated?: (projectId: ProjectId) => void | Promise<void>;
-  onProjectOpened?: (projectId: ProjectId) => void | Promise<void>;
-  onProjectClosed?: (projectId: ProjectId) => void | Promise<void>;
   onProjectDeleted?: (projectId: ProjectId) => void | Promise<void>;
   /** Capture the current application window as a PNG screenshot. Returns base64-encoded PNG. */
   captureScreenshot?: () => Promise<string>;
@@ -45,7 +45,7 @@ export interface PlMcpServerCallbacks {
   ) => Promise<unknown>;
   /** List available blocks from all configured registries. */
   listAvailableBlocks?: (query?: string) => Promise<unknown[]>;
-  /** Navigate the desktop UI to show a specific block. */
+  /** Show a block to the user: the application's window navigates to it. */
   selectBlock?: (projectId: ProjectId, blockId: BlockId) => Promise<void>;
   /** Read recent lines from the application log. */
   readAppLog?: (lines: number, search?: string) => Promise<string>;
@@ -112,7 +112,16 @@ export interface PlMcpServerOptions {
    * written as it is. Without a logger the server writes nothing.
    */
   logger?: MiLogger;
+  /**
+   * How long, in milliseconds, the server keeps holding a project after the last tool call on it
+   * ended. Holding keeps the project loaded, so the next call does not load it again; the price is
+   * the project's maintenance loop running meanwhile. Default {@link DEFAULT_PROJECT_IDLE_RELEASE_MS}.
+   */
+  projectIdleReleaseMs?: number;
 }
+
+/** Default of {@link PlMcpServerOptions.projectIdleReleaseMs}: three minutes. */
+export const DEFAULT_PROJECT_IDLE_RELEASE_MS = 180_000;
 
 export class PlMcpServer {
   private ml: MiddleLayer | null;
@@ -129,6 +138,8 @@ export class PlMcpServer {
   private readonly toolContext: ToolContext;
   /** Writes the server's log; absent when the server was given no logger. */
   private readonly log: ServerLog | undefined;
+  /** The server's holds on the projects its tools work on. */
+  private readonly holds: ProjectHolds<Project>;
 
   constructor(options: PlMcpServerOptions) {
     this.ml = options.middleLayer ?? null;
@@ -146,19 +157,33 @@ export class PlMcpServer {
           secrets: [this.secret],
         })
       : undefined;
+    // Every hold the server takes carries this label, so the middle layer can tell them from the
+    // holds of the application and of other servers.
+    const projectHolder = asProjectHolder(`mcp:${instanceId}`);
+    this.holds = new ProjectHolds<Project>({
+      holder: projectHolder,
+      idleMs: options.projectIdleReleaseMs ?? DEFAULT_PROJECT_IDLE_RELEASE_MS,
+      onRelease: (projectId, reason) => this.log?.projectReleased(projectId, reason),
+    });
     this.toolContext = {
       getMl: () => this.ml,
       requireMl: () => this.requireMl(),
       resolveProject: (id) => this.resolveProject(id),
-      getOpenedProject: (id) => this.getOpenedProject(id),
+      withProject: (id, fn) => this.withProject(id, fn),
+      projectHolder,
       callbacks: this.callbacks,
       getAuthorMarker: authorMarkerSource(instanceId),
     };
   }
 
-  /** Set or update the MiddleLayer instance (e.g. after connecting to a server). */
+  /**
+   * Set or update the MiddleLayer instance (e.g. after connecting to a server). The projects held
+   * on the previous one are given back.
+   */
   setMiddleLayer(ml: MiddleLayer | null | undefined) {
-    this.ml = ml ?? null;
+    const next = ml ?? null;
+    if (next !== this.ml) this.holds.releaseAll();
+    this.ml = next;
   }
 
   get url(): string {
@@ -260,6 +285,7 @@ export class PlMcpServer {
   }
 
   async stop(): Promise<void> {
+    this.holds.releaseAll();
     const handler = this.handler;
     this.handler = undefined;
     await handler?.close();
@@ -316,11 +342,17 @@ export class PlMcpServer {
     return entry;
   }
 
-  /** Gets an opened project by projectId. */
-  private async getOpenedProject(projectId: ProjectId) {
+  /**
+   * Runs `fn` on the project, loading it when nobody holds it. The project is held while `fn`
+   * runs, so nothing else can destroy it under the call, and for the idle time after.
+   */
+  private async withProject<T>(
+    projectId: ProjectId,
+    fn: (project: Project) => Promise<T>,
+  ): Promise<T> {
     const ml = this.requireMl();
     const entry = await this.resolveProject(projectId);
-    return ml.getOpenedProject(entry.id);
+    return await this.holds.use(ml, entry.id, fn);
   }
 }
 

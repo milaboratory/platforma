@@ -21,11 +21,10 @@ const devBlockSpec = {
 
 test("add and remove block", { timeout: 30_000 }, async () => {
   await withMcpServer(async ({ client }) => {
-    // Create and open a project
+    // Create a project
     const { projectId } = parseResult(
       await client.callTool({ name: "create_project", arguments: { label: "Block Test" } }),
     ) as { projectId: string };
-    await client.callTool({ name: "open_project", arguments: { projectId } });
 
     // Add a block
     const { blockId } = parseResult(
@@ -50,7 +49,6 @@ test("add and remove block", { timeout: 30_000 }, async () => {
     expect(removeResult.ok).toBe(true);
 
     // Cleanup
-    await client.callTool({ name: "close_project", arguments: { projectId } });
     await client.callTool({ name: "delete_project", arguments: { projectId } });
   });
 });

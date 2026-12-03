@@ -31,7 +31,6 @@ test("the server logs every call of a session", { timeout: 60_000 }, async () =>
     const { projectId } = parseResult(
       await client.callTool({ name: "create_project", arguments: { label: "Call Log Test" } }),
     ) as { projectId: string };
-    await client.callTool({ name: "open_project", arguments: { projectId } });
     const { blockId } = parseResult(
       await client.callTool({
         name: "add_block",
@@ -67,44 +66,41 @@ test("the server logs every call of a session", { timeout: 60_000 }, async () =>
     const throwingData = await failTransform("(() => { throw data })()");
     expect(quotingName).toContain("patient_4711_relapse");
     expect(throwingData).toContain("4711");
-    await client.callTool({ name: "close_project", arguments: { projectId } });
     await client.callTool({ name: "delete_project", arguments: { projectId } });
 
     // One info line per call, in the order the calls were made.
     const calls = log.filter((line) => line.text.startsWith("mcp-call "));
-    expect(calls.map((line) => line.level)).toEqual(Array(9).fill("info"));
+    expect(calls.map((line) => line.level)).toEqual(Array(7).fill("info"));
     const instance = /^mcp-[0-9a-f]{8}$/.exec(
       fields(calls[0]?.text ?? "").call?.split("#")[0] ?? "",
     );
     expect(instance).not.toBeNull();
     expect(calls.map((line) => fields(line.text))).toMatchObject([
       { call: `${instance?.[0]}#1`, tool: "create_project", outcome: "ok" },
-      { call: `${instance?.[0]}#2`, tool: "open_project", project: projectId, outcome: "ok" },
-      { call: `${instance?.[0]}#3`, tool: "add_block", project: projectId, outcome: "ok" },
+      { call: `${instance?.[0]}#2`, tool: "add_block", project: projectId, outcome: "ok" },
       {
-        call: `${instance?.[0]}#4`,
+        call: `${instance?.[0]}#3`,
         tool: "set_block_data",
         project: projectId,
         block: blockId,
         outcome: "ok",
       },
       {
-        call: `${instance?.[0]}#5`,
+        call: `${instance?.[0]}#4`,
         tool: "set_block_data",
         project: projectId,
         block: "no-such-block",
         outcome: "thrown",
         resultBytes: "0",
       },
-      ...[6, 7].map((n) => ({
+      ...[5, 6].map((n) => ({
         call: `${instance?.[0]}#${n}`,
         tool: "get_block_state",
         project: projectId,
         block: blockId,
         outcome: "error",
       })),
-      { call: `${instance?.[0]}#8`, tool: "close_project", project: projectId, outcome: "ok" },
-      { call: `${instance?.[0]}#9`, tool: "delete_project", project: projectId, outcome: "ok" },
+      { call: `${instance?.[0]}#7`, tool: "delete_project", project: projectId, outcome: "ok" },
     ]);
     // The project did not exist yet when `create_project` was called.
     expect(fields(calls[0]?.text ?? "")).not.toHaveProperty("project");
@@ -129,7 +125,7 @@ test("the server logs every call of a session", { timeout: 60_000 }, async () =>
     const [head, ...details] = (errors[0]?.text ?? "").split("\n");
     expect(head?.startsWith("mcp-call-failed ")).toBe(true);
     expect(fields(head ?? "")).toEqual({
-      call: `${instance?.[0]}#5`,
+      call: `${instance?.[0]}#4`,
       tool: "set_block_data",
       project: projectId,
       block: "no-such-block",

@@ -47,7 +47,7 @@ Claude Code  ──MCP──▶  pl-mcp-server (worker)  ──IPC──▶  Des
 
 4. **Connect to the backend** — use `list_connections` to see already saved connections. You could easily reuse them. Or call `connect_to_server` directly with URL, username and password to create new connection.
 
-5. **Open a project** — use `open_project` to start working with a specific project.
+5. **Pick a project** — use `list_projects` or `create_project`. Every tool that works on a project takes its `projectId`.
 
 ## Connecting From Claude Desktop App (Chat)
 
@@ -70,7 +70,7 @@ Claude Desktop App uses stdio transport, so it cannot connect to the HTTP MCP en
 
    Replace the URL with the actual MCP Server URL from the Platforma Desktop App settings.
 
-3. **Restart Claude Desktop App** — the Platforma tools will appear in your chat sessions. Follow the same workflow: `list_connections` -> `connect_to_server` -> `open_project`.
+3. **Restart Claude Desktop App** — the Platforma tools will appear in your chat sessions. Follow the same workflow: `list_connections` -> `connect_to_server` -> `list_projects`.
 
 ## Skill
 
@@ -86,16 +86,17 @@ To click on an element visible in a screenshot: divide the screenshot pixel coor
 
 Give the server a logger (`PlMcpServerOptions.logger`, the `MiLogger` of the middle layer) and it writes what it does; without one it writes nothing. Every entry is one string that starts with its kind and continues with `key=value` fields; a value that is not a plain token is written as a JSON string.
 
-| Kind                 | Level | When                                                                   |
-| -------------------- | ----- | ---------------------------------------------------------------------- |
-| `mcp-call`           | info  | A tool call ended. One line per call that reached its handler.         |
-| `mcp-call-failed`    | error | The call threw or returned an error; follows its `mcp-call` line.      |
-| `mcp-call-timeout`   | warn  | A wait (`await_block_done`) answered that it ran out of time.          |
-| `mcp-call-slow`      | warn  | The call took over 5 s. Not written for `await_block_done`.            |
-| `mcp-sdk-error`      | error | The MCP handler refused a request or failed outside a tool handler.    |
-| `mcp-request-failed` | error | An HTTP request failed outside the MCP handler (answered 500).         |
-| `mcp-server-start`   | info  | The server listens. The secret in the URL is replaced with `<secret>`. |
-| `mcp-server-stop`    | info  | The server stopped; `calls` is how many tool calls it served.          |
+| Kind                  | Level | When                                                                   |
+| --------------------- | ----- | ---------------------------------------------------------------------- |
+| `mcp-call`            | info  | A tool call ended. One line per call that reached its handler.         |
+| `mcp-call-failed`     | error | The call threw or returned an error; follows its `mcp-call` line.      |
+| `mcp-call-timeout`    | warn  | A wait (`await_block_done`) answered that it ran out of time.          |
+| `mcp-call-slow`       | warn  | The call took over 5 s. Not written for `await_block_done`.            |
+| `mcp-sdk-error`       | error | The MCP handler refused a request or failed outside a tool handler.    |
+| `mcp-request-failed`  | error | An HTTP request failed outside the MCP handler (answered 500).         |
+| `mcp-server-start`    | info  | The server listens. The secret in the URL is replaced with `<secret>`. |
+| `mcp-server-stop`     | info  | The server stopped; `calls` is how many tool calls it served.          |
+| `mcp-project-release` | info  | The server gave back the hold it kept on a project between calls.      |
 
 ```
 mcp-call call=mcp-1a2b3c4d#57 tool=set_block_data project=NG:0x35B1EB block=0b6d2a3e-5f0c-4c1d-9e7a-2f4b8c6d1e90 argsBytes=111 ms=107 outcome=ok resultBytes=52 inflight=0 txConflictsDuring=0
@@ -108,6 +109,8 @@ mcp-call call=mcp-1a2b3c4d#57 tool=set_block_data project=NG:0x35B1EB block=0b6d
 - `outcome`: `ok`, `error` (the handler returned `isError: true`) or `thrown`.
 - `inflight`: other calls that were being served when this one started.
 - `txConflictsDuring`: commit conflicts of the backend client between the start and the end of the call. The client counts them for all its work, so calls in flight at the same time report the same conflicts. Absent without a backend.
+
+`mcp-project-release` carries `id` (the server instance), `project` and `reason`: `idle` (no call on the project for `projectIdleReleaseMs`), `release-all` (the server stopped or was given another middle layer) or `dropped` (the hold was kept on a middle layer the server no longer uses). A hold the middle layer ends itself, because the project was deleted or the middle layer closed, writes no line.
 
 `mcp-call-failed` adds `argKeys` (the names of the top-level arguments) and `error` (the first line of the error); the lines after the first hold the whole error as it is: for a thrown one what Node writes of it (`util.inspect`: the stack, other properties and every error of the `cause` chain with its stack, six levels deep), for an error result its text, the error of a failed `transform` included.
 

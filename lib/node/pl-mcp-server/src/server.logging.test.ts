@@ -235,7 +235,10 @@ describe("the tools of the server", () => {
     const { connect, lines } = await startLogged();
     const client = await connect();
 
-    const result = await client.callTool({ name: "open_project", arguments: { projectId: 5 } });
+    const result = await client.callTool({
+      name: "get_project_overview",
+      arguments: { projectId: 5 },
+    });
 
     expect(text(result)).toContain("Input validation error");
     expect(callLines({ lines })).toEqual([]);
@@ -292,8 +295,8 @@ describe("a logger that throws", () => {
     for (const call of [
       { name: "ping", arguments: {} },
       { name: "capture_screenshot", arguments: {} },
-      { name: "open_project", arguments: { projectId: "p-1" } },
-      { name: "open_project", arguments: { projectId: 5 } },
+      { name: "get_project_overview", arguments: { projectId: "p-1" } },
+      { name: "get_project_overview", arguments: { projectId: 5 } },
     ]) {
       const answer = await broken.callTool(call);
       expect(answer).toEqual(await silent.callTool(call));
@@ -313,7 +316,7 @@ describe("a server given no logger", () => {
     for (const call of [
       { name: "ping", arguments: {} },
       { name: "capture_screenshot", arguments: {} },
-      { name: "open_project", arguments: { projectId: "p-1" } },
+      { name: "get_project_overview", arguments: { projectId: "p-1" } },
     ])
       expect(await without.callTool(call)).toEqual(await withLog.callTool(call));
     expect(callLines(logged)).toHaveLength(5);
@@ -351,7 +354,7 @@ describe("the server's own lines", () => {
     const client = await connect();
 
     await client.callTool({ name: "ping", arguments: {} });
-    await client.callTool({ name: "open_project", arguments: { projectId: secret } });
+    await client.callTool({ name: "get_project_overview", arguments: { projectId: secret } });
     await client.callTool({ name: "capture_screenshot", arguments: {} });
     await fetch(server.url, { method: "POST", headers: notJson, body: "ping" });
     await fetch(server.url, { method: "GET" });

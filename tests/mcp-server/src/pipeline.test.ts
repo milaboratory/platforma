@@ -19,7 +19,6 @@ test("await_block_done waits for completion", { timeout: 60_000 }, async () => {
     const { projectId } = parseResult(
       await client.callTool({ name: "create_project", arguments: { label: "Pipeline Test" } }),
     ) as { projectId: string };
-    await client.callTool({ name: "open_project", arguments: { projectId } });
 
     // Add enter-numbers block and set data
     const { blockId: enterId } = parseResult(
@@ -52,7 +51,6 @@ test("await_block_done waits for completion", { timeout: 60_000 }, async () => {
     expect(result.data).toEqual({ numbers: [10, 20, 30] });
 
     // Cleanup
-    await client.callTool({ name: "close_project", arguments: { projectId } });
     await client.callTool({ name: "delete_project", arguments: { projectId } });
   });
 });
@@ -62,7 +60,6 @@ test("await_block_done timeout", { timeout: 30_000 }, async () => {
     const { projectId } = parseResult(
       await client.callTool({ name: "create_project", arguments: { label: "Timeout Test" } }),
     ) as { projectId: string };
-    await client.callTool({ name: "open_project", arguments: { projectId } });
 
     const { blockId } = parseResult(
       await client.callTool({
@@ -84,7 +81,6 @@ test("await_block_done timeout", { timeout: 30_000 }, async () => {
     expect(r.isError).toBe(true);
     expect(r.content?.[0]?.text).toContain("not been started");
 
-    await client.callTool({ name: "close_project", arguments: { projectId } });
     await client.callTool({ name: "delete_project", arguments: { projectId } });
   });
 });

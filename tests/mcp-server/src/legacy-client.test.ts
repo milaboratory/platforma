@@ -78,7 +78,7 @@ test("a client of the 2025 revisions connects without a session", { timeout: 30_
 
       expect(legacy.getServerVersion()).toMatchObject(client.getServerVersion() ?? {});
       expect(legacy.getServerVersion()).toMatchObject({ name: "pl", title: "Platforma" });
-      expect(legacy.getInstructions()).toContain("open_project");
+      expect(legacy.getInstructions()).not.toContain("open_project");
       expect(legacy.getInstructions()).toBe(client.getInstructions());
 
       const legacyTools = (await legacy.listTools()).tools;
@@ -100,7 +100,6 @@ test(
         })) as {
           projectId: string;
         };
-        await call(legacy, "open_project", { projectId });
 
         const { blockId } = (await call(legacy, "add_block", {
           projectId,
@@ -132,7 +131,6 @@ test(
         };
         expect(outputs.numbers).toEqual([10, 20, 30]);
 
-        await call(legacy, "close_project", { projectId });
         await call(legacy, "delete_project", { projectId });
       });
     });
@@ -145,7 +143,6 @@ test("writes of clients of both eras carry one author id", { timeout: 60_000 }, 
       const { projectId } = (await call(client, "create_project", { label: "Author" })) as {
         projectId: string;
       };
-      await call(client, "open_project", { projectId });
       const { blockId } = (await call(client, "add_block", {
         projectId,
         label: "Enter Numbers",
@@ -175,7 +172,6 @@ test("writes of clients of both eras carry one author id", { timeout: 60_000 }, 
       expect(afterLegacy.authorId).toBe(afterModern.authorId);
       expect(afterLegacy.localVersion).toBeGreaterThan(afterModern.localVersion);
 
-      await call(client, "close_project", { projectId });
       await call(client, "delete_project", { projectId });
     });
   });

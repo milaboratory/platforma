@@ -1,4 +1,5 @@
 import type { MiLogger } from "@milaboratories/helpers";
+import type { ProjectId } from "@milaboratories/pl-model-common";
 import { inspect } from "node:util";
 import type { McpInstanceId } from "./server";
 import type { ToolRegistrar } from "./tools/types";
@@ -191,6 +192,14 @@ export class ServerLog {
           calls: this.calls,
           inflight: this.inFlight,
         })}`,
+    );
+  }
+
+  /** The server gave back its hold on a project it had kept loaded between calls. */
+  projectReleased(projectId: ProjectId, reason: string): void {
+    this.write(
+      "info",
+      () => `mcp-project-release ${fields({ id: this.instanceId, project: projectId, reason })}`,
     );
   }
 
