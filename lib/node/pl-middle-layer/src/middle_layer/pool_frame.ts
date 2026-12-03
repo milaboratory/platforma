@@ -2,22 +2,16 @@ import { Computable } from "@milaboratories/computable";
 import type { PlTreeEntry, PlTreeNodeAccessor } from "@milaboratories/pl-tree";
 import {
   extractPObjectId,
-  isColumnDiscoveredKey,
-  isColumnFilteredKey,
-  isColumnOverriddenKey,
-  parseColumnIdSafely,
   PoolEntryGuard,
-  reconstructSpecFromId,
   type ColumnRegistry,
   type ColumnUniversalId,
-  type PColumn,
-  type PColumnValues,
   type PFrameHandle,
 } from "@milaboratories/pl-model-common";
 import {
   buildColumnRegistry,
+  hasAxisFilters,
   resolveColumnSpec,
-  resolvePColumnById,
+  resolvePFrameColumnById,
 } from "../js_render/column_registry";
 import type { InternalPFrameDriver } from "../pool/driver";
 import { poolView } from "./pool_columns";
@@ -116,37 +110,18 @@ export function poolFrame(
     });
     const unique = [...new Set(ids)];
     const refused = unique.flatMap((columnId): PoolFrameRefusal[] => {
-      if (filtersAxes(columnId)) return [{ columnId, issue: "filtered" }];
+      if (hasAxisFilters(columnId)) return [{ columnId, issue: "filtered" }];
       const problem = poolColumnProblem(registry, columnId);
       return problem === undefined ? [] : [{ columnId, ...problem }];
     });
     if (refused.length > 0) return { type: "refused", refused };
 
     using guard = new PoolEntryGuard(
-      env.driverKit.pFrameDriver.createPFrame(unique.map((id) => poolFrameColumn(registry, id))),
+      env.driverKit.pFrameDriver.createPFrame(
+        unique.map((id) => resolvePFrameColumnById(registry, id)),
+      ),
     );
     ctx.addOnDestroy(guard.entry.unref);
     return { type: "ok", handle: guard.keep().key };
   });
-}
-
-/**
- * The column of the frame for `id`: its leaf's data under the spec the id gives. Unlike a block's
- * render, no query node applies the id's overrides on top, so the spec carries them itself.
- */
-function poolFrameColumn(
-  registry: ColumnRegistry<PlTreeNodeAccessor>,
-  id: ColumnUniversalId,
-): PColumn<PColumnValues | PlTreeNodeAccessor> {
-  const column = resolvePColumnById(registry, id);
-  return { ...column, spec: reconstructSpecFromId(column.spec, id) };
-}
-
-/** Whether a layer of the id filters an axis of the column under it. */
-function filtersAxes(id: ColumnUniversalId): boolean {
-  const key = parseColumnIdSafely(id);
-  if (isColumnFilteredKey(key)) return true;
-  if (isColumnDiscoveredKey(key)) return filtersAxes(key.column);
-  if (isColumnOverriddenKey(key)) return filtersAxes(key.source);
-  return false;
 }
