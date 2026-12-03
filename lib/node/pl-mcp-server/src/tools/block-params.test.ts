@@ -756,7 +756,7 @@ describe("set_block_params with a block that declares applyParams", () => {
   });
 
   test("params the block rejects are refused in the block's words", async () => {
-    const { model, calls } = applyingModel();
+    const { model } = applyingModel();
     const { project, writes } = stubProject(storage(data()), { model: async () => model });
     const text = errorText(
       await writeBlockParams(
@@ -766,7 +766,6 @@ describe("set_block_params with a block that declares applyParams", () => {
       ),
     );
     expect(text).toContain("threshold must be a number");
-    expect(calls.applyParams).toBe(0);
     expect(writes).toEqual([]);
   });
 
@@ -783,17 +782,6 @@ describe("set_block_params with a block that declares applyParams", () => {
     );
     expect(text).toContain("applyParams could not put these params onto its data");
     expect(text).toContain("cannot read this view");
-    expect(writes).toEqual([]);
-  });
-
-  test("data at another version than the model builds is refused", async () => {
-    const { model, calls } = applyingModel();
-    const { project, writes } = stubProject(storage(data(), "v1"), { model: async () => model });
-    const text = errorText(
-      await writeBlockParams(project, author, input({ params: paramsOf(data()) })),
-    );
-    expect(text).toContain("waits for a migration");
-    expect(calls.applyParams).toBe(0);
     expect(writes).toEqual([]);
   });
 

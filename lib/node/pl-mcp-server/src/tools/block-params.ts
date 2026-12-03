@@ -231,8 +231,8 @@ async function mergeParams(
 
 /**
  * The data a block that declares `applyParams` writes: `applyParams(current, p1)`, by the block's
- * own model (D-045). Refused, as the merge is, when the block rejects the params, its data waits
- * for a migration, or the new data does not give back the params `init(p1)` gives.
+ * own model (D-045), which refuses params the kind rejects and data waiting for a migration.
+ * Refused too when the new data does not give back the params `init(p1)` gives.
  */
 function appliedParams(
   model: BlockParamsModel,
@@ -240,23 +240,6 @@ function appliedParams(
   dataVersion: string,
   p1: unknown,
 ): WriteRefused | { kind: "next"; next: unknown } {
-  const theirs = model.dataOf(p1);
-  if (theirs.error !== undefined)
-    return refuse(
-      errorResult(
-        `The block does not accept these params: ${theirs.error.message}. Nothing was changed.`,
-        "get_block_params gives the current params; change them and send them whole.",
-      ),
-    );
-  if (theirs.value.dataVersion !== dataVersion)
-    return refuse(
-      errorResult(
-        `The block's data is at version ${dataVersion}; its model builds version ` +
-          `${theirs.value.dataVersion}, so the data waits for a migration. Nothing was changed.`,
-        USE_SET_BLOCK_DATA,
-      ),
-    );
-
   const next = model.applyParams({ dataVersion, data: current }, p1);
   if (next.error !== undefined)
     return refuse(
@@ -269,6 +252,15 @@ function appliedParams(
 
   // The law the server keeps checking: params put onto any data project back as they do onto
   // the defaults. A block that breaks it would write data that does not say what was asked.
+  const theirs = model.dataOf(p1);
+  if (theirs.error !== undefined)
+    return refuse(
+      errorResult(
+        `The block's model cannot build its data from these params: ${theirs.error.message}. ` +
+          "Nothing was changed.",
+        USE_SET_BLOCK_DATA,
+      ),
+    );
   const refused = givesParamsBack(model, theirs.value, next.value, (paths) =>
     errorResult(
       "The block's applyParams does not give its params back: the data it builds from the " +
