@@ -20,7 +20,7 @@ import { z } from "zod";
  * nested in it stay as written. A PlRef, as an object or as JSON, becomes its `GlobalPObjectId`,
  * without `requireEnrichments`.
  */
-export function parseColumnId(raw: unknown): ColumnUniversalId | undefined {
+export function columnIdFromAgent(raw: unknown): ColumnUniversalId | undefined {
   const key = typeof raw === "string" ? peelJsonLayers(raw)?.value : raw;
   if (isPlRef(key)) return createGlobalPObjectId(key.blockId, key.name) as ColumnUniversalId;
   return isColumnUniversalKey(key) ? stringifyColumnId(key) : undefined;
@@ -71,10 +71,10 @@ const plRefObject = z.object({
 
 /**
  * A column id argument of a tool: any `ColumnUniversalId`, escaped or not, or a PlRef object.
- * The tool receives it as {@link parseColumnId} gives it; anything else is refused with a message.
+ * The tool receives it as {@link columnIdFromAgent} gives it; anything else is refused with a message.
  */
 export const columnIdInput = z.union([z.string(), plRefObject]).transform((raw, ctx) => {
-  const id = parseColumnId(raw);
+  const id = columnIdFromAgent(raw);
   if (id !== undefined) return id;
   ctx.addIssue({
     code: "custom",
