@@ -452,6 +452,49 @@ describe("read_file", () => {
     expect(r).toContain("took too long or was cancelled");
   });
 
+  test("a local read is not started once the signal has aborted", async () => {
+    const h = uploadHandle("/mnt/slow/a.csv");
+    const { ls } = fakeLs({}, { [h]: Buffer.from("a,b\n") });
+    const controller = new AbortController();
+    ls.getLocalFileSize = async () => {
+      controller.abort();
+      return 4;
+    };
+    let asked = false;
+    ls.getLocalFileContent = async () => {
+      asked = true;
+      return new Uint8Array(0);
+    };
+    const r = out(await readFileResult(ls, noBlob, { handle: h }, controller.signal));
+    expect(r).toMatch(/^ERROR: Read failed: /);
+    expect(r).toContain("took too long or was cancelled");
+    expect(asked).toBe(false);
+  });
+
+  test("a cancel while the handle resolves leaves no unhandled rejection", async () => {
+    const h = uploadHandle("/mnt/gone/b.csv");
+    const { ls } = fakeLs({}, { [h]: Buffer.from("a,b\n") });
+    const controller = new AbortController();
+    ls.getLocalFileSize = async () => {
+      controller.abort();
+      return 4;
+    };
+    ls.getLocalFileContent = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      throw new Error("disk gone");
+    };
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      const r = out(await readFileResult(ls, noBlob, { handle: h }, controller.signal));
+      expect(r).toMatch(/^ERROR: Read failed: /);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
+  });
+
   test("an index:// handle is refused with the way to its content", async () => {
     const { ls } = fakeLs();
     const r = out(await readFileResult(ls, noBlob, { handle: indexHandle("x") }, signal));
