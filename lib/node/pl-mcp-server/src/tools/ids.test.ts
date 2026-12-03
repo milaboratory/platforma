@@ -7,7 +7,7 @@ import {
   createLocalPObjectId,
 } from "@milaboratories/pl-model-common";
 import { describe, expect, test } from "vitest";
-import { columnIdInput, frameColumnIdInput, parseColumnId } from "./ids";
+import { columnIdFromAgent, columnIdInput, frameColumnIdInput } from "./ids";
 
 const GLOBAL = createGlobalPObjectId("block1", "clones");
 const LOCAL = createLocalPObjectId(["outputs", "frame"], "clones");
@@ -21,39 +21,39 @@ const OVERRIDDEN = createColumnOverriddenId({
   specOverrides: { annotations: { "pl7.app/label": "Clones" } },
 });
 
-describe("parseColumnId", () => {
+describe("columnIdFromAgent", () => {
   test("a canonical id is kept as it is", () => {
-    for (const id of [GLOBAL, LOCAL]) expect(parseColumnId(id)).toBe(id);
+    for (const id of [GLOBAL, LOCAL]) expect(columnIdFromAgent(id)).toBe(id);
   });
 
   test("other spacing or key order is canonicalised", () => {
-    expect(parseColumnId('{ "name": "clones", "blockId": "block1", "__isRef": true }')).toBe(
+    expect(columnIdFromAgent('{ "name": "clones", "blockId": "block1", "__isRef": true }')).toBe(
       GLOBAL,
     );
-    expect(parseColumnId(JSON.stringify(JSON.parse(LOCAL), null, 2))).toBe(LOCAL);
+    expect(columnIdFromAgent(JSON.stringify(JSON.parse(LOCAL), null, 2))).toBe(LOCAL);
   });
 
   test("an id escaped once or twice is peeled", () => {
-    expect(parseColumnId(JSON.stringify(GLOBAL))).toBe(GLOBAL);
-    expect(parseColumnId(JSON.stringify(JSON.stringify(DISCOVERED)))).toBe(DISCOVERED);
+    expect(columnIdFromAgent(JSON.stringify(GLOBAL))).toBe(GLOBAL);
+    expect(columnIdFromAgent(JSON.stringify(JSON.stringify(DISCOVERED)))).toBe(DISCOVERED);
   });
 
   test("a PlRef object, or one requiring enrichments, is its GlobalPObjectId", () => {
     const ref = { __isRef: true, blockId: "block1", name: "clones" } as const;
-    expect(parseColumnId(ref)).toBe(GLOBAL);
-    expect(parseColumnId({ ...ref, requireEnrichments: true })).toBe(GLOBAL);
-    expect(parseColumnId(JSON.stringify({ ...ref, requireEnrichments: true }))).toBe(GLOBAL);
+    expect(columnIdFromAgent(ref)).toBe(GLOBAL);
+    expect(columnIdFromAgent({ ...ref, requireEnrichments: true })).toBe(GLOBAL);
+    expect(columnIdFromAgent(JSON.stringify({ ...ref, requireEnrichments: true }))).toBe(GLOBAL);
   });
 
   test("discovered, filtered and overridden ids stay canonical", () => {
-    for (const id of [DISCOVERED, FILTERED, OVERRIDDEN]) expect(parseColumnId(id)).toBe(id);
+    for (const id of [DISCOVERED, FILTERED, OVERRIDDEN]) expect(columnIdFromAgent(id)).toBe(id);
   });
 
   test("anchored ids, column value ids and free text are refused", () => {
     const anchored = JSON.stringify({ name: "clones", domainAnchor: "main", axes: [] });
     const value = createColumnValueId({ column: GLOBAL, value: "s1" });
     for (const raw of [anchored, value, "clones", "", "{not json", 42, null])
-      expect(parseColumnId(raw)).toBeUndefined();
+      expect(columnIdFromAgent(raw)).toBeUndefined();
   });
 });
 
