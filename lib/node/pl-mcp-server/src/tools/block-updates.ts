@@ -17,7 +17,7 @@ import {
   type ReadinessBlocker,
   unknownBlockResult,
 } from "./readiness";
-import { clampWait, type WaitContext, withDeadline } from "./settle";
+import { clampWait, progressReporter, withDeadline } from "./settle";
 import { clip } from "./tokens";
 import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, RESULT_CHAR_LIMIT, textResult } from "./types";
@@ -683,32 +683,6 @@ function isSameRegistryPack(current: BlockPackSpec | undefined, target: BlockPac
   );
 }
 
-/**
- * A progress callback for {@link UpdateBlocksOptions.onProgress} that sends a progress
- * notification for every count it is given, when the request asked for progress (carries a
- * `progressToken`); `undefined` otherwise. A count that is not above the last one sent sends
- * nothing, so the progress a client sees only grows.
- */
-export function countProgressReporter(
-  ctx: WaitContext | undefined,
-): ((done: number, total: number, message: string) => void) | undefined {
-  const token = ctx?.mcpReq._meta?.progressToken;
-  if (ctx === undefined || token === undefined) return undefined;
-  let lastSent = -1;
-  return (done, total, message) => {
-    if (done <= lastSent) return;
-    lastSent = done;
-    ctx.mcpReq
-      .notify({
-        method: "notifications/progress",
-        params: { progressToken: token, progress: done, total, message },
-      })
-      .catch(() => {
-        // the client went away; the call ends on the abort signal
-      });
-  };
-}
-
 export const updateTargetInput = z.union([
   z.enum(["recommended", "patch", "minor", "major"]),
   updateBlockSpecInput,
@@ -825,7 +799,7 @@ export function registerBlockUpdateTools(server: ToolRegistrar, ctx: ToolContext
           author: ctx.getAuthorMarker,
           timeoutMs: clampWait(timeout, AWAIT_DEFAULT_MS, AWAIT_MIN_MS, AWAIT_MAX_MS),
           signal: call.mcpReq.signal,
-          onProgress: countProgressReporter(call),
+          onProgress: progressReporter(call, "Updating blocks", 1),
         }),
       );
     },

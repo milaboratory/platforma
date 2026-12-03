@@ -5,7 +5,6 @@ import type { BlockPackSpec, BlockPackSpecAny } from "@milaboratories/pl-middle-
 import { UNSUPPORTED_BLOCK_API_TEXT } from "./block-api";
 import {
   blockUpdatesOf,
-  countProgressReporter,
   listBlockUpdates,
   type UpdateBlocksInput,
   type UpdateBlocksOptions,
@@ -20,7 +19,7 @@ import {
   updateTargetInput,
 } from "./block-updates";
 import type { ReadinessOverviewBlock } from "./readiness";
-import type { WaitContext } from "./settle";
+import { progressReporter, type WaitContext } from "./settle";
 import { updateBlockSpecInput } from "./blocks";
 import { RESULT_CHAR_LIMIT } from "./types";
 import { oneAtATime } from "./block-state";
@@ -541,7 +540,7 @@ describe("update_blocks", () => {
         },
       },
     };
-    const report = countProgressReporter(ctx);
+    const report = progressReporter(ctx, "Updating blocks", 1);
     const { project } = fakeProject([upgradable("a"), block("b"), upgradable("c")]);
     await run(
       project,
@@ -562,7 +561,6 @@ describe("update_blocks", () => {
     );
     expect(sent.map((p) => p.progress)).toEqual([1, 2, 3]);
     expect(sent.every((p) => p.total === 3)).toBe(true);
-    expect(countProgressReporter(undefined)).toBeUndefined();
   });
 
   test("refuses unclear input and unknown blocks before changing anything", async () => {

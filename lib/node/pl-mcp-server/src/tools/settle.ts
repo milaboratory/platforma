@@ -279,32 +279,28 @@ export type WaitContext = {
 const PROGRESS_INTERVAL_MS = 5000;
 
 /**
- * Returns a progress callback for {@link SettleOptions.onProgress} that sends a progress
- * notification at most every {@link PROGRESS_INTERVAL_MS}, when the request asked for progress
- * (carries a `progressToken`); `undefined` otherwise. Progress counts milliseconds waited; a
- * call with no more time waited than the last one sent sends nothing, so the progress a client
- * sees only grows. `message` is the default text; a call may give its own (a later phase of the
- * same wait).
+ * Returns a progress callback (for {@link SettleOptions.onProgress} and the like) that sends a
+ * progress notification once the progress grew by at least `step` since the last one sent, when
+ * the request asked for progress (carries a `progressToken`); `undefined` otherwise. By default
+ * progress counts milliseconds waited, sent at most every {@link PROGRESS_INTERVAL_MS}; a count
+ * of items takes a `step` of 1. The progress a client sees only grows. `message` is the default
+ * text; a call may give its own (a later phase of the same wait).
  */
 export function progressReporter(
   ctx: WaitContext | undefined,
   message: string,
-): ((elapsedMs: number, timeoutMs: number, phase?: string) => void) | undefined {
+  step: number = PROGRESS_INTERVAL_MS,
+): ((progress: number, total: number, phase?: string) => void) | undefined {
   const token = ctx?.mcpReq._meta?.progressToken;
   if (ctx === undefined || token === undefined) return undefined;
   let lastSent = 0;
-  return (elapsedMs, timeoutMs, phase) => {
-    if (elapsedMs - lastSent < PROGRESS_INTERVAL_MS) return;
-    lastSent = elapsedMs;
+  return (progress, total, phase) => {
+    if (progress - lastSent < step) return;
+    lastSent = progress;
     ctx.mcpReq
       .notify({
         method: "notifications/progress",
-        params: {
-          progressToken: token,
-          progress: elapsedMs,
-          total: timeoutMs,
-          message: phase ?? message,
-        },
+        params: { progressToken: token, progress, total, message: phase ?? message },
       })
       .catch(() => {
         // the client went away; the wait ends on the abort signal
