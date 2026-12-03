@@ -476,15 +476,20 @@ function localSource(
     size,
     read: (range) =>
       raceAbort(
-        ls.getLocalFileContent(handle, { offset: range.from, length: range.to - range.from }),
+        () => ls.getLocalFileContent(handle, { offset: range.from, length: range.to - range.from }),
         signal,
       ),
   };
 }
 
-/** `work`, or a rejection with the reason of `signal` when it aborts first. */
-function raceAbort<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+/**
+ * The result of `start()`, or a rejection with the reason of `signal` when it aborts first. An
+ * aborted signal does not start the work; a work that fails after the abort fails unobserved.
+ */
+function raceAbort<T>(start: () => Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) return Promise.reject(signal.reason);
+  const work = start();
+  work.catch(() => {});
   return new Promise<T>((resolve, reject) => {
     const onAbort = () => reject(signal.reason);
     signal.addEventListener("abort", onAbort, { once: true });
