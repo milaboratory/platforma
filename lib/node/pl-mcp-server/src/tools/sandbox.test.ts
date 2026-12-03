@@ -223,6 +223,74 @@ describe("safeEval", () => {
     expect(await safeEval("data.hasOwnProperty('a')", { data }, TIMEOUT)).toBe(true);
   });
 
+  describe("keeps the writes of an expression, as on a plain object", () => {
+    const current = () => ({ x: 1, nested: { y: 1 }, list: [1], gone: true });
+    /** Runs the statements `body` and returns `variable` after them. */
+    const after = (variable: string, body: string) =>
+      safeEval(`(() => { ${body}; return ${variable}; })()`, { [variable]: current() }, TIMEOUT);
+
+    // `outputs` as a read transform names it, `data` as an update of the block's data does.
+    describe.each(["outputs", "data"])("of %s", (v) => {
+      it("an assignment", async () => {
+        expect(await after(v, `${v}.x = 2`)).toEqual({ ...current(), x: 2 });
+      });
+
+      it("a nested assignment, before and after a change of the record itself", async () => {
+        expect(await after(v, `${v}.nested.y = 2`)).toEqual({ ...current(), nested: { y: 2 } });
+        expect(await after(v, `${v}.nested.y = 2; ${v}.x = 2; ${v}.nested.z = 3`)).toEqual({
+          ...current(),
+          x: 2,
+          nested: { y: 2, z: 3 },
+        });
+      });
+
+      it("a delete", async () => {
+        const { gone: _, ...rest } = current();
+        expect(await after(v, `delete ${v}.gone`)).toEqual(rest);
+        expect(
+          await safeEval(`delete ${v}.gone && "gone" in ${v}`, { [v]: current() }, TIMEOUT),
+        ).toBe(false);
+      });
+
+      it("an added key", async () => {
+        expect(await after(v, `${v}.added = 3`)).toEqual({ ...current(), added: 3 });
+      });
+
+      it("a push to an array", async () => {
+        expect(await after(v, `${v}.list.push(2)`)).toEqual({ ...current(), list: [1, 2] });
+      });
+
+      it("the keys and a spread after writes", async () => {
+        const writes = `${v}.x = 2; delete ${v}.gone; ${v}.added = 3`;
+        expect(await after(v, writes)).toEqual({
+          x: 2,
+          nested: { y: 1 },
+          list: [1],
+          added: 3,
+        });
+        expect(
+          await safeEval(
+            `(() => { ${writes}; return Object.keys(${v}); })()`,
+            { [v]: current() },
+            TIMEOUT,
+          ),
+        ).toEqual(["x", "nested", "list", "added"]);
+        expect(
+          await safeEval(
+            `(() => { ${writes}; return { ...${v} }; })()`,
+            { [v]: current() },
+            TIMEOUT,
+          ),
+        ).toEqual({ x: 2, nested: { y: 1 }, list: [1], added: 3 });
+      });
+
+      it("a frozen record and an assigned variable", async () => {
+        expect(await after(v, `${v}.x = 2; Object.freeze(${v})`)).toEqual({ ...current(), x: 2 });
+        expect(await after(v, `${v} = { ...${v}, x: 2 }`)).toEqual({ ...current(), x: 2 });
+      });
+    });
+  });
+
   it("says how to read less when the values do not fit in the sandbox", async () => {
     const big = "x".repeat(20 * 1024 * 1024);
     const outputs = { qc: { ok: true, value: 7 }, table: { ok: true, value: big } };

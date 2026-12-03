@@ -389,6 +389,16 @@ describe("read_file", () => {
     expect(Buffer.from(r.base64, "base64")).toEqual(Buffer.from([0xa9, 0x20, 0x7a]));
   });
 
+  test("a base64 read takes the length it asks for, down to 1 byte", async () => {
+    const h = uploadHandle("/data/u.bin");
+    const { ls } = fakeLs({}, { [h]: Buffer.from([0x80, 0x81, 0x82, 0x83, 0x84, 0x85]) });
+    const r = out(
+      await readFileResult(ls, noBlob, { handle: h, offset: 2, length: 1, base64: true }, signal),
+    );
+    expect(r).toMatchObject({ offset: 2, bytesRead: 1, nextOffset: 3, encoding: "binary" });
+    expect(Buffer.from(r.base64, "base64")).toEqual(Buffer.from([0x82]));
+  });
+
   test("text reads of the shortest length walk the file to its end in whole characters", async () => {
     const h = uploadHandle("/data/u.txt");
     const content = Buffer.from("aé z😀!");
