@@ -291,7 +291,7 @@ describe.each(eras)("to a $era client", (era) => {
 
     // Every schema is sent to the agent at the start of each session. A sub-schema used at several
     // places is inlined at each of them unless it has an id, which once made list_pool_columns
-    // 40,817 characters. The largest schema is list_pool_columns at about 6,700 characters; 8,000
+    // 40,817 characters. The largest schema is list_pool_columns at about 4,500 characters; 8,000
     // leaves it room to grow by a few arguments, while an inlined selector or filter tree (several
     // times larger) does not fit.
     test("no argument schema is larger than 8,000 characters", () => {
