@@ -4,9 +4,9 @@ import {
   getFileNameFromHandle,
   type ImportFileHandle,
 } from "@milaboratories/pl-model-common";
+import { isPlainObject } from "es-toolkit";
 import { awaitChangeOrWake, withDeadline } from "./settle";
 import { clip } from "./tokens";
-import { isRecord } from "./value-outline";
 
 /** The most unfinished or failed imports a block view lists one by one. */
 export const MAX_IMPORT_ENTRIES = 20;
@@ -67,7 +67,7 @@ export function isImportProgress(v: unknown): v is Record<string, unknown> & {
   done: boolean;
   isUpload: boolean;
 } {
-  return isRecord(v) && typeof v.done === "boolean" && typeof v.isUpload === "boolean";
+  return isPlainObject(v) && typeof v.done === "boolean" && typeof v.isUpload === "boolean";
 }
 
 const IMPORT_HANDLE_RE = /^(upload:\/\/upload\/|index:\/\/index\/)/;
@@ -91,7 +91,7 @@ function stateOf(p: Record<string, unknown>): ImportState {
   if (p.done === true) return "done";
   if (p.isUpload === true && p.isUploadSignMatch === false) return "foreign";
   if (typeof p.lastError === "string" && p.lastError !== "") return "failed";
-  const status = isRecord(p.status) ? p.status : undefined;
+  const status = isPlainObject(p.status) ? p.status : undefined;
   const progress = typeof status?.progress === "number" ? status.progress : 0;
   const processed = typeof status?.bytesProcessed === "number" ? status.bytesProcessed : 0;
   return progress > 0 || processed > 0 ? "inProgress" : "notStarted";
@@ -115,7 +115,7 @@ export function collectImports(outputs: Record<string, unknown> | undefined): Im
   const walk = (output: string, v: unknown, path: string, depth: number, file?: string) => {
     if (++nodes > MAX_NODES || depth > MAX_DEPTH) return;
     if (isImportProgress(v)) {
-      const status = isRecord(v.status) ? v.status : undefined;
+      const status = isPlainObject(v.status) ? v.status : undefined;
       const entry: ImportEntry = {
         output,
         path: path === "" ? "(value)" : path,
@@ -137,14 +137,14 @@ export function collectImports(outputs: Record<string, unknown> | undefined): Im
       v.forEach((item, i) => walk(output, item, `${path}[${i}]`, depth + 1, pairFile));
       return;
     }
-    if (isRecord(v)) {
+    if (isPlainObject(v)) {
       for (const [key, item] of Object.entries(v))
         walk(output, item, keyPath(path, key), depth + 1, fileNameOfHandle(key));
     }
   };
 
   for (const [key, out] of Object.entries(outputs)) {
-    if (!isRecord(out) || out.ok !== true) continue;
+    if (!isPlainObject(out) || out.ok !== true) continue;
     walk(key, out.value, "", 0);
   }
   return found;
@@ -223,7 +223,9 @@ export async function unfinishedImportsOfProject(project: ImportsProject): Promi
     if (block.calculationStatus !== "Running") continue;
     try {
       const state = await project.getBlockState(asBlockId(block.id)).getValue();
-      pending += unfinishedImports(importsOf(isRecord(state.outputs) ? state.outputs : undefined));
+      pending += unfinishedImports(
+        importsOf(isPlainObject(state.outputs) ? state.outputs : undefined),
+      );
     } catch {
       // a block removed meanwhile, or outputs that fail as a whole: nothing to wait for here
     }
