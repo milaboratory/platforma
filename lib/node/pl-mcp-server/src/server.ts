@@ -28,10 +28,6 @@ import { registerUIInteractionTools } from "./tools/ui-interaction";
 
 export interface PlMcpServerCallbacks {
   onProjectCreated?: (projectId: ProjectId) => void | Promise<void>;
-  /** @deprecated Never called: the server has no tool that opens a project. */
-  onProjectOpened?: (projectId: ProjectId) => void | Promise<void>;
-  /** @deprecated Never called: the server has no tool that closes a project. */
-  onProjectClosed?: (projectId: ProjectId) => void | Promise<void>;
   onProjectDeleted?: (projectId: ProjectId) => void | Promise<void>;
   /** Capture the current application window as a PNG screenshot. Returns base64-encoded PNG. */
   captureScreenshot?: () => Promise<string>;
