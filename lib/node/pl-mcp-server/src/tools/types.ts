@@ -14,7 +14,6 @@ import type {
   ToolAnnotations,
   ToolCallback,
 } from "@modelcontextprotocol/server";
-import type { OwnedHandle } from "../handle-owners";
 import type { McpInstanceId, PlMcpServerCallbacks } from "../server";
 import { jsonChars, outlineValue, stripBytes } from "./value-outline";
 
@@ -29,19 +28,6 @@ export interface ToolContext {
    * while `fn` runs, so neither the application nor anyone else can unload it under the call.
    */
   withProject: <T>(projectId: ProjectId, fn: (project: Project) => Promise<T>) => Promise<T>;
-  /**
-   * Records the project as an owner of every PFrame, PTable or blob handle in `outputs`, the
-   * outputs of one of its blocks. Tools that return block outputs call it, so a later read of a
-   * handle can hold a project it came from.
-   */
-  rememberHandles: (projectId: ProjectId, outputs: unknown) => void;
-  /**
-   * Runs `fn`, a read of a PFrame, PTable or blob handle, holding a project the handle was
-   * recorded for by {@link rememberHandles}: a loaded one first, else, for a table handle, the most
-   * recent. With no owner to hold `fn` runs holding nothing, and the driver alone decides whether
-   * the handle still works.
-   */
-  withHandleProject: <T>(handle: OwnedHandle, fn: () => Promise<T>) => Promise<T>;
   /** The holder of this server's holds, as the middle layer's `projectHolders` lists them. */
   projectHolder: ProjectHolder;
   callbacks: PlMcpServerCallbacks;
@@ -140,6 +126,15 @@ export const hints = {
     openWorldHint: false,
   },
 } as const satisfies Record<string, ToolHints>;
+
+/** How long one driver read of a tool (a table, a column's values, a file) may take. */
+export const READ_TIMEOUT_MS = 60_000;
+
+/** The signal of one driver read: the tool call's, and {@link READ_TIMEOUT_MS}. */
+export function readSignal(callSignal: AbortSignal | undefined): AbortSignal {
+  const timeout = AbortSignal.timeout(READ_TIMEOUT_MS);
+  return callSignal === undefined ? timeout : AbortSignal.any([callSignal, timeout]);
+}
 
 /** The most characters the text of a tool result may have. */
 export const RESULT_CHAR_LIMIT = 60_000;

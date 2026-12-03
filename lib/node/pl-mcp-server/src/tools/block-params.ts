@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { BlockId } from "@milaboratories/pl-model-common";
 import type {
   BlockPackSpecAny,
@@ -26,7 +27,7 @@ import {
   WRITE_WAIT_MIN_MS,
   writeBlockData,
 } from "./block-state";
-import { deepEqual, diffValues, readStorageView } from "./block-storage";
+import { diffValues, readStorageView } from "./block-storage";
 import { clampWait } from "./settle";
 import { safeEval } from "./sandbox";
 import { unsupportedBlockApiResult } from "./block-api";
@@ -87,29 +88,13 @@ const setBlockParamsInput = z.object({
 export type SetBlockParamsInput = z.infer<typeof setBlockParamsInput>;
 
 /**
- * Writes a block's configuration as its kind's params and returns the result of the tool:
- * {@link writeBlockParams} without waiting for the block.
- */
-export async function setBlockParams(
-  project: BlockParamsProject,
-  author: AuthorMarker,
-  input: Omit<SetBlockParamsInput, "projectId" | "wait" | "timeout">,
-) {
-  const outcome = await writeBlockParams(project, author, input);
-  if (outcome.kind === "refused") return outcome.result;
-  return textResult({ ok: true, ...(outcome.unchanged ? { unchanged: true } : {}) });
-}
-
-/**
  * Writes a block's configuration as its kind's params (D-040, Q-047). The new data is a three-way
  * merge ({@link mergeThreeWay}): base `init(p0)` from the current params `p0 = templateParams(data)`,
  * theirs `init(p1)` from the new params, ours the current data. Refused, with nothing written, when
  * the block gives no params, its data waits for a migration, the kind rejects `p1`, the merge
  * conflicts, or the merged data does not give back the params of `init(p1)`.
  *
- * The write is {@link writeBlockData}'s: one at a time per block, on the condition that the data
- * is still the one the merge was computed from; a retry derives `p0` and merges again on the newer
- * data, and runs `update` again on the newer params.
+ * The write is {@link writeBlockData}'s: one at a time per block.
  */
 export async function writeBlockParams(
   project: BlockParamsProject,
@@ -126,12 +111,10 @@ export async function writeBlockParams(
       ),
     );
 
-  let model: Promise<BlockParamsModel> | undefined;
   const computeNext: ComputeNext = async (current, rawStorage) => {
     let found: BlockParamsModel;
     try {
-      model ??= project.getBlockParamsModel(blockId);
-      found = await model;
+      found = await project.getBlockParamsModel(blockId);
     } catch (e: unknown) {
       const unsupported = unsupportedBlockApiResult(e);
       if (unsupported) return refuse(unsupported);
@@ -233,7 +216,7 @@ async function mergeParams(
         USE_SET_BLOCK_DATA,
       ),
     );
-  if (!deepEqual(wanted.value, got.value))
+  if (!isDeepStrictEqual(wanted.value, got.value))
     return refuse(
       errorResult(
         "The block's data merged with the new params would not give these params back; they " +
@@ -512,7 +495,7 @@ export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext
         "does not.\n\n" +
         "By default the call then waits (up to `timeout`) for the block's outputs to settle on " +
         "the new data, as set_block_data does.\n\n" +
-        "Result: `{ ok, unchanged?, settled, waitedMs, readiness, outputs, outputsNote?, superseded?, " +
+        "Result: `{ ok, unchanged?, settled, waitedMs, readiness, outputs, outputsNote?, " +
         "note? }`, " +
         "as set_block_data gives them, without the changed paths.",
       inputSchema: setBlockParamsInput,
@@ -533,8 +516,6 @@ export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext
               WRITE_WAIT_MIN_MS,
               WRITE_WAIT_MAX_MS,
             ),
-            // A skipped write leaves no marker to wait for.
-            expectAuthor: outcome.unchanged ? undefined : author,
             call,
             notePrerun: true,
           })),

@@ -1,4 +1,5 @@
-import { childPath, deepEqual, ownValue } from "./block-storage";
+import { isDeepStrictEqual } from "node:util";
+import { childPath, ownValue } from "./block-storage";
 import { isRecord } from "./value-outline";
 
 /** The outcome of {@link mergeThreeWay}. */
@@ -38,7 +39,7 @@ export function mergeThreeWay(base: unknown, theirs: unknown, ours: unknown): Me
 
 function same(a: Slot, b: Slot): boolean {
   if (a === ABSENT || b === ABSENT) return a === b;
-  return deepEqual(a, b);
+  return isDeepStrictEqual(a, b);
 }
 
 function mergeAt(path: string, base: Slot, theirs: Slot, ours: Slot, conflicts: string[]): Slot {

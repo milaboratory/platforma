@@ -7,32 +7,6 @@
 /** What binary data is replaced with in a tool result. */
 export type BytesStub = { bytes: number };
 
-/**
- * The smallest index-keyed object (`{"0": 137, "1": 80, …}`, what `JSON.stringify` makes of a
- * `Uint8Array`) taken for bytes. Below it an object of small integers keyed by indexes can be data.
- */
-const MIN_INDEX_KEYED_BYTES = 16;
-
-function isByte(v: unknown): boolean {
-  return typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 255;
-}
-
-/** `{type: "Buffer", data: [bytes]}`, what `JSON.stringify` makes of a Node `Buffer`. */
-function isBufferJson(v: Record<string, unknown>): v is { type: "Buffer"; data: number[] } {
-  const keys = Object.keys(v);
-  return keys.length === 2 && v.type === "Buffer" && Array.isArray(v.data) && v.data.every(isByte);
-}
-
-/** The length of an object keyed `"0"`…`"n-1"` with byte values, or `undefined` for any other. */
-function indexKeyedBytesLength(v: Record<string, unknown>): number | undefined {
-  const keys = Object.keys(v);
-  if (keys.length < MIN_INDEX_KEYED_BYTES) return undefined;
-  for (let i = 0; i < keys.length; i++) {
-    if (keys[i] !== String(i) || !isByte(v[keys[i]])) return undefined;
-  }
-  return keys.length;
-}
-
 /** Whether `v` is an object other than an array, read as a record of its keys. */
 export function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
@@ -44,40 +18,17 @@ function hasToJson(v: object): boolean {
 }
 
 /**
- * The size in bytes of `v` when it is binary data as {@link stripBytes} recognizes it: a typed array
- * or Buffer, an `ArrayBuffer`, a Buffer's `{type: "Buffer", data: [...]}` or a typed array's
- * `{"0": …, "1": …}` of at least 16 bytes. `undefined` for any other value.
- */
-export function bytesLength(v: unknown): number | undefined {
-  if (v === null || typeof v !== "object") return undefined;
-  if (ArrayBuffer.isView(v)) return v.byteLength;
-  if (v instanceof ArrayBuffer) return v.byteLength;
-  if (!isRecord(v) || hasToJson(v)) return undefined;
-  if (isBufferJson(v)) return v.data.length;
-  return indexKeyedBytesLength(v);
-}
-
-/** Whether `v` has exactly the shape binary data is shown as: `{bytes: <number>}`. */
-export function isBytesStub(v: unknown): v is BytesStub {
-  if (!isRecord(v)) return false;
-  const keys = Object.keys(v);
-  return keys.length === 1 && keys[0] === "bytes" && typeof v.bytes === "number";
-}
-
-/**
- * Returns `value` with every piece of binary data replaced by `{bytes: N}`: typed arrays and
- * Buffers, `ArrayBuffer`s, and the JSON forms such data takes after it went through JSON (a Buffer's
- * `{type: "Buffer", data: [...]}`, a typed array's `{"0": …, "1": …}` of at least 16 bytes). Plain
- * arrays of numbers are left alone: nothing tells them from data. Parts that hold no binary data
- * are returned as they are, not copied.
+ * Returns `value` with every piece of live binary data replaced by `{bytes: N}`: typed arrays,
+ * Buffers and `ArrayBuffer`s. What such data became after it went through JSON is plain data and
+ * stays. Parts that hold no binary data are returned as they are, not copied.
  */
 export function stripBytes(value: unknown): unknown {
   const inProgress = new Set<object>();
 
   function walk(v: unknown): unknown {
     if (v === null || typeof v !== "object") return v;
-    const bytes = bytesLength(v);
-    if (bytes !== undefined) return { bytes } satisfies BytesStub;
+    if (ArrayBuffer.isView(v)) return { bytes: v.byteLength } satisfies BytesStub;
+    if (v instanceof ArrayBuffer) return { bytes: v.byteLength } satisfies BytesStub;
     if (hasToJson(v)) return v;
     // A cycle cannot be serialized anyway; leave it for JSON.stringify to report.
     if (inProgress.has(v)) return v;
@@ -95,12 +46,11 @@ export function stripBytes(value: unknown): unknown {
         return out ?? v;
       }
       if (!isRecord(v)) return v;
-      const record = v;
       let out: Record<string, unknown> | undefined;
-      for (const [key, item] of Object.entries(record)) {
+      for (const [key, item] of Object.entries(v)) {
         const next = walk(item);
         if (next !== item) {
-          out ??= { ...record };
+          out ??= { ...v };
           out[key] = next;
         }
       }

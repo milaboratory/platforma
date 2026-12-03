@@ -1,6 +1,5 @@
 import { asBlockId, type BlockId, type ProjectId } from "@milaboratories/pl-model-common";
 import type { BlockReadiness, BlockStateOverview } from "@milaboratories/pl-middle-layer";
-import { clip } from "./tokens";
 import { errorResult } from "./types";
 
 /**
@@ -22,12 +21,6 @@ export function blockStatus(
   if (b.calculationStatus === "Done" && !b.stale) return b.outputErrors ? "failed" : "up-to-date";
   return b.canRun ? "ready" : "blocked";
 }
-
-/** The most issues (blockers and warnings together) a readiness lists. */
-export const MAX_READINESS_ISSUES = 20;
-
-/** The most characters of one readiness message. */
-export const READINESS_MESSAGE_CHARS = 500;
 
 /** One thing that keeps a block from running. */
 export type ReadinessBlocker = {
@@ -62,8 +55,6 @@ export type Readiness = {
   prerun?: "staged" | "skipped" | "blocked" | "failed";
   /** Why the pre-run does not run on the current data, in the model's words where it has them. */
   prerunReason?: string;
-  /** How many issues were left out past {@link MAX_READINESS_ISSUES}. */
-  moreIssues?: number;
 };
 
 /** What {@link buildReadiness} reads of a block of the project overview. */
@@ -139,31 +130,13 @@ export function buildReadiness(
     const { prerun } = model;
     readiness.prerun = prerun.type;
     if (prerun.type === "blocked" || prerun.type === "failed")
-      readiness.prerunReason = clip(prerun.error, READINESS_MESSAGE_CHARS);
+      readiness.prerunReason = prerun.error;
     else if (prerun.type === "skipped")
       readiness.prerunReason = "The block's model gives no pre-run args for this data.";
     if (prerun.type !== "failed")
       for (const issue of prerun.issues) if (issue.severity !== "error") warn(issue.message);
   }
-  return boundIssues(readiness);
-}
-
-/** Cuts the messages and keeps at most {@link MAX_READINESS_ISSUES} issues, blockers first. */
-function boundIssues(readiness: Readiness): Readiness {
-  const total = readiness.blockers.length + readiness.warnings.length;
-  const blockers = readiness.blockers
-    .slice(0, MAX_READINESS_ISSUES)
-    .map((b) => ({ ...b, message: clip(b.message, READINESS_MESSAGE_CHARS) }));
-  const warnings = readiness.warnings
-    .slice(0, MAX_READINESS_ISSUES - blockers.length)
-    .map((w) => clip(w, READINESS_MESSAGE_CHARS));
-  const kept = blockers.length + warnings.length;
-  return {
-    ...readiness,
-    blockers,
-    warnings,
-    ...(kept < total ? { moreIssues: total - kept } : {}),
-  };
+  return readiness;
 }
 
 /** The error of a tool given a block id the project does not have. */

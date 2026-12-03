@@ -87,7 +87,7 @@ export function registerProjectTools(server: ToolRegistrar, ctx: ToolContext): v
       const entry = await ctx.resolveProject(projectId);
       try {
         // This server's own holds, kept or of calls still running, end with the delete: a deleted
-        // project is not snapshotted. Anyone else's hold, loading ones included, refuses it.
+        // project is not snapshotted. Anyone else's hold refuses it.
         await ctx.requireMl().deleteProject(entry.id, {
           refuseIfHeldBy: (holder) => holder !== ctx.projectHolder,
         });
