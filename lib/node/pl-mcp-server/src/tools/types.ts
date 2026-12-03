@@ -16,7 +16,6 @@ import type {
 } from "@modelcontextprotocol/server";
 import type { OwnedHandle } from "../handle-owners";
 import type { McpInstanceId, PlMcpServerCallbacks } from "../server";
-import { errorClassOf, SandboxError, THROWN_VALUE } from "./sandbox";
 import { jsonChars, outlineValue, stripBytes } from "./value-outline";
 
 export type { AuthorMarker };
@@ -225,35 +224,13 @@ export function isTimedOutResult(result: unknown): boolean {
   return typeof result === "object" && result !== null && timedOutResults.has(result);
 }
 
-/** The results made by {@link transformFailedResult}, with the class of their failure. */
-const failedTransforms = new WeakMap<object, string>();
-
 /**
  * Returns the error result of a tool whose `transform` failed: `Transform failed: ` and the whole
- * error, then `hint`. The agent needs the whole error to fix its expression; the server's log
- * writes only the class of the failure (see {@link SandboxError.errorClass}), read with
- * {@link transformFailureClass}, because the rest can hold the data the expression ran on.
+ * error, then `hint`. The agent needs the whole error to fix its expression.
  */
 export function transformFailedResult(error: unknown, hint: string) {
-  const result = errorResult(
+  return errorResult(
     `Transform failed: ${error instanceof Error ? error.message : String(error)}`,
     hint,
   );
-  failedTransforms.set(
-    result,
-    error instanceof SandboxError
-      ? error.errorClass
-      : error instanceof Error
-        ? errorClassOf(error.name)
-        : THROWN_VALUE,
-  );
-  return result;
-}
-
-/**
- * The class of the failure of a result made by {@link transformFailedResult}, such as
- * `ReferenceError`, `Thrown value` or `timeout`; `undefined` for any other result.
- */
-export function transformFailureClass(result: unknown): string | undefined {
-  return typeof result === "object" && result !== null ? failedTransforms.get(result) : undefined;
 }
