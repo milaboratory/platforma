@@ -25,8 +25,8 @@ import {
 import { z } from "zod";
 import {
   blockIdInput,
+  columnIdFromAgent,
   frameColumnIdInput,
-  parseColumnId,
   pFrameHandleInput,
   projectIdInput,
   pTableHandleInput,
@@ -350,9 +350,9 @@ function findFrameColumn(
 ): PColumnIdAndSpec | undefined {
   const exact = listed.find((c) => c.columnId === written);
   if (exact !== undefined) return exact;
-  const canonical = parseColumnId(written);
+  const canonical = columnIdFromAgent(written);
   if (canonical === undefined) return undefined;
-  return listed.find((c) => parseColumnId(c.columnId) === canonical);
+  return listed.find((c) => columnIdFromAgent(c.columnId) === canonical);
 }
 
 /** The distinct values of a column, or of one of its axes, in a PFrame (`get_column_values`). */
