@@ -1,5 +1,11 @@
 # @milaboratories/pl-errors
 
+## 1.4.72
+
+### Patch Changes
+
+- @milaboratories/pl-client@3.28.1
+
 ## 1.4.71
 
 ### Patch Changes
