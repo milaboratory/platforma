@@ -67,9 +67,7 @@ function isUnknownHandleError(err: unknown): err is Error {
 }
 
 /** What summing up the handles of block outputs uses of the PFrame driver. */
-export type OutputsDriver = Pick<PFrameDriver, "getSpec" | "listColumns"> & {
-  getShape(handle: PTableHandle, signal?: AbortSignal): Promise<PTableShape>;
-};
+export type OutputsDriver = Pick<PFrameDriver, "getSpec" | "listColumns">;
 
 /**
  * Try to resolve a 64-char hex handle as PTable, then PFrame.
@@ -80,18 +78,15 @@ async function resolveHandle(
   driver: OutputsDriver,
   maxColumns: number,
   cache: Map<string, unknown>,
-  signal: AbortSignal | undefined,
 ): Promise<unknown> {
   if (cache.has(handle)) return cache.get(handle);
 
-  // Try PTable first (has rows — more useful info)
+  // Try PTable first. Its spec only: counting rows would build the whole join.
   try {
     const spec = await driver.getSpec(handle as PTableHandle);
-    const shape = await driver.getShape(handle as PTableHandle, signal);
     const summary: Record<string, unknown> = {
       _type: "PTable",
       handle,
-      rows: shape.rows,
       columnCount: spec.length,
       columns: spec.slice(0, maxColumns).map((s: PTableColumnSpec, idx: number) => ({
         index: idx,
@@ -142,30 +137,25 @@ async function resolveHandle(
 
 /**
  * Recursively walk a value tree, replacing 64-char hex handles
- * with PFrame/PTable summaries (column specs + row count).
+ * with PFrame/PTable summaries (column specs).
  */
 async function resolveHandlesInValue(
   value: unknown,
   driver: OutputsDriver,
   maxColumns: number,
   cache: Map<string, unknown>,
-  signal: AbortSignal | undefined,
 ): Promise<unknown> {
   if (value === null || value === undefined) return value;
   if (typeof value === "string") {
-    return HEX_HASH_RE.test(value)
-      ? resolveHandle(value, driver, maxColumns, cache, signal)
-      : value;
+    return HEX_HASH_RE.test(value) ? resolveHandle(value, driver, maxColumns, cache) : value;
   }
   if (typeof value !== "object") return value;
   if (Array.isArray(value)) {
-    return Promise.all(
-      value.map((v) => resolveHandlesInValue(v, driver, maxColumns, cache, signal)),
-    );
+    return Promise.all(value.map((v) => resolveHandlesInValue(v, driver, maxColumns, cache)));
   }
   const entries: [string, unknown][] = [];
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    entries.push([k, await resolveHandlesInValue(v, driver, maxColumns, cache, signal)]);
+    entries.push([k, await resolveHandlesInValue(v, driver, maxColumns, cache)]);
   }
   // `Object.fromEntries` defines own keys: a key such as `__proto__` stays a key of the copy.
   return Object.fromEntries(entries);
@@ -627,7 +617,6 @@ export async function blockOutputsResult(
   outputs: Record<string, unknown>,
   driver: OutputsDriver,
   options: BlockOutputsOptions,
-  signal?: AbortSignal,
 ) {
   const all = Object.keys(outputs);
   if (options.keys !== undefined) {
@@ -659,7 +648,7 @@ export async function blockOutputsResult(
       continue;
     }
     const value = isRecord(output) ? output.value : undefined;
-    result[key] = await resolveHandlesInValue(value, driver, options.maxColumns, cache, signal);
+    result[key] = await resolveHandlesInValue(value, driver, options.maxColumns, cache);
   }
 
   const { calculationStatus, stale } = options.block;
@@ -699,7 +688,7 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
         "JSON map, output key → value. `stale: true` with `calculationStatus` Done means the " +
         "results are from an earlier configuration (`note` says so); run_block runs it again. " +
         "PFrame/PTable handles are resolved inline to summaries with column specs (with " +
-        "`columnId`, for get_column_values) and row counts; " +
+        "`columnId`, for get_column_values); query_table counts rows; " +
         'a handle already summed up earlier appears as `{ sameAs: "<path>" }`, the path to its summary ' +
         "in this result written as a JS accessor (`main.table`, `list[0]`). " +
         "An output that failed or has no value gives `{ status }` instead (error or pending); a " +
@@ -719,7 +708,7 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
           .describe("Max columns to show per PFrame/PTable summary (default 30)."),
       }),
     },
-    async ({ projectId, blockId, keys, maxColumns }, call) => {
+    async ({ projectId, blockId, keys, maxColumns }) => {
       return await ctx.withProject(projectId, async (project) => {
         const { block, error } = await findBlock(project, projectId, blockId);
         if (error) return error;
@@ -729,12 +718,7 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
             "Block has no outputs yet.",
             "The block may not have been run. Use get_project_overview to check its calculationStatus, then run_block if needed.",
           );
-        return await blockOutputsResult(
-          state.outputs,
-          driver(),
-          { block, keys, maxColumns },
-          readSignal(call?.mcpReq.signal),
-        );
+        return await blockOutputsResult(state.outputs, driver(), { block, keys, maxColumns });
       });
     },
   );
