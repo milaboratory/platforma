@@ -1,5 +1,15 @@
 # @milaboratories/pl-mcp-server
 
+## 53.1.0
+
+### Minor Changes
+
+- 7a593fe: MCP server: a log of what it does. With the new `PlMcpServerOptions.logger` (a `MiLogger`) the server writes one `mcp-call` line per tool call (call id, tool, project and block ids, size of the arguments and of the content of the result, duration, outcome, calls in flight, commit conflicts of the backend client during the call), a second line with the error (stacks and causes included) for a call that threw or returned an error, a warning for a call over 5 s and for a wait that ran out of time, errors that happen outside tool handlers, and its start and stop. The call line holds of the arguments only their size, their top-level names and the project and block ids; the error of a failed call is written as it is. The secret of the URL and the values of secret arguments (`password` and the like) are replaced with `<secret>` in every line. Without a logger the server writes nothing, as before.
+
+### Patch Changes
+
+- 7c18f1c: A failed `transform` now reports the actual error (`SyntaxError: ...`, `ReferenceError: ...`, the thrown value) instead of `[object Object]`. A transform that does not parse gets a hint on writing several statements as one expression, and one stopped by the timeout says that it timed out and after how many milliseconds. An error with neither a name nor a message reads `Error`.
+
 ## 53.0.0
 
 ### Minor Changes
