@@ -7,11 +7,6 @@
 /** What binary data is replaced with in a tool result. */
 export type BytesStub = { bytes: number };
 
-/** Whether `v` is an object other than an array, read as a record of its keys. */
-export function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
-}
-
 /** Whether `v` has a `toJSON` of its own kind (a `Date`), which `JSON.stringify` calls. */
 function hasToJson(v: object): boolean {
   return "toJSON" in v && typeof v.toJSON === "function";
@@ -45,7 +40,6 @@ export function stripBytes(value: unknown): unknown {
         }
         return out ?? v;
       }
-      if (!isRecord(v)) return v;
       let out: Record<string, unknown> | undefined;
       for (const [key, item] of Object.entries(v)) {
         const next = walk(item);
@@ -126,7 +120,7 @@ export function outlineValue(value: unknown, options: OutlineOptions = {}): Valu
       if (v.length > 0 && depth < maxDepth && budget > 0) outline.first = walk(v[0], depth + 1);
       return outline;
     }
-    if (isRecord(v)) {
+    if (typeof v === "object") {
       const entries = Object.entries(v);
       const outline: ValueOutline = { type: "object", chars, keys: entries.length };
       if (entries.length > 0 && depth < maxDepth && budget > 0) {
