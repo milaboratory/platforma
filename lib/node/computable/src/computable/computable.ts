@@ -81,19 +81,39 @@ function throwComputableError(errors: unknown[]): never {
 /** Represents any computable error, single or multiple */
 export type AnyComputableError = ComputableError | AggregateComputableError;
 
+/**
+ * Text of a value thrown inside a computable: the message of an error (or of anything carrying a
+ * string message), a thrown string as is, and a safe string form of anything else.
+ */
+function thrownMessage(thrown: unknown): string {
+  if (typeof thrown === "string") return thrown;
+  if (
+    typeof thrown === "object" &&
+    thrown !== null &&
+    "message" in thrown &&
+    typeof thrown.message === "string"
+  )
+    return thrown.message;
+  try {
+    return JSON.stringify(thrown) ?? String(thrown);
+  } catch {
+    return Object.prototype.toString.call(thrown);
+  }
+}
+
 /** Error class for a single error encountered during computable calculation */
 export class ComputableError extends Error {
   name = "ComputableError";
 
   constructor(public readonly cause: any) {
-    super(`Computable error: ${cause.message}`, { cause });
+    super(`Computable error: ${thrownMessage(cause)}`, { cause });
   }
 }
 
 /** Error class for multiple errors encountered simultaneously during computable calculation */
 export class AggregateComputableError extends AggregateError {
   constructor(public readonly errors: any[]) {
-    super(errors, `Computable error: ${errors.map((e) => String(e.message)).join(" ; ")}`);
+    super(errors, `Computable error: ${errors.map(thrownMessage).join(" ; ")}`);
   }
 }
 
