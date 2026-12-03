@@ -1,6 +1,6 @@
 import path from "node:path";
 import type { Client } from "@modelcontextprotocol/client";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { expectToolError, parseResult } from "./tool-call";
 import { withMcpServer } from "./with-mcp";
 
@@ -59,10 +59,19 @@ test(
         expect(done.status).toBe("Done");
       }
 
-      // As the lower block sees it: both exported columns, compact.
-      const all = await call(client, "list_pool_columns", { projectId, blockId: lower });
+      // As the lower block sees it: both exported columns, compact. A run resets the pre-run of
+      // every block below it, and the project's refresh renders it again a little later; until
+      // that pre-run is calculated the pool says `isComplete: false`. await_block_done waits for
+      // the run, not for the pre-runs below it.
+      const all = await vi.waitFor(
+        async () => {
+          const listed = await call(client, "list_pool_columns", { projectId, blockId: lower });
+          expect(listed.isComplete).toBeUndefined();
+          return listed;
+        },
+        { timeout: 20_000, interval: 100 },
+      );
       expect(all).toMatchObject({ total: 2, offset: 0, hasMore: false });
-      expect(all.isComplete).toBeUndefined();
       const byBlock = new Map(
         all.columns.map((c: { producedBy: { blockId: string } }) => [c.producedBy.blockId, c]),
       );
