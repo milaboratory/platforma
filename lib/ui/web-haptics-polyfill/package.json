@@ -1,6 +1,6 @@
 {
   "name": "@milaboratories/web-haptics-polyfill",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Polyfill of navigator.playHaptics (WICG Web Haptics) over a host-provided bridge",
   "files": [
     "./dist/**/*",
