@@ -26,7 +26,7 @@ saveChain := import(":exec.save-chain")
 
 delayedCompAlloc := import(":exec.delayed-compute-allocation")
 tplutil := import(":tpl.util")
-prepare := import(":exec.prepare")
+execQuota := import(":exec.quota")
 
 routerTpl := assets.importTemplate(":exec.outcome-router")
 v2AttemptsTpl := assets.importTemplate(":exec.v2-attempts")
@@ -243,11 +243,11 @@ self.body(func(inputs) {
 
 	// The quota is computed by the pure exec.tpl (resource formulas are evaluated there), except
 	// the formulas that read custom metrics: those are evaluated here, over the metric outputs
-	// this template waited for (exec.prepare).
+	// this template waited for (exec.quota).
 	quota := inputs.quota
 	pendingFormulas := inputs[execConstants.META_INPUT_PENDING_FORMULAS]
 	if !is_undefined(pendingFormulas) {
-		quota = prepare.applyPendingFormulas(quota, pendingFormulas, inputs[execConstants.META_INPUT_CUSTOM_METRICS])
+		quota = execQuota.applyPendingFormulas(quota, pendingFormulas, inputs[execConstants.META_INPUT_CUSTOM_METRICS])
 	}
 
 	wdBuilder.inQueue(quota.queue).cpu(quota.cpu).mem(quota.ram)

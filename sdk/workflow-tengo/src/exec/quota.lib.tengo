@@ -1,0 +1,83 @@
+/**
+ * Evaluates resource formulas into an exec's quota. Shared by exec.prepare (the pure exec.tpl and
+ * the outcome router) and exec-impl, which evaluates the formulas that read custom metrics. It
+ * imports no templates: exec-impl is in every template pack once per exec, and a template
+ * imported here would be copied with it.
+ */
+
+ll := import(":ll")
+maps := import(":maps")
+execConstants := import(":exec.constants")
+execFormula := import(":exec.formula")
+
+// The formula dimensions, by the meta input of each and the quota field it computes.
+DIMS := [
+	{ dim: "ram", input: execConstants.META_INPUT_MEM_FORMULA },
+	{ dim: "cpu", input: execConstants.META_INPUT_CPU_FORMULA },
+	{ dim: "gpu", input: execConstants.META_INPUT_GPU_FORMULA },
+	{ dim: "scratch", input: execConstants.META_INPUT_SCRATCH_FORMULA }
+]
+
+// customResolver reads the custom metrics of `customMetricsMap` (source key -> the template's
+// output, a ready content resource holding a JSON object, or one integer). A malformed output
+// fails the run with the metric's name.
+customResolver := func(customMetricsMap, onFail) {
+	collected := {}
+	return func(node) {
+		key := node.source + "/" + node.name
+		if is_undefined(collected[key]) {
+			ll.assert(!is_undefined(customMetricsMap) && !is_undefined(customMetricsMap[node.source]),
+				"exec.tpl: a formula reads custom metric %q, but its template output is missing from the %s input", node.name, execConstants.META_INPUT_CUSTOM_METRICS)
+			parsed := execFormula.parseMetricOutput([node.name], customMetricsMap[node.source].getData())
+			if !is_undefined(parsed.err) {
+				if !is_undefined(onFail) {
+					onFail(parsed.err)
+				}
+				ll.panic("%s", parsed.err)
+			}
+			collected[key] = parsed.values[node.name]
+		}
+		return collected[key]
+	}
+}
+
+// applyFormulas evaluates the formulas { ram?, cpu?, gpu?, scratch? } into `quota`, in place.
+applyFormulas := func(quota, formulas, resolver, onFail) {
+	if !is_undefined(formulas.ram) {
+		quota.ram = string(execFormula.evaluateResource(formulas.ram, resolver, "ram", onFail)) + "b"
+	}
+	if !is_undefined(formulas.cpu) {
+		quota.cpu = execFormula.evaluateResource(formulas.cpu, resolver, "cpu", onFail)
+	}
+	if !is_undefined(formulas.gpu) {
+		// VRAM bytes -> SizeUnit string (the quota's gpuMemory is a size string,
+		// parsed identically to ram). A positive integer is asserted, same as ram.
+		quota.gpuMemory = string(execFormula.evaluateResource(formulas.gpu, resolver, "gpuMemory", onFail)) + "b"
+	}
+	if !is_undefined(formulas.scratch) {
+		quota.scratchFreeSpace = string(execFormula.evaluateScratch(formulas.scratch, resolver, onFail)) + "b"
+	}
+}
+
+/**
+ * exec-impl's part of the formula evaluation: the formulas that read custom metrics, which the
+ * pure exec.tpl handed over with their built-in metrics bound, evaluated over the metric outputs
+ * exec-impl waited for.
+ *
+ * @param quota: map - the quota exec.tpl computed; the pending dimensions are overwritten
+ * @param pending: map - { ram?, cpu?, gpu?, scratch? } (META_INPUT_PENDING_FORMULAS)
+ * @param customMetricsMap: map - source key -> ready template output (META_INPUT_CUSTOM_METRICS)
+ * @return quota: map - a copy of `quota` with the pending dimensions evaluated
+ */
+applyPendingFormulas := func(quota, pending, customMetricsMap) {
+	res := maps.clone(quota)
+	applyFormulas(res, pending, { custom: customResolver(customMetricsMap, undefined) }, undefined)
+	return res
+}
+
+export ll.toStrict({
+	DIMS: DIMS,
+	customResolver: customResolver,
+	applyFormulas: applyFormulas,
+	applyPendingFormulas: applyPendingFormulas
+})
