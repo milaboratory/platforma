@@ -1,5 +1,11 @@
 # @milaboratories/pf-spec-driver
 
+## 1.6.7
+
+### Patch Changes
+
+- @milaboratories/pf-spec@1.1.7
+
 ## 1.6.6
 
 ### Patch Changes
