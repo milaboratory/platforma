@@ -32,7 +32,6 @@ import { importsOf } from "./imports";
 import { expressionTimeoutText, safeEval } from "./sandbox";
 import { invalidHandlesResult, invalidNewImportHandles, type FileLsDriver } from "./files";
 import { page, pagingArgs } from "./paging";
-import { writeQueueOf } from "./write-queue";
 import { blockApiGuardResult, unsupportedBlockApiResult } from "./block-api";
 import { errorResult, hints, textResult, transformFailedResult } from "./types";
 
@@ -202,8 +201,8 @@ function writeSummary(outcome: Extract<WriteOutcome, { kind: "written" }>) {
  * 6. a value equal to the current one is not written: `unchanged: true`;
  * 7. one `mutateBlockStorage`: `update-block-data`, or `update-plugin-data` with `pluginId`.
  *
- * Writes of this server to one block run one at a time, in the project's write queue with the
- * other changes of the block, so each reads what the one before it wrote. A write from elsewhere
+ * Writes of this server to one block run one at a time with the other changes of the block
+ * ({@link oneAtATime}), so each reads what the one before it wrote. A write from elsewhere
  * (the application, another server) between the read of step 2 and the write of step 7 is
  * overwritten: the last writer wins.
  *
@@ -216,12 +215,40 @@ export async function writeBlockData(
   input: WriteInput,
   importHandles?: ImportHandleChecker,
 ): Promise<WriteOutcome> {
-  // Writes to one block from this server run one after another (with the other changes of the
-  // block, see WriteQueue), so they do not fail each other's condition; the condition still
-  // guards against writes from elsewhere (the application, another server).
-  return await writeQueueOf(project).run({ blockId: input.blockId }, () =>
+  return await oneAtATime(project, input.blockId, () =>
     writeNow(project, author, input, importHandles),
   );
+}
+
+/** The changes of this server in progress, per project and block. */
+const blockQueues = new WeakMap<object, Map<BlockId, Promise<void>>>();
+
+/**
+ * Runs `fn`, a change of one block of the project (its data, its block pack, its removal), after
+ * the changes of that block this server started before it (Q-020). Changes of the block list need
+ * no queue here: the middle layer runs the project's transactions one at a time.
+ */
+export async function oneAtATime<T>(
+  project: object,
+  blockId: BlockId,
+  fn: () => Promise<T>,
+): Promise<T> {
+  let queues = blockQueues.get(project);
+  if (queues === undefined) {
+    queues = new Map();
+    blockQueues.set(project, queues);
+  }
+  const run = (queues.get(blockId) ?? Promise.resolve()).then(fn);
+  const tail = run.then(
+    () => {},
+    () => {},
+  );
+  queues.set(blockId, tail);
+  try {
+    return await run;
+  } finally {
+    if (queues.get(blockId) === tail) queues.delete(blockId);
+  }
 }
 
 async function writeNow(
