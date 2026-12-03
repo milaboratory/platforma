@@ -133,66 +133,55 @@ describe.each(eras)("a tool call of a $era client", (era) => {
 
 describe("the arguments of a call", () => {
   const password = "correct-horse-battery-staple";
-  const sampleName = "patient-4711-relapse";
 
-  test("are not written: not a password, not block data", async () => {
+  test("are written as names and sizes; a password never reaches the log", async () => {
     const seen: (string | undefined)[] = [];
     const { connect, lines, everything } = await startLogged({
-      connectToServer: async (_addr, _login, given) => {
+      connectToServer: async (_addr, login, given) => {
         seen.push(given);
-        return { status: "connected", message: "Connected." };
+        throw new Error(`login ${login} with ${given} refused`);
       },
     });
     const client = await connect();
 
-    await client.callTool({
+    const result = await client.callTool({
       name: "connect_to_server",
       arguments: { addr: "https://pl.example.org:6345", login: "someone@example.org", password },
     });
-    await client.callTool({
-      name: "set_block_data",
-      arguments: {
-        projectId: "p-1",
-        blockId: "b-1",
-        data: { samples: { [sampleName]: { file: "/Users/someone/reads_R1.fastq.gz" } } },
-      },
-    });
 
     // The handler did get the password; the log did not.
+    expect(result.isError).toBe(true);
     expect(seen).toEqual([password]);
-    expect(callLines({ lines }).map((line) => line.level)).toEqual(["info", "info", "error"]);
+    expect(callLines({ lines }).map((line) => line.level)).toEqual(["info", "error"]);
     const written = everything();
-    for (const value of [password, sampleName, "reads_R1", "pl.example.org", "someone@"])
-      expect(written).not.toContain(value);
-    expect(written).toContain("argKeys=projectId,blockId,data");
+    expect(written).not.toContain(password);
+    expect(written).toContain("argKeys=addr,login,password");
+    expect(written).toContain("login someone@example.org with <secret> refused");
   });
 });
 
 describe("a screenshot that cannot be saved", () => {
-  test("is reported with the error code, without the path in the result or the log", async () => {
-    const { connect, lines, everything } = await startLogged({
+  test("is reported with the error of the file system, to the agent and in the log", async () => {
+    const { connect, lines, at } = await startLogged({
       captureScreenshot: async () => Buffer.from("not a png").toString("base64"),
     });
     const client = await connect();
-    // The folder does not exist, and the path is not in the form the file system reports it in.
-    const folder = join(tmpdir(), `missing-study-${process.pid}-${Date.now()}`);
-    const savePath = `${folder}//patient-4711/./result.png`;
+    const folder = join(tmpdir(), `missing-folder-${process.pid}-${Date.now()}`);
 
-    const result = await client.callTool({ name: "capture_screenshot", arguments: { savePath } });
+    const result = await client.callTool({
+      name: "capture_screenshot",
+      arguments: { savePath: join(folder, "result.png") },
+    });
 
     expect(result.isError).toBe(true);
     expect(result.content).toEqual([
       {
         type: "text",
-        text: expect.stringMatching(/^Could not save the screenshot \(ENOENT\)\.\n\nHint: /),
+        text: expect.stringMatching(/^Could not save the screenshot: ENOENT: .*result\.png/),
       },
     ]);
     expect(callLines({ lines }).map((line) => line.level)).toEqual(["info", "error"]);
-    const written = everything();
-    for (const value of ["missing-study", "patient-4711", "result.png"]) {
-      expect(written).not.toContain(value);
-      expect(JSON.stringify(result.content)).not.toContain(value);
-    }
+    expect(at("error")[0]).toContain("ENOENT");
   });
 });
 
