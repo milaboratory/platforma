@@ -5,11 +5,11 @@ import type {
   BlockParamsModel,
   DescribedBlockPack,
 } from "@milaboratories/pl-middle-layer";
-import { BlockKindRef } from "@milaboratories/pl-middle-layer";
+import { BlockKindRef, KindContractFileName } from "@milaboratories/pl-middle-layer";
 import type { BlockKindReference } from "@platforma-sdk/model";
 import { z } from "zod";
 import { blockSpecInput, centralBlockRegistryUrl } from "./blocks";
-import { sdkTypesOf } from "./sdk-types";
+import { SDK_TYPES } from "./sdk-types";
 import { projectIdInput, blockIdInput } from "./ids";
 import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, textResult, transformFailedResult } from "./types";
@@ -300,9 +300,6 @@ function isRegistryReadError(e: unknown): boolean {
 /** The size over which `get_block_contract` returns where the declaration is, not its text. */
 export const DECLARATION_CAP_BYTES = 16 * 1024;
 
-/** The file the declaration is read from: the kind's `kind.d.ts`. */
-const KIND_DECLARATION_FILE = "kind.d.ts";
-
 const REGISTRY_HINT =
   "The registry could not be read; this says nothing about the kind. Try again.";
 
@@ -355,31 +352,28 @@ export async function getBlockContract(deps: GetBlockContractDeps, input: GetBlo
     ...(declaredKind !== undefined && declaredKind !== described.kind ? { declaredKind } : {}),
   };
   const declaration = described.declaration;
-  if (declaration === undefined)
+  if (declaration === undefined) {
+    if (declaredKind === undefined)
+      return textResult({
+        ...identity,
+        notes: ["Kind declarations are read only for registry and dev blocks."],
+      });
+    const { legacyDeclarationUrl: url, homepage } = described;
     return textResult({
       ...identity,
+      ...(url !== undefined ? { declarationUrl: url } : {}),
+      ...(homepage !== undefined ? { homepage } : {}),
       notes: [
-        declaredKind === undefined
-          ? "Kind declarations are read only for registry and dev blocks."
-          : `No declaration is published with kind ${declaredKind}.`,
-      ],
-    });
-
-  if (declaration.format === "legacy") {
-    const where = described.homepage !== undefined ? " The block's homepage is `homepage`." : "";
-    return textResult({
-      ...identity,
-      declarationUrl: declaration.url,
-      ...(described.homepage !== undefined ? { homepage: described.homepage } : {}),
-      notes: [
-        `Kind ${declaredKind} was built before kinds carried a declaration agents can read, ` +
-          "so no declaration is returned. " +
+        `Kind ${declaredKind} has no ${KindContractFileName}: it was built before kinds carried ` +
+          "a declaration agents can read. " +
           (spec.type === "dev-v2"
-            ? "Rebuilding the kind package with a current @milaboratories/ts-builder adds one. "
-            : "One comes with the next release of the block. ") +
-          `\`declarationUrl\` is its ${KIND_DECLARATION_FILE}, with every dependency inlined ` +
-          "(tens of KB); the params are the type argument of `kind`." +
-          where,
+            ? "Rebuilding the kind package with a current @milaboratories/ts-builder adds one."
+            : "One comes with the next release of the block.") +
+          (url !== undefined
+            ? " `declarationUrl` is its kind.d.ts, with every dependency inlined (tens of KB); " +
+              "the params are the type argument of `kind`."
+            : "") +
+          (homepage !== undefined ? " The block's homepage is `homepage`." : ""),
       ],
     });
   }
@@ -388,7 +382,7 @@ export async function getBlockContract(deps: GetBlockContractDeps, input: GetBlo
   if (bytes > DECLARATION_CAP_BYTES)
     return textResult({
       ...identity,
-      source: KIND_DECLARATION_FILE,
+      source: KindContractFileName,
       declarationBytes: bytes,
       declarationUrl: declaration.url,
       notes: [
@@ -397,12 +391,11 @@ export async function getBlockContract(deps: GetBlockContractDeps, input: GetBlo
       ],
     });
 
-  const sdkTypes = sdkTypesOf(declaration.text);
   return textResult({
     ...identity,
-    source: KIND_DECLARATION_FILE,
+    source: KindContractFileName,
     declaration: declaration.text,
-    ...(Object.keys(sdkTypes).length > 0 ? { sdkTypes } : {}),
+    sdkTypes: SDK_TYPES,
   });
 }
 
@@ -442,12 +435,13 @@ export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext
       annotations: hints.read,
       description:
         "Get the params a block kind accepts at creation: the kind's TypeScript declaration " +
-        "(`kind.d.ts`), where `params` of add_block is the type argument of the exported `kind` " +
+        `(\`${KindContractFileName}\`), ` +
+        "where `params` of add_block is the type argument of the exported `kind` " +
         "(usually `BlockParams`). `spec` names the block as add_block does. This describes " +
         "creation params only; the data of an existing block is read with get_block_state.\n\n" +
-        "Returns `{ kind, source, declaration, sdkTypes?, notes? }`. `declaration` is the whole " +
+        "Returns `{ kind, source, declaration, sdkTypes, notes? }`. `declaration` is the whole " +
         "file: the kind's own types, with the SDK types they use imported; `sdkTypes` declares " +
-        "those in short form. For a column or value id it names the form (PlRef object, " +
+        "the SDK types kinds use in short form. For a column or value id it names the form (PlRef object, " +
         "GlobalPObjectId string, leaf PObjectId, any ColumnUniversalId, ColumnValueId) and the " +
         "tool that gives it; ids go into params as written, the server never narrows one to its " +
         "leaf. Over 16 KB, `declaration` is replaced by `declarationBytes` and `declarationUrl`. " +

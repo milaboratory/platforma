@@ -15,30 +15,18 @@ export const KindsPrefix = "kinds/";
 
 export const KindOverviewFileName = "overview.json";
 export const KindManifestFileName = "manifest.json";
-/** The TypeScript declarations of a kind version. */
+/**
+ * The declaration of a kind's params written for agents to read (`get_block_contract`): one file,
+ * the kind's own types written out, the SDK types they use imported by name. A kind version
+ * without it was built before; its declarations are only in {@link KindDeclarationFileName}.
+ */
+export const KindContractFileName = "contract.d.ts";
+
+/**
+ * The declarations kind versions were published with before {@link KindContractFileName}: every
+ * dependency inlined, tens of KB. Readers only point to it.
+ */
 export const KindDeclarationFileName = "kind.d.ts";
-
-/**
- * First line of a {@link KindDeclarationFileName} built to be read by agents: one file, the
- * kind's own types written out, the SDK types it uses imported from `@platforma-sdk/*` and
- * `@milaboratories/*`. `@milaboratories/ts-builder` writes it (`--target block-kind`); the two
- * strings must stay equal.
- *
- * A `kind.d.ts` without it was built before: every dependency inlined, zod included, tens of KB.
- */
-export const KindDeclarationMarker = "// @platforma-kind-declaration v1";
-
-/**
- * How a {@link KindDeclarationFileName} was built: `built` when it starts with
- * {@link KindDeclarationMarker}, `legacy` otherwise.
- */
-export type KindDeclarationFormat = "built" | "legacy";
-
-/** The {@link KindDeclarationFormat} of the text of a `kind.d.ts`. */
-export function kindDeclarationFormat(text: string): KindDeclarationFormat {
-  const firstLine = text.split("\n", 1)[0].trimEnd();
-  return firstLine === KindDeclarationMarker ? "built" : "legacy";
-}
 
 /** Location of a kind inside the `kinds/` tree, split into path segments. */
 export interface KindPathLocation {
