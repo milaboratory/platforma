@@ -93,19 +93,20 @@ test(
       expect(upper.columns.map((c: { columnId: string }) => c.columnId)).toEqual([first.columnId]);
       expect((await call(client, "list_pool_columns", { projectId })).total).toBe(2);
 
-      // Plain filters.
-      const byText = await call(client, "list_pool_columns", {
+      // A plain string in a selector is a regex found anywhere in the value, case-sensitive.
+      const byLabel = await call(client, "list_pool_columns", {
         projectId,
-        text: "numbers",
-        domain: { "pl7.app/blockId": exporters[1] },
+        selector: { include: { annotations: { "pl7.app/label": "umber" } } },
       });
-      expect(byText).toMatchObject({ total: 1, inPool: 2 });
-      expect(byText.columns[0].producedBy.blockId).toBe(exporters[1]);
-      const noMatch = await call(client, "list_pool_columns", { projectId, valueType: "String" });
-      expect(noMatch).toMatchObject({ total: 0, inPool: 2, columns: [] });
+      expect(byLabel.total).toBe(2);
+      const otherCase = await call(client, "list_pool_columns", {
+        projectId,
+        selector: { include: { annotations: { "pl7.app/label": "NUMBERS" } } },
+      });
+      expect(otherCase).toMatchObject({ total: 0, columns: [] });
       const full = await call(client, "list_pool_columns", {
         projectId,
-        axisName: "numberIndex",
+        selector: { include: { type: "Double", axes: [{ name: "numberIndex" }] } },
         detail: "full",
         limit: 1,
       });
@@ -132,15 +133,6 @@ test(
         selector: { include: { name: "^pl7\\.app/vdj/", type: "Double" } },
       });
       expect(notMatching).toMatchObject({ total: 0, columns: [] });
-
-      // The form resultPool.getOptions takes.
-      const legacy = await call(client, "list_pool_columns", {
-        projectId,
-        legacySelector: [
-          { name: NUMBERS, type: "Double", annotations: { "pl7.app/label": "Numbers" } },
-        ],
-      });
-      expect(legacy.total).toBe(2);
 
       // Paging.
       const page1 = await call(client, "list_pool_columns", { projectId, limit: 1 });
@@ -177,8 +169,8 @@ test(
       expect(values).toMatchObject({ columnId: first.columnId, valueType: "Double", count: 3 });
       expect(values.valueIds).toHaveLength(3);
       for (const valueId of values.valueIds) expect(valueId).toContain("numbers");
-      const neither = await callError(client, "get_column_values", { columnId: first.columnId });
-      expect(neither).toMatch(/`pFrameHandle` or `projectId`/);
+      const noProject = await callError(client, "get_column_values", { columnId: first.columnId });
+      expect(noProject).toMatch(/projectId/);
 
       // A block does not see a column of a block below it.
       const unseen = await callError(client, "get_pool_column", {
@@ -199,11 +191,6 @@ test(
         selector: { include: { name: { type: "regex", value: "(" } } },
       });
       expect(badRegex).toMatch(/not a valid regular expression/);
-      const badLegacy = await callError(client, "list_pool_columns", {
-        projectId,
-        legacySelector: { type: "Text" },
-      });
-      expect(badLegacy).toMatch(/legacySelector/);
       const noBlock = await callError(client, "list_pool_columns", {
         projectId,
         blockId: "no-such-block",
@@ -324,23 +311,6 @@ test(
         valueType: exported.spec.valueType,
         axesSpec: exported.spec.axesSpec.map((a: { name: string }) => ({ name: a.name })),
       });
-
-      // The text filter matches the export name too, of a leaf and of a discovered column.
-      const byExport = await call(client, "list_pool_columns", {
-        projectId,
-        blockId: tableA,
-        text: value.exportName,
-      });
-      expect(byExport.columns.map((c: Entry) => c.columnId)).toContain(value.columnId);
-      const discoveredByExport = await call(client, "list_pool_columns", {
-        projectId,
-        blockId: tableA,
-        anchors: { main: value.columnId },
-        text: regionName.exportName,
-      });
-      expect(discoveredByExport.columns.map((c: Entry) => c.columnId).toSorted()).toEqual(
-        linked.map((c) => c.columnId).toSorted(),
-      );
 
       // The second block's column with the same spec is found by its id, listed or not.
       const score = leaf("score");

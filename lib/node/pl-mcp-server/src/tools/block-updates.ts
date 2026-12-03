@@ -491,7 +491,7 @@ type PlannedUpdate = {
 /** Why update_blocks stopped starting blocks. */
 type StopReason = "timeout" | "aborted";
 
-/** Thrown in a block's turn of the write queue when the call stopped while the block waited. */
+/** Thrown in a block's turn (see {@link applyBlockPack}) when the call stopped while the block waited. */
 class StoppedWhileWaiting extends Error {
   constructor(readonly stoppedBy: StopReason) {
     super(`update_blocks stopped (${stoppedBy}) before the block's turn`);
@@ -504,8 +504,8 @@ class StoppedWhileWaiting extends Error {
  * is in (see {@link overviewWithUpdates}); a target the block does not have, or that cannot be
  * checked, fails that block only. While the update check is not in, `all: "recommended"` changes
  * nothing and says so, and a block named with `recommended` or a release line is skipped. Stops
- * starting blocks on `signal` or after `timeoutMs`, checked again when a block's turn of the
- * write queue starts: the blocks still waiting are `skipped`. Runs nothing. The answer is bounded
+ * starting blocks on `signal` or after `timeoutMs`, checked again when a block's turn
+ * starts: the blocks still waiting are `skipped`. Runs nothing. The answer is bounded
  * (see {@link boundedAnswer}).
  */
 export async function updateBlocks(

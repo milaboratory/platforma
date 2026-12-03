@@ -174,32 +174,6 @@ export type UpdateBlockPackOps = {
   requireModelAPIVersion?: number;
 };
 
-/** Options of {@link Project.mutateBlockStorage}. */
-export type MutateBlockStorageOps = {
-  /**
-   * Checked inside the write transaction, under the project's write lock, against the block's
-   * stored storage (parsed JSON) before the mutation is applied. When it returns false nothing is
-   * written and {@link BlockStorageChangedError} is thrown. Lets a caller that computed the new
-   * value from an earlier read write only if the storage still holds what it read.
-   */
-  precondition?: (currentStorage: unknown) => boolean;
-};
-
-/**
- * Thrown by {@link Project.mutateBlockStorage} when its precondition does not hold: the block's
- * storage changed after the caller read it. Nothing was written.
- */
-export class BlockStorageChangedError extends Error {
-  constructor(
-    public readonly blockId: BlockId,
-    /** The storage the transaction found, parsed: a fresher read than the caller's. */
-    public readonly currentStorage: unknown,
-  ) {
-    super(`The storage of block ${blockId} changed since it was read; nothing was written.`);
-    this.name = "BlockStorageChangedError";
-  }
-}
-
 /** Data access object, to manipulate and read single opened (!) project data. */
 export class Project {
   /** Data for the left panel, contain basic information about block status. */
@@ -856,29 +830,18 @@ export class Project {
    * @param blockId - The block ID
    * @param payload - Storage mutation payload with operation and value
    * @param author - Optional author marker for collaborative editing
-   * @param ops - `precondition`: write only if the stored storage still satisfies it
-   * @throws {BlockStorageChangedError} when `precondition` returns false; nothing is written
    */
   public async mutateBlockStorage(
     blockId: string,
     payload: { operation: string; value: unknown },
     author?: AuthorMarker,
-    ops?: MutateBlockStorageOps,
   ) {
-    const precondition = ops?.precondition;
     await withProjectAuthored(
       this.env.projectHelper,
       this.env.pl,
       this.rid,
       author,
-      (mut) => {
-        if (precondition !== undefined) {
-          const id = asBlockId(blockId);
-          const current = mut.getBlockStorage(id);
-          if (!precondition(current)) throw new BlockStorageChangedError(id, current);
-        }
-        mut.setStates([{ modelAPIVersion: 2, blockId, payload }]);
-      },
+      (mut) => mut.setStates([{ modelAPIVersion: 2, blockId, payload }]),
       { name: "mutateBlockStorage", lockId: this.projectLockId },
     );
     await this.refreshAfterWrite();
@@ -911,7 +874,7 @@ export class Project {
    * `templateParams(data)` of the model of the block's current pack (see {@link BlockParamsModel}).
    * One read transaction finds the model; each call of the result then runs it in the VM on its
    * own, with no block created and nothing written. A caller writes what it computed with
-   * {@link mutateBlockStorage}, with a precondition on the storage it computed from.
+   * {@link mutateBlockStorage}.
    *
    * @throws when the project has no such block
    * @throws {ModelAPIVersionMismatchError} when the block is not on BlockModelV3

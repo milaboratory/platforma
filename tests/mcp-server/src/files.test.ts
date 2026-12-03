@@ -453,7 +453,7 @@ test(
           });
           expect(done.status).toBe("Done");
 
-          // The outputs give the handles, and record the project as their owner.
+          // The outputs give the handles.
           const { outputs } = await call(client, "get_block_outputs", {
             projectId,
             blockId,
@@ -466,24 +466,26 @@ test(
 
           // Paged reads of the block's file, each a call on its project: the idle time restarts.
           await sleep(IDLE_MS * 0.6);
-          const first = await call(client, "read_file", { handle: local, length: 100 });
+          const first = await call(client, "read_file", { projectId, handle: local, length: 100 });
           expect(first).toMatchObject({ source: "blob", size: content.length, nextOffset: 100 });
           expect(first.text).toBe(content.slice(0, 100));
           await sleep(IDLE_MS * 0.6);
-          const next = await call(client, "read_file", { handle: remote, offset: 100, length: 50 });
+          const next = await call(client, "read_file", {
+            projectId,
+            handle: remote,
+            offset: 100,
+            length: 50,
+          });
           expect(next.text).toBe(content.slice(100, 150));
           await sleep(IDLE_MS * 0.6);
           // Without the reads, the project would have been let go by now.
           expect(ml.isProjectOpened(projectId)).toBe(true);
 
-          // Let go once idle: a read of a blob does not load the project again, it would not
-          // bring the block's file back.
+          // Let go once idle.
           await vi.waitFor(() => expect(ml.isProjectOpened(projectId)).toBe(false), {
             timeout: IDLE_MS * 2,
             interval: 100,
           });
-          await client.callTool({ name: "read_file", arguments: { handle: remote, length: 10 } });
-          expect(ml.isProjectOpened(projectId)).toBe(false);
 
           await call(client, "delete_project", { projectId });
         },

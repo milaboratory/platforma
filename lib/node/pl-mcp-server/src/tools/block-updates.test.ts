@@ -34,7 +34,7 @@ import type { ReadinessOverviewBlock } from "./readiness";
 import type { WaitContext } from "./settle";
 import { updateBlockSpecInput } from "./blocks";
 import { RESULT_CHAR_LIMIT } from "./types";
-import { writeQueueOf } from "./write-queue";
+import { oneAtATime } from "./block-state";
 
 const P = asProjectId("p");
 const REGISTRY = "https://registry.test/";
@@ -159,10 +159,10 @@ function answerOf(result: { content: { text: string }[] }): Answer {
   return JSON.parse(result.content[0].text);
 }
 
-/** Holds the write queue of block `blockId` with a change until the returned function is called. */
+/** Holds the turn of block `blockId` with a change until the returned function is called. */
 function holdQueue(project: UpdateBlocksProject, blockId: string): () => void {
   let release = () => {};
-  void writeQueueOf(project).run({ blockId: asBlockId(blockId) }, async () => {
+  void oneAtATime(project, asBlockId(blockId), async () => {
     await new Promise<void>((resolve) => (release = resolve));
   });
   return () => release();
@@ -583,7 +583,7 @@ describe("update_blocks", () => {
       order.push("update");
     });
     let release = () => {};
-    const earlier = writeQueueOf(project).run({ blockId: asBlockId("a") }, async () => {
+    const earlier = oneAtATime(project, asBlockId("a"), async () => {
       await new Promise<void>((resolve) => (release = resolve));
       order.push("earlier write");
     });

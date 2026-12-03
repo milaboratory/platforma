@@ -130,112 +130,53 @@ const OUT_OF_MEMORY_HINT =
   "parts you need, e.g. `outputs.<key>?.value` or `data.<key>`, instead of whole values.";
 
 /**
- * A character that can continue a JavaScript identifier (ECMAScript `IdentifierPartChar`): one
- * with the Unicode property ID_Continue, `$`, ZWNJ or ZWJ. `_` is ID_Continue.
+ * Installs the context in the sandbox as globals that read their value from the host on first
+ * use, so a variable the expression does not read is never copied in. A plain-object variable is
+ * a Proxy that reads one key at a time: `outputs.qc?.value` copies `qc` only, `Object.keys(outputs)`
+ * the keys only, a spread or `JSON.stringify(outputs)` all of it. Values are copied as JSON.
  */
-const IDENTIFIER_CHAR = /^[\p{ID_Continue}$\u200C\u200D]$/u;
-
-/** A whole JavaScript identifier written without escapes (ECMAScript `IdentifierName`). */
-const IDENTIFIER = String.raw`[\p{ID_Start}$_][\p{ID_Continue}$\u200C\u200D]*`;
-
-/** The character (a whole code point) that starts at `at` in `text`; `""` at the end. */
-function charAt(text: string, at: number): string {
-  const code = text.codePointAt(at);
-  return code === undefined ? "" : String.fromCodePoint(code);
-}
-
-/** The character (a whole code point) that ends right before `at` in `text`; `""` at the start. */
-function charBefore(text: string, at: number): string {
-  if (at <= 0) return "";
-  const low = text.charCodeAt(at - 1);
-  const high = at >= 2 ? text.charCodeAt(at - 2) : 0;
-  const pair = low >= 0xdc00 && low <= 0xdfff && high >= 0xd800 && high <= 0xdbff;
-  return text.slice(pair ? at - 2 : at - 1, at);
-}
-
-/** Where `name` occurs in `expression` as a whole word. */
-function occurrences(expression: string, name: string): number[] {
-  const found: number[] = [];
-  for (let i = expression.indexOf(name); i !== -1; i = expression.indexOf(name, i + 1)) {
-    const before = charBefore(expression, i);
-    const after = charAt(expression, i + name.length);
-    if (!IDENTIFIER_CHAR.test(before) && !IDENTIFIER_CHAR.test(after)) found.push(i);
+const CONTEXT_SETUP = `(() => {
+  const value = globalThis.__plValue, keysOf = globalThis.__plKeys;
+  delete globalThis.__plValue;
+  delete globalThis.__plKeys;
+  const parse = (json) => (json === undefined ? undefined : JSON.parse(json));
+  const record = (name) => {
+    const cache = new Map();
+    let keys;
+    const keyList = () => (keys ??= JSON.parse(keysOf(name)));
+    const own = (k) => typeof k === "string" && keyList().includes(k);
+    const read = (k) => {
+      if (!cache.has(k)) cache.set(k, parse(value(name, k)));
+      return cache.get(k);
+    };
+    return new Proxy({}, {
+      get: (t, k, r) => (own(k) ? read(k) : Reflect.get(t, k, r)),
+      has: (t, k) => own(k) || Reflect.has(t, k),
+      ownKeys: () => [...keyList()],
+      // An accessor, so that listing the keys (Object.keys) reads no value.
+      getOwnPropertyDescriptor: (t, k) =>
+        own(k) ? { get: () => read(k), enumerable: true, configurable: true } : undefined,
+    });
+  };
+  for (const [name, isRecord] of JSON.parse(keysOf())) {
+    let done = false, v;
+    Object.defineProperty(globalThis, name, {
+      get: () => {
+        if (!done) { v = isRecord ? record(name) : parse(value(name)); done = true; }
+        return v;
+      },
+    });
   }
-  return found;
-}
-
-/** `.key`, `?.key`, `["key"]` or `?.["key"]` (with single quotes too), right after a name. */
-const STATIC_MEMBER = new RegExp(
-  String.raw`^\s*(?:\?\.\s*(${IDENTIFIER})|\.\s*(${IDENTIFIER})|(?:\?\.)?\s*\[\s*(?:"([^"\\]*)"|'([^'\\]*)')\s*\])`,
-  "u",
-);
-
-/**
- * The keys of `name` the expression reads, when every place it uses `name` reads one key given
- * as it is (`name.key`, `name?.key`, `name["key"]`); `undefined` when any place uses it otherwise
- * (`name`, `name[k]`, `{...name}`, `Object.keys(name)`) or reads a key this cannot be sure of
- * (`name.caf\u00e9`, a key with escapes). A `.name` that is the property of something else is not
- * a use of the variable.
- */
-export function staticKeysOf(expression: string, name: string): Set<string> | undefined {
-  const keys = new Set<string>();
-  for (const at of occurrences(expression, name)) {
-    // `x.name` is a property of x; `...name` is a spread of the variable.
-    if (expression[at - 1] === "." && expression[at - 2] !== ".") continue;
-    const rest = expression.slice(at + name.length);
-    const member = STATIC_MEMBER.exec(rest);
-    if (member === null) return undefined;
-    // A key the pattern ends inside of, such as one with a `\u` escape, is not the key read.
-    const next = charAt(rest, member[0].length);
-    if (IDENTIFIER_CHAR.test(next) || next === "\\") return undefined;
-    keys.add(member[1] ?? member[2] ?? member[3] ?? member[4]);
-  }
-  return keys;
-}
-
-/**
- * What of `context` an evaluation of `expression` needs: the variables whose names occur in it,
- * found by their text, and of the record variables named in `narrow`, only the keys the expression
- * reads when it reads them by name (see {@link staticKeysOf}). A name that occurs only in a string
- * or a comment is still given; it costs memory, not correctness.
- */
-export function contextFor(
-  expression: string,
-  context: Record<string, unknown>,
-  narrow: readonly string[] = [],
-): Record<string, unknown> {
-  const needed: Record<string, unknown> = {};
-  for (const [name, value] of Object.entries(context)) {
-    if (occurrences(expression, name).length === 0) continue;
-    const keys =
-      narrow.includes(name) && isPlainRecord(value) ? staticKeysOf(expression, name) : undefined;
-    needed[name] =
-      keys === undefined || !isPlainRecord(value)
-        ? value
-        : Object.fromEntries(
-            [...keys].filter((k) => Object.hasOwn(value, k)).map((k) => [k, value[k]]),
-          );
-  }
-  return needed;
-}
+})()`;
 
 function isPlainRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-/** Options of {@link safeEval}. */
-export type SafeEvalOptions = {
-  /**
-   * Record variables of the context the expression may get only some keys of: those it reads by
-   * name, when it reads them only that way (`outputs.qc?.value`). See {@link contextFor}.
-   */
-  narrow?: readonly string[];
-};
-
 /**
  * Evaluate a JS expression in a QuickJS sandbox.
- * Variables from `context` are injected as globals: only those the expression names (see
- * {@link contextFor}), so a large variable it does not read costs nothing.
+ * Variables from `context` are globals read from the host when the expression reads them (see
+ * {@link CONTEXT_SETUP}), so a large value it does not read costs nothing.
  * Data is marshaled via JSON — no access to Node APIs, filesystem, or process.
  *
  * A failed evaluation throws a {@link SandboxError} whose message is the error as QuickJS reports it (`Name: message`),
@@ -248,7 +189,6 @@ export async function safeEval(
   expression: string,
   context: Record<string, unknown>,
   timeout: number,
-  options: SafeEvalOptions = {},
 ): Promise<unknown> {
   const runtime = await getRuntime();
   const limit = clampExpressionTimeout(timeout);
@@ -274,14 +214,27 @@ export async function safeEval(
   };
 
   try {
-    // Inject context variables via JSON
-    const needed = contextFor(expression, context, options.narrow);
-    const contextJson = JSON.stringify(needed);
-    const setup = `const __ctx = JSON.parse(${JSON.stringify(contextJson)});
-${Object.keys(needed)
-  .map((k) => `const ${k} = __ctx[${JSON.stringify(k)}];`)
-  .join("\n")}`;
-    const setupResult = vm.evalCode(setup, "setup.js", { type: "global" });
+    const valueOf = vm.newFunction("__plValue", (nameHandle, keyHandle) => {
+      const value = context[vm.getString(nameHandle)];
+      const json = JSON.stringify(
+        keyHandle === undefined || !isPlainRecord(value)
+          ? value
+          : (Object.getOwnPropertyDescriptor(value, vm.getString(keyHandle))?.value as unknown),
+      );
+      return json === undefined ? vm.undefined : vm.newString(json);
+    });
+    const keysOf = vm.newFunction("__plKeys", (nameHandle) => {
+      const keys =
+        nameHandle === undefined
+          ? Object.entries(context).map(([name, value]) => [name, isPlainRecord(value)])
+          : Object.keys(context[vm.getString(nameHandle)] as object);
+      return vm.newString(JSON.stringify(keys));
+    });
+    vm.setProp(vm.global, "__plValue", valueOf);
+    vm.setProp(vm.global, "__plKeys", keysOf);
+    valueOf.dispose();
+    keysOf.dispose();
+    const setupResult = vm.evalCode(CONTEXT_SETUP, "setup.js", { type: "global" });
     if (setupResult.error) {
       const thrown = takeThrown(setupResult.error);
       if (!thrown) throw new SandboxError(timeoutMessage, TIMEOUT);

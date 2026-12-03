@@ -1,13 +1,11 @@
+import { isDeepStrictEqual } from "node:util";
 import type { BlockCodeFeatureFlags, BlockId } from "@milaboratories/pl-model-common";
-import type { PluginHandle } from "@platforma-sdk/model";
-import type { BlockReadiness, MutateBlockStorageOps } from "@milaboratories/pl-middle-layer";
+import type { BlockReadiness } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
 import { projectIdInput, blockIdInput, pluginHandleInput } from "./ids";
 import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
 import {
   blockView,
-  bytesStubsWrittenBack,
-  deepEqual,
   diffValues,
   missingTopLevelKeys,
   pluginOf,
@@ -34,8 +32,6 @@ import { importsOf } from "./imports";
 import { expressionTimeoutText, safeEval } from "./sandbox";
 import { invalidHandlesResult, invalidNewImportHandles, type FileLsDriver } from "./files";
 import { page, pagingArgs } from "./paging";
-import { writeQueueOf } from "./write-queue";
-import { isBlockStorageChangedError } from "./errors";
 import { blockApiGuardResult, unsupportedBlockApiResult } from "./block-api";
 import { errorResult, hints, textResult, transformFailedResult } from "./types";
 
@@ -60,7 +56,7 @@ export const WRITE_WAIT_MIN_MS = 1_000;
 /** The longest wait a write may ask for: for clients whose request timeout is longer than the common 60 s. */
 export const WRITE_WAIT_MAX_MS = 120_000;
 
-/** What {@link setBlockData} needs of a project; a `Project` of the middle layer has it. */
+/** What {@link writeBlockData} needs of a project; a `Project` of the middle layer has it. */
 export type BlockDataProject = {
   overview: {
     getValue(): Promise<
@@ -75,15 +71,8 @@ export type BlockDataProject = {
     blockId: BlockId,
     payload: { operation: string; value: unknown },
     author?: AuthorMarker,
-    ops?: MutateBlockStorageOps,
   ): Promise<void>;
 };
-
-/**
- * How many times a write is tried again when the block's data changed between the read its new
- * value was computed from and the write (another write came in between).
- */
-export const WRITE_RETRIES = 3;
 
 const setBlockDataInput = z.object({
   projectId: projectIdInput.describe("Project ID"),
@@ -145,9 +134,7 @@ export type SetBlockDataInput = z.infer<typeof setBlockDataInput>;
 
 /**
  * The third way to give the new value of a write, next to `data` and `update`: a function of the
- * current value and the raw storage it was read from. A write calls it again on every try, so a
- * retry computes the new value from the newer data rather than replaying one computed from data
- * that is gone. It refuses, or gives the new value.
+ * current value and the raw storage it was read from. It refuses, or gives the new value.
  */
 export type ComputeNext = (
   current: unknown,
@@ -166,21 +153,6 @@ export type WriteOutcome =
 
 /** A write that was refused: nothing was written; `result` is the tool's error result. */
 export type WriteRefused = { kind: "refused"; result: ReturnType<typeof errorResult> };
-
-/**
- * Writes a block's data, or one plugin's data, whole (D-004, D-007), and returns the result of
- * the tool: {@link writeBlockData} without waiting for the block.
- */
-export async function setBlockData(
-  project: BlockDataProject,
-  author: AuthorMarker,
-  input: Omit<SetBlockDataInput, "projectId" | "wait" | "timeout">,
-  importHandles?: ImportHandleChecker,
-) {
-  const outcome = await writeBlockData(project, author, input, importHandles);
-  if (outcome.kind === "refused") return outcome.result;
-  return textResult({ ok: true, ...writeSummary(outcome) });
-}
 
 /**
  * The `set_block_data` tool on one project: {@link writeBlockData}, then the wait for the block's
@@ -203,8 +175,6 @@ export async function writeAndSettle(
     ...(await settleAfterChange(project, input.blockId, {
       wait: wait ?? true,
       timeoutMs: clampWait(timeout, WRITE_WAIT_DEFAULT_MS, WRITE_WAIT_MIN_MS, WRITE_WAIT_MAX_MS),
-      // A skipped write leaves no marker to wait for.
-      expectAuthor: outcome.unchanged ? undefined : author,
       call,
       notePrerun: true,
     })),
@@ -225,19 +195,16 @@ function writeSummary(outcome: Extract<WriteOutcome, { kind: "written" }>) {
  *    value `computeNext` gives;
  * 4. guards: a plain-object value stays a plain object; no top-level key of the current value is
  *    dropped unless it is named in `removeKeys` (not asked of `computeNext`, which decides what
- *    its value keeps); when the current value holds binary data, the new one holds no
- *    `{bytes: N}` stub (what tool results show binary data as) that the current one does not hold
- *    at the same path (see {@link bytesStubsWrittenBack});
+ *    its value keeps);
  * 5. with `importHandles`, the import handles of the new value that the current one does not have
  *    must check out (see {@link invalidNewImportHandles});
  * 6. a value equal to the current one is not written: `unchanged: true`;
- * 7. one `mutateBlockStorage`: `update-block-data`, or `update-plugin-data` with `pluginId`, on
- *    the condition that the stored value is still the one read in step 2. When another write came
- *    in between, steps 2–7 run again on the value that write left (so the import handles are
- *    checked again against it), up to {@link WRITE_RETRIES} times; then the write is refused.
+ * 7. one `mutateBlockStorage`: `update-block-data`, or `update-plugin-data` with `pluginId`.
  *
- * Writes of this server to one block run one at a time, in the project's write queue with
- * the other changes of the block; only writes from elsewhere can fail the condition of step 7.
+ * Writes of this server to one block run one at a time with the other changes of the block
+ * ({@link oneAtATime}), so each reads what the one before it wrote. A write from elsewhere
+ * (the application, another server) between the read of step 2 and the write of step 7 is
+ * overwritten: the last writer wins.
  *
  * Returns whether the value was written and its changed paths, or the error result of a refusal
  * (nothing is written then).
@@ -248,12 +215,40 @@ export async function writeBlockData(
   input: WriteInput,
   importHandles?: ImportHandleChecker,
 ): Promise<WriteOutcome> {
-  // Writes to one block from this server run one after another (with the other changes of the
-  // block, see WriteQueue), so they do not fail each other's condition; the condition still
-  // guards against writes from elsewhere (the application, another server).
-  return await writeQueueOf(project).run({ blockId: input.blockId }, () =>
+  return await oneAtATime(project, input.blockId, () =>
     writeNow(project, author, input, importHandles),
   );
+}
+
+/** The changes of this server in progress, per project and block. */
+const blockQueues = new WeakMap<object, Map<BlockId, Promise<void>>>();
+
+/**
+ * Runs `fn`, a change of one block of the project (its data, its block pack, its removal), after
+ * the changes of that block this server started before it (Q-020). Changes of the block list need
+ * no queue here: the middle layer runs the project's transactions one at a time.
+ */
+export async function oneAtATime<T>(
+  project: object,
+  blockId: BlockId,
+  fn: () => Promise<T>,
+): Promise<T> {
+  let queues = blockQueues.get(project);
+  if (queues === undefined) {
+    queues = new Map();
+    blockQueues.set(project, queues);
+  }
+  const run = (queues.get(blockId) ?? Promise.resolve()).then(fn);
+  const tail = run.then(
+    () => {},
+    () => {},
+  );
+  queues.set(blockId, tail);
+  try {
+    return await run;
+  } finally {
+    if (queues.get(blockId) === tail) queues.delete(blockId);
+  }
 }
 
 async function writeNow(
@@ -290,44 +285,24 @@ async function writeNow(
   if (otherApi) return refuse(otherApi);
 
   const state = await project.getBlockState(blockId).getValue();
+  const planned = await planWrite(state.blockStorage, input, importHandles);
+  if (planned.kind !== "write") return planned;
+  const { current, next } = planned;
+  if (isDeepStrictEqual(current, next))
+    return { kind: "written", unchanged: true, changes: { changes: [] } };
 
-  let rawStorage = state.blockStorage;
-  for (let attempt = 0; ; attempt++) {
-    const planned = await planWrite(rawStorage, input, importHandles);
-    if (planned.kind !== "write") return planned;
-    const { current, next } = planned;
-    if (deepEqual(current, next))
-      return { kind: "written", unchanged: true, changes: { changes: [] } };
-
-    const payload =
-      pluginId !== undefined
-        ? { operation: "update-plugin-data", pluginId, value: next }
-        : { operation: "update-block-data", value: next };
-    try {
-      await project.mutateBlockStorage(blockId, payload, author, {
-        precondition: (stored) => deepEqual(selectValue(stored, pluginId), current),
-      });
-    } catch (e: unknown) {
-      if (isBlockStorageChangedError(e)) {
-        if (attempt < WRITE_RETRIES) {
-          rawStorage = e.currentStorage;
-          continue;
-        }
-        return refuse(
-          errorResult(
-            `The block's data changed while writing (${WRITE_RETRIES + 1} tries); read it ` +
-              "again. Nothing was changed.",
-            "Other writes to this block are coming in at the same time. Read the data with " +
-              "get_block_state and write again.",
-          ),
-        );
-      }
-      const unsupported = unsupportedBlockApiResult(e);
-      if (unsupported) return refuse(unsupported);
-      throw e;
-    }
-    return { kind: "written", unchanged: false, changes: diffValues(current, next) };
+  const payload =
+    pluginId !== undefined
+      ? { operation: "update-plugin-data", pluginId, value: next }
+      : { operation: "update-block-data", value: next };
+  try {
+    await project.mutateBlockStorage(blockId, payload, author);
+  } catch (e: unknown) {
+    const unsupported = unsupportedBlockApiResult(e);
+    if (unsupported) return refuse(unsupported);
+    throw e;
   }
+  return { kind: "written", unchanged: false, changes: diffValues(current, next) };
 }
 
 /** A refused write with `result` as the tool's error result. */
@@ -335,15 +310,9 @@ export function refuse(result: ReturnType<typeof errorResult>): WriteRefused {
   return { kind: "refused", result };
 }
 
-/** The value a write replaces: the block's data, or the data of the plugin `pluginId`. */
-function selectValue(rawStorage: unknown, pluginId: PluginHandle | undefined): unknown {
-  const storage = readStorageView(rawStorage);
-  return pluginId === undefined ? storage.data : pluginOf(storage, pluginId)?.data;
-}
-
 /**
- * Steps 2–5 of {@link writeBlockData} on one read of the block's storage: the current value, the
- * new one and the guards between them, the check of new import handles included.
+ * Steps 2–5 of {@link writeBlockData} on the block's storage: the current value, the new one and
+ * the guards between them, the check of new import handles included.
  */
 async function planWrite(
   rawStorage: unknown,
@@ -422,22 +391,6 @@ async function planWrite(
       ),
     );
 
-  const stubs = bytesStubsWrittenBack(current, next);
-  if (stubs.paths.length > 0) {
-    const named =
-      stubs.paths.join(", ") + (stubs.morePaths > 0 ? ` and ${stubs.morePaths} more` : "");
-    return refuse(
-      errorResult(
-        `The new data puts \`{bytes: N}\` at ${named}, where the current data does not hold ` +
-          "that same value, and the current data holds binary data. Nothing was changed.",
-        "The value was read with binary data shown as `{bytes: N}`; writing it back, at its " +
-          "place or moved (an array shifted, a key renamed), would replace the data with that " +
-          "stub. Write with `update` (which runs on the stored value) or leave that field out " +
-          "of the change.",
-      ),
-    );
-  }
-
   // A value equal to the current one has no new handles: nothing is checked.
   if (importHandles !== undefined) {
     const invalid = await invalidNewImportHandles(importHandles, current, next);
@@ -479,8 +432,6 @@ export type SettleAfterChangeOptions = {
   /** Wait for the outputs to settle; otherwise look once. */
   wait: boolean;
   timeoutMs: number;
-  /** The marker of the write to wait for; none after a skipped write or for a new block. */
-  expectAuthor?: AuthorMarker;
   /** The tool call: its abort signal ends the wait, its progress token asks for progress. */
   call?: WaitContext;
   /** Say when the pre-run outputs show an earlier configuration (after a write, D-008). */
@@ -527,7 +478,6 @@ async function settleNow(
   const settle = await awaitBlockSettled(project, blockId, {
     timeoutMs: options.wait ? options.timeoutMs : 0,
     signal: options.call?.mcpReq.signal,
-    expectAuthor: options.expectAuthor,
     waitForRun: false,
     onProgress: options.wait
       ? progressReporter(options.call, "Waiting for the block's outputs to settle")
@@ -536,10 +486,6 @@ async function settleNow(
   const readiness = await readinessOf(project, blockId);
   const imports = importsOf(settle.state.outputs);
   const notes: string[] = [];
-  if (settle.superseded)
-    notes.push(
-      "A later write replaced this one; the outputs and readiness are of the later write.",
-    );
   if (options.notePrerun && readiness?.prerun !== undefined && readiness.prerun !== "staged")
     notes.push(
       `The pre-run does not run on this data (prerun: ${readiness.prerun}), so the pre-run ` +
@@ -560,7 +506,6 @@ async function settleNow(
   return {
     settled: settle.settled,
     waitedMs: settle.waitedMs,
-    ...(settle.superseded ? { superseded: true } : {}),
     ...(settle.settled
       ? {}
       : {
@@ -673,9 +618,7 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
         "current data (staged) or still show an earlier one. The options a block offers for " +
         "results of blocks above appear only once those results exist, and some blocks publish " +
         "results only from their run: if an option is missing and the block above has not run, " +
-        "run it first (run_block, await_block_done). Data over about 6000 tokens comes as " +
-        "`dataOutline` (keys, types, sizes); read parts of it with `transform`. Binary data " +
-        "shows as `{bytes: N}`; set_block_data refuses to write that stub back in its place.\n\n" +
+        "run it first (run_block, await_block_done).\n\n" +
         "Transform examples:\n" +
         "- `outputs.logs?.value` — one output value\n" +
         "- `data.settings` — one part of the data\n" +
@@ -704,7 +647,6 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
         const { error } = await findBlock(project, projectId, blockId);
         if (error) return error;
         const state = await project.getBlockState(blockId).getValue();
-        ctx.rememberHandles(projectId, state.outputs);
         if (transform) {
           const storage = readStorageView(state.blockStorage);
           try {
@@ -718,7 +660,6 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
                 outputs: state.outputs,
               },
               transformTimeout,
-              { narrow: ["outputs", "plugins"] },
             );
             return textResult(result);
           } catch (e: unknown) {
@@ -759,10 +700,11 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
         "By default the call then waits (up to `timeout`) for the block's outputs to settle on " +
         "the new data: the pre-run outputs (option lists, previews) recompute without run_block.\n\n" +
         "Result: `{ ok, unchanged?, changes: [{ path, op, from?, to? }], moreChanges?, settled, " +
-        "waitedMs, readiness, outputs, outputsNote?, superseded?, note? }`: at most 50 changed paths; " +
+        "waitedMs, readiness, outputs, outputsNote?, note? }`: at most 50 changed paths; " +
         "`settled` false comes with `pendingOutputs`, `waitingOn` (a block above that is running " +
         "or has not run) and `runningUpstreams`, or with `settleError` when the block could not " +
-        "be read after the write (the write was made: do not repeat it); `readiness` as get_block_state gives it, the block's own messages " +
+        "be read after the write (the write was made: do not repeat it); `readiness` as " +
+        "get_block_state gives it, the block's own messages " +
         "on what keeps it from running; `note` says when the pre-run outputs still show the " +
         "previous configuration.\n\n" +
         "Files are given to a block as import handles from get_file_handles, written where the " +

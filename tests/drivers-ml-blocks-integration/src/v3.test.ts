@@ -11,8 +11,6 @@ import {
 import type { BlockDumpUnified } from "./unified-state-schema";
 import { BlockDumpArraySchemaUnified } from "./unified-state-schema";
 import type { BlockStateOverview } from "@milaboratories/pl-middle-layer";
-import { BlockStorageChangedError } from "@milaboratories/pl-middle-layer";
-import { deriveDataFromStorage } from "@platforma-sdk/model";
 
 // Test for prerunArgs / fastNumbers feature
 test("v3: prerunArgs fastNumbers test", { timeout: 30_000 }, async ({ expect }) => {
@@ -276,51 +274,3 @@ test("v3: project watcher test", { timeout: 20_000 }, async ({ expect }) => {
     await projectWatcher.abort();
   });
 });
-
-test(
-  "v3: mutateBlockStorage writes only when its precondition holds",
-  { timeout: 30_000 },
-  async ({ expect }) => {
-    await withMl(async (ml) => {
-      const prjId = await ml.createProject({ label: "Precondition Test" });
-      await ml.openProject(prjId);
-      const prj = ml.getOpenedProject(prjId);
-      const blockId = await prj.addBlock("Enter Numbers", enterNumberSpec);
-
-      // The precondition sees the stored storage; it holds, so the write goes through.
-      let seen: unknown;
-      await prj.mutateBlockStorage(
-        blockId,
-        { operation: "update-block-data", value: { numbers: [1], labels: [], description: "" } },
-        undefined,
-        {
-          precondition: (storage) => {
-            seen = deriveDataFromStorage(storage);
-            return true;
-          },
-        },
-      );
-      expect(seen).toEqual({ numbers: [], labels: [], description: "" });
-      expect(
-        deriveDataFromStorage((await prj.getBlockState(blockId).getValue()).blockStorage),
-      ).toEqual({ numbers: [1], labels: [], description: "" });
-
-      // It does not hold: nothing is written, and the error carries the storage it found.
-      const refused = prj.mutateBlockStorage(
-        blockId,
-        { operation: "update-block-data", value: { numbers: [2], labels: [], description: "" } },
-        undefined,
-        { precondition: () => false },
-      );
-      await expect(refused).rejects.toBeInstanceOf(BlockStorageChangedError);
-      const error = await refused.catch((e: unknown) => e);
-      expect(error instanceof BlockStorageChangedError && error.blockId).toBe(blockId);
-      expect(
-        error instanceof BlockStorageChangedError && deriveDataFromStorage(error.currentStorage),
-      ).toEqual({ numbers: [1], labels: [], description: "" });
-      expect(
-        deriveDataFromStorage((await prj.getBlockState(blockId).getValue()).blockStorage),
-      ).toEqual({ numbers: [1], labels: [], description: "" });
-    });
-  },
-);
