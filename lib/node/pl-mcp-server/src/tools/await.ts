@@ -130,7 +130,6 @@ export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): voi
           waitForRun: true,
           onProgress: progressReporter(call, "Waiting for the block to finish"),
         });
-        ctx.rememberHandles(projectId, settle.state.outputs);
 
         if (settle.stoppedBy === "block-gone")
           return errorResult(
@@ -167,7 +166,6 @@ export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): voi
             signal: call?.mcpReq.signal,
             onProgress: progressReporter(call, "Waiting for the block's imports"),
           });
-          ctx.rememberHandles(projectId, imports.state.outputs);
           waitedMs += imports.waitedMs;
           if (!imports.done)
             return timedOutResult({

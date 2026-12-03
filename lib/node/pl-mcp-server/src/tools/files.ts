@@ -2,19 +2,32 @@ import type {
   ImportFileHandle,
   LocalBlobHandle,
   LocalImportFileHandle,
+  ProjectId,
   RemoteBlobHandle,
   StorageEntry,
   StorageHandle,
   TableRange,
 } from "@milaboratories/pl-model-common";
+import {
+  getFilePathFromHandle,
+  isImportFileHandleIndex,
+  isImportFileHandleUpload,
+} from "@milaboratories/pl-model-common";
 import * as fsp from "node:fs/promises";
 import * as path from "node:path";
 import { z } from "zod";
+import { projectIdInput } from "./ids";
 import { isImportHandle } from "./imports";
 import { safeEval, SandboxError, TIMEOUT } from "./sandbox";
-import type { BlobHandle } from "../handle-owners";
 import type { ToolContext, ToolRegistrar } from "./types";
-import { errorResult, hints, RESULT_CHAR_LIMIT, textResult, transformFailedResult } from "./types";
+import {
+  errorResult,
+  hints,
+  readSignal,
+  RESULT_CHAR_LIMIT,
+  textResult,
+  transformFailedResult,
+} from "./types";
 import { isRecord } from "./value-outline";
 
 /** Entries `list_files` gives by default. */
@@ -31,12 +44,8 @@ export const READ_MAX_BYTES = 65_536;
 export const READ_MAX_TRANSFORM_BYTES = 4 * 1024 * 1024;
 /** How long matching `pattern` against the names of one folder may take, in milliseconds. */
 export const PATTERN_TIME_BUDGET_MS = 500;
-/** How long one read of a block's blob may take before it is given up. */
-const BLOB_READ_TIMEOUT_MS = 60_000;
 /** Default timeout of a `transform`, in milliseconds. */
 const DEFAULT_TRANSFORM_TIMEOUT = 5000;
-/** How many new import handles of one write are checked at once. */
-const HANDLE_CHECK_CONCURRENCY = 16;
 
 /** What the file tools use of the middle layer's ls driver (`InternalLsDriver`). */
 export type FileLsDriver = {
@@ -67,11 +76,6 @@ export type FileBlobDriver = {
 // ---------------------------------------------------------------------------------------------
 // Handles parsed from strings: the only place their brands are put on.
 // ---------------------------------------------------------------------------------------------
-
-/** An `upload://` handle as the ls driver takes it; `undefined` for any other string. */
-export function asUploadHandle(s: string): LocalImportFileHandle | undefined {
-  return s.startsWith("upload://upload/") ? (s as LocalImportFileHandle) : undefined;
-}
 
 const LOCAL_BLOB_RE = /^blob\+local:\/\/download\/.*#.*$/;
 const REMOTE_BLOB_RE = /^blob\+remote:\/\/download\/.+\/(\d+)#.*$/;
@@ -372,68 +376,11 @@ export function clampRange(
   return { from, to: Math.min(from + Math.max(0, length), size) };
 }
 
-/** Bytes a UTF-8 character has after its first one, at most. */
-const UTF8_MAX_TAIL = 3;
-/**
- * Bytes `read_file` reads past the asked range: enough to skip the tail of a character the range
- * starts in, and to finish one character it ends in.
- */
-export const UTF8_READ_SLACK = 2 * UTF8_MAX_TAIL;
+/** The most bytes of one UTF-8 character: the shortest read, so that text always advances. */
+export const UTF8_MAX_BYTES = 4;
 
 function isUtf8Continuation(b: number): boolean {
   return (b & 0xc0) === 0x80;
-}
-
-/** Bytes of the UTF-8 character `b` starts: 1 to 4, or 0 when `b` cannot start one. */
-function utf8Length(b: number): number {
-  if (b < 0x80) return 1;
-  if (b >= 0xc2 && b <= 0xdf) return 2;
-  if (b >= 0xe0 && b <= 0xef) return 3;
-  if (b >= 0xf0 && b <= 0xf4) return 4;
-  return 0;
-}
-
-function isUtf8(bytes: Uint8Array): boolean {
-  try {
-    new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Bytes at the start of `bytes` that end a character begun in `before` (the bytes just before
- * them): 0 unless `before` ends in the first bytes of a valid character that `bytes` finishes.
- */
-function tailOfCharBefore(before: Uint8Array, bytes: Uint8Array): number {
-  if (bytes.length === 0 || !isUtf8Continuation(bytes[0])) return 0;
-  for (let back = 1; back <= Math.min(UTF8_MAX_TAIL, before.length); back++) {
-    const lead = before[before.length - back];
-    if (isUtf8Continuation(lead)) continue;
-    const tail = utf8Length(lead) - back;
-    if (tail < 1 || tail > bytes.length) return 0;
-    const char = new Uint8Array(back + tail);
-    char.set(before.subarray(before.length - back));
-    char.set(bytes.subarray(0, tail), back);
-    return isUtf8(char) ? tail : 0;
-  }
-  return 0;
-}
-
-/**
- * Where `bytes[start, end)` ends when a valid character it cuts at `end` runs to its own end
- * (as far as `bytes` goes); `end` itself otherwise.
- */
-function endOfCutChar(bytes: Uint8Array, start: number, end: number): number {
-  for (let back = 1; back <= UTF8_MAX_TAIL && end - back >= start; back++) {
-    const at = end - back;
-    if (isUtf8Continuation(bytes[at])) continue;
-    const charEnd = at + utf8Length(bytes[at]);
-    if (charEnd <= end || charEnd > bytes.length) return end;
-    return isUtf8(bytes.subarray(at, charEnd)) ? charEnd : end;
-  }
-  return end;
 }
 
 /** Decoded content: text when it is UTF-8 without NUL bytes, otherwise binary. */
@@ -442,31 +389,36 @@ export type Decoded =
   | { encoding: "binary"; usedBytes: number };
 
 /**
- * Decodes the first `wanted` bytes of `bytes`; `bytes` may run on past them (by up to
- * {@link UTF8_READ_SLACK}) so that text keeps whole characters and always advances:
- * - a range that starts inside a character skips its tail (`skippedBytes`, at most 3), but only
- *   when `before`, the bytes just before the range (up to 3), begin that character; with no
- *   `before` (the start of the file, or a read that must not skip) nothing is skipped;
- * - a range that ends inside a valid character runs to its end, and holds at least one
- *   character.
+ * Decodes `bytes`, a range of a file, as text of whole characters:
+ * - `skipLead` (the range does not start the file): up to 3 leading continuation bytes, the tail
+ *   of a character begun before the range, are skipped (`skippedBytes`);
+ * - unless `atEnd` (the range ends the file), an incomplete character at the end is left for the
+ *   next read: `usedBytes` stops before it.
  *
- * Content that is not UTF-8 as it is, is binary: the `wanted` bytes, none skipped.
+ * Content that is not UTF-8, or holds NUL bytes, is binary: all the bytes, none skipped.
  */
 export function decodeContent(
   bytes: Uint8Array,
-  wanted: number = bytes.length,
-  before: Uint8Array = new Uint8Array(0),
+  options: { skipLead?: boolean; atEnd?: boolean } = {},
 ): Decoded {
-  const binary: Decoded = { encoding: "binary", usedBytes: Math.min(wanted, bytes.length) };
-  const start = tailOfCharBefore(before, bytes);
-  const end = endOfCutChar(bytes, start, Math.min(bytes.length, Math.max(wanted, start + 1)));
-  const part = bytes.subarray(start, end);
-  if (part.includes(0)) return binary;
+  let start = 0;
+  if (options.skipLead === true)
+    while (start < UTF8_MAX_BYTES - 1 && start < bytes.length && isUtf8Continuation(bytes[start]))
+      start++;
+  const part = bytes.subarray(start);
+  if (part.includes(0)) return { encoding: "binary", usedBytes: bytes.length };
   try {
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(part);
-    return { encoding: "utf-8", text, skippedBytes: start, usedBytes: end - start };
+    const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(part, {
+      stream: options.atEnd !== true,
+    });
+    return {
+      encoding: "utf-8",
+      text,
+      skippedBytes: start,
+      usedBytes: Buffer.byteLength(text, "utf8"),
+    };
   } catch {
-    return binary;
+    return { encoding: "binary", usedBytes: bytes.length };
   }
 }
 
@@ -507,16 +459,19 @@ type ReadSource = {
   read(range: { from: number; to: number }): Promise<Uint8Array>;
 };
 
-/** Reads a range of a local file. */
-async function readLocalRange(p: string, range: { from: number; to: number }) {
-  const fh = await fsp.open(p, "r");
-  try {
-    const buffer = Buffer.alloc(range.to - range.from);
-    const { bytesRead } = await fh.read(buffer, 0, buffer.length, range.from);
-    return new Uint8Array(buffer.subarray(0, bytesRead));
-  } finally {
-    await fh.close();
-  }
+/** Reads ranges of a local file through the ls driver, by its import handle. */
+function localSource(
+  ls: FileLsDriver,
+  kind: "local" | "upload",
+  handle: LocalImportFileHandle,
+  size: number,
+): ReadSource {
+  return {
+    kind,
+    size,
+    read: (range) =>
+      ls.getLocalFileContent(handle, { offset: range.from, length: range.to - range.from }),
+  };
 }
 
 /** The error a `read_file` of an `index://` handle gets. */
@@ -540,19 +495,13 @@ async function resolveSource(
     if (!path.isAbsolute(p)) return errorResult(`Not an absolute path: ${p}`);
     const st = await fsp.stat(p);
     if (!st.isFile()) return errorResult(`Not a file: ${p}`);
-    return { kind: "local", size: st.size, read: (range) => readLocalRange(p, range) };
+    return localSource(ls, "local", await ls.getLocalFileHandle(p), st.size);
   }
   const handle = input.handle ?? "";
-  if (handle.startsWith("index://")) return errorResult(INDEX_HANDLE_ERROR, INDEX_HANDLE_HINT);
-  const upload = asUploadHandle(handle);
-  if (upload !== undefined) {
-    const size = await ls.getLocalFileSize(upload);
-    return {
-      kind: "upload",
-      size,
-      read: (range) =>
-        ls.getLocalFileContent(upload, { offset: range.from, length: range.to - range.from }),
-    };
+  if (isImportHandle(handle)) {
+    if (isImportFileHandleIndex(handle)) return errorResult(INDEX_HANDLE_ERROR, INDEX_HANDLE_HINT);
+    const upload = handle as LocalImportFileHandle;
+    return localSource(ls, "upload", upload, await ls.getLocalFileSize(upload));
   }
   const parsed = parseBlobHandle(handle);
   if (parsed !== undefined) {
@@ -615,45 +564,35 @@ export async function invalidNewImportHandles(
 ): Promise<InvalidHandle[]> {
   const stored = new Set(importHandlesIn(current).map((h) => h.handle));
   const fresh = importHandlesIn(next).filter((h) => !stored.has(h.handle));
-  const checked = new Map<ImportFileHandle, Promise<string | undefined>>();
-  const check = (handle: ImportFileHandle): Promise<string | undefined> => {
-    const upload = asUploadHandle(handle);
-    if (upload === undefined) return Promise.resolve(indexHandleProblem(handle));
-    return ls.getLocalFileSize(upload).then(
-      () => undefined,
-      (e: unknown) => errorText(e),
-    );
-  };
-  const invalid: InvalidHandle[] = [];
-  for (let i = 0; i < fresh.length; i += HANDLE_CHECK_CONCURRENCY) {
-    const batch = fresh.slice(i, i + HANDLE_CHECK_CONCURRENCY);
-    const problems = await Promise.all(
-      batch.map(({ handle }) => {
-        let p = checked.get(handle);
-        if (p === undefined) {
-          p = check(handle);
-          checked.set(handle, p);
-        }
-        return p;
-      }),
-    );
-    batch.forEach(({ path: p }, j) => {
-      const problem = problems[j];
-      if (problem !== undefined) invalid.push({ path: p, error: problem });
-    });
-  }
-  return invalid;
+  const unique = [...new Set(fresh.map((h) => h.handle))];
+  const problems = new Map(
+    await Promise.all(unique.map(async (h) => [h, await handleProblem(ls, h)] as const)),
+  );
+  return fresh.flatMap(({ path: p, handle }) => {
+    const error = problems.get(handle);
+    return error === undefined ? [] : [{ path: p, error }];
+  });
 }
 
-function indexHandleProblem(handle: ImportFileHandle): string | undefined {
-  try {
-    const data: unknown = JSON.parse(decodeURIComponent(handle.slice("index://index/".length)));
-    if (isRecord(data) && typeof data.storageId === "string" && typeof data.path === "string")
+/** What is wrong with an import handle a write would store; `undefined` when it checks out. */
+async function handleProblem(
+  ls: Pick<FileLsDriver, "getLocalFileSize">,
+  handle: ImportFileHandle,
+): Promise<string | undefined> {
+  if (isImportFileHandleUpload(handle)) {
+    try {
+      await ls.getLocalFileSize(handle as LocalImportFileHandle);
       return undefined;
-  } catch {
-    // reported below
+    } catch (e: unknown) {
+      return errorText(e);
+    }
   }
-  return "The index:// handle does not parse.";
+  try {
+    getFilePathFromHandle(handle);
+    return undefined;
+  } catch {
+    return "The index:// handle does not parse.";
+  }
 }
 
 /** The most invalid handles a refusal names. */
@@ -773,6 +712,8 @@ export async function fileHandlesResult(
 export type ReadFileInput = {
   path?: string;
   handle?: string;
+  /** The project whose block outputs gave a blob `handle`. */
+  projectId?: ProjectId;
   offset?: number;
   length?: number;
   base64?: boolean;
@@ -780,35 +721,31 @@ export type ReadFileInput = {
   transformTimeout?: number;
 };
 
-/** The signal of one read: the tool call's, and {@link BLOB_READ_TIMEOUT_MS}. */
-export function readSignal(callSignal: AbortSignal | undefined): AbortSignal {
-  const timeout = AbortSignal.timeout(BLOB_READ_TIMEOUT_MS);
-  return callSignal === undefined ? timeout : AbortSignal.any([callSignal, timeout]);
-}
+/** Runs `read` holding the project `projectId` (the server's `withProject`). */
+export type ProjectHold = <T>(projectId: ProjectId, read: () => Promise<T>) => Promise<T>;
 
 /**
- * Runs `read`, a read of a blob handle, holding a project whose block outputs carried it (the
- * server's `withHandleProject`).
- */
-export type BlobOwnerHold = <T>(handle: BlobHandle, read: () => Promise<T>) => Promise<T>;
-
-/**
- * A bounded read of a file (`read_file`). A blob handle is read inside `holdOwner`: while the
- * project that gave the handle is held, it is not unloaded, so the block's downloaded file keeps
- * its owner and is not deleted from the cache between two pages of a read.
+ * A bounded read of a file (`read_file`). A blob handle is read inside `holdProject` on the
+ * project that gave it: while that project is held, it is not unloaded, so the block's downloaded
+ * file keeps its owner and is not deleted from the cache between two pages of a read.
  */
 export async function readFileResult(
   ls: FileLsDriver,
   blob: FileBlobDriver,
   input: ReadFileInput,
   signal: AbortSignal,
-  holdOwner?: BlobOwnerHold,
+  holdProject?: ProjectHold,
 ): Promise<ReturnType<typeof textResult> | ReturnType<typeof errorResult>> {
   if ((input.path === undefined) === (input.handle === undefined))
     return errorResult("Give either `path` or `handle`.");
-  const blobHandle = input.handle === undefined ? undefined : parseBlobHandle(input.handle)?.handle;
-  if (blobHandle !== undefined && holdOwner !== undefined)
-    return await holdOwner(blobHandle, () => readFileResult(ls, blob, input, signal));
+  const isBlob = input.handle !== undefined && parseBlobHandle(input.handle) !== undefined;
+  if (isBlob && holdProject !== undefined) {
+    if (input.projectId === undefined)
+      return errorResult(
+        "A blob handle is read with `projectId`: the project whose block outputs gave it.",
+      );
+    return await holdProject(input.projectId, () => readFileResult(ls, blob, input, signal));
+  }
 
   let source: ReadSource | ReturnType<typeof errorResult>;
   try {
@@ -825,25 +762,23 @@ export async function readFileResult(
   if ("isError" in source) return source;
 
   const max = input.transform !== undefined ? READ_MAX_TRANSFORM_BYTES : READ_MAX_BYTES;
-  const length = Math.min(max, Math.max(1, Math.floor(input.length ?? READ_DEFAULT_BYTES)));
+  const length = Math.min(
+    max,
+    Math.max(UTF8_MAX_BYTES, Math.floor(input.length ?? READ_DEFAULT_BYTES)),
+  );
   const range = clampRange(Math.floor(input.offset ?? 0), length, source.size);
-  // A few bytes past the range let text start and end on whole characters (decodeContent).
-  const readTo = Math.min(source.size, range.to + UTF8_READ_SLACK);
   let bytes: Uint8Array;
-  // The bytes just before a range that starts on a continuation byte: whether it starts inside a
-  // character. Only text reads look; base64 reads return the bytes from `offset` as they are.
-  let before: Uint8Array | undefined;
   try {
-    bytes =
-      range.to > range.from
-        ? await source.read({ from: range.from, to: readTo })
-        : new Uint8Array(0);
-    if (input.base64 !== true && range.from > 0 && bytes.length > 0 && isUtf8Continuation(bytes[0]))
-      before = await source.read({ from: Math.max(0, range.from - UTF8_MAX_TAIL), to: range.from });
+    bytes = range.to > range.from ? await source.read(range) : new Uint8Array(0);
   } catch (e: unknown) {
     return errorResult(`Read failed: ${errorText(e)}`);
   }
-  let decoded = decodeContent(bytes, range.to - range.from, before);
+  // A base64 read returns the bytes of the range as they are: text only when they are whole
+  // characters.
+  let decoded =
+    input.base64 === true
+      ? decodeContent(bytes, { atEnd: true })
+      : decodeContent(bytes, { skipLead: range.from > 0, atEnd: range.to >= source.size });
   if (input.transform === undefined) decoded = fitToResult(decoded, input.base64 === true);
   const skipped = decoded.encoding === "utf-8" ? decoded.skippedBytes : 0;
   const used = decoded.usedBytes;
@@ -978,8 +913,8 @@ export function registerFileTools(server: ToolRegistrar, ctx: ToolContext): void
         "bytesRead, eof, nextOffset?, encoding: utf-8|binary, text? , base64? }`: text when the " +
         "bytes are UTF-8, otherwise only their count (base64 with `base64: true`). Text keeps " +
         "whole characters: a range that starts inside one starts after it (`offset` says where) " +
-        "and one that ends inside one runs to its end, so `nextOffset` always moves on. With " +
-        "`base64: true` no byte is skipped: a range that starts inside a character is binary. With " +
+        "and one that ends inside one stops before it (`nextOffset`). With `base64: true` the " +
+        "range is returned as it is. With " +
         "`transform` the server reads up to 4 MiB and returns only the expression's value. " +
         "index:// handles (files of a data library) cannot be read here: read the block's " +
         "output blob instead.",
@@ -989,6 +924,9 @@ export function registerFileTools(server: ToolRegistrar, ctx: ToolContext): void
           .string()
           .optional()
           .describe("An upload:// import handle, or a blob handle from a block's outputs."),
+        projectId: projectIdInput
+          .optional()
+          .describe("With a blob handle (required): the project whose block outputs gave it."),
         offset: z.number().optional().describe("Byte to start at (default 0)."),
         length: z
           .number()
@@ -1021,7 +959,7 @@ export function registerFileTools(server: ToolRegistrar, ctx: ToolContext): void
         drivers().blob,
         input,
         readSignal(call?.mcpReq.signal),
-        (handle, read) => ctx.withHandleProject(handle, read),
+        (projectId, read) => ctx.withProject(projectId, () => read()),
       ),
   );
 }

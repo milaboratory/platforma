@@ -1,7 +1,8 @@
 export { MiddleLayer } from "./middle_layer";
-export { BlockStorageChangedError, Project } from "./project";
-export type { AddBlockOps, MutateBlockStorageOps } from "./project";
+export { Project } from "./project";
+export type { AddBlockOps } from "./project";
 export type { DescribedBlockPack, KindDeclaration } from "./block_pack_description";
+export { KindContractFileName } from "@platforma-sdk/block-tools";
 export type { ProjectHandle, ProjectHandleEnd, ProjectHolder } from "./project_holds";
 export { asProjectHolder, isProjectInUseError, ProjectInUseError } from "./project_holds";
 export * from "./driver_kit";

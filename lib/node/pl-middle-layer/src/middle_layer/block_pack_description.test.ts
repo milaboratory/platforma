@@ -6,7 +6,12 @@ import { pathToFileURL } from "node:url";
 import { defaultHttpDispatcher } from "@milaboratories/pl-http";
 import type { BlockConfigContainer, BlockKindReference } from "@milaboratories/pl-model-common";
 import { BlockPackManifest } from "@milaboratories/pl-model-middle-layer";
-import { BlockRegistryV2, KindDeclarationMarker, storageByUrl } from "@platforma-sdk/block-tools";
+import {
+  BlockRegistryV2,
+  KindContractFileName,
+  KindDeclarationFileName,
+  storageByUrl,
+} from "@platforma-sdk/block-tools";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { V2RegistryProvider } from "../block_registry/registry-v2-provider";
 import type { BlockPackSpecAny } from "../model";
@@ -16,15 +21,14 @@ const kindName = "@platforma-open/testorg.numbers.kind";
 const kind = `${kindName}@1.0.0` as BlockKindReference;
 const blockId = { organization: "testorg", name: "numbers", version: "1.0.0" };
 
-/** A `kind.d.ts` as kind builds now write it. */
-const builtDts = Buffer.from(
-  `${KindDeclarationMarker}\n` +
-    `import { PlRef } from "@platforma-sdk/model";\n` +
+/** A `contract.d.ts` as kind builds now write it. */
+const contractDts = Buffer.from(
+  `import { PlRef } from "@platforma-sdk/model";\n` +
     `/** Numbers to sum. */\n` +
     `type BlockParams = { numbers?: number[]; source?: PlRef };\n` +
     `export declare const kind: import("@platforma-sdk/block-kind").CompiledBlockKind<BlockParams>;\n`,
 );
-/** A `kind.d.ts` built before, with its dependencies inlined. */
+/** A `kind.d.ts` of a kind built before contracts, with its dependencies inlined. */
 const legacyDts = Buffer.from(
   `type CompiledBlockKind<P> = { parse: (value: unknown) => P };\n` +
     `type BlockParams = { numbers?: number[] };\n` +
@@ -64,14 +68,18 @@ afterEach(async () => {
 });
 
 describe("describeBlockPack of a registry block", () => {
-  async function publish(kindDts: Buffer, homepage?: string): Promise<BlockPackSpecAny> {
+  async function publish(
+    fileName: string,
+    kindDts: Buffer,
+    homepage?: string,
+  ): Promise<BlockPackSpecAny> {
     const registry = new BlockRegistryV2(storageByUrl(`file://${root}`));
     await registry.publishKind(
       {
         schema: "v1",
         kind: { name: kindName, version: "1.0.0" },
         sourceHash: "0".repeat(64),
-        files: [{ name: "kind.d.ts", size: kindDts.length, sha256: sha256(kindDts) }],
+        files: [{ name: fileName, size: kindDts.length, sha256: sha256(kindDts) }],
       },
       async () => kindDts,
     );
@@ -103,8 +111,8 @@ describe("describeBlockPack of a registry block", () => {
     return { type: "from-registry-v2", registryUrl: `file://${root}`, id: blockId };
   }
 
-  test("reads a built kind.d.ts whole, with its registry URL", async () => {
-    const spec = await publish(builtDts, "https://example.com/numbers");
+  test("reads the contract.d.ts whole, with its registry URL", async () => {
+    const spec = await publish(KindContractFileName, contractDts, "https://example.com/numbers");
 
     const described = await describeBlockPack(
       preparer,
@@ -116,15 +124,14 @@ describe("describeBlockPack of a registry block", () => {
       kind,
       declaredKind: kind,
       declaration: {
-        format: "built",
-        text: builtDts.toString(),
-        url: `file://${root}/kinds/testorg/numbers/1.0.0/kind.d.ts`,
+        text: contractDts.toString(),
+        url: `file://${root}/kinds/testorg/numbers/1.0.0/contract.d.ts`,
       },
     });
   });
 
-  test("a legacy kind.d.ts comes with the block's homepage", async () => {
-    const spec = await publish(legacyDts, "https://example.com/numbers");
+  test("a kind built before contracts gives the URL of its kind.d.ts and the block's homepage", async () => {
+    const spec = await publish(KindDeclarationFileName, legacyDts, "https://example.com/numbers");
 
     const described = await describeBlockPack(
       preparer,
@@ -132,11 +139,15 @@ describe("describeBlockPack of a registry block", () => {
       spec,
     );
 
-    expect(described.declaration?.format).toBe("legacy");
-    expect(described.homepage).toBe("https://example.com/numbers");
+    expect(described).toEqual({
+      kind,
+      declaredKind: kind,
+      legacyDeclarationUrl: `file://${root}/kinds/testorg/numbers/1.0.0/kind.d.ts`,
+      homepage: "https://example.com/numbers",
+    });
   });
 
-  test("a kind version without kind.d.ts has no declaration", async () => {
+  test("a kind version without declarations has none", async () => {
     const spec: BlockPackSpecAny = {
       type: "from-registry-v2",
       registryUrl: `file://${root}`,
@@ -155,7 +166,10 @@ describe("describeBlockPack of a registry block", () => {
 
 describe("describeBlockPack of a dev block", () => {
   /** A block folder depending on a built kind package installed in its node_modules. */
-  async function devBlock(kindDts: Buffer): Promise<{ spec: BlockPackSpecAny; distDir: string }> {
+  async function devBlock(
+    fileName: string,
+    kindDts: Buffer,
+  ): Promise<{ spec: BlockPackSpecAny; distDir: string }> {
     const folder = path.join(root, "block");
     const kindDir = path.join(folder, "node_modules", ...kindName.split("/"));
     const distDir = path.join(kindDir, "dist");
@@ -177,15 +191,15 @@ describe("describeBlockPack of a dev block", () => {
         schema: "v1",
         kind: { name: kindName, version: "1.1.0" },
         sourceHash: "0".repeat(64),
-        files: [{ name: "kind.d.ts", size: kindDts.length, sha256: sha256(kindDts) }],
+        files: [{ name: fileName, size: kindDts.length, sha256: sha256(kindDts) }],
       }),
     );
-    await fsp.writeFile(path.join(distDir, "kind.d.ts"), kindDts);
+    await fsp.writeFile(path.join(distDir, fileName), kindDts);
     return { spec: { type: "dev-v2", folder }, distDir };
   }
 
-  test("reads the kind.d.ts of the kind package the folder depends on", async () => {
-    const { spec, distDir } = await devBlock(builtDts);
+  test("reads the contract.d.ts of the kind package the folder depends on", async () => {
+    const { spec, distDir } = await devBlock(KindContractFileName, contractDts);
 
     const described = await describeBlockPack(
       preparer,
@@ -197,15 +211,14 @@ describe("describeBlockPack of a dev block", () => {
       kind,
       declaredKind: `${kindName}@1.1.0`,
       declaration: {
-        format: "built",
-        text: builtDts.toString(),
-        url: pathToFileURL(path.join(distDir, "kind.d.ts")).toString(),
+        text: contractDts.toString(),
+        url: pathToFileURL(path.join(distDir, KindContractFileName)).toString(),
       },
     });
   });
 
-  test("a legacy kind.d.ts of a folder without block meta has no homepage", async () => {
-    const { spec } = await devBlock(legacyDts);
+  test("a kind package built before contracts, in a folder without block meta: no homepage", async () => {
+    const { spec, distDir } = await devBlock(KindDeclarationFileName, legacyDts);
 
     const described = await describeBlockPack(
       preparer,
@@ -213,7 +226,10 @@ describe("describeBlockPack of a dev block", () => {
       spec,
     );
 
-    expect(described.declaration?.format).toBe("legacy");
-    expect(described).not.toHaveProperty("homepage");
+    expect(described).toEqual({
+      kind,
+      declaredKind: `${kindName}@1.1.0`,
+      legacyDeclarationUrl: pathToFileURL(path.join(distDir, KindDeclarationFileName)).toString(),
+    });
   });
 });

@@ -1,9 +1,7 @@
 import { asBlockId, type BlockId } from "@milaboratories/pl-model-common";
-import type { AuthorMarker } from "./types";
 
 /** What {@link awaitBlockSettled} reads of a block state. */
 export type SettleBlockState = {
-  author?: AuthorMarker | undefined;
   outputs?: Record<string, unknown> | undefined;
 };
 
@@ -32,12 +30,6 @@ export type SettleOptions = {
   timeoutMs: number;
   /** Ends the wait early: the request was cancelled. */
   signal?: AbortSignal;
-  /**
-   * The marker of a write to wait for: outputs count only once the block state carries it. A state
-   * carrying a later write (of this server or anybody else) ends the expectation: `superseded`.
-   * Leave it out when nothing was written (a skipped write, a new block).
-   */
-  expectAuthor?: AuthorMarker;
   /**
    * Wait for the block's run as well: a running block is not settled, and a block that is not
    * calculated or is in limbo ends the wait (`stoppedBy`).
@@ -77,8 +69,6 @@ export type SettleResult<S extends SettleBlockState> = {
   waitingOn?: BlockId;
   /** The blocks above that are running. */
   runningUpstreams: BlockId[];
-  /** A later write replaced the one the wait was for; the outputs are those of the later one. */
-  superseded?: true;
 };
 
 /** The shortest time one look at the block takes, so a computable that changes all the time does not spin. */
@@ -163,8 +153,6 @@ async function settleLoop<S extends SettleBlockState>(
   signal: AbortSignal,
 ): Promise<SettleResult<S>> {
   const computable = project.getBlockState(blockId);
-  let expectAuthor = options.expectAuthor;
-  let superseded = false;
 
   for (;;) {
     const iterationStart = Date.now();
@@ -194,35 +182,18 @@ async function settleLoop<S extends SettleBlockState>(
       pendingOutputs,
       ...(waitingOn !== undefined && running.has(waitingOn) ? { waitingOn } : {}),
       runningUpstreams,
-      ...(superseded ? { superseded: true as const } : {}),
     });
 
     if (overview !== undefined && block === undefined) return result(false, "block-gone");
-
-    if (expectAuthor !== undefined) {
-      const seen = compareAuthor(full.value.author, expectAuthor);
-      if (seen === "later") {
-        superseded = true;
-        expectAuthor = undefined;
-      }
-    }
-    const authorSeen =
-      expectAuthor === undefined || compareAuthor(full.value.author, expectAuthor) === "same";
 
     if (options.waitForRun && status === "NotCalculated") return result(false, "not-calculated");
     if (options.waitForRun && status === "Limbo") return result(false, "limbo");
     const runPending = options.waitForRun && status === "Running";
 
-    if (
-      authorSeen &&
-      !runPending &&
-      full.value.outputs !== undefined &&
-      pendingOutputs.length === 0
-    )
+    if (!runPending && full.value.outputs !== undefined && pendingOutputs.length === 0)
       return result(true);
 
     if (
-      authorSeen &&
       !runPending &&
       pendingOutputs.length > 0 &&
       waitingOn !== undefined &&
@@ -262,21 +233,6 @@ export function upstreamOfMarker(marker: string | undefined): BlockId | undefine
   const match = /^(?:prod_not_locked:(.+)|no_data:([^:]+):)/.exec(marker);
   const id = match?.[1] ?? match?.[2];
   return id === undefined ? undefined : asBlockId(id);
-}
-
-/**
- * How the author marker of a block state compares to the marker of an expected write: the same
- * write, an `earlier` one (the state has not caught up yet, or nobody marked it), or a `later` one
- * (a later write of the same writer, or a write of another writer).
- */
-export function compareAuthor(
-  actual: AuthorMarker | undefined,
-  expected: AuthorMarker,
-): "same" | "earlier" | "later" {
-  if (actual === undefined) return "earlier";
-  if (actual.authorId !== expected.authorId) return "later";
-  if (actual.localVersion < expected.localVersion) return "earlier";
-  return actual.localVersion === expected.localVersion ? "same" : "later";
 }
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {

@@ -82,20 +82,9 @@ function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-/** Bytes of a kind file, or `undefined` when the kind version has no such file. */
-type KindFileEntry = { bytes: Buffer | undefined };
-
-/**
- * `{org}/{name}/{version}/{fileName}` under `kinds/` for an exact kind reference.
- *
- * @throws when `ref` is not an exact version or `fileName` is not a plain file name
- */
+/** `{org}/{name}/{version}/{fileName}` under `kinds/` for a kind reference `{name}@{version}`. */
 function kindFilePath(ref: BlockKindReference, fileName: string): string {
-  if (fileName.length === 0 || fileName.includes("/") || fileName.startsWith("."))
-    throw new Error(`Not a kind file name: ${fileName}`);
   const { name, version } = parseKindRef(ref);
-  if (semver.valid(version) === null)
-    throw new Error(`A kind file is read for an exact version, got ${ref}`);
   const { org, name: kindName } = npmNameToKindPath(name);
   return `${org}/${kindName}/${version}/${fileName}`;
 }
@@ -338,32 +327,9 @@ export class RegistryV2Reader {
     }
   }
 
-  /** Kind files by `{name}@{version}/{file}`; versions are immutable, absence included. */
-  private readonly kindFileCache = new LRUCache<string, KindFileEntry, { path: string }>({
-    max: 200,
-    maxSize: 32 * 1024 * 1024,
-    sizeCalculation: (entry) => Math.max(1, entry.bytes?.length ?? 0),
-    fetchMethod: async (_key, _stale, { context: { path }, signal }) => {
-      try {
-        return {
-          bytes: await retry(
-            async () => await this.kindsRootFolderReader.readFile(path, { signal }),
-            Retry2TimesWithDelay,
-            (e) => !isFileNotFound(e),
-          ),
-        };
-      } catch (e: unknown) {
-        if (isFileNotFound(e)) return { bytes: undefined };
-        throw new RegistryReadError(`Reading ${path} from the registry failed: ${errorText(e)}`, {
-          cause: e,
-        });
-      }
-    },
-  });
-
   /**
    * Reads one file of a published kind version, `kinds/{org}/{name}/{version}/{fileName}`, such
-   * as `kind.d.ts`. Returns `undefined` when the version has no such file.
+   * as `contract.d.ts`. Returns `undefined` when the version has no such file.
    *
    * @param ref an exact kind reference, `{name}@{version}`
    * @throws RegistryReadError when the file cannot be read for another reason
@@ -374,11 +340,18 @@ export class RegistryV2Reader {
     options?: { signal?: AbortSignal },
   ): Promise<Buffer | undefined> {
     const path = kindFilePath(ref, fileName);
-    const entry = await this.kindFileCache.forceFetch(path, {
-      context: { path },
-      signal: options?.signal,
-    });
-    return entry.bytes;
+    try {
+      return await retry(
+        async () => await this.kindsRootFolderReader.readFile(path, { signal: options?.signal }),
+        Retry2TimesWithDelay,
+        (e) => !isFileNotFound(e),
+      );
+    } catch (e: unknown) {
+      if (isFileNotFound(e)) return undefined;
+      throw new RegistryReadError(`Reading ${path} from the registry failed: ${errorText(e)}`, {
+        cause: e,
+      });
+    }
   }
 
   /**

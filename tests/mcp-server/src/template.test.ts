@@ -22,10 +22,9 @@ const downloadFileSpec = {
 };
 
 type Exported = {
-  sha256: string;
-  totalLength: number;
-  yaml: string;
-  nextOffset?: number;
+  path: string;
+  bytes: number;
+  hasMore: boolean;
   fileHandles: {
     blockId: string;
     paramsPath: string;
@@ -86,16 +85,18 @@ test(
           wait: false,
         });
 
+        const savePath = path.join(dir, "project.yaml");
         const exported = (await call(client, "export_project_template", {
           projectId,
+          savePath,
         })) as Exported;
+        expect(exported.path).toBe(savePath);
+        expect(exported.hasMore).toBe(false);
+        const yaml = await fs.readFile(savePath, "utf8");
+        expect(exported.bytes).toBe(Buffer.byteLength(yaml, "utf8"));
 
-        // A small project comes whole, in one answer.
-        expect(exported.nextOffset).toBeUndefined();
-        expect(exported.totalLength).toBe(exported.yaml.length);
-
-        // The text is what the app's own import parses, and lists the blocks in project order.
-        const parsed = parseProjectTemplateV1Yaml(exported.yaml);
+        // The file is what the app's own import parses, and lists the blocks in project order.
+        const parsed = parseProjectTemplateV1Yaml(yaml);
         if (!parsed.ok) throw new Error(`The exported template does not parse: ${parsed.error}`);
         const { blocks } = parsed.document;
         expect(blocks.map((b) => b.id)).toEqual([numbersId, sumId, downloadId]);
