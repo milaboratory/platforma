@@ -198,6 +198,27 @@ export type PoolListInput = {
 const POOL_NOT_COMPLETE_NOTE =
   "Some blocks in view are still being calculated: more columns may appear when they finish.";
 
+/** The titles of the project's blocks by id, or the error result to return. */
+async function blockTitles(
+  project: PoolProject,
+  projectId: ProjectId,
+  blockId: BlockId | undefined,
+): Promise<
+  | { titles: Map<string, string>; error?: undefined }
+  | { titles?: undefined; error: ReturnType<typeof errorResult> }
+> {
+  const overview = await project.overview.getValue();
+  if (overview === undefined)
+    return { error: errorResult("Project overview not available yet. Try again.") };
+  if (blockId !== undefined) {
+    const { error } = await findBlock(project, projectId, blockId);
+    if (error) return { error };
+  }
+  const titles = new Map<string, string>();
+  for (const b of overview.blocks) if (b.title !== undefined) titles.set(b.id, b.title);
+  return { titles };
+}
+
 /** Reads the pool columns, or the error result to return. */
 async function readPool(
   project: PoolProject,
@@ -207,15 +228,8 @@ async function readPool(
   | { pool: PoolColumns; titles: Map<string, string>; error?: undefined }
   | { error: ReturnType<typeof errorResult> }
 > {
-  const overview = await project.overview.getValue();
-  if (overview === undefined)
-    return { error: errorResult("Project overview not available yet. Try again.") };
-  if (input.blockId !== undefined) {
-    const { error } = await findBlock(project, projectId, input.blockId);
-    if (error) return { error };
-  }
-  const titles = new Map<string, string>();
-  for (const b of overview.blocks) if (b.title !== undefined) titles.set(b.id, b.title);
+  const { titles, error } = await blockTitles(project, projectId, input.blockId);
+  if (error !== undefined) return { error };
   try {
     const pool = await project
       .getPoolColumns({
@@ -373,13 +387,9 @@ export async function poolColumnResult(
     transformTimeout?: number;
   },
 ) {
-  const read = await readPool(project, projectId, input);
-  if (read.error) return read.error;
-  const { pool, titles } = read;
-  // The listing keeps one of the columns that have the same spec: the others are found by id.
-  const column =
-    pool.columns.find((c) => c.columnId === input.columnId) ??
-    (await project.getPoolColumnsById([input.columnId], input.blockId).getValue())[0];
+  const { titles, error } = await blockTitles(project, projectId, input.blockId);
+  if (error !== undefined) return error;
+  const [column] = await project.getPoolColumnsById([input.columnId], input.blockId).getValue();
   if (column === undefined)
     return errorResult(
       `Column ${input.columnId} is not in the result pool of project ${projectId}` +
@@ -425,7 +435,6 @@ export async function poolColumnResult(
       ...(column.path !== undefined ? { path: column.path } : {}),
       exportName: column.exportName,
       producedBy,
-      ...(pool.isComplete ? {} : { isComplete: false, note: POOL_NOT_COMPLETE_NOTE }),
       spec: column.spec,
     },
     {
@@ -554,7 +563,7 @@ export function registerResultPoolTools(server: ToolRegistrar, ctx: ToolContext)
       annotations: hints.read,
       description:
         "Get one column of the result pool with its whole spec: `{ columnId, ref?, path?, " +
-        "exportName, producedBy: { blockId, label? }, isComplete?, spec }`, the spec with every " +
+        "exportName, producedBy: { blockId, label? }, spec }`, the spec with every " +
         "domain and annotation of the column and its axes. Column ids come from " +
         "list_pool_columns. Specs only, no values: get_column_values reads them. " +
         "Read part of a large spec with `transform`, e.g. `spec.annotations`.",
