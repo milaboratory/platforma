@@ -500,7 +500,7 @@ export async function poolColumnValuesResult(
   input: PoolColumnValuesInput,
   signal?: AbortSignal,
 ) {
-  const id = parseColumnId(input.columnId);
+  const id = columnIdFromAgent(input.columnId);
   if (id === undefined)
     return errorResult(
       `${input.columnId} is not a column id of the result pool.`,
