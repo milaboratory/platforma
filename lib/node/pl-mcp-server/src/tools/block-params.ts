@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { BlockId } from "@milaboratories/pl-model-common";
 import type {
   BlockPackSpecAny,
@@ -5,11 +6,11 @@ import type {
   DescribedBlockPack,
   VersionedBlockData,
 } from "@milaboratories/pl-middle-layer";
-import { BlockKindRef } from "@milaboratories/pl-middle-layer";
+import { BlockKindRef, KindContractFileName } from "@milaboratories/pl-middle-layer";
 import type { BlockKindReference } from "@platforma-sdk/model";
 import { z } from "zod";
 import { blockSpecInput, centralBlockRegistryUrl } from "./blocks";
-import { sdkTypesOf } from "./sdk-types";
+import { SDK_TYPES } from "./sdk-types";
 import { projectIdInput, blockIdInput } from "./ids";
 import { expressionTimeoutText, safeEval } from "./sandbox";
 import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
@@ -28,7 +29,7 @@ import {
   WRITE_WAIT_MIN_MS,
   writeBlockData,
 } from "./block-state";
-import { type DataVersion, deepEqual, diffValues, readStorageView } from "./block-storage";
+import { type DataVersion, diffValues, readStorageView } from "./block-storage";
 import { clampWait } from "./settle";
 import { unsupportedBlockApiResult } from "./block-api";
 import { mergeThreeWay } from "./params-merge";
@@ -86,20 +87,6 @@ const setBlockParamsInput = z.object({
 export type SetBlockParamsInput = z.infer<typeof setBlockParamsInput>;
 
 /**
- * Writes a block's configuration as its kind's params and returns the result of the tool:
- * {@link writeBlockParams} without waiting for the block.
- */
-export async function setBlockParams(
-  project: BlockParamsProject,
-  author: AuthorMarker,
-  input: Omit<SetBlockParamsInput, "projectId" | "wait" | "timeout">,
-) {
-  const outcome = await writeBlockParams(project, author, input);
-  if (outcome.kind === "refused") return outcome.result;
-  return textResult({ ok: true, ...(outcome.unchanged ? { unchanged: true } : {}) });
-}
-
-/**
  * Writes a block's configuration as its kind's params (D-040, Q-047, D-045). A block whose model
  * declares `applyParams` puts the new params `p1` onto its current data itself. For any other
  * block the new data is a three-way merge ({@link mergeThreeWay}): base `init(p0)` from the current
@@ -108,9 +95,7 @@ export async function setBlockParams(
  * the kind rejects `p1`, the merge conflicts, or the new data does not give back the params of
  * `init(p1)`.
  *
- * The write is {@link writeBlockData}'s: one at a time per block, on the condition that the data
- * is still the one the merge was computed from; a retry derives `p0` and merges again on the newer
- * data, and runs `update` again on the newer params.
+ * The write is {@link writeBlockData}'s: one at a time per block.
  */
 export async function writeBlockParams(
   project: BlockParamsProject,
@@ -127,12 +112,10 @@ export async function writeBlockParams(
       ),
     );
 
-  let model: Promise<BlockParamsModel> | undefined;
   const computeNext: ComputeNext = async (current, rawStorage) => {
     let found: BlockParamsModel;
     try {
-      model ??= project.getBlockParamsModel(blockId);
-      found = await model;
+      found = await project.getBlockParamsModel(blockId);
     } catch (e: unknown) {
       const unsupported = unsupportedBlockApiResult(e);
       if (unsupported) return refuse(unsupported);
@@ -320,7 +303,7 @@ function givesParamsBack(
         USE_SET_BLOCK_DATA,
       ),
     );
-  if (!deepEqual(wanted.value, got.value))
+  if (!isDeepStrictEqual(wanted.value, got.value))
     return refuse(
       differ(
         named(diffValues(wanted.value, got.value, MAX_NAMED_PATHS).changes.map((c) => c.path)),
@@ -399,9 +382,6 @@ function isRegistryReadError(e: unknown): boolean {
 /** The size over which `get_block_contract` returns where the declaration is, not its text. */
 export const DECLARATION_CAP_BYTES = 16 * 1024;
 
-/** The file the declaration is read from: the kind's `kind.d.ts`. */
-const KIND_DECLARATION_FILE = "kind.d.ts";
-
 const REGISTRY_HINT =
   "The registry could not be read; this says nothing about the kind. Try again.";
 
@@ -454,31 +434,28 @@ export async function getBlockContract(deps: GetBlockContractDeps, input: GetBlo
     ...(declaredKind !== undefined && declaredKind !== described.kind ? { declaredKind } : {}),
   };
   const declaration = described.declaration;
-  if (declaration === undefined)
+  if (declaration === undefined) {
+    if (declaredKind === undefined)
+      return textResult({
+        ...identity,
+        notes: ["Kind declarations are read only for registry and dev blocks."],
+      });
+    const { legacyDeclarationUrl: url, homepage } = described;
     return textResult({
       ...identity,
+      ...(url !== undefined ? { declarationUrl: url } : {}),
+      ...(homepage !== undefined ? { homepage } : {}),
       notes: [
-        declaredKind === undefined
-          ? "Kind declarations are read only for registry and dev blocks."
-          : `No declaration is published with kind ${declaredKind}.`,
-      ],
-    });
-
-  if (declaration.format === "legacy") {
-    const where = described.homepage !== undefined ? " The block's homepage is `homepage`." : "";
-    return textResult({
-      ...identity,
-      declarationUrl: declaration.url,
-      ...(described.homepage !== undefined ? { homepage: described.homepage } : {}),
-      notes: [
-        `Kind ${declaredKind} was built before kinds carried a declaration agents can read, ` +
-          "so no declaration is returned. " +
+        `Kind ${declaredKind} has no ${KindContractFileName}: it was built before kinds carried ` +
+          "a declaration agents can read. " +
           (spec.type === "dev-v2"
-            ? "Rebuilding the kind package with a current @milaboratories/ts-builder adds one. "
-            : "One comes with the next release of the block. ") +
-          `\`declarationUrl\` is its ${KIND_DECLARATION_FILE}, with every dependency inlined ` +
-          "(tens of KB); the params are the type argument of `kind`." +
-          where,
+            ? "Rebuilding the kind package with a current @milaboratories/ts-builder adds one."
+            : "One comes with the next release of the block.") +
+          (url !== undefined
+            ? " `declarationUrl` is its kind.d.ts, with every dependency inlined (tens of KB); " +
+              "the params are the type argument of `kind`."
+            : "") +
+          (homepage !== undefined ? " The block's homepage is `homepage`." : ""),
       ],
     });
   }
@@ -487,7 +464,7 @@ export async function getBlockContract(deps: GetBlockContractDeps, input: GetBlo
   if (bytes > DECLARATION_CAP_BYTES)
     return textResult({
       ...identity,
-      source: KIND_DECLARATION_FILE,
+      source: KindContractFileName,
       declarationBytes: bytes,
       declarationUrl: declaration.url,
       notes: [
@@ -496,12 +473,11 @@ export async function getBlockContract(deps: GetBlockContractDeps, input: GetBlo
       ],
     });
 
-  const sdkTypes = sdkTypesOf(declaration.text);
   return textResult({
     ...identity,
-    source: KIND_DECLARATION_FILE,
+    source: KindContractFileName,
     declaration: declaration.text,
-    ...(Object.keys(sdkTypes).length > 0 ? { sdkTypes } : {}),
+    sdkTypes: SDK_TYPES,
   });
 }
 
@@ -527,7 +503,6 @@ export async function blockParamsResult(
         transform,
         { kind: initialization.kind, params: initialization.params },
         transformTimeout,
-        { narrow: ["params"] },
       ),
     );
   } catch (e: unknown) {
@@ -591,12 +566,13 @@ export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext
       annotations: hints.read,
       description:
         "Get the params a block kind accepts at creation: the kind's TypeScript declaration " +
-        "(`kind.d.ts`), where `params` of add_block is the type argument of the exported `kind` " +
+        `(\`${KindContractFileName}\`), ` +
+        "where `params` of add_block is the type argument of the exported `kind` " +
         "(usually `BlockParams`). `spec` names the block as add_block does. This describes " +
         "creation params only; the data of an existing block is read with get_block_state.\n\n" +
-        "Returns `{ kind, source, declaration, sdkTypes?, notes? }`. `declaration` is the whole " +
+        "Returns `{ kind, source, declaration, sdkTypes, notes? }`. `declaration` is the whole " +
         "file: the kind's own types, with the SDK types they use imported; `sdkTypes` declares " +
-        "those in short form. For a column or value id it names the form (PlRef object, " +
+        "the SDK types kinds use in short form. For a column or value id it names the form (PlRef object, " +
         "GlobalPObjectId string, leaf PObjectId, any ColumnUniversalId, ColumnValueId) and the " +
         "tool that gives it; ids go into params as written, the server never narrows one to its " +
         "leaf. Over 16 KB, `declaration` is replaced by `declarationBytes` and `declarationUrl`. " +
@@ -646,7 +622,7 @@ export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext
         "does not.\n\n" +
         "By default the call then waits (up to `timeout`) for the block's outputs to settle on " +
         "the new data, as set_block_data does; a wait that runs out is not an error.\n\n" +
-        "Result: `{ ok, unchanged?, settled, waitedMs, readiness, outputs, outputsNote?, superseded?, " +
+        "Result: `{ ok, unchanged?, settled, waitedMs, readiness, outputs, outputsNote?, " +
         "note? }`, " +
         "as set_block_data gives them, without the changed paths.",
       inputSchema: setBlockParamsInput,
@@ -667,8 +643,6 @@ export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext
               WRITE_WAIT_MIN_MS,
               WRITE_WAIT_MAX_MS,
             ),
-            // A skipped write leaves no marker to wait for.
-            expectAuthor: outcome.unchanged ? undefined : author,
             call,
             notePrerun: true,
           })),

@@ -5,10 +5,8 @@ import type {
   BlockPackSpecAny,
   BlockParamsModel,
   DescribedBlockPack,
-  MutateBlockStorageOps,
   VersionedBlockData,
 } from "@milaboratories/pl-middle-layer";
-import { BlockStorageChangedError } from "@milaboratories/pl-middle-layer";
 import type {
   BlockParamsProject,
   GetBlockContractDeps,
@@ -19,11 +17,11 @@ import {
   blockParamsResult,
   DECLARATION_CAP_BYTES,
   getBlockContract,
-  setBlockParams,
+  writeBlockParams,
 } from "./block-params";
-import { sdkTypesOf } from "./sdk-types";
+import { SDK_TYPES } from "./sdk-types";
 import type { BlockKindReference } from "@platforma-sdk/model";
-import { WRITE_RETRIES } from "./block-state";
+import type { WriteOutcome } from "./block-state";
 import { UNSUPPORTED_BLOCK_API_TEXT } from "./block-api";
 import { isRecord } from "./value-outline";
 
@@ -33,9 +31,9 @@ const resolvedSpec: BlockPackSpecAny = {
   registryUrl: "https://registry.test/",
   id: { organization: "org", name: "numbers", version: "1.2.3" },
 };
+const contractUrl = "https://registry.test/kinds/org/numbers/1.0.0/contract.d.ts";
 const kindDtsUrl = "https://registry.test/kinds/org/numbers/1.0.0/kind.d.ts";
 const builtDts =
-  "// @platforma-kind-declaration v1\n" +
   'import { PlRef } from "@platforma-sdk/model";\n' +
   "/** Numbers to sum. */\n" +
   "type BlockParams = { numbers?: number[]; source?: PlRef };\n" +
@@ -70,11 +68,11 @@ function resultOf(result: Awaited<ReturnType<typeof getBlockContract>>) {
 }
 
 describe("get_block_contract", () => {
-  test("returns the built declaration of the kind the resolved block implements, whole", async () => {
+  test("returns the contract of the kind the resolved block implements, whole", async () => {
     const { deps: d, described } = deps(async () => ({
       kind,
       declaredKind: kind,
-      declaration: { format: "built", text: builtDts, url: kindDtsUrl },
+      declaration: { text: builtDts, url: contractUrl },
     }));
 
     const result = resultOf(await getBlockContract(d, byKind));
@@ -83,31 +81,17 @@ describe("get_block_contract", () => {
     expect(result.isError).toBe(false);
     expect(JSON.parse(result.text)).toEqual({
       kind,
-      source: "kind.d.ts",
+      source: "contract.d.ts",
       declaration: builtDts,
-      sdkTypes: {
-        PlRef:
-          "/** Object form of a leaf GlobalPObjectId; copy `ref` from a block's option outputs " +
-          "(get_block_outputs) or from list_pool_columns. */\n" +
-          "type PlRef = { __isRef: true; blockId: string; name: string; requireEnrichments?: true };",
-      },
+      sdkTypes: SDK_TYPES,
     });
   });
 
   test("short declarations of id types say which form each takes and which tool gives it", () => {
-    const types = sdkTypesOf(
-      'import { type ColumnValueId, GlobalPObjectId, PObjectId } from "@platforma-sdk/model";\n',
-    );
-
-    expect(Object.keys(types).sort()).toEqual([
-      "ColumnValueId",
-      "GlobalPObjectId",
-      "PObjectId",
-      "PlRef",
-    ]);
+    const types = SDK_TYPES;
     expect(types.ColumnValueId).toContain("copy from `valueIds` of get_column_values");
     expect(types.ColumnValueId).toContain("never build it");
-    expect(types.ColumnValueId).toContain("a pool column's by `projectId`");
+    expect(types.ColumnValueId).toContain("of a pool column too");
     expect(types.GlobalPObjectId).toContain("list_columns and get_block_outputs");
     expect(types.GlobalPObjectId).toContain("list_pool_columns one with a `ref`");
     expect(types.PObjectId).toContain("A leaf column id only");
@@ -117,18 +101,14 @@ describe("get_block_contract", () => {
   });
 
   test("ColumnUniversalId says block workflows take leaf ids and where to copy one", () => {
-    const types = sdkTypesOf('import { ColumnUniversalId } from "@platforma-sdk/model";\n');
-
-    expect(Object.keys(types)).toEqual(["ColumnUniversalId"]);
+    const types = SDK_TYPES;
     expect(types.ColumnUniversalId).toContain("Block workflows resolve leaf ids only today");
     expect(types.ColumnUniversalId).toContain("the id the block offers in its option outputs");
     expect(types.ColumnUniversalId).not.toContain("discovered");
   });
 
   test("DatasetSelection declares each enrichment's id and label and says where to copy one", () => {
-    const types = sdkTypesOf('import { DatasetSelection } from "@platforma-sdk/model";\n');
-
-    expect(Object.keys(types).sort()).toEqual(["ColumnUniversalId", "DatasetSelection", "PlRef"]);
+    const types = SDK_TYPES;
     expect(types.DatasetSelection).toContain(
       "readonly enrichments?: readonly { readonly id: ColumnUniversalId; readonly label: string }[]",
     );
@@ -142,16 +122,16 @@ describe("get_block_contract", () => {
     const { deps: d } = deps(async () => ({
       kind,
       declaredKind: kind,
-      declaration: { format: "built", text: big, url: kindDtsUrl },
+      declaration: { text: big, url: contractUrl },
     }));
 
     const result = JSON.parse(resultOf(await getBlockContract(d, byKind)).text);
 
     expect(result).toEqual({
       kind,
-      source: "kind.d.ts",
+      source: "contract.d.ts",
       declarationBytes: Buffer.byteLength(big),
-      declarationUrl: kindDtsUrl,
+      declarationUrl: contractUrl,
       notes: [
         `The declaration is ${Buffer.byteLength(big)} bytes, over the ${DECLARATION_CAP_BYTES} ` +
           "this tool returns. Read it at `declarationUrl`.",
@@ -163,7 +143,7 @@ describe("get_block_contract", () => {
     const { deps: d } = deps(async () => ({
       kind,
       declaredKind: kind,
-      declaration: { format: "legacy", text: "type Inlined = 1;", url: kindDtsUrl },
+      legacyDeclarationUrl: kindDtsUrl,
       homepage: "https://github.com/org/numbers",
     }));
 
@@ -174,10 +154,10 @@ describe("get_block_contract", () => {
       declarationUrl: kindDtsUrl,
       homepage: "https://github.com/org/numbers",
       notes: [
-        `Kind ${kind} was built before kinds carried a declaration agents can read, so no ` +
-          "declaration is returned. One comes with the next release of the block. " +
-          "`declarationUrl` is its kind.d.ts, with every dependency inlined (tens of KB); the " +
-          "params are the type argument of `kind`. The block's homepage is `homepage`.",
+        `Kind ${kind} has no contract.d.ts: it was built before kinds carried a declaration ` +
+          "agents can read. One comes with the next release of the block. `declarationUrl` is " +
+          "its kind.d.ts, with every dependency inlined (tens of KB); the params are the type " +
+          "argument of `kind`. The block's homepage is `homepage`.",
       ],
     });
     expect(result).not.toHaveProperty("declaration");
@@ -185,11 +165,12 @@ describe("get_block_contract", () => {
 
   test("a dev block reads the kind package it depends on", async () => {
     const newer = "@platforma-open/org.numbers.kind@1.1.0" as BlockKindReference;
-    const fileUrl = "file:///blocks/numbers/node_modules/kind/dist/kind.d.ts";
+    const fileUrl = "file:///blocks/numbers/node_modules/kind/dist/contract.d.ts";
+    const legacyUrl = "file:///blocks/numbers/node_modules/kind/dist/kind.d.ts";
     const built = deps(async () => ({
       kind,
       declaredKind: newer,
-      declaration: { format: "built", text: builtDts, url: fileUrl },
+      declaration: { text: builtDts, url: fileUrl },
     }));
     const dev: GetBlockContractInput = { spec: { type: "dev-v2", folder: "/blocks/numbers" } };
 
@@ -199,7 +180,7 @@ describe("get_block_contract", () => {
     expect(result).toMatchObject({
       kind,
       declaredKind: newer,
-      source: "kind.d.ts",
+      source: "contract.d.ts",
       declaration: builtDts,
     });
 
@@ -210,13 +191,13 @@ describe("get_block_contract", () => {
           deps(async () => ({
             kind,
             declaredKind: kind,
-            declaration: { format: "legacy", text: "type Inlined = 1;", url: fileUrl },
+            legacyDeclarationUrl: legacyUrl,
           })).deps,
           dev,
         ),
       ).text,
     );
-    expect(legacy).toMatchObject({ kind, declarationUrl: fileUrl });
+    expect(legacy).toMatchObject({ kind, declarationUrl: legacyUrl });
     expect(legacy).not.toHaveProperty("homepage");
     expect(legacy.notes[0]).toContain(
       "Rebuilding the kind package with a current @milaboratories/ts-builder adds one.",
@@ -264,13 +245,13 @@ describe("get_block_contract", () => {
     const result = resultOf(
       await getBlockContract(
         deps(async () => {
-          throw registryReadError("Reading kind.d.ts failed: HTTP 500");
+          throw registryReadError("Reading contract.d.ts failed: HTTP 500");
         }).deps,
         byKind,
       ),
     );
     expect(result.isError).toBe(true);
-    expect(result.text).toContain("The block was not read: Reading kind.d.ts failed: HTTP 500");
+    expect(result.text).toContain("The block was not read: Reading contract.d.ts failed: HTTP 500");
     expect(result.text).toContain("The registry could not be read");
   });
 
@@ -287,7 +268,13 @@ describe("get_block_contract", () => {
         await getBlockContract(deps(async () => ({ kind, declaredKind: kind })).deps, byKind),
       ).text,
     );
-    expect(noFiles).toEqual({ kind, notes: [`No declaration is published with kind ${kind}.`] });
+    expect(noFiles).toEqual({
+      kind,
+      notes: [
+        `Kind ${kind} has no contract.d.ts: it was built before kinds carried a declaration ` +
+          "agents can read. One comes with the next release of the block.",
+      ],
+    });
   });
 });
 
@@ -416,7 +403,7 @@ const V3_FLAGS: BlockCodeFeatureFlags = { requiresModelAPIVersion: 2 };
 function stubProject(
   blockStorage: unknown,
   options: {
-    mutate?: (payload: Payload, ops: MutateBlockStorageOps | undefined) => void;
+    mutate?: (payload: Payload) => void;
     featureFlags?: BlockCodeFeatureFlags;
     model?: () => Promise<BlockParamsModel>;
   } = {},
@@ -429,8 +416,8 @@ function stubProject(
       }),
     },
     getBlockState: () => ({ getValue: async () => ({ blockStorage }) }),
-    mutateBlockStorage: async (_blockId, payload, _author, ops) => {
-      options.mutate?.(payload, ops);
+    mutateBlockStorage: async (_blockId, payload) => {
+      options.mutate?.(payload);
       writes.push(payload);
     },
     getBlockParamsModel: options.model ?? (async () => testModel),
@@ -446,16 +433,16 @@ function input(
   return { blockId: asBlockId("b1"), ...overrides };
 }
 
-type Result = { content: { text: string }[]; isError?: boolean };
-
-function json(result: Result): unknown {
-  expect(result.isError).toBeUndefined();
-  return JSON.parse(result.content[0].text);
+/** Whether a written outcome left the data unchanged; throws for a refused one. */
+function unchanged(outcome: WriteOutcome): boolean {
+  if (outcome.kind !== "written") throw new Error(outcome.result.content[0].text);
+  return outcome.unchanged;
 }
 
-function errorText(result: Result): string {
-  expect(result.isError).toBe(true);
-  return result.content[0].text;
+/** The error text of a refused write. */
+function errorText(outcome: WriteOutcome): string {
+  if (outcome.kind !== "refused") throw new Error("The write was not refused");
+  return outcome.result.content[0].text;
 }
 
 /** The current params of the test block over `d`. */
@@ -533,7 +520,7 @@ function dataOfTest(d: unknown): Data {
 }
 
 describe("set_block_params", () => {
-  test("writes what the params changed and keeps the rest; the answer lists no paths", async () => {
+  test("writes what the params changed and keeps the rest", async () => {
     const { project, writes } = stubProject(storage(data()));
     const p1 = {
       ...paramsOf(data()),
@@ -543,8 +530,8 @@ describe("set_block_params", () => {
         { id: "g1", label: "Group 1" },
       ],
     };
-    const result = await setBlockParams(project, author, input({ params: p1 }));
-    expect(json(result)).toEqual({ ok: true });
+    const result = await writeBlockParams(project, author, input({ params: p1 }));
+    expect(unchanged(result)).toBe(false);
     expect(writes).toEqual([
       {
         operation: "update-block-data",
@@ -561,40 +548,40 @@ describe("set_block_params", () => {
 
   test("an update expression computes the new params from the current ones", async () => {
     const { project, writes } = stubProject(storage(data({ threshold: 3 })));
-    const result = await setBlockParams(
+    const result = await writeBlockParams(
       project,
       author,
       input({ update: "({ ...params, threshold: params.threshold * 2 })" }),
     );
-    expect(json(result)).toEqual({ ok: true });
+    expect(unchanged(result)).toBe(false);
     expect(writes[0].value).toEqual(data({ threshold: 6 }));
   });
 
   test("params equal to the current ones write nothing", async () => {
     const { project, writes } = stubProject(storage(data()));
-    const result = await setBlockParams(project, author, input({ params: paramsOf(data()) }));
-    expect(json(result)).toEqual({ ok: true, unchanged: true });
+    const result = await writeBlockParams(project, author, input({ params: paramsOf(data()) }));
+    expect(unchanged(result)).toBe(true);
     expect(writes).toEqual([]);
   });
 
   test("a key the kind accepts and the params leave out is written, and not reported", async () => {
     const { project, writes } = stubProject(storage(data()));
-    const result = await setBlockParams(
+    const result = await writeBlockParams(
       project,
       author,
       input({ params: { ...paramsOf(data()), memGB: 8 } }),
     );
-    expect(json(result)).toEqual({ ok: true });
+    expect(unchanged(result)).toBe(false);
     expect(writes[0].value).toEqual(data({ memGB: 8 }));
   });
 
   test("params and update together, or neither, are refused", async () => {
     const { project, writes } = stubProject(storage(data()));
-    expect(errorText(await setBlockParams(project, author, input({})))).toContain(
+    expect(errorText(await writeBlockParams(project, author, input({})))).toContain(
       "Give either `params` or `update`",
     );
     expect(
-      errorText(await setBlockParams(project, author, input({ params: {}, update: "params" }))),
+      errorText(await writeBlockParams(project, author, input({ params: {}, update: "params" }))),
     ).toContain("Give either `params` or `update`");
     expect(writes).toEqual([]);
   });
@@ -602,7 +589,7 @@ describe("set_block_params", () => {
   test("params the block rejects are refused in the block's words", async () => {
     const { project, writes } = stubProject(storage(data()));
     const text = errorText(
-      await setBlockParams(
+      await writeBlockParams(
         project,
         author,
         input({ params: { ...paramsOf(data()), threshold: "high" } }),
@@ -619,7 +606,7 @@ describe("set_block_params", () => {
     const ours = data({ preset: { type: "file", file: "preset.json" } });
     const { project, writes } = stubProject(storage(ours));
     const text = errorText(
-      await setBlockParams(
+      await writeBlockParams(
         project,
         author,
         input({ params: { ...paramsOf(ours), preset: { type: "name", name: "other" } } }),
@@ -636,7 +623,7 @@ describe("set_block_params", () => {
     const ours = data({ preset: { type: "file", file: "preset.json" } });
     const { project, writes } = stubProject(storage(ours));
     const text = errorText(
-      await setBlockParams(
+      await writeBlockParams(
         project,
         author,
         input({ params: { ...paramsOf(ours), preset: { type: "name", name: "default" } } }),
@@ -651,7 +638,7 @@ describe("set_block_params", () => {
   test("data at another version than the model builds is refused", async () => {
     const { project, writes } = stubProject(storage(data(), "v1"));
     const text = errorText(
-      await setBlockParams(project, author, input({ params: paramsOf(data()) })),
+      await writeBlockParams(project, author, input({ params: paramsOf(data()) })),
     );
     expect(text).toContain("waits for a migration");
     expect(text).toContain("set_block_data");
@@ -662,7 +649,7 @@ describe("set_block_params", () => {
     const { project, writes } = stubProject(storage(data()), {
       model: async () => ({ ...testModel, givesParams: false }),
     });
-    const text = errorText(await setBlockParams(project, author, input({ params: {} })));
+    const text = errorText(await writeBlockParams(project, author, input({ params: {} })));
     expect(text).toContain("gives no params");
     expect(text).toContain("set_block_data");
     expect(writes).toEqual([]);
@@ -680,7 +667,7 @@ describe("set_block_params", () => {
         },
       },
     );
-    const result = await setBlockParams(project, author, input({ params: {} }));
+    const result = await writeBlockParams(project, author, input({ params: {} }));
     expect(errorText(result)).toBe(UNSUPPORTED_BLOCK_API_TEXT);
     expect(asked).toBe(false);
     expect(writes).toEqual([]);
@@ -692,59 +679,19 @@ describe("set_block_params", () => {
         throw new ModelAPIVersionMismatchError("b1", 2, 1);
       },
     });
-    const result = await setBlockParams(project, author, input({ params: paramsOf(data()) }));
+    const result = await writeBlockParams(project, author, input({ params: paramsOf(data()) }));
     expect(errorText(result)).toBe(UNSUPPORTED_BLOCK_API_TEXT);
     expect(writes).toEqual([]);
   });
 
   test("an unknown block is refused", async () => {
     const { project } = stubProject(storage(data()));
-    const result = await setBlockParams(
+    const result = await writeBlockParams(
       project,
       author,
       input({ blockId: asBlockId("nope"), params: {} }),
     );
     expect(errorText(result)).toContain("Block nope not found");
-  });
-
-  test("a write that finds the data changed merges again on the newer data", async () => {
-    // The read says threshold 1, sort asc; another write has stored threshold 5, sort desc.
-    let stored = storage(data({ threshold: 5, view: { sort: "desc" } }));
-    let tries = 0;
-    const { project } = stubProject(storage(data()), {
-      mutate: (payload, ops) => {
-        tries++;
-        if (ops?.precondition !== undefined && !ops.precondition(stored))
-          throw new BlockStorageChangedError(asBlockId("b1"), stored);
-        stored = storage(payload.value);
-      },
-    });
-    const result = await setBlockParams(
-      project,
-      author,
-      input({ update: "({ ...params, threshold: params.threshold + 1 })" }),
-    );
-    expect(json(result)).toEqual({ ok: true });
-    expect(tries).toBe(2);
-    // The expression ran again on the newer params, and the newer view state stays.
-    expect(stored.__data).toEqual(data({ threshold: 6, view: { sort: "desc" } }));
-  });
-
-  test("a write whose data keeps changing is refused after the retries", async () => {
-    let tries = 0;
-    const { project } = stubProject(storage(data()), {
-      mutate: () => {
-        tries++;
-        throw new BlockStorageChangedError(asBlockId("b1"), storage(data({ threshold: tries })));
-      },
-    });
-    const result = await setBlockParams(
-      project,
-      author,
-      input({ params: { ...paramsOf(data()), threshold: 100 } }),
-    );
-    expect(errorText(result)).toContain("changed while writing");
-    expect(tries).toBe(WRITE_RETRIES + 1);
   });
 });
 
@@ -754,8 +701,8 @@ describe("set_block_params with a block that declares applyParams", () => {
     const { model, calls } = applyingModel();
     const { project, writes } = stubProject(storage(ours), { model: async () => model });
     const p1 = { ...paramsOf(ours), threshold: 2, groups: [{ id: "g2", label: "Second" }] };
-    const result = await setBlockParams(project, author, input({ params: p1 }));
-    expect(json(result)).toEqual({ ok: true });
+    const result = await writeBlockParams(project, author, input({ params: p1 }));
+    expect(unchanged(result)).toBe(false);
     expect(calls.applyParams).toBe(1);
     expect(writes).toEqual([
       {
@@ -770,20 +717,20 @@ describe("set_block_params with a block that declares applyParams", () => {
     const { project, writes } = stubProject(storage(data({ threshold: 3 })), {
       model: async () => model,
     });
-    const result = await setBlockParams(
+    const result = await writeBlockParams(
       project,
       author,
       input({ update: "({ ...params, threshold: params.threshold * 2 })" }),
     );
-    expect(json(result)).toEqual({ ok: true });
+    expect(unchanged(result)).toBe(false);
     expect(writes[0].value).toEqual(data({ threshold: 6 }));
   });
 
   test("a block's own params write nothing", async () => {
     const { model } = applyingModel();
     const { project, writes } = stubProject(storage(data()), { model: async () => model });
-    const result = await setBlockParams(project, author, input({ params: paramsOf(data()) }));
-    expect(json(result)).toEqual({ ok: true, unchanged: true });
+    const result = await writeBlockParams(project, author, input({ params: paramsOf(data()) }));
+    expect(unchanged(result)).toBe(true);
     expect(writes).toEqual([]);
   });
 
@@ -796,7 +743,11 @@ describe("set_block_params with a block that declares applyParams", () => {
     const ours = data({ view: { sort: "desc" } });
     const { project, writes } = stubProject(storage(ours), { model: async () => model });
     const text = errorText(
-      await setBlockParams(project, author, input({ params: { ...paramsOf(ours), threshold: 9 } })),
+      await writeBlockParams(
+        project,
+        author,
+        input({ params: { ...paramsOf(ours), threshold: 9 } }),
+      ),
     );
     expect(text).toContain("applyParams does not give its params back");
     expect(text).toContain("threshold");
@@ -808,7 +759,7 @@ describe("set_block_params with a block that declares applyParams", () => {
     const { model, calls } = applyingModel();
     const { project, writes } = stubProject(storage(data()), { model: async () => model });
     const text = errorText(
-      await setBlockParams(
+      await writeBlockParams(
         project,
         author,
         input({ params: { ...paramsOf(data()), threshold: "high" } }),
@@ -828,7 +779,7 @@ describe("set_block_params with a block that declares applyParams", () => {
       model: async () => model,
     });
     const text = errorText(
-      await setBlockParams(project, author, input({ params: paramsOf(data()) })),
+      await writeBlockParams(project, author, input({ params: paramsOf(data()) })),
     );
     expect(text).toContain("applyParams could not put these params onto its data");
     expect(text).toContain("cannot read this view");
@@ -839,7 +790,7 @@ describe("set_block_params with a block that declares applyParams", () => {
     const { model, calls } = applyingModel();
     const { project, writes } = stubProject(storage(data(), "v1"), { model: async () => model });
     const text = errorText(
-      await setBlockParams(project, author, input({ params: paramsOf(data()) })),
+      await writeBlockParams(project, author, input({ params: paramsOf(data()) })),
     );
     expect(text).toContain("waits for a migration");
     expect(calls.applyParams).toBe(0);
@@ -851,7 +802,7 @@ describe("set_block_params with a block that declares applyParams", () => {
     const ours = data({ preset: { type: "file", file: "preset.json" } });
     const { project, writes } = stubProject(storage(ours));
     const text = errorText(
-      await setBlockParams(
+      await writeBlockParams(
         project,
         author,
         input({ params: { ...paramsOf(ours), preset: { type: "name", name: "other" } } }),
@@ -862,12 +813,12 @@ describe("set_block_params with a block that declares applyParams", () => {
 
     const { model } = applyingModel();
     const applied = stubProject(storage(ours), { model: async () => model });
-    const result = await setBlockParams(
+    const result = await writeBlockParams(
       applied.project,
       author,
       input({ params: { ...paramsOf(ours), preset: { type: "name", name: "other" } } }),
     );
-    expect(json(result)).toEqual({ ok: true });
+    expect(unchanged(result)).toBe(false);
     expect(applied.writes[0].value).toEqual(data({ preset: { type: "name", name: "other" } }));
   });
 });

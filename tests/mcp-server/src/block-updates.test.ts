@@ -6,7 +6,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { withMcpServer } from "./with-mcp";
 import { expectToolError, parseResult } from "./tool-call";
 import type { Client } from "@modelcontextprotocol/client";
@@ -32,8 +32,8 @@ type TestVersion = { version: string; featureFlags?: Record<string, number | boo
 
 /**
  * Runs `cb` with a block registry served over HTTP on this machine, holding the enter-numbers
- * block pack under each of `versions` (the same files, the version and the given feature flags
- * changed in the manifest).
+ * block pack under each of `versions` (the same files, the version changed in the manifest, the
+ * given feature flags changed in the manifest and in the block's model).
  */
 async function withTestRegistry(
   cb: (registryUrl: string) => Promise<void>,
@@ -56,6 +56,7 @@ async function withTestRegistry(
     const manifest = BlockPackManifest.parse(
       JSON.parse(await fsp.readFile(path.join(enterNumbersPack, "manifest.json"), "utf8")),
     );
+    const model = JSON.parse(await fsp.readFile(path.join(enterNumbersPack, "model.json"), "utf8"));
     const quiet = { info: () => {}, warn: () => {}, error: () => {} };
     const registry = new BlockRegistryV2(storageByUrl(`file://${root}`), quiet);
     for (const { version, featureFlags } of versions) {
@@ -65,9 +66,24 @@ async function withTestRegistry(
         id,
         featureFlags: { ...manifest.description.featureFlags, ...featureFlags },
       };
-      await registry.publishPackage(
-        { ...manifest, description },
-        async (name) => await fsp.readFile(path.join(enterNumbersPack, name)),
+      // The middle layer reads the flags from the model when it loads the pack.
+      const modelBytes = Buffer.from(
+        JSON.stringify({
+          ...model,
+          v4: { ...model.v4, featureFlags: { ...model.v4.featureFlags, ...featureFlags } },
+        }),
+      );
+      const files = manifest.files.map((f) =>
+        f.name === "model.json"
+          ? {
+              ...f,
+              size: modelBytes.length,
+              sha256: createHash("sha256").update(modelBytes).digest("hex").toUpperCase(),
+            }
+          : f,
+      );
+      await registry.publishPackage({ ...manifest, description, files }, async (name) =>
+        name === "model.json" ? modelBytes : await fsp.readFile(path.join(enterNumbersPack, name)),
       );
       await registry.addPackageToChannel(id, "stable");
     }
@@ -82,13 +98,7 @@ async function withTestRegistry(
   }
 }
 
-type Candidate = {
-  version: string;
-  level: string;
-  spec: unknown;
-  compatibility: string;
-  blockApi?: string;
-};
+type Candidate = { version: string; level: string; spec: unknown };
 type Listed = {
   blockId: string;
   label: string;
@@ -172,10 +182,6 @@ describe("block updates", () => {
             "minor 1.1.0",
             "patch 1.0.1",
           ]);
-          // 1.1.0 is the newest of the stable channel, so the registry's listing gives its flags;
-          // 1.0.1 is not, so whether it runs here is not known.
-          expect(listed?.available.map((c) => c.compatibility)).toEqual(["ok", "unknown"]);
-          expect(listed?.available.every((c) => c.blockApi === undefined)).toBe(true);
           // Listed by default too, since it has an update.
           expect((await listUpdates(client, { projectId })).total).toBe(1);
 
@@ -245,7 +251,7 @@ describe("block updates", () => {
   );
 
   test(
-    "says which update needs a newer application and refuses it, leaving the block as it was",
+    "fails an update that needs a newer application, leaving the block as it was",
     { timeout: 120_000 },
     async () => {
       /** A PFrames version far beyond any this application has. */
@@ -284,18 +290,7 @@ describe("block updates", () => {
               blockId,
               (e) => e?.recommended !== undefined,
             );
-            // Still the one the middle layer recommends, saying it cannot run here.
-            expect(listed?.recommended).toMatchObject({
-              version: "2.0.0",
-              level: "major",
-              compatibility: "needs-newer-app",
-            });
-            // Which requirement fails is not named.
-            expect(JSON.stringify(listed)).not.toContain("requiresPFramesVersion");
-            expect(listed?.available.map((c) => `${c.level} ${c.compatibility}`)).toEqual([
-              "major needs-newer-app",
-              "patch unknown",
-            ]);
+            expect(listed?.recommended).toMatchObject({ version: "2.0.0", level: "major" });
 
             const refused = parseResult(
               await client.callTool({
@@ -305,13 +300,13 @@ describe("block updates", () => {
             ) as Updated;
             expect(refused).toMatchObject({ done: 0, failed: 1 });
             expect(refused.blocks[0]).toMatchObject({ status: "failed", to: { version: "2.0.0" } });
-            expect(refused.blocks[0].reason).toBe(
-              "This version needs a newer version of the application; nothing was changed.",
-            );
+            // The middle layer refuses the pack when it loads it.
+            expect(refused.blocks[0].reason).toContain("The block was not updated");
+            expect(refused.blocks[0].reason).toContain("not supported by the runtime");
             const after = await listUpdates(client, { projectId, blockIds: [blockId] });
             expect(after.blocks[0].current).toMatchObject({ version: "1.0.0" });
 
-            // A version whose flags are not known is applied.
+            // A version that runs here is applied.
             const patched = parseResult(
               await client.callTool({
                 name: "update_blocks",

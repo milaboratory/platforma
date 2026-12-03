@@ -111,14 +111,14 @@ async function withTabClosedAfterCommit<T>(
 }
 
 /** A PTable as `get_block_outputs` summarizes it. */
-type TableSummary = { handle: string; rows: number };
+type TableSummary = { handle: string };
 
 /** Finds the first PTable that `get_block_outputs` resolved. */
 function firstTable(value: unknown): TableSummary | undefined {
   if (typeof value !== "object" || value === null) return undefined;
-  if ("_type" in value && value._type === "PTable" && "handle" in value && "rows" in value) {
-    const { handle, rows } = value;
-    return typeof handle === "string" && typeof rows === "number" ? { handle, rows } : undefined;
+  if ("_type" in value && value._type === "PTable" && "handle" in value) {
+    const { handle } = value;
+    return typeof handle === "string" ? { handle } : undefined;
   }
   for (const nested of Object.values(value)) {
     const found = firstTable(nested);
@@ -127,12 +127,17 @@ function firstTable(value: unknown): TableSummary | undefined {
   return undefined;
 }
 
-/** Reads the first rows of a table through `query_table`; the table must be smaller than a page. */
-async function rowCountOf(client: Client, table: TableSummary): Promise<number> {
-  const { rowCount } = (await call(client, "query_table", { pTableHandle: table.handle })) as {
-    rowCount: number;
-  };
-  return rowCount;
+/** The number of rows of a table, read through `query_table`. */
+async function rowCountOf(
+  client: Client,
+  projectId: ProjectId,
+  table: TableSummary,
+): Promise<number> {
+  const { totalRows } = (await call(client, "query_table", {
+    projectId,
+    pTableHandle: table.handle,
+  })) as { totalRows: number };
+  return totalRows;
 }
 
 describe("project handles", () => {
@@ -311,8 +316,7 @@ describe("project handles", () => {
 
         const table = firstTable(await call(client, "get_block_outputs", { projectId, blockId }));
         if (table === undefined) throw new Error("get_block_outputs resolved no table");
-        expect(table.rows).toBeGreaterThan(0);
-        expect(await rowCountOf(client, table)).toBe(table.rows);
+        expect(await rowCountOf(client, projectId, table)).toBeGreaterThan(0);
       });
     },
   );
@@ -376,9 +380,11 @@ describe("project handles", () => {
           const table = firstTable(await call(client, "get_block_outputs", { projectId, blockId }));
           if (table === undefined) throw new Error("get_block_outputs resolved no table");
 
+          const rows = await rowCountOf(client, projectId, table);
+
           // A table read counts as a call on the project: it restarts the idle time.
           await sleep(IDLE_MS * 0.6);
-          expect(await rowCountOf(client, table)).toBe(table.rows);
+          expect(await rowCountOf(client, projectId, table)).toBe(rows);
           await sleep(IDLE_MS * 0.6);
           expect(ml.isProjectOpened(projectId)).toBe(true);
 
@@ -396,7 +402,7 @@ describe("project handles", () => {
           const stale = expectToolError(
             await client.callTool({
               name: "query_table",
-              arguments: { pTableHandle: table.handle },
+              arguments: { projectId, pTableHandle: table.handle },
             }),
           );
           expect(stale).toContain("get_block_outputs");
@@ -405,7 +411,7 @@ describe("project handles", () => {
           const unknown = expectToolError(
             await client.callTool({
               name: "query_table",
-              arguments: { pTableHandle: "f".repeat(64) },
+              arguments: { projectId, pTableHandle: "f".repeat(64) },
             }),
           );
           expect(unknown).toContain(`PTable handle ${"f".repeat(64)} is not valid`);
@@ -414,70 +420,10 @@ describe("project handles", () => {
           expect(ml.isProjectOpened(projectId)).toBe(true);
           const fresh = firstTable(await call(client, "get_block_outputs", { projectId, blockId }));
           if (fresh === undefined) throw new Error("get_block_outputs resolved no table");
-          expect(await rowCountOf(client, fresh)).toBe(table.rows);
+          expect(await rowCountOf(client, projectId, fresh)).toBe(rows);
         },
         { projectIdleReleaseMs: IDLE_MS },
       );
-    },
-  );
-
-  test(
-    "T-M13: a table two projects return stays readable when one of them is deleted",
-    { timeout: 240_000 },
-    async () => {
-      await withMcpServer(async ({ client }) => {
-        /** Builds and runs a table-test project; its table as `get_block_outputs` returns it. */
-        const tableOf = async (label: string) => {
-          const projectId = await newProject(client, label);
-          const blockId = await addBlock(client, projectId, tableTest);
-          await call(client, "run_block", { projectId, blockId });
-          expect(
-            await call(client, "await_block_done", { projectId, blockId, timeout: 120_000 }),
-          ).toMatchObject({ status: "Done" });
-          const table = firstTable(await call(client, "get_block_outputs", { projectId, blockId }));
-          if (table === undefined) throw new Error("get_block_outputs resolved no table");
-          return { projectId, table };
-        };
-        const kept = await tableOf("Keeps the table");
-        const deleted = await tableOf("Deleted with the same table");
-        // Handles name what a table holds: the same block with the same data, the same handle.
-        expect(deleted.table.handle).toBe(kept.table.handle);
-
-        expect(await call(client, "delete_project", { projectId: deleted.projectId })).toEqual({
-          ok: true,
-        });
-        expect(await rowCountOf(client, kept.table)).toBe(kept.table.rows);
-      });
-    },
-  );
-
-  test(
-    "T-M14: a handle the server forgot is read while its project stays loaded",
-    { timeout: 180_000 },
-    async () => {
-      await withMcpServer(async ({ client, ml, server }) => {
-        const projectId = await newProject(client, "Forgotten handle");
-        const blockId = await addBlock(client, projectId, tableTest);
-        await call(client, "run_block", { projectId, blockId });
-        await call(client, "await_block_done", { projectId, blockId, timeout: 120_000 });
-        const table = firstTable(await call(client, "get_block_outputs", { projectId, blockId }));
-        if (table === undefined) throw new Error("get_block_outputs resolved no table");
-
-        const tab = await ml.acquireProject(projectId, DESKTOP);
-        try {
-          // A new middle layer forgets every handle and gives back every hold; the tab keeps the
-          // project, and with it the table, loaded.
-          server.setMiddleLayer(undefined);
-          server.setMiddleLayer(ml);
-          await untilServerLetsGo(ml, projectId);
-
-          expect(await rowCountOf(client, table)).toBe(table.rows);
-          // With no owner known the read held nothing: the driver alone answered.
-          expect(mcpHolders(ml, projectId)).toEqual([]);
-        } finally {
-          await tab.release();
-        }
-      });
     },
   );
 

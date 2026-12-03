@@ -172,53 +172,30 @@ describe("await_block_done", () => {
         expect(result.waitedMs).toBeGreaterThanOrEqual(6_000);
       });
 
-    test("a block somebody runs while its outputs settle is waited for as a run", async () => {
-      const fake = fakeProject({ status: "NotCalculated", outputs: computing });
-      let answered = false;
-      const answer = awaitBlockDone(fake.project, input({ waitForImports: true })).finally(
-        () => (answered = true),
-      );
+    test("a block somebody runs while waiting is answered as running, to be waited for again", async () => {
+      // Run while its outputs settle.
+      const outputsPhase = fakeProject({ status: "NotCalculated", outputs: computing });
+      const first = awaitBlockDone(outputsPhase.project, input({ waitForImports: true }));
       await vi.advanceTimersByTimeAsync(2_000);
-      fake.set({ status: "Running", outputs: named(true) });
-      await vi.advanceTimersByTimeAsync(3_000);
-      expect(answered).toBe(false);
+      outputsPhase.set({ status: "Running", outputs: named(true) });
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(json(await first)).toMatchObject({
+        timedOut: true,
+        status: "Running",
+        settled: false,
+      });
 
-      fake.set({ status: "Done", stale: false });
-      const result = json(await answer);
-      expect(result).toMatchObject({ status: "Done" });
-      expect(result.note).toBeUndefined();
-      expect(result.imports).toMatchObject({ total: 1, done: 1 });
-    });
-
-    test("a block somebody runs while its imports upload is waited for as a run", async () => {
-      const fake = fakeProject({ status: "Limbo", outputs: named(false) });
-      let answered = false;
-      const answer = awaitBlockDone(fake.project, input({ waitForImports: true })).finally(
-        () => (answered = true),
-      );
+      // Run while its imports upload.
+      const importsPhase = fakeProject({ status: "Limbo", outputs: named(false) });
+      const second = awaitBlockDone(importsPhase.project, input({ waitForImports: true }));
       await vi.advanceTimersByTimeAsync(2_000);
-      fake.set({ status: "Running" });
+      importsPhase.set({ status: "Running" });
       await vi.advanceTimersByTimeAsync(1_000);
-      fake.set({ outputs: named(true) });
-      await vi.advanceTimersByTimeAsync(3_000);
-      expect(answered).toBe(false);
-
-      fake.set({ status: "Done", stale: false });
-      const result = json(await answer);
-      expect(result).toMatchObject({ status: "Done" });
-      expect(result.note).toBeUndefined();
-    });
-
-    test("a run started while waiting that does not finish in time times out as Running", async () => {
-      const fake = fakeProject({ status: "NotCalculated", outputs: computing });
-      const answer = awaitBlockDone(fake.project, input({ waitForImports: true, timeout: 5_000 }));
+      importsPhase.set({ outputs: named(true) });
       await vi.advanceTimersByTimeAsync(1_000);
-      fake.set({ status: "Running", outputs: named(true) });
-      await vi.advanceTimersByTimeAsync(5_000);
-      const result = json(await answer);
+      const result = json(await second);
       expect(result).toMatchObject({ timedOut: true, status: "Running", settled: false });
-      expect(result.hint).toContain("still running");
-      expect(result.waitedMs).toBeLessThan(6_000);
+      expect(result.hint).toContain("Call await_block_done again");
     });
 
     test("outputs that do not settle in time end the wait at the deadline", async () => {

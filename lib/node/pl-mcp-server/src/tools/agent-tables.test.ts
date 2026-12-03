@@ -3,8 +3,6 @@ import {
   asBlockId,
   createColumnDiscoveredId,
   createGlobalPObjectId,
-  getAxisId,
-  PFrameDriverError,
   type AxisSpec,
   type ColumnUniversalId,
   type PColumnSpec,
@@ -15,11 +13,8 @@ import {
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { AgentTables } from "../agent-tables";
 import {
-  createTableJoin,
+  createTableDef,
   createTableResult,
-  filterAndSortTable,
-  filtersOrSorts,
-  goneTableResult,
   tableFilterInput,
   tableSortInput,
   TableRequestError,
@@ -29,12 +24,7 @@ import {
   type TableProject,
   type TableRequest,
 } from "./agent-tables";
-import {
-  queryTableResult,
-  queryTableToolResult,
-  type DataQueryDriver,
-  type QueryTableDeps,
-} from "./data-query";
+import { queryTableResult, type DataQueryDriver } from "./data-query";
 import { asPTableHandle, columnIdInput } from "./ids";
 
 /** The JSON of a tool result, or its error text prefixed with `ERROR: `. */
@@ -138,35 +128,9 @@ type Request = Omit<TableRequest, "columns" | "secondary"> & {
   secondary?: PoolColumn[];
 };
 
-/** The spec of a join over columns whose rows are over their own axes: those axes, then them. */
-function ownAxesSpec(columns: readonly PoolColumn[]): PTableColumnSpec[] {
-  const axes = new Map<string, AxisSpec>();
-  for (const c of columns) for (const a of c.spec.axesSpec) axes.set(JSON.stringify(a), a);
-  return [
-    ...[...axes.values()].map((spec): PTableColumnSpec => ({
-      type: "axis",
-      id: getAxisId(spec),
-      spec,
-    })),
-    ...columns.map((c): PTableColumnSpec => ({ type: "column", id: c.columnId, spec: c.spec })),
-  ];
-}
-
-/**
- * The definition `create_table` builds for `request`: its join, then, over the join's spec (by
- * default that of columns over their own axes), its filter and sort.
- */
-function defineByIds(
-  request: TableRequest,
-  find: TableColumnLookup = lookUp,
-  joinSpec?: PTableColumnSpec[],
-) {
-  const join = createTableJoin(request, find);
-  if (!filtersOrSorts(request)) return join;
-  return {
-    columns: join.columns,
-    def: filterAndSortTable(join, request, joinSpec ?? ownAxesSpec(join.columns)),
-  };
+/** The definition `create_table` builds for `request`. */
+function defineByIds(request: TableRequest, find: TableColumnLookup = lookUp) {
+  return createTableDef(request, find);
 }
 
 function define(request: Request) {
@@ -239,7 +203,7 @@ describe("the definition of a table", () => {
             type: "not",
             input: {
               type: "isIn",
-              input: { type: "axisRef", value: { name: "sample", type: "String" } },
+              input: { type: "axisRef", value: { name: "sample" } },
               set: ["s1"],
               negate: false,
             },
@@ -273,7 +237,7 @@ describe("the definition of a table", () => {
           nullsFirst: false,
         },
         {
-          expression: { type: "axisRef", value: { name: "clone", type: "Long" } },
+          expression: { type: "axisRef", value: { name: "clone" } },
           ascending: true,
           nullsFirst: true,
         },
@@ -332,30 +296,6 @@ describe("the definition of a table", () => {
     });
   });
 
-  test("a column reached through a linker joins through the linker's axes", () => {
-    expect(() => define({ columns: [READS], secondary: [DISCOVERED] })).not.toThrow();
-    expect(() => define({ columns: [READS, DISCOVERED] })).not.toThrow();
-    // The same column as a leaf has no axis in common with `reads`.
-    expect(refusal({ columns: [READS], secondary: [DESCRIPTION] })).toMatch(
-      /Secondary columns .*Description.* share no axis with the primary/,
-    );
-    // Nor does the discovered one with a column over `donor`: the linker join projects it out.
-    expect(refusal({ columns: [DISCOVERED, DESCRIPTION] })).toMatch(/share no axis/);
-  });
-
-  test("a column reached through linkers joins on the axes its rows are over, not its spec's", () => {
-    // Over `name` through two linkers.
-    expect(() => define({ columns: [VALUE], secondary: [REGION_BY_NAME] })).not.toThrow();
-    expect(() => define({ columns: [VALUE, REGION_BY_NAME] })).not.toThrow();
-    // Not over `region`, though its spec and its second linker are.
-    expect(refusal({ columns: [REGION_SIZE], secondary: [REGION_BY_NAME] })).toMatch(
-      /Secondary columns .*Region name.* share no axis with the primary columns[\s\S]*rows of Region name .*, reached through linker columns, are over name \(String\)\./,
-    );
-    expect(refusal({ columns: [REGION_BY_NAME, REGION_SIZE] })).toMatch(
-      /These columns share no axis .*Region name.*: Region size/,
-    );
-  });
-
   test("refuses unknown, missing and repeated columns, saying what to do", () => {
     const unknown = createGlobalPObjectId("nope", "x");
     expect(() => defineByIds({ columns: [unknown] })).toThrow(/No column .*nope/);
@@ -366,39 +306,24 @@ describe("the definition of a table", () => {
     expect(refusal({ columns: [READS], secondary: [READS] })).toMatch(/named twice/);
   });
 
-  test("refuses columns that share no axis, naming the axes that differ", () => {
-    expect(refusal({ columns: [READS, OTHER] })).toMatch(
-      /share no axis .* sample \(String\) and sample \(String, domain \{"d":"x"\}\).*\| Columns join on their common axes/,
-    );
-    expect(refusal({ columns: [COUNT], secondary: [OTHER] })).toMatch(
-      /Secondary columns .*other.* share no axis with the primary/,
-    );
-    // Columns connected through a third one join.
-    expect(() => define({ columns: [READS, COUNT, QUALITY] })).not.toThrow();
-  });
-
-  test("refuses references outside the table and unknown or ambiguous axes", () => {
+  test("refuses references to columns outside the table; an axis is a selector for the engine", () => {
     expect(
       refusal({ columns: [READS], filter: { type: "isNA", column: { column: QUALITY.columnId } } }),
     ).toMatch(/is not in the table.*\| Add the column to `secondary`/);
-    expect(refusal({ columns: [READS], sort: [{ axis: "clone" }] })).toMatch(
-      /no axis "clone".*Its axes: sample \(String\)/,
-    );
-    const twoSamples = column("x", "y", [
-      SAMPLE,
-      { name: "sample", type: "String", domain: { d: "x" } },
-    ]);
-    const withTwo = (id: ColumnUniversalId) =>
-      id === twoSamples.columnId ? twoSamples : lookUp(id);
-    const ambiguous = () =>
-      defineByIds({ columns: [twoSamples.columnId], sort: [{ axis: "sample" }] }, withTwo);
-    expect(ambiguous).toThrow(/2 axes "sample"/);
-    expect(() =>
-      defineByIds(
-        { columns: [twoSamples.columnId], sort: [{ axis: "sample", domain: { d: "x" } }] },
-        withTwo,
-      ),
-    ).not.toThrow();
+    const { def } = define({
+      columns: [READS],
+      sort: [{ axis: "sample", domain: { d: "x" }, contextDomain: { side: "b" } }],
+    });
+    expect(def.query).toMatchObject({
+      sortBy: [
+        {
+          expression: {
+            type: "axisRef",
+            value: { name: "sample", domain: { d: "x" }, contextDomain: { side: "b" } },
+          },
+        },
+      ],
+    });
   });
 
   test("refuses a filter over the size limit", () => {
@@ -534,7 +459,7 @@ describe("createTableResult", () => {
       ],
     });
     expect(built).toHaveLength(1);
-    expect(tables.use(HANDLE)).toMatchObject({ type: "live", projectId: PROJECT });
+    expect(tables.use(HANDLE)).toMatchObject({ projectId: PROJECT });
     tables.releaseAll();
     expect(built[0].computable.resets).toBe(1);
   });
@@ -558,8 +483,8 @@ describe("createTableResult", () => {
     expect(tables.size).toBe(1);
   });
 
-  test("a cancelled call drops the table it built", async () => {
-    const { project, built } = fakeProject();
+  test("a cancelled call says so", async () => {
+    const { project } = fakeProject();
     const abort = new AbortController();
     const pending = createTableResult(
       project,
@@ -570,110 +495,6 @@ describe("createTableResult", () => {
     );
     abort.abort();
     expect(out(await pending)).toMatch(/cancelled/);
-    expect(tables.size).toBe(0);
-    expect(built[0].computable.resets).toBe(1);
-  });
-
-  test("a cancelled call building a table another call answered leaves it open", async () => {
-    const { project, built } = fakeProject();
-    const request = { columns: [READS.columnId] };
-    out(
-      await createTableResult(project, PROJECT, request, {
-        driver: fakeDriver(async () => 1),
-        tables,
-      }),
-    );
-    const abort = new AbortController();
-    const pending = createTableResult(
-      project,
-      PROJECT,
-      request,
-      { driver: fakeDriver(never), tables },
-      abort.signal,
-    );
-    abort.abort();
-    expect(out(await pending)).toMatch(/cancelled/);
-    expect(tables.use(HANDLE)).toMatchObject({ type: "live", projectId: PROJECT });
-    // The cancelled build replaced the first one's reference; the table lives on in it.
-    expect(built.map((b) => b.computable.resets)).toEqual([1, 0]);
-  });
-
-  test("a call that fails to read the columns of a table another call answered leaves it open", async () => {
-    const { project } = fakeProject();
-    const request = { columns: [READS.columnId] };
-    out(
-      await createTableResult(project, PROJECT, request, {
-        driver: fakeDriver(async () => 1),
-        tables,
-      }),
-    );
-    const failing: TableDriver = {
-      getSpec: async () => {
-        throw new Error("driver went away");
-      },
-      getShape: async () => ({ columns: 2, rows: 1 }),
-    };
-    expect(
-      out(await createTableResult(project, PROJECT, request, { driver: failing, tables })),
-    ).toMatch(/Reading the columns of the new table failed/);
-    expect(tables.use(HANDLE)).toMatchObject({ type: "live" });
-  });
-
-  test("a table released while its columns are read is not answered as live", async () => {
-    const { project } = fakeProject();
-    const releasing: TableDriver = {
-      getSpec: async () => {
-        // The server lets go of the project meanwhile.
-        tables.releaseProject(PROJECT);
-        return SPEC;
-      },
-      getShape: async () => ({ columns: 2, rows: 1 }),
-    };
-    const result = out(
-      await createTableResult(
-        project,
-        PROJECT,
-        { columns: [READS.columnId] },
-        { driver: releasing, tables },
-      ),
-    );
-    expect(result).toMatch(/released with its project.*create_table again/s);
-    expect(tables.size).toBe(0);
-  });
-
-  test("a table built across a change of connection is not kept", async () => {
-    const { project, built } = fakeProject(async () => {
-      // The server changes its middle layer while the table is built.
-      tables.releaseAll();
-      return { type: "ok", handle: HANDLE };
-    });
-    const result = out(
-      await createTableResult(
-        project,
-        PROJECT,
-        { columns: [READS.columnId] },
-        { driver: fakeDriver(async () => 1), tables },
-      ),
-    );
-    expect(result).toMatch(/changed its connection.*create_table again/s);
-    expect(tables.size).toBe(0);
-    expect(built[0].computable.resets).toBe(1);
-  });
-
-  test("the generation the call took at its start decides, not the one when it builds", async () => {
-    const generation = tables.generation;
-    tables.releaseAll();
-    const { project, built } = fakeProject();
-    const result = out(
-      await createTableResult(
-        project,
-        PROJECT,
-        { columns: [READS.columnId] },
-        { driver: fakeDriver(async () => 1), tables, generation },
-      ),
-    );
-    expect(result).toMatch(/changed its connection/);
-    expect(built[0].computable.resets).toBe(1);
   });
 
   test("a column hidden by dedup is used by its id", async () => {
@@ -688,20 +509,6 @@ describe("createTableResult", () => {
     );
     expect(result.pTableHandle).toBe(HANDLE);
     expect(built[0].def.query).toEqual({ type: "innerJoin", entries: [colEntry(HIDDEN)] });
-  });
-
-  test("looks up the linkers of a discovered column, and builds it by its id", async () => {
-    const { project, built, lookedUp } = fakeProject();
-    out(
-      await createTableResult(
-        project,
-        PROJECT,
-        { columns: [READS.columnId], secondary: [DISCOVERED.columnId] },
-        { driver: fakeDriver(async () => 1), tables },
-      ),
-    );
-    expect(lookedUp).toEqual([[READS.columnId, DISCOVERED.columnId], [LINK.columnId]]);
-    expect(built[0].def.query).toMatchObject({ secondary: [colEntry(DISCOVERED)] });
   });
 
   test("names the columns the middle layer refused, with what to do, and keeps nothing", async () => {
@@ -751,128 +558,29 @@ describe("createTableResult", () => {
     expect(built[0].computable.resets).toBe(1);
   });
 
-  test("a request refused before building builds nothing", async () => {
+  test("a filter or sort builds the table once, its axes named by selectors", async () => {
     const { project, built } = fakeProject();
-    const result = out(
-      await createTableResult(
-        project,
-        PROJECT,
-        { columns: [READS.columnId, OTHER.columnId] },
-        {
-          driver: fakeDriver(async () => 1),
-          tables,
-        },
-      ),
-    );
-    expect(result).toMatch(/share no axis/);
-    expect(built).toEqual([]);
-  });
-
-  /**
-   * A project whose first build is the join (handle {@link JOIN}) and second the whole table
-   * ({@link HANDLE}), and a driver that gives `joinSpec` for the join.
-   */
-  function joinFirst(joinSpec: PTableColumnSpec[]) {
-    const JOIN = asPTableHandle("d".repeat(64));
-    let builds = 0;
-    const fake = fakeProject(async () => ({ type: "ok", handle: builds++ === 0 ? JOIN : HANDLE }));
-    const driver: TableDriver = {
-      getSpec: async (h) => (h === JOIN ? joinSpec : SPEC),
-      getShape: async () => ({ columns: 2, rows: 3 }),
-    };
-    return { ...fake, driver };
-  }
-
-  test("a sort refers to the axes a discovered column's linker gives its rows", async () => {
-    // `description` is over `donor`; reached through the linker, its rows are over `sample`.
-    const joinSpec: PTableColumnSpec[] = [
-      { type: "axis", id: getAxisId(SAMPLE), spec: SAMPLE },
-      { type: "column", id: DISCOVERED.columnId, spec: DESCRIPTION.spec },
-    ];
-    const { project, built, driver } = joinFirst(joinSpec);
     const request = { columns: [DISCOVERED.columnId], sort: [{ axis: "sample" }] };
-    const result = out(await createTableResult(project, PROJECT, request, { driver, tables }));
+    const result = out(
+      await createTableResult(project, PROJECT, request, {
+        driver: fakeDriver(async () => 3),
+        tables,
+      }),
+    );
     expect(result).toMatchObject({ pTableHandle: HANDLE, rows: 3 });
-    expect(built.map((b) => b.def.query.type)).toEqual(["innerJoin", "sort"]);
-    expect(built[1].def.query).toEqual({
-      type: "sort",
-      input: built[0].def.query,
-      sortBy: [
-        {
-          expression: { type: "axisRef", value: { name: "sample", type: "String" } },
-          ascending: true,
-          nullsFirst: false,
-        },
-      ],
-    });
-    // The join was built for its axes only; the table is kept.
-    expect(built.map((b) => b.computable.resets)).toEqual([1, 0]);
-    expect(tables.isOpenIn(HANDLE, PROJECT)).toBe(true);
-
-    // The leaf's own axis is not one the table has.
-    const { project: again, built: builtAgain, driver: driverAgain } = joinFirst(joinSpec);
-    const refused = out(
-      await createTableResult(
-        again,
-        PROJECT,
-        { columns: [DISCOVERED.columnId], sort: [{ axis: "donor" }] },
-        { driver: driverAgain, tables },
-      ),
-    );
-    expect(refused).toMatch(/no axis "donor".*Its axes: sample \(String\)\./s);
-    expect(builtAgain.map((b) => b.computable.resets)).toEqual([1]);
-  });
-
-  test("axes that differ only in their context domain stay apart in a reference", async () => {
-    const side = (s: string): AxisSpec => ({
-      name: "g",
-      type: "String",
-      contextDomain: { side: s },
-    });
-    const pair = column("pairs", "pair", [side("a"), side("b")]);
-    const withPair = (id: ColumnUniversalId) => (id === pair.columnId ? pair : lookUp(id));
-    const joinSpec: PTableColumnSpec[] = [
-      { type: "axis", id: getAxisId(side("a")), spec: side("a") },
-      { type: "axis", id: getAxisId(side("b")), spec: side("b") },
-      { type: "column", id: pair.columnId, spec: pair.spec },
-    ];
-    const create = async (sort: TableRequest["sort"]) => {
-      const { project, built, driver } = joinFirst(joinSpec);
-      const withPairs: TableProject = {
-        ...project,
-        getPoolColumnsById: (ids) => ({ getValue: async () => ids.map(withPair) }),
-      };
-      const result = out(
-        await createTableResult(
-          withPairs,
-          PROJECT,
-          { columns: [pair.columnId], sort },
-          { driver, tables },
-        ),
-      );
-      return { result, built };
-    };
-
-    const ambiguous = await create([{ axis: "g" }]);
-    expect(ambiguous.result).toMatch(
-      /2 axes "g": g \(String, contextDomain \{"side":"a"\}\); g \(String, contextDomain \{"side":"b"\}\).*Add `domain` or `contextDomain`/s,
-    );
-    const chosen = await create([{ axis: "g", contextDomain: { side: "b" } }]);
-    expect(chosen.result).toMatchObject({ pTableHandle: HANDLE });
-    expect(chosen.built[1].def.query).toMatchObject({
-      sortBy: [
-        {
-          expression: {
-            type: "axisRef",
-            value: { name: "g", type: "String", contextDomain: { side: "b" } },
+    expect(built.map((b) => b.def.query)).toEqual([
+      {
+        type: "sort",
+        input: { type: "innerJoin", entries: [colEntry(DISCOVERED)] },
+        sortBy: [
+          {
+            expression: { type: "axisRef", value: { name: "sample" } },
+            ascending: true,
+            nullsFirst: false,
           },
-        },
-      ],
-    });
-    // The input takes `contextDomain` in a reference.
-    expect(tableSortInput.safeParse([{ axis: "g", contextDomain: { side: "b" } }]).success).toBe(
-      true,
-    );
+        ],
+      },
+    ]);
   });
 
   test("names the tables the cap dropped", async () => {
@@ -902,7 +610,6 @@ describe("createTableResult", () => {
     expect(result.evicted).toEqual([HANDLE]);
     expect(result.evictedNote).toMatch(/least recently used/);
     expect(first.built[0].computable.resets).toBe(1);
-    expect(out(goneTableResult(HANDLE, "evicted"))).toMatch(/to make room.*create_table again/s);
   });
 });
 
@@ -923,7 +630,6 @@ describe("query_table on a table of the agent's own", () => {
     pTableHandle: HANDLE,
     offset: 0,
     limit: 10,
-    maxLimit: 10,
     transformTimeout: 1000,
   };
 
@@ -940,129 +646,5 @@ describe("query_table on a table of the agent's own", () => {
       await queryTableResult(driver, { ...input, columns: [5] }, undefined, { stale: false }),
     );
     expect(result).toMatch(/create_table listed the table's columns/);
-  });
-
-  test("a read of a table that went says why and to build it again", () => {
-    expect(out(goneTableResult(HANDLE, "expired"))).toMatch(
-      /expired: nobody read it for 180 s.*create_table again/s,
-    );
-  });
-
-  describe("queryTableToolResult", () => {
-    const OTHER_PROJECT = "p2" as ProjectId;
-    let tables: AgentTables;
-    let held: string[];
-
-    /** A table the registry keeps, which counts nothing. */
-    const kept = { resetState: () => {}, isChanged: () => false };
-
-    /**
-     * What query_table works with: `owner` is the loaded project whose block outputs carried the
-     * handle; `knows` whether the driver knows the handle; `beforeHold` runs as the hold is taken.
-     */
-    function deps(
-      options: { owner?: ProjectId; knows?: boolean; beforeHold?: () => void } = {},
-    ): QueryTableDeps {
-      const reads: DataQueryDriver = {
-        ...driver,
-        getSpec: async (h) => {
-          held.push("read");
-          if (options.knows === false) throw new PFrameDriverError("Invalid PTable handle");
-          return await driver.getSpec(h);
-        },
-      };
-      return {
-        driver: reads,
-        tables,
-        holdProject: async (projectId, fn) => {
-          options.beforeHold?.();
-          held.push(`project ${projectId}`);
-          return await fn();
-        },
-        withHandleOwner: async (_handle, fn) => {
-          if (options.owner !== undefined) held.push(`owner ${options.owner}`);
-          return await fn(options.owner);
-        },
-      };
-    }
-
-    beforeEach(() => {
-      tables = new AgentTables({ idleMs: 180_000, maxTables: 4 });
-      held = [];
-    });
-
-    afterEach(() => {
-      tables.releaseAll();
-    });
-
-    test("reads a live table holding its project", async () => {
-      tables.add(PROJECT, HANDLE, kept);
-      expect(out(await queryTableToolResult(deps(), input))).toMatchObject({ rows: [["s1", 3]] });
-      expect(held).toEqual([`project ${PROJECT}`, "read"]);
-    });
-
-    test("a table that went is read through a block whose table has the same handle", async () => {
-      tables.add(PROJECT, HANDLE, kept);
-      tables.drop(HANDLE);
-      const result = out(await queryTableToolResult(deps({ owner: OTHER_PROJECT }), input));
-      expect(result).toMatchObject({ rows: [["s1", 3]] });
-      expect(result.stale).toBeUndefined();
-      expect(held).toEqual([`owner ${OTHER_PROJECT}`, "read"]);
-    });
-
-    test("a table that went says why when the driver does not know the handle", async () => {
-      tables.add(PROJECT, HANDLE, kept);
-      tables.drop(HANDLE);
-      expect(
-        out(await queryTableToolResult(deps({ owner: OTHER_PROJECT, knows: false }), input)),
-      ).toMatch(/was dropped with drop_table.*create_table again/s);
-    });
-
-    test("a table that went says why, without a read, when no block that has it is loaded", async () => {
-      tables.add(PROJECT, HANDLE, kept);
-      tables.drop(HANDLE);
-      expect(out(await queryTableToolResult(deps(), input))).toMatch(/was dropped with drop_table/);
-      expect(held).toEqual([]);
-    });
-
-    test("a table that goes between the lookup and the hold is not read as live", async () => {
-      tables.add(PROJECT, HANDLE, kept);
-      const result = out(
-        await queryTableToolResult(deps({ beforeHold: () => tables.drop(HANDLE) }), input),
-      );
-      expect(result).toMatch(/was dropped with drop_table/);
-      expect(held).toEqual([`project ${PROJECT}`]);
-    });
-
-    test("a table being read stays while other tables are built, until the read ends", async () => {
-      tables.add(PROJECT, HANDLE, kept);
-      const known = (h: string) => tables.lookUp(asPTableHandle(h)).type === "live";
-      const reads: QueryTableDeps = {
-        ...deps(),
-        driver: {
-          ...driver,
-          getShape: async (h, signal) => {
-            // Other calls build as many tables as the cap holds while the rows are counted.
-            for (let i = 1; i <= 4; i++)
-              tables.add(PROJECT, asPTableHandle(i.toString(16).padStart(64, "0")), kept);
-            return await driver.getShape(h, signal);
-          },
-          getData: async (h, ...rest) => {
-            if (!known(h)) throw new PFrameDriverError("Invalid PTable handle");
-            return await driver.getData(h, ...rest);
-          },
-        },
-      };
-      expect(out(await queryTableToolResult(reads, input))).toMatchObject({ rows: [["s1", 3]] });
-      // The read was the latest use: the cap takes the oldest of the others once it ends.
-      expect(tables.lookUp(HANDLE)).toMatchObject({ type: "live" });
-      expect(tables.size).toBe(4);
-    });
-
-    test("an unknown handle is read through a block that has it, with the block hints", async () => {
-      expect(out(await queryTableToolResult(deps({ knows: false }), input))).toMatch(
-        /not valid.*get_block_outputs again/s,
-      );
-    });
   });
 });

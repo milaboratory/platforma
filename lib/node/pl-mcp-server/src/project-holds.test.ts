@@ -93,7 +93,6 @@ describe("ProjectHolds", () => {
     gates[0].resolve();
     await calls[0];
     expect(source.holds(P1)).toBe(3);
-    expect(holds.keptProjects).toEqual([P1]);
 
     // Later calls give theirs back.
     gates[1].resolve();
@@ -103,7 +102,6 @@ describe("ProjectHolds", () => {
     gates[2].resolve();
     expect(await Promise.all(calls)).toEqual([P1, P1, P1]);
     expect(source.holds(P1)).toBe(1);
-    expect(holds.keptProjects).toEqual([P1]);
   });
 
   test("the kept hold is released after the idle time, which every call restarts", async () => {
@@ -129,7 +127,6 @@ describe("ProjectHolds", () => {
     gate.resolve();
     await long;
     expect(source.holds(P1)).toBe(1);
-    expect(holds.keptProjects).toEqual([P1]);
   });
 
   test("releaseAll gives back every kept hold", async () => {
@@ -138,7 +135,6 @@ describe("ProjectHolds", () => {
     expect(source.live.size).toBe(2);
     holds.releaseAll();
     expect(source.live.size).toBe(0);
-    expect(holds.keptProjects).toEqual([]);
   });
 
   test("a call running across releaseAll gives its hold back when it ends", async () => {
@@ -151,11 +147,10 @@ describe("ProjectHolds", () => {
     gate.resolve();
     await running;
     expect(source.holds(P1)).toBe(0);
-    expect(holds.keptProjects).toEqual([]);
 
     // Calls after it keep their hold again.
     await holds.use(source, P1, async () => {});
-    expect(holds.keptProjects).toEqual([P1]);
+    expect(source.holds(P1)).toBe(1);
   });
 
   test("a call whose acquire was in flight at releaseAll keeps nothing", async () => {
@@ -170,13 +165,11 @@ describe("ProjectHolds", () => {
     slow.resolve();
     await running;
     expect(source.live.size).toBe(0);
-    expect(holds.keptProjects).toEqual([]);
   });
 
   test("a kept hold the middle layer ends is forgotten", async () => {
     await holds.use(source, P1, async () => {});
     for (const hold of source.live) hold.end("deleted");
-    expect(holds.keptProjects).toEqual([]);
     await vi.advanceTimersByTimeAsync(IDLE_MS * 2);
     expect(released).toEqual([]);
   });
@@ -195,19 +188,10 @@ describe("ProjectHolds", () => {
     expect(ended).toEqual([P1]);
   });
 
-  test("a hold kept on another middle layer is given back, not reused", async () => {
-    await holds.use(source, P1, async () => {});
-    const other = new FakeSource();
-    await holds.use(other, P1, async () => {});
-    expect(source.holds(P1)).toBe(0);
-    expect(other.holds(P1)).toBe(1);
-  });
-
   test("a call whose hold ended during it keeps nothing", async () => {
     await holds.use(source, P1, async () => {
       for (const hold of source.live) hold.end("deleted");
     });
-    expect(holds.keptProjects).toEqual([]);
     expect(source.live.size).toBe(0);
   });
 

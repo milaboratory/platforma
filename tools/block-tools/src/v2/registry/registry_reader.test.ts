@@ -104,54 +104,6 @@ function kindFileRegistry(respond: (read: number, signal?: AbortSignal) => Promi
 
 const kindRef = `${kindName}@1.0.0` as BlockKindReference;
 
-test("an absent kind file is taken as absent for a while, then read again", async () => {
-  let present = false;
-  const { folder, reads } = kindFileRegistry(async () => {
-    if (!present) throw new FileNotFoundError("HTTP 404");
-    return Buffer.from("type BlockParams = {};");
-  });
-  const reader = new RegistryV2Reader(folder, { cacheAbsentKindFileFor: 50 });
-
-  expect(await reader.readKindFile(kindRef, "kind.d.ts")).toBeUndefined();
-  present = true; // The publish of the version uploaded the file.
-  expect(await reader.readKindFile(kindRef, "kind.d.ts")).toBeUndefined();
-  expect(reads()).toBe(1);
-
-  await new Promise((resolve) => setTimeout(resolve, 80));
-  expect((await reader.readKindFile(kindRef, "kind.d.ts"))?.toString()).toBe(
-    "type BlockParams = {};",
-  );
-  // A file read is kept.
-  expect((await reader.readKindFile(kindRef, "kind.d.ts"))?.toString()).toBe(
-    "type BlockParams = {};",
-  );
-  expect(reads()).toBe(2);
-});
-
-test("a caller that stops waiting does not abort the read other callers share", async () => {
-  let finish: (bytes: Buffer) => void = () => {};
-  const signals: (AbortSignal | undefined)[] = [];
-  const { folder, reads } = kindFileRegistry(async (_read, signal) => {
-    signals.push(signal);
-    return await new Promise<Buffer>((resolve) => {
-      finish = resolve;
-    });
-  });
-  const reader = new RegistryV2Reader(folder);
-
-  const controller = new AbortController();
-  const first = reader.readKindFile(kindRef, "kind.d.ts", { signal: controller.signal });
-  const second = reader.readKindFile(kindRef, "kind.d.ts");
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  controller.abort(new Error("the caller gave up"));
-
-  await expect(first).rejects.toThrow("the caller gave up");
-  finish(Buffer.from("kind"));
-  expect((await second)?.toString()).toBe("kind");
-  expect(reads()).toBe(1);
-  expect(signals[0]?.aborted).toBe(false);
-});
-
 test("an aborted read of a kind file is not retried", async () => {
   const { folder, reads } = kindFileRegistry(async () => {
     const e = new Error("This operation was aborted");

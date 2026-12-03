@@ -84,6 +84,7 @@ test(
       ]);
 
       const read = await call(client, "query_table", {
+        projectId,
         pTableHandle: table.pTableHandle,
         columns: [index("name"), index("value"), index("score")],
       });
@@ -103,12 +104,14 @@ test(
       });
       expect(byName.rows).toBe(2);
 
-      // Columns with no common axis are refused before anything is built, saying why.
+      // Columns with no common axis are refused by the engine, saying why.
       const apart = await callError(client, "create_table", {
         projectId,
         columns: [value, description],
       });
-      expect(apart).toMatch(/share no axis[\s\S]*list_pool_columns/);
+      expect(apart).toMatch(
+        /could not be built[\s\S]*axes sets are disjoint[\s\S]*list_pool_columns/,
+      );
       const unknown = await callError(client, "create_table", {
         projectId,
         columns: [JSON.stringify({ __isRef: true, blockId: blocks[0], name: "nothing" })],
@@ -158,6 +161,7 @@ test(
         return found.index;
       };
       const regions = await call(client, "query_table", {
+        projectId,
         pTableHandle: withRegion.pTableHandle,
         columns: [
           withRegion.columns.find((c: { name: string }) => c.name === "name").index,
@@ -186,6 +190,7 @@ test(
         return found.index;
       };
       const descending = await call(client, "query_table", {
+        projectId,
         pTableHandle: regionsByName.pTableHandle,
         columns: [indexOf(regionsByName, "name"), indexOf(regionsByName, "regionName")],
       });
@@ -199,7 +204,7 @@ test(
         columns: [viaA.columnId],
         sort: [{ axis: "region" }],
       });
-      expect(notRegion).toMatch(/no axis "region"[\s\S]*Its axes: name \(String\)/);
+      expect(notRegion).toMatch(/selector matched no axes[\s\S]*"region"[\s\S]*"name"/);
       // Nor does it join onto a column over `region`, though its spec and a linker of its are:
       // refused, rather than joined into every row of one times every row of the other.
       const population = entry(blocks[0], "population").columnId;
@@ -208,13 +213,13 @@ test(
         columns: [population],
         secondary: [viaA.columnId],
       });
-      expect(byRegion).toMatch(/share no axis[\s\S]*reached through linker columns, are over name/);
+      expect(byRegion).toMatch(/axes sets are disjoint/);
       expect(
         await callError(client, "create_table", {
           projectId,
           columns: [viaA.columnId, population],
         }),
-      ).toMatch(/share no axis/);
+      ).toMatch(/axes sets are disjoint/);
 
       // A discovered column is referred to by its id in a filter, too.
       const north = await call(client, "create_table", {
@@ -229,8 +234,11 @@ test(
       expect(await call(client, "drop_table", { pTableHandle: table.pTableHandle })).toEqual({
         dropped: true,
       });
-      const gone = await callError(client, "query_table", { pTableHandle: table.pTableHandle });
-      expect(gone).toMatch(/dropped with drop_table[\s\S]*create_table again/);
+      const gone = await callError(client, "query_table", {
+        projectId,
+        pTableHandle: table.pTableHandle,
+      });
+      expect(gone).toMatch(/not valid[\s\S]*create_table again/);
       expect(await call(client, "drop_table", { pTableHandle: table.pTableHandle })).toEqual({
         dropped: false,
       });
