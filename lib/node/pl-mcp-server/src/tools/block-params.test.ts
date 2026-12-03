@@ -458,13 +458,13 @@ function paramsOf(d: Data) {
  */
 function applyParamsOf(d: Data, p: unknown): Data {
   const fresh = dataOfTest(init(p).data);
-  if (!isRecord(p)) throw new Error("not the test block's params");
+  if (!isPlainObject(p)) throw new Error("not the test block's params");
   const colours = new Map(d.groups.map((g) => [g.id, g.color]));
   return {
     ...d,
     threshold: fresh.threshold,
     groups: fresh.groups.map((g) => ({ ...g, color: colours.get(g.id) ?? g.color })),
-    preset: isRecord(p.preset) ? fresh.preset : d.preset,
+    preset: isPlainObject(p.preset) ? fresh.preset : d.preset,
     ...(fresh.memGB !== undefined ? { memGB: fresh.memGB } : {}),
   };
 }
@@ -499,13 +499,18 @@ function defaultData(): Data {
 
 /** `d` as the test block's data, or a throw. */
 function dataOfTest(d: unknown): Data {
-  if (!isRecord(d) || !Array.isArray(d.groups) || !isRecord(d.preset) || !isRecord(d.view))
+  if (
+    !isPlainObject(d) ||
+    !Array.isArray(d.groups) ||
+    !isPlainObject(d.preset) ||
+    !isPlainObject(d.view)
+  )
     throw new Error("not the test block's data");
   return data({
     threshold: d.threshold,
     groups: d.groups.filter(
       (g: unknown): g is Data["groups"][number] =>
-        isRecord(g) &&
+        isPlainObject(g) &&
         typeof g.id === "string" &&
         typeof g.label === "string" &&
         typeof g.color === "string",
