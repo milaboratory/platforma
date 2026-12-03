@@ -1,7 +1,7 @@
-import type { MiLogger } from "@milaboratories/helpers";
+import { isPlainObject, type MiLogger } from "@milaboratories/helpers";
 import type { ProjectId } from "@milaboratories/pl-model-common";
 import { inspect } from "node:util";
-import { isPlainObject, isPromise } from "es-toolkit";
+import { isPromise } from "es-toolkit";
 import type { McpInstanceId } from "./server";
 import type { ToolRegistrar } from "./tools/types";
 import { isTimedOutResult } from "./tools/types";
