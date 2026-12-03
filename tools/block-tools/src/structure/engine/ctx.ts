@@ -4,6 +4,7 @@
 // constructors and the scope-lookup helpers generators use.
 
 import type { BlockVars, Module, RunContext, Scope } from "./api";
+import type { DockerRelayer } from "./version";
 
 /** All modules of `scope` (zero or more). Never throws. Use when "zero or
  *  more" is the right intent (e.g. software). */
@@ -82,6 +83,7 @@ export type CreateRunContextInput = {
   version?: number;
   dryRun?: boolean;
   ownNpmRegistry?: boolean;
+  dockerRelayer?: DockerRelayer;
 };
 
 export function createRunContext(input: CreateRunContextInput): RunContext {
@@ -93,5 +95,6 @@ export function createRunContext(input: CreateRunContextInput): RunContext {
     version: input.version ?? 0,
     dryRun: input.dryRun ?? false,
     ownNpmRegistry: input.ownNpmRegistry ?? true,
+    dockerRelayer: input.dockerRelayer,
   };
 }
