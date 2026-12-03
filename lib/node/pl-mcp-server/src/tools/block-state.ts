@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { BlockCodeFeatureFlags, BlockId } from "@milaboratories/pl-model-common";
 import type { Project } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
+import { isPlainObject } from "es-toolkit";
 import { projectIdInput, blockIdInput, pluginHandleInput } from "./ids";
 import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
 import {
@@ -28,7 +29,6 @@ import { blockApiGuardResult, unsupportedBlockApiResult } from "./block-api";
 import { errorResult, hints, textResult, transformFailedResult } from "./types";
 
 export { blockStatus, type BlockStatus } from "./readiness";
-import { isRecord } from "./value-outline";
 
 /** How many blocks get_project_overview returns when the caller does not say. */
 export const OVERVIEW_DEFAULT_LIMIT = 50;
@@ -325,7 +325,7 @@ async function planWrite(
     next = data;
   }
 
-  if (isRecord(current) && !isRecord(next))
+  if (isPlainObject(current) && !isPlainObject(next))
     return refuse(
       errorResult(
         "The current data is an object; the new data must be an object too. Nothing was changed.",

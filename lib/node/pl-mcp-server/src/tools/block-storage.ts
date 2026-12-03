@@ -1,9 +1,10 @@
 import { isDeepStrictEqual } from "node:util";
 import type { PluginHandle, PluginName } from "@platforma-sdk/model";
 import { isBlockStorage } from "@platforma-sdk/model";
+import { isPlainObject } from "es-toolkit";
 import { importsOf, type ImportsSummary } from "./imports";
 import { outputsView, type OutputsView } from "./tokens";
-import { isRecord, jsonChars } from "./value-outline";
+import { jsonChars } from "./value-outline";
 import { asPluginHandle, asPluginName } from "./ids";
 
 /** The most changed paths a write reports. */
@@ -44,10 +45,10 @@ export function readStorageView(rawStorage: unknown): StorageView {
       const plugin: PluginStorage = {
         name: asPluginName(String(name)),
         dataVersion:
-          isRecord(entry) && typeof entry.__dataVersion === "string"
+          isPlainObject(entry) && typeof entry.__dataVersion === "string"
             ? entry.__dataVersion
             : undefined,
-        data: isRecord(entry) ? entry.__data : undefined,
+        data: isPlainObject(entry) ? entry.__data : undefined,
       };
       return [asPluginHandle(handle), plugin];
     }),
@@ -89,7 +90,7 @@ export type BlockView = {
  * @param state the block state: its raw storage and outputs
  */
 export function blockView(state: { blockStorage: unknown; outputs?: unknown }): BlockView {
-  const rawOutputs = isRecord(state.outputs) ? state.outputs : undefined;
+  const rawOutputs = isPlainObject(state.outputs) ? state.outputs : undefined;
   const outputs = outputsView(rawOutputs);
   const imports = importsOf(rawOutputs);
   const storage = readStorageView(state.blockStorage);
@@ -112,8 +113,8 @@ export function blockView(state: { blockStorage: unknown; outputs?: unknown }): 
 
 /** The top-level keys of `before` that `after` does not have. Both are read as JSON objects. */
 export function missingTopLevelKeys(before: unknown, after: unknown): string[] {
-  if (!isRecord(before)) return [];
-  const kept = isRecord(after) ? after : {};
+  if (!isPlainObject(before)) return [];
+  const kept = isPlainObject(after) ? after : {};
   return Object.keys(before).filter(
     (k) => before[k] !== undefined && ownValue(kept, k) === undefined,
   );
@@ -174,7 +175,7 @@ export function diffValues(before: unknown, after: unknown, limit = MAX_CHANGES)
         walk(`${path}[${i}]`, i < a.length ? a[i] : undefined, i < b.length ? b[i] : undefined);
       return;
     }
-    if (isRecord(a) && isRecord(b)) {
+    if (isPlainObject(a) && isPlainObject(b)) {
       const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
       for (const key of keys) walk(childPath(path, key), ownValue(a, key), ownValue(b, key));
       return;
