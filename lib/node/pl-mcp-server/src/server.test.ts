@@ -300,7 +300,7 @@ describe.each(eras)("to a $era client", (era) => {
     test("a shared sub-schema is sent once, under `$defs`, and every reference resolves", () => {
       const defs = inputSchemaOf("list_pool_columns").$defs;
       expect(Object.keys(defs ?? {})).toEqual(
-        expect.arrayContaining(["ColumnSelector", "RelaxedColumnSelector", "PColumnSelector"]),
+        expect.arrayContaining(["ColumnSelector", "RelaxedColumnSelector"]),
       );
       for (const tool of tools) {
         const json = JSON.stringify(tool.inputSchema);

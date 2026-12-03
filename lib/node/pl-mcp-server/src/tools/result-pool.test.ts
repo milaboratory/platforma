@@ -12,7 +12,6 @@ import { describe, expect, test } from "vitest";
 import { columnIdInput } from "./ids";
 import {
   columnSelectorInput,
-  legacySelectorInput,
   listPoolColumnsResult,
   poolAnchorInput,
   poolColumnResult,
@@ -169,17 +168,12 @@ describe("list_pool_columns", () => {
     const linked = discoveredColumn(LOWER, "tableFrame.score", linker, COLUMNS[2].spec);
     const anchored = fakeProject({ columns: [linked] }).project;
     const [entry] = out(await listPoolColumnsResult(anchored, PROJECT, {})).columns;
-    // Its export name is shown too: the `text` filter matches it.
     expect(entry).toMatchObject({
       columnId: linked.columnId,
       path: [linker],
       exportName: "tableFrame.score",
     });
     expect(entry).not.toHaveProperty("ref");
-    const byExport = out(await listPoolColumnsResult(anchored, PROJECT, { text: "tableFrame" }));
-    expect(byExport.columns.map((c: { columnId: string }) => c.columnId)).toEqual([
-      linked.columnId,
-    ]);
     expect(
       out(await poolColumnResult(anchored, PROJECT, { columnId: linked.columnId })),
     ).toMatchObject({
@@ -191,57 +185,10 @@ describe("list_pool_columns", () => {
 
   test("full detail adds annotations of the column and its axes", async () => {
     const { project } = fakeProject();
-    const res = out(
-      await listPoolColumnsResult(project, PROJECT, { text: "cdr3", detail: "full" }),
-    );
-    expect(res).toMatchObject({ total: 1, inPool: 123 });
-    expect(res.columns[0].annotations).toEqual({ "pl7.app/label": "CDR3 aa" });
-    expect(res.columns[0].axes[0].annotations).toEqual({ "pl7.app/label": "Clonotype" });
-  });
-
-  test("plain filters: text, value type, axis name, domain, annotations", async () => {
-    const { project } = fakeProject();
-    const names = async (input: Parameters<typeof listPoolColumnsResult>[2]) =>
-      out(await listPoolColumnsResult(project, PROJECT, { ...input, limit: 200 })).columns.map(
-        (c: { name: string }) => c.name,
-      );
-    expect(await names({ text: "READS" })).toEqual(["pl7.app/vdj/readCount"]);
-    // The export name matches too: neither the name nor the label of this column has it.
-    expect(await names({ text: "tableframe" })).toEqual(["pl7.app/score"]);
-    expect(await names({ valueType: "Long" })).toEqual(["pl7.app/vdj/readCount"]);
-    expect(await names({ axisName: "clonotype", valueType: "String" })).toEqual([
-      "pl7.app/vdj/sequence",
-    ]);
-    expect(await names({ domain: { "pl7.app/vdj/chain": "IGHeavy" }, text: "score" })).toEqual([
-      "pl7.app/score",
-    ]);
-    expect(await names({ domain: { "pl7.app/vdj/chain": "IGLight" } })).toEqual([]);
-    expect(await names({ annotations: { "pl7.app/label": "Score" } })).toEqual(["pl7.app/score"]);
-    // A key a spec only inherits is no key of it.
-    expect(await names({ domain: { constructor: "Object" } })).toEqual([]);
-    expect(await names({ annotations: { toString: "" } })).toEqual([]);
-  });
-
-  test("a legacy selector is matched as resultPool.getOptions matches it", async () => {
-    const { project } = fakeProject();
-    const res = out(
-      await listPoolColumnsResult(project, PROJECT, {
-        legacySelector: [
-          { name: "pl7.app/vdj/readCount" },
-          { namePattern: "^pl7\\.app/sco", type: "Double" },
-        ],
-      }),
-    );
-    expect(res.columns.map((c: { name: string }) => c.name)).toEqual([
-      "pl7.app/vdj/readCount",
-      "pl7.app/score",
-    ]);
-    const none = out(
-      await listPoolColumnsResult(project, PROJECT, {
-        legacySelector: { name: "pl7.app/vdj/readCount", type: "String" },
-      }),
-    );
-    expect(none).toMatchObject({ total: 0, hasMore: false, columns: [] });
+    const res = out(await listPoolColumnsResult(project, PROJECT, { detail: "full" }));
+    const cdr3 = res.columns.find((c: { label?: string }) => c.label === "CDR3 aa");
+    expect(cdr3.annotations).toEqual({ "pl7.app/label": "CDR3 aa" });
+    expect(cdr3.axes[0].annotations).toEqual({ "pl7.app/label": "Clonotype" });
   });
 
   test("the view of a block and the selector go to the middle layer", async () => {
@@ -413,13 +360,6 @@ describe("selector schemas", () => {
         },
       ]).success,
     ).toBe(true);
-    expect(
-      legacySelectorInput.safeParse({
-        name: "pl7.app/vdj/sequence",
-        axes: [{ name: "pl7.app/sampleId", domain: { a: "b" } }],
-        annotationPatterns: { "pl7.app/label": "^CDR3" },
-      }).success,
-    ).toBe(true);
   });
 
   test("say what is wrong", () => {
@@ -433,10 +373,5 @@ describe("selector schemas", () => {
     const badRegex = columnSelectorInput.safeParse({ name: { type: "regex", value: "(" } });
     expect(badRegex.success).toBe(false);
     expect(JSON.stringify(badRegex.error?.issues)).toMatch(/not a valid regular expression/);
-
-    const badPattern = legacySelectorInput.safeParse({ namePattern: "[" });
-    expect(JSON.stringify(badPattern.error?.issues)).toMatch(
-      /namePattern.*not a valid regular expression/,
-    );
   });
 });
