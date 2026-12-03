@@ -114,15 +114,6 @@ export type AddBlockDeps = {
 };
 
 /**
- * Adds the block the input describes, started from its params when it carries them, and returns
- * the result of the tool without waiting for the block: {@link addNewBlock}.
- */
-export async function addBlock(deps: AddBlockDeps, input: Omit<AddBlockInput, "wait" | "timeout">) {
-  const added = await addNewBlock(deps, input);
-  return "result" in added ? added.result : textResult({ blockId: added.blockId });
-}
-
-/**
  * Adds the block the input describes, started from its params when it carries them. Every way the
  * block can be refused comes back as an error result saying nothing was created.
  */
