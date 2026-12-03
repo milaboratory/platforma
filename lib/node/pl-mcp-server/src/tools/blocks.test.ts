@@ -160,6 +160,7 @@ function overviewBlock(overrides: Partial<ReadinessOverviewBlock> = {}): Readine
     calculationStatus: "NotCalculated",
     stale: true,
     canRun: true,
+    outputErrors: false,
     missingReference: false,
     upstreams: [],
     ...overrides,
@@ -221,6 +222,17 @@ describe("run_block", () => {
       ok: true,
       started: true,
     });
+  });
+
+  test("with a middle layer that does not say what it started, runs a failed block", async () => {
+    const failed = runProject({
+      blocks: [overviewBlock({ calculationStatus: "Done", stale: false, outputErrors: true })],
+      started: undefined,
+    });
+    expect(
+      JSON.parse((await runBlockResult(failed.project, P, asBlockId("b"))).content[0].text),
+    ).toEqual({ ok: true, started: true });
+    expect(failed.runs).toEqual(["b"]);
   });
 
   test("a block that cannot run is refused with its blockers; nothing is started", async () => {
