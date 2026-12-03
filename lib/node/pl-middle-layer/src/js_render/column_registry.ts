@@ -136,7 +136,7 @@ export function resolvePColumnById(
  */
 export function resolvePFrameColumnById(
   registry: ColumnRegistry<PlTreeNodeAccessor>,
-  id: PObjectId,
+  id: ColumnUniversalId,
 ): PColumn<PColumnValues | PlTreeNodeAccessor> {
   const column = resolvePColumnById(registry, id);
   return { ...column, spec: pFrameColumnSpec(column.spec, id) };
@@ -150,7 +150,8 @@ export function pFrameColumnSpec(leafSpec: PColumnSpec, id: ColumnUniversalId): 
   return hasAxisFilters(id) ? leafSpec : reconstructSpecFromId(leafSpec, id);
 }
 
-function hasAxisFilters(id: ColumnUniversalId | ColumnUniversalKey): boolean {
+/** Whether a layer of the id filters an axis of the column under it. */
+export function hasAxisFilters(id: ColumnUniversalId | ColumnUniversalKey): boolean {
   const key = typeof id !== "string" ? id : isPObjectId(id) ? undefined : parseColumnIdSafely(id);
   if (key === undefined) return false;
   if (isColumnFilteredKey(key)) return true;
