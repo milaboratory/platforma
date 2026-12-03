@@ -1,12 +1,12 @@
 import { describe, expect, test } from "vitest";
-import { collectLogHandles, logKey } from "./logs";
+import { collectLogHandles, cutNote, logKey, MAX_NODES } from "./logs";
 
 const READY = (name: string) => `log+ready://log/${name}`;
 const LIVE = (name: string) => `log+live://log/${name}`;
 
 describe("collectLogHandles", () => {
   test("finds logs per sample, a log as the value, and logs at any depth", () => {
-    const entries = collectLogHandles({
+    const { entries } = collectLogHandles({
       perSample: {
         ok: true,
         value: {
@@ -28,7 +28,7 @@ describe("collectLogHandles", () => {
   });
 
   test("logs of one sample in two outputs keep apart", () => {
-    const entries = collectLogHandles({
+    const { entries } = collectLogHandles({
       align: { ok: true, value: { data: [{ key: ["s1"], value: READY("a") }] } },
       assemble: { ok: true, value: { data: [{ key: ["s1"], value: READY("b") }] } },
     });
@@ -36,7 +36,7 @@ describe("collectLogHandles", () => {
   });
 
   test("passes over failed outputs, data that is not an array and entries that are null", () => {
-    const entries = collectLogHandles({
+    const { entries } = collectLogHandles({
       failed: { ok: false, errors: ["boom"] },
       notArray: { ok: true, value: { data: "text" } },
       nullEntries: { ok: true, value: { data: [null, 7, { key: "s1", value: READY("x") }] } },
@@ -45,5 +45,26 @@ describe("collectLogHandles", () => {
     });
     // An entry whose key is not an array is still read, by its place.
     expect(entries.map(logKey)).toEqual(["nullEntries/data/2/value"]);
+  });
+
+  test("each output has its own budget; numbers are not counted", () => {
+    const { entries, cutOutputs } = collectLogHandles({
+      counts: { ok: true, value: Array.from({ length: MAX_NODES }, (_, i) => i) },
+      log: { ok: true, value: { data: [{ key: ["s1"], value: READY("a") }] } },
+    });
+    expect(entries.map(logKey)).toEqual(["log/s1"]);
+    expect(cutOutputs).toEqual([]);
+  });
+
+  test("an output whose walk stops at the limit is named", () => {
+    const { entries, cutOutputs } = collectLogHandles({
+      rows: { ok: true, value: Array.from({ length: MAX_NODES }, () => ({ n: 1 })) },
+      log: { ok: true, value: READY("a") },
+    });
+    expect(entries.map(logKey)).toEqual(["log"]);
+    expect(cutOutputs).toEqual(["rows"]);
+    expect(cutNote(cutOutputs)).toBe(
+      "Output rows is too large or too deep to search whole: some of its logs may be missed.",
+    );
   });
 });
