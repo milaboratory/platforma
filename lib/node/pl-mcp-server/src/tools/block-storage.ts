@@ -1,14 +1,9 @@
 import { isDeepStrictEqual } from "node:util";
 import type { PluginHandle, PluginName } from "@platforma-sdk/model";
 import { isBlockStorage } from "@platforma-sdk/model";
-import { estimateTokens, outputsView, type OutputsView } from "./tokens";
-import { isRecord, jsonChars, outlineValue, type ValueOutline } from "./value-outline";
+import { outputsView, type OutputsView } from "./tokens";
+import { isRecord, jsonChars } from "./value-outline";
 import { asPluginHandle, asPluginName } from "./ids";
-
-export { outlineValue };
-
-/** Above this many estimated tokens block data (or plugin data) is outlined, not returned. */
-export const DATA_TOKEN_LIMIT = 6000;
 
 /** The most changed paths a write reports. */
 export const MAX_CHANGES = 50;
@@ -77,28 +72,15 @@ export function pluginOf(storage: StorageView, handle: PluginHandle): PluginStor
   return Object.hasOwn(storage.plugins, handle) ? storage.plugins[handle] : undefined;
 }
 
-/** A data value as a block view gives it: the value itself, or its outline when it is large. */
-export type BoundedData = { data: unknown } | { dataOutline: ValueOutline; dataHint: string };
-
-/** `data` when it is under {@link DATA_TOKEN_LIMIT} estimated tokens, its outline otherwise. */
-export function boundData(data: unknown, hint: string): BoundedData {
-  const tokens = estimateTokens(data);
-  if (typeof tokens === "number" && tokens <= DATA_TOKEN_LIMIT) return { data };
-  return {
-    dataOutline: outlineValue(data),
-    dataHint: `The data is about ${typeof tokens === "number" ? tokens : tokens.replace(/ .*/, "")} tokens, over the ${DATA_TOKEN_LIMIT}-token limit. ${hint}`,
-  };
-}
-
 /** One block as every block tool shows it. */
 export type BlockView = {
   dataVersion: string | undefined;
-  plugins?: Record<string, { name: string; dataVersion: string | undefined } & BoundedData>;
-} & OutputsView &
-  BoundedData;
+  data: unknown;
+  plugins?: Record<string, { name: string; dataVersion: string | undefined; data: unknown }>;
+} & OutputsView;
 
 /**
- * The shared block view: data (or its outline), plugin data and the output summary. Built from
+ * The shared block view: data, plugin data and the output summary. Built from
  * stored fields; nothing is run.
  *
  * @param state the block state: its raw storage and outputs
@@ -108,25 +90,16 @@ export function blockView(state: { blockStorage: unknown; outputs?: unknown }): 
   const storage = readStorageView(state.blockStorage);
   const view: BlockView = {
     dataVersion: storage.dataVersion,
-    ...boundData(storage.data, "Use get_block_state with `transform`, e.g. `data.someKey`."),
+    data: storage.data,
     ...outputs,
   };
   const plugins = Object.entries(storage.plugins);
   if (plugins.length > 0)
     view.plugins = Object.fromEntries(
-      plugins.map(([handle, p]) => {
-        return [
-          handle,
-          {
-            name: p.name,
-            dataVersion: p.dataVersion,
-            ...boundData(
-              p.data,
-              `Use get_block_state with \`transform\`, e.g. \`plugins["${handle}"]\`.`,
-            ),
-          },
-        ];
-      }),
+      plugins.map(([handle, p]) => [
+        handle,
+        { name: p.name, dataVersion: p.dataVersion, data: p.data },
+      ]),
     );
   return view;
 }

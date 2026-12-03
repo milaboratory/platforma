@@ -104,16 +104,6 @@ describe("blockView", () => {
     });
     expect(view).not.toHaveProperty("outputsNote");
   });
-
-  test("large data comes as an outline with a hint", () => {
-    const big = { rows: Array.from({ length: 5000 }, (_, i) => `row-${i}-with-some-text`) };
-    const view = blockView({ blockStorage: storage(big), outputs: {} });
-    expect(view).not.toHaveProperty("data");
-    expect(view).toMatchObject({
-      dataOutline: { type: "object", keys: 1, fields: { rows: { type: "array", length: 5000 } } },
-    });
-    expect("dataHint" in view && view.dataHint).toContain("transform");
-  });
 });
 
 describe("missingTopLevelKeys", () => {
@@ -196,18 +186,9 @@ describe("stripBytes", () => {
     });
   });
 
-  test("replaces the JSON forms of bytes", () => {
+  test("leaves plain data alone, the JSON forms of bytes too", () => {
     const bytes = new Uint8Array(32).fill(7);
-    const viaJson: unknown = JSON.parse(JSON.stringify({ a: bytes, b: Buffer.from(bytes) }));
-    expect(stripBytes(viaJson)).toEqual({ a: { bytes: 32 }, b: { bytes: 32 } });
-  });
-
-  test("leaves data alone: number arrays, short index-keyed objects, values over 255", () => {
-    const value = {
-      numbers: [10, 20, 30],
-      short: { "0": 1, "1": 2 },
-      big: Object.fromEntries(Array.from({ length: 20 }, (_, i) => [String(i), 1000])),
-    };
+    const value: unknown = JSON.parse(JSON.stringify({ a: bytes, numbers: [10, 20, 30] }));
     expect(stripBytes(value)).toBe(value);
   });
 });

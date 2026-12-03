@@ -7,32 +7,6 @@
 /** What binary data is replaced with in a tool result. */
 export type BytesStub = { bytes: number };
 
-/**
- * The smallest index-keyed object (`{"0": 137, "1": 80, …}`, what `JSON.stringify` makes of a
- * `Uint8Array`) taken for bytes. Below it an object of small integers keyed by indexes can be data.
- */
-const MIN_INDEX_KEYED_BYTES = 16;
-
-function isByte(v: unknown): boolean {
-  return typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 255;
-}
-
-/** `{type: "Buffer", data: [bytes]}`, what `JSON.stringify` makes of a Node `Buffer`. */
-function isBufferJson(v: Record<string, unknown>): v is { type: "Buffer"; data: number[] } {
-  const keys = Object.keys(v);
-  return keys.length === 2 && v.type === "Buffer" && Array.isArray(v.data) && v.data.every(isByte);
-}
-
-/** The length of an object keyed `"0"`…`"n-1"` with byte values, or `undefined` for any other. */
-function indexKeyedBytesLength(v: Record<string, unknown>): number | undefined {
-  const keys = Object.keys(v);
-  if (keys.length < MIN_INDEX_KEYED_BYTES) return undefined;
-  for (let i = 0; i < keys.length; i++) {
-    if (keys[i] !== String(i) || !isByte(v[keys[i]])) return undefined;
-  }
-  return keys.length;
-}
-
 /** Whether `v` is an object other than an array, read as a record of its keys. */
 export function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
@@ -44,11 +18,9 @@ function hasToJson(v: object): boolean {
 }
 
 /**
- * Returns `value` with every piece of binary data replaced by `{bytes: N}`: typed arrays and
- * Buffers, `ArrayBuffer`s, and the JSON forms such data takes after it went through JSON (a Buffer's
- * `{type: "Buffer", data: [...]}`, a typed array's `{"0": …, "1": …}` of at least 16 bytes). Plain
- * arrays of numbers are left alone: nothing tells them from data. Parts that hold no binary data
- * are returned as they are, not copied.
+ * Returns `value` with every piece of live binary data replaced by `{bytes: N}`: typed arrays,
+ * Buffers and `ArrayBuffer`s. What such data became after it went through JSON is plain data and
+ * stays. Parts that hold no binary data are returned as they are, not copied.
  */
 export function stripBytes(value: unknown): unknown {
   const inProgress = new Set<object>();
@@ -74,15 +46,11 @@ export function stripBytes(value: unknown): unknown {
         return out ?? v;
       }
       if (!isRecord(v)) return v;
-      const record = v;
-      if (isBufferJson(record)) return { bytes: record.data.length } satisfies BytesStub;
-      const indexed = indexKeyedBytesLength(record);
-      if (indexed !== undefined) return { bytes: indexed } satisfies BytesStub;
       let out: Record<string, unknown> | undefined;
-      for (const [key, item] of Object.entries(record)) {
+      for (const [key, item] of Object.entries(v)) {
         const next = walk(item);
         if (next !== item) {
-          out ??= { ...record };
+          out ??= { ...v };
           out[key] = next;
         }
       }

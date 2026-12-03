@@ -512,8 +512,7 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
         "[{ kind, message, blockId? }], warnings, prerun, prerunReason? }`, why the block can or " +
         "cannot run, in the words of the block's own model (kind args), or a missing reference " +
         "or a block above that cannot run; `prerun` says whether the pre-run outputs follow the " +
-        "current data (staged) or still show an earlier one. Data over about 6000 tokens comes as " +
-        "`dataOutline` (keys, types, sizes); read parts of it with `transform`.\n\n" +
+        "current data (staged) or still show an earlier one.\n\n" +
         "Transform examples:\n" +
         "- `outputs.logs?.value` — one output value\n" +
         "- `data.settings` — one part of the data\n" +
