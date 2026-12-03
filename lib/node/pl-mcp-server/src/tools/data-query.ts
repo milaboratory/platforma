@@ -39,8 +39,6 @@ import {
 } from "./ids";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { expressionTimeoutText, safeEval } from "./sandbox";
-import type { AgentTables } from "../agent-tables";
-import { goneTableResult } from "./agent-tables";
 import {
   errorResult,
   hints,
@@ -60,18 +58,14 @@ const HEX_HASH_RE = /^[a-f0-9]{64}$/;
  * a project it came from stays loaded, and the server lets a project go some time after the last
  * call on it.
  */
-function staleHandleResult(
-  kind: "PFrame" | "PTable",
-  handle: string,
-  err: Error,
-  agentTable = false,
-) {
+function staleHandleResult(kind: "PFrame" | "PTable", handle: string, err: Error) {
   return errorResult(
     `${kind} handle ${handle} is not valid: ${err.message}`,
-    agentTable
-      ? "Tables made by create_table are temporary: call create_table again."
-      : "Handles stop working some time after the last call on their project. " +
-          "Call get_block_outputs again for a fresh handle.",
+    "Handles stop working some time after the last call on their project. " +
+      (kind === "PTable"
+        ? "Call get_block_outputs again for a fresh handle, or create_table again for a table " +
+          "of your own (those also go when dropped or not read for a while)."
+        : "Call get_block_outputs again for a fresh handle."),
   );
 }
 
@@ -590,15 +584,12 @@ const STALE_TABLE_NOTE =
 /**
  * Rows of a PTable (`query_table`). `agentTable`: the table is one an agent built with
  * create_table; the answer says so when it is stale, and the hints name create_table.
- * `unknownHandle`: the answer when the driver does not know the handle, instead of the default
- * one, which says the handle is stale.
  */
 export async function queryTableResult(
   driver: DataQueryDriver,
   input: QueryTableInput,
   signal?: AbortSignal,
   agentTable?: AgentTableRead,
-  unknownHandle?: () => ReturnType<typeof errorResult>,
 ) {
   const { pTableHandle, columns, transform, transformTimeout } = input;
   const handle = pTableHandle;
@@ -611,8 +602,7 @@ export async function queryTableResult(
     spec = await driver.getSpec(handle);
     totalRows = (await driver.getShape(handle, signal)).rows;
   } catch (err) {
-    if (isUnknownHandleError(err))
-      return unknownHandle?.() ?? staleHandleResult("PTable", pTableHandle, err, isAgentTable);
+    if (isUnknownHandleError(err)) return staleHandleResult("PTable", pTableHandle, err);
     if (signal?.aborted)
       return errorResult(
         `Reading the size of the table failed: ${errorMessage(err)}`,
@@ -645,8 +635,7 @@ export async function queryTableResult(
   try {
     vectors = length === 0 ? [] : await driver.getData(handle, columnIndices, range, signal);
   } catch (err) {
-    if (isUnknownHandleError(err))
-      return unknownHandle?.() ?? staleHandleResult("PTable", pTableHandle, err, isAgentTable);
+    if (isUnknownHandleError(err)) return staleHandleResult("PTable", pTableHandle, err);
     return errorResult(
       `Reading rows ${offset} to ${offset + length} of columns [${columnIndices.join(", ")}] ` +
         `failed: ${errorMessage(err)}`,
@@ -716,75 +705,6 @@ export async function queryTableResult(
       rows,
     },
     { hint: "Ask for fewer rows (`limit`) or columns (`columns`), or use `transform`." },
-  );
-}
-
-/** What `query_table` works with besides the request ({@link queryTableToolResult}). */
-export interface QueryTableDeps {
-  driver: DataQueryDriver;
-  tables: AgentTables;
-  /** Runs `fn` holding the project, as a call on it does. */
-  holdProject: <T>(projectId: ProjectId, fn: () => Promise<T>) => Promise<T>;
-  /**
-   * Runs `fn`, a read of `handle`, holding a loaded project whose block outputs carried it; `fn`
-   * is told which, `undefined` when none is loaded and nothing is held.
-   */
-  withHandleOwner: <T>(
-    handle: PTableHandle,
-    fn: (owner: ProjectId | undefined) => Promise<T>,
-  ) => Promise<T>;
-}
-
-/** How many times `query_table` looks a table of the agent's own up again when it went meanwhile. */
-const AGENT_TABLE_READ_ATTEMPTS = 3;
-
-/**
- * `query_table`: a table of the agent's own is read holding its project; any other handle holding a
- * project whose block outputs carried it.
- *
- * A handle is a hash of what the table holds, so a table the agent built and a block's table can
- * share it: a table of the agent's own that went is still read through a block that has it, and
- * only when none does (no owner is loaded, or the driver does not know the handle) the answer says
- * why the agent's table went.
- */
-export async function queryTableToolResult(
-  deps: QueryTableDeps,
-  input: QueryTableInput,
-  signal?: AbortSignal,
-) {
-  const handle = input.pTableHandle;
-  for (let attempt = 0; attempt < AGENT_TABLE_READ_ATTEMPTS; attempt++) {
-    const lookup = deps.tables.use(handle);
-    if (lookup.type === "unknown") {
-      // The handle lives as long as a project it came from stays loaded: the read holds one.
-      return await deps.withHandleOwner(handle, () => queryTableResult(deps.driver, input, signal));
-    }
-    if (lookup.type === "gone") {
-      const gone = () => goneTableResult(handle, lookup.reason);
-      return await deps.withHandleOwner(handle, async (owner) =>
-        owner === undefined
-          ? gone()
-          : await queryTableResult(deps.driver, input, signal, undefined, gone),
-      );
-    }
-    // A table of the agent's own lives while the server holds its project: the read holds it.
-    const { projectId, stale } = lookup;
-    const read = await deps.holdProject(projectId, async () => {
-      // The table may have gone between the lookup and the hold: then it is looked up again.
-      if (!deps.tables.isOpenIn(handle, projectId)) return undefined;
-      // Other calls building tables while this one reads must not evict it, nor may it expire.
-      const endRead = deps.tables.beginRead(handle);
-      try {
-        return await queryTableResult(deps.driver, input, signal, { stale });
-      } finally {
-        endRead();
-      }
-    });
-    if (read !== undefined) return read;
-  }
-  return errorResult(
-    `Table ${handle} kept going and being built again while it was read.`,
-    "Read it again.",
   );
 }
 
@@ -1073,17 +993,16 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
       }),
     },
     async (input, call) =>
-      await queryTableToolResult(
-        {
-          driver: driver(),
-          tables: ctx.agentTables,
-          holdProject: (projectId, fn) => ctx.withProject(projectId, () => fn()),
-          // The handle lives as long as its project stays loaded: the read holds it.
-          withHandleOwner: (_handle, fn) =>
-            ctx.withProject(input.projectId, () => fn(input.projectId)),
-        },
-        input,
-        readSignal(call?.mcpReq.signal),
-      ),
+      // The handle lives as long as its project stays loaded: the read holds it. A table of the
+      // agent's own counts as used, so its idle time starts again.
+      await ctx.withProject(input.projectId, async (_project, ml) => {
+        const table = ctx.agentTables.use(input.pTableHandle);
+        return await queryTableResult(
+          ml.internalDriverKit.pFrameDriver,
+          input,
+          readSignal(call?.mcpReq.signal),
+          table === undefined ? undefined : { stale: table.stale },
+        );
+      }),
   );
 }

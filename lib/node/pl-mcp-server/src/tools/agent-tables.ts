@@ -22,7 +22,7 @@ import {
 } from "@milaboratories/pl-model-common";
 import { filterSpecToSpecQueryExpr, type QueryColumnId } from "@platforma-sdk/model";
 import { z } from "zod";
-import type { AgentTables, HeldTable, TableGone } from "../agent-tables";
+import type { AgentTables, HeldTable } from "../agent-tables";
 import { columnIdInput, projectIdInput, pTableHandleInput } from "./ids";
 import { regexText } from "./result-pool";
 import type { ToolContext, ToolRegistrar } from "./types";
@@ -583,12 +583,6 @@ export interface CreateTableDeps {
   /** The PFrame driver of the middle layer the project is of. */
   driver: TableDriver;
   tables: AgentTables;
-  /**
-   * {@link AgentTables.generation} when the call started, before its first wait: a table built
-   * across a change of connection is not kept. Default: as it is when {@link createTableResult}
-   * starts.
-   */
-  generation?: number;
   /** Default {@link CREATE_TABLE_ROWS_TIMEOUT_MS}. */
   rowsTimeoutMs?: number;
 }
@@ -605,7 +599,6 @@ export async function createTableResult(
   signal?: AbortSignal,
   blockTitle: BlockTitles = (id) => id,
 ) {
-  const generation = deps.generation ?? deps.tables.generation;
   const found = new Map<ColumnUniversalId, PoolColumn>();
   try {
     // Each id is looked up by itself, so a column the listing leaves out for having the same spec
@@ -655,21 +648,12 @@ export async function createTableResult(
     }
   }
 
-  const added = deps.tables.add(projectId, handle, table, generation);
-  if (added.type === "reset") {
-    return errorResult(
-      "The server changed its connection while the table was built; nothing was kept.",
-      "Call create_table again.",
-    );
-  }
-  const { evicted, abandon } = added;
-  // From here on, a call that does not answer the handle gives back its claim only: the same
-  // table may have been answered by another call.
+  // A call that fails or is cancelled from here on leaves the table to its idle time.
+  const evicted = deps.tables.add(projectId, handle, table);
   let spec: PTableColumnSpec[];
   try {
     spec = await deps.driver.getSpec(handle);
   } catch (err) {
-    abandon();
     return errorResult(`Reading the columns of the new table failed: ${errorMessage(err)}`);
   }
 
@@ -684,29 +668,11 @@ export async function createTableResult(
       )
     ).rows;
   } catch (err) {
-    if (signal?.aborted) {
-      // Nobody gets the handle from this call: unless another call answered it, the table goes
-      // now, not when it expires. Its claim is on the entry it added: if that went meanwhile and
-      // another call built the handle again, the new entry is not this call's to give back.
-      abandon();
-      return errorResult("Building the table was cancelled.");
-    }
+    if (signal?.aborted) return errorResult("Building the table was cancelled.");
     rowsNote = timeout.aborted
       ? "Counting the rows took too long; the table is built as you read it: query_table " +
         "reads it and gives `totalRows`."
       : `Counting the rows failed: ${errorMessage(err)}`;
-  }
-
-  // The table can go while its columns and rows are read (dropped, evicted, released with its
-  // project): one no longer kept is not answered as live.
-  if (!deps.tables.isOpenIn(handle, projectId)) {
-    const now = deps.tables.lookUp(handle);
-    return now.type === "gone"
-      ? goneTableResult(handle, now.reason)
-      : errorResult(
-          `Table ${handle} was let go while it was built.`,
-          "Call create_table again with the same arguments.",
-        );
   }
 
   return textResult({
@@ -822,23 +788,6 @@ function refusedResult(
   );
 }
 
-/** What a read of a table no longer kept is told, by why it went. */
-export function goneTableResult(handle: PTableHandle, reason: TableGone) {
-  const why: Record<TableGone, string> = {
-    dropped: "was dropped with drop_table",
-    expired: `expired: nobody read it for ${AGENT_TABLE_IDLE_MS / 1000} s`,
-    released: "was released with its project, which the server let go after it was idle",
-    evicted:
-      `was dropped to make room: at most ${MAX_AGENT_TABLES} tables stay open, and it was the ` +
-      "least recently used",
-    reset: "was released when the server changed its connection or stopped",
-  };
-  return errorResult(
-    `Table ${handle} ${why[reason]}.`,
-    "Tables made by create_table are temporary: call create_table again with the same arguments.",
-  );
-}
-
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
@@ -915,9 +864,6 @@ export function registerAgentTableTools(server: ToolRegistrar, ctx: ToolContext)
       }),
     },
     async ({ projectId, ...request }, call) => {
-      // Taken before the first wait, as the middle layer is: a table built across a change of
-      // connection is not kept.
-      const generation = ctx.agentTables.generation;
       return await ctx.withProject(projectId, async (project, ml) => {
         const overview = await project.overview.getValue();
         const titles = new Map<string, string>();
@@ -927,7 +873,7 @@ export function registerAgentTableTools(server: ToolRegistrar, ctx: ToolContext)
           projectId,
           request,
           // The driver of the middle layer the project is of, not the one the server has now.
-          { driver: ml.internalDriverKit.pFrameDriver, tables: ctx.agentTables, generation },
+          { driver: ml.internalDriverKit.pFrameDriver, tables: ctx.agentTables },
           call?.mcpReq.signal,
           (id) => titles.get(id) ?? id,
         );

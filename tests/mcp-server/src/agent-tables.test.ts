@@ -84,6 +84,7 @@ test(
       ]);
 
       const read = await call(client, "query_table", {
+        projectId,
         pTableHandle: table.pTableHandle,
         columns: [index("name"), index("value"), index("score")],
       });
@@ -158,6 +159,7 @@ test(
         return found.index;
       };
       const regions = await call(client, "query_table", {
+        projectId,
         pTableHandle: withRegion.pTableHandle,
         columns: [
           withRegion.columns.find((c: { name: string }) => c.name === "name").index,
@@ -186,6 +188,7 @@ test(
         return found.index;
       };
       const descending = await call(client, "query_table", {
+        projectId,
         pTableHandle: regionsByName.pTableHandle,
         columns: [indexOf(regionsByName, "name"), indexOf(regionsByName, "regionName")],
       });
@@ -229,8 +232,11 @@ test(
       expect(await call(client, "drop_table", { pTableHandle: table.pTableHandle })).toEqual({
         dropped: true,
       });
-      const gone = await callError(client, "query_table", { pTableHandle: table.pTableHandle });
-      expect(gone).toMatch(/dropped with drop_table[\s\S]*create_table again/);
+      const gone = await callError(client, "query_table", {
+        projectId,
+        pTableHandle: table.pTableHandle,
+      });
+      expect(gone).toMatch(/not valid[\s\S]*create_table again/);
       expect(await call(client, "drop_table", { pTableHandle: table.pTableHandle })).toEqual({
         dropped: false,
       });

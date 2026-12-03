@@ -4,7 +4,6 @@ import {
   createColumnDiscoveredId,
   createGlobalPObjectId,
   getAxisId,
-  PFrameDriverError,
   type AxisSpec,
   type ColumnUniversalId,
   type PColumnSpec,
@@ -19,7 +18,6 @@ import {
   createTableResult,
   filterAndSortTable,
   filtersOrSorts,
-  goneTableResult,
   tableFilterInput,
   tableSortInput,
   TableRequestError,
@@ -29,12 +27,7 @@ import {
   type TableProject,
   type TableRequest,
 } from "./agent-tables";
-import {
-  queryTableResult,
-  queryTableToolResult,
-  type DataQueryDriver,
-  type QueryTableDeps,
-} from "./data-query";
+import { queryTableResult, type DataQueryDriver } from "./data-query";
 import { asPTableHandle, columnIdInput } from "./ids";
 
 /** The JSON of a tool result, or its error text prefixed with `ERROR: `. */
@@ -534,7 +527,7 @@ describe("createTableResult", () => {
       ],
     });
     expect(built).toHaveLength(1);
-    expect(tables.use(HANDLE)).toMatchObject({ type: "live", projectId: PROJECT });
+    expect(tables.use(HANDLE)).toMatchObject({ projectId: PROJECT });
     tables.releaseAll();
     expect(built[0].computable.resets).toBe(1);
   });
@@ -558,8 +551,8 @@ describe("createTableResult", () => {
     expect(tables.size).toBe(1);
   });
 
-  test("a cancelled call drops the table it built", async () => {
-    const { project, built } = fakeProject();
+  test("a cancelled call says so", async () => {
+    const { project } = fakeProject();
     const abort = new AbortController();
     const pending = createTableResult(
       project,
@@ -570,110 +563,6 @@ describe("createTableResult", () => {
     );
     abort.abort();
     expect(out(await pending)).toMatch(/cancelled/);
-    expect(tables.size).toBe(0);
-    expect(built[0].computable.resets).toBe(1);
-  });
-
-  test("a cancelled call building a table another call answered leaves it open", async () => {
-    const { project, built } = fakeProject();
-    const request = { columns: [READS.columnId] };
-    out(
-      await createTableResult(project, PROJECT, request, {
-        driver: fakeDriver(async () => 1),
-        tables,
-      }),
-    );
-    const abort = new AbortController();
-    const pending = createTableResult(
-      project,
-      PROJECT,
-      request,
-      { driver: fakeDriver(never), tables },
-      abort.signal,
-    );
-    abort.abort();
-    expect(out(await pending)).toMatch(/cancelled/);
-    expect(tables.use(HANDLE)).toMatchObject({ type: "live", projectId: PROJECT });
-    // The cancelled build replaced the first one's reference; the table lives on in it.
-    expect(built.map((b) => b.computable.resets)).toEqual([1, 0]);
-  });
-
-  test("a call that fails to read the columns of a table another call answered leaves it open", async () => {
-    const { project } = fakeProject();
-    const request = { columns: [READS.columnId] };
-    out(
-      await createTableResult(project, PROJECT, request, {
-        driver: fakeDriver(async () => 1),
-        tables,
-      }),
-    );
-    const failing: TableDriver = {
-      getSpec: async () => {
-        throw new Error("driver went away");
-      },
-      getShape: async () => ({ columns: 2, rows: 1 }),
-    };
-    expect(
-      out(await createTableResult(project, PROJECT, request, { driver: failing, tables })),
-    ).toMatch(/Reading the columns of the new table failed/);
-    expect(tables.use(HANDLE)).toMatchObject({ type: "live" });
-  });
-
-  test("a table released while its columns are read is not answered as live", async () => {
-    const { project } = fakeProject();
-    const releasing: TableDriver = {
-      getSpec: async () => {
-        // The server lets go of the project meanwhile.
-        tables.releaseProject(PROJECT);
-        return SPEC;
-      },
-      getShape: async () => ({ columns: 2, rows: 1 }),
-    };
-    const result = out(
-      await createTableResult(
-        project,
-        PROJECT,
-        { columns: [READS.columnId] },
-        { driver: releasing, tables },
-      ),
-    );
-    expect(result).toMatch(/released with its project.*create_table again/s);
-    expect(tables.size).toBe(0);
-  });
-
-  test("a table built across a change of connection is not kept", async () => {
-    const { project, built } = fakeProject(async () => {
-      // The server changes its middle layer while the table is built.
-      tables.releaseAll();
-      return { type: "ok", handle: HANDLE };
-    });
-    const result = out(
-      await createTableResult(
-        project,
-        PROJECT,
-        { columns: [READS.columnId] },
-        { driver: fakeDriver(async () => 1), tables },
-      ),
-    );
-    expect(result).toMatch(/changed its connection.*create_table again/s);
-    expect(tables.size).toBe(0);
-    expect(built[0].computable.resets).toBe(1);
-  });
-
-  test("the generation the call took at its start decides, not the one when it builds", async () => {
-    const generation = tables.generation;
-    tables.releaseAll();
-    const { project, built } = fakeProject();
-    const result = out(
-      await createTableResult(
-        project,
-        PROJECT,
-        { columns: [READS.columnId] },
-        { driver: fakeDriver(async () => 1), tables, generation },
-      ),
-    );
-    expect(result).toMatch(/changed its connection/);
-    expect(built[0].computable.resets).toBe(1);
   });
 
   test("a column hidden by dedup is used by its id", async () => {
@@ -807,7 +696,7 @@ describe("createTableResult", () => {
     });
     // The join was built for its axes only; the table is kept.
     expect(built.map((b) => b.computable.resets)).toEqual([1, 0]);
-    expect(tables.isOpenIn(HANDLE, PROJECT)).toBe(true);
+    expect(tables.use(HANDLE)).toMatchObject({ projectId: PROJECT });
 
     // The leaf's own axis is not one the table has.
     const { project: again, built: builtAgain, driver: driverAgain } = joinFirst(joinSpec);
@@ -902,7 +791,6 @@ describe("createTableResult", () => {
     expect(result.evicted).toEqual([HANDLE]);
     expect(result.evictedNote).toMatch(/least recently used/);
     expect(first.built[0].computable.resets).toBe(1);
-    expect(out(goneTableResult(HANDLE, "evicted"))).toMatch(/to make room.*create_table again/s);
   });
 });
 
@@ -939,129 +827,5 @@ describe("query_table on a table of the agent's own", () => {
       await queryTableResult(driver, { ...input, columns: [5] }, undefined, { stale: false }),
     );
     expect(result).toMatch(/create_table listed the table's columns/);
-  });
-
-  test("a read of a table that went says why and to build it again", () => {
-    expect(out(goneTableResult(HANDLE, "expired"))).toMatch(
-      /expired: nobody read it for 180 s.*create_table again/s,
-    );
-  });
-
-  describe("queryTableToolResult", () => {
-    const OTHER_PROJECT = "p2" as ProjectId;
-    let tables: AgentTables;
-    let held: string[];
-
-    /** A table the registry keeps, which counts nothing. */
-    const kept = { resetState: () => {}, isChanged: () => false };
-
-    /**
-     * What query_table works with: `owner` is the loaded project whose block outputs carried the
-     * handle; `knows` whether the driver knows the handle; `beforeHold` runs as the hold is taken.
-     */
-    function deps(
-      options: { owner?: ProjectId; knows?: boolean; beforeHold?: () => void } = {},
-    ): QueryTableDeps {
-      const reads: DataQueryDriver = {
-        ...driver,
-        getSpec: async (h) => {
-          held.push("read");
-          if (options.knows === false) throw new PFrameDriverError("Invalid PTable handle");
-          return await driver.getSpec(h);
-        },
-      };
-      return {
-        driver: reads,
-        tables,
-        holdProject: async (projectId, fn) => {
-          options.beforeHold?.();
-          held.push(`project ${projectId}`);
-          return await fn();
-        },
-        withHandleOwner: async (_handle, fn) => {
-          if (options.owner !== undefined) held.push(`owner ${options.owner}`);
-          return await fn(options.owner);
-        },
-      };
-    }
-
-    beforeEach(() => {
-      tables = new AgentTables({ idleMs: 180_000, maxTables: 4 });
-      held = [];
-    });
-
-    afterEach(() => {
-      tables.releaseAll();
-    });
-
-    test("reads a live table holding its project", async () => {
-      tables.add(PROJECT, HANDLE, kept);
-      expect(out(await queryTableToolResult(deps(), input))).toMatchObject({ rows: [["s1", 3]] });
-      expect(held).toEqual([`project ${PROJECT}`, "read"]);
-    });
-
-    test("a table that went is read through a block whose table has the same handle", async () => {
-      tables.add(PROJECT, HANDLE, kept);
-      tables.drop(HANDLE);
-      const result = out(await queryTableToolResult(deps({ owner: OTHER_PROJECT }), input));
-      expect(result).toMatchObject({ rows: [["s1", 3]] });
-      expect(result.stale).toBeUndefined();
-      expect(held).toEqual([`owner ${OTHER_PROJECT}`, "read"]);
-    });
-
-    test("a table that went says why when the driver does not know the handle", async () => {
-      tables.add(PROJECT, HANDLE, kept);
-      tables.drop(HANDLE);
-      expect(
-        out(await queryTableToolResult(deps({ owner: OTHER_PROJECT, knows: false }), input)),
-      ).toMatch(/was dropped with drop_table.*create_table again/s);
-    });
-
-    test("a table that went says why, without a read, when no block that has it is loaded", async () => {
-      tables.add(PROJECT, HANDLE, kept);
-      tables.drop(HANDLE);
-      expect(out(await queryTableToolResult(deps(), input))).toMatch(/was dropped with drop_table/);
-      expect(held).toEqual([]);
-    });
-
-    test("a table that goes between the lookup and the hold is not read as live", async () => {
-      tables.add(PROJECT, HANDLE, kept);
-      const result = out(
-        await queryTableToolResult(deps({ beforeHold: () => tables.drop(HANDLE) }), input),
-      );
-      expect(result).toMatch(/was dropped with drop_table/);
-      expect(held).toEqual([`project ${PROJECT}`]);
-    });
-
-    test("a table being read stays while other tables are built, until the read ends", async () => {
-      tables.add(PROJECT, HANDLE, kept);
-      const known = (h: string) => tables.lookUp(asPTableHandle(h)).type === "live";
-      const reads: QueryTableDeps = {
-        ...deps(),
-        driver: {
-          ...driver,
-          getShape: async (h, signal) => {
-            // Other calls build as many tables as the cap holds while the rows are counted.
-            for (let i = 1; i <= 4; i++)
-              tables.add(PROJECT, asPTableHandle(i.toString(16).padStart(64, "0")), kept);
-            return await driver.getShape(h, signal);
-          },
-          getData: async (h, ...rest) => {
-            if (!known(h)) throw new PFrameDriverError("Invalid PTable handle");
-            return await driver.getData(h, ...rest);
-          },
-        },
-      };
-      expect(out(await queryTableToolResult(reads, input))).toMatchObject({ rows: [["s1", 3]] });
-      // The read was the latest use: the cap takes the oldest of the others once it ends.
-      expect(tables.lookUp(HANDLE)).toMatchObject({ type: "live" });
-      expect(tables.size).toBe(4);
-    });
-
-    test("an unknown handle is read through a block that has it, with the block hints", async () => {
-      expect(out(await queryTableToolResult(deps({ knows: false }), input))).toMatch(
-        /not valid.*get_block_outputs again/s,
-      );
-    });
   });
 });
