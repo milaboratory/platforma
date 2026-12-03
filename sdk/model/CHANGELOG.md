@@ -1,5 +1,57 @@
 # @platforma-sdk/model
 
+## 1.96.1
+
+### Patch Changes
+
+- Updated dependencies [6829a2c]
+  - @milaboratories/pl-model-common@1.60.0
+  - @milaboratories/pl-model-middle-layer@1.41.4
+  - @milaboratories/ptabler-expression-js@1.2.54
+
+## 1.95.0
+
+### Minor Changes
+
+- 0f8e73f: Experiment designs as result-pool objects
+
+  A block can publish an experiment design as its own object, and an analysis block can pick
+  one the way it picks a dataset. The design carries the tensors derived from its graph
+  (trajectories, partitions, panels, recurrence) and the names meant for a reader; it carries
+  no edges, so nothing downstream has to learn the graph vocabulary.
+
+  - `pl-model-common`: the spec and data types; `DesignTensorLocalKey`, a tensor inside one
+    design, which every reader of the data takes (`designTensorKeys`, `designTensor`,
+    `designTensorLabel`, `designSamples`, `designTensorSamples`); `designAnalyses`, which groups
+    the tensors an analysis block runs in one pass, with `designFactors` for the columns that tell
+    one group's members apart; and `DesignTensorId` (a design's pool address plus a local key)
+    with its create, parse and guard functions, for a choice that leaves the design.
+  - `@platforma-sdk/model`: `ExperimentDesign` with the `ref` a block stores and the `id` a
+    `DesignTensorId` carries, `experimentDesign(ref)`, `listExperimentDesigns()` and
+    `deriveExperimentDesignOptions()` for a block model.
+  - `workflow-tengo`: `experiment-design.publish({ label, sampleAxis, data })`, and
+    `ID_DOMAIN` for the publisher's own design id.
+
+### Patch Changes
+
+- Updated dependencies [0f8e73f]
+  - @milaboratories/pl-model-common@1.59.0
+  - @milaboratories/pl-model-middle-layer@1.41.3
+  - @milaboratories/ptabler-expression-js@1.2.53
+
+## 1.94.0
+
+### Minor Changes
+
+- a8e8cbd: getLogHandle on a `StreamCollection/1` (the `fileStreams` entry of an exec with fallbacks) returns a composite log handle: every attempt's log in order, each failed attempt followed by a delimiter line built from its outcome (`--- attempt 0 (root) failed: SoftwareError, exit code 2 ---`), the last attempt live while it runs. `readText` and `lastLines` read it as one text, with offsets in the joined text. The handle keeps the `log+live://` / `log+ready://` prefixes, so `PlLogView` and `isLiveLog` work unchanged; `isCompositeLogHandle` tells it apart. A bare `StreamManager/2` gets the same handle as before. A stream whose file the run never wrote (the workflow SDK sets a JSON stand-in as its final content) reads as no log.
+
+### Patch Changes
+
+- Updated dependencies [a8e8cbd]
+  - @milaboratories/pl-model-common@1.58.0
+  - @milaboratories/pl-model-middle-layer@1.41.2
+  - @milaboratories/ptabler-expression-js@1.2.52
+
 ## 1.92.0
 
 ### Minor Changes

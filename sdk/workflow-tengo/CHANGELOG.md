@@ -1,5 +1,80 @@
 # @platforma-sdk/workflow-tengo
 
+## 7.1.0
+
+### Minor Changes
+
+- 0f8e73f: Experiment designs as result-pool objects
+
+  A block can publish an experiment design as its own object, and an analysis block can pick
+  one the way it picks a dataset. The design carries the tensors derived from its graph
+  (trajectories, partitions, panels, recurrence) and the names meant for a reader; it carries
+  no edges, so nothing downstream has to learn the graph vocabulary.
+
+  - `pl-model-common`: the spec and data types; `DesignTensorLocalKey`, a tensor inside one
+    design, which every reader of the data takes (`designTensorKeys`, `designTensor`,
+    `designTensorLabel`, `designSamples`, `designTensorSamples`); `designAnalyses`, which groups
+    the tensors an analysis block runs in one pass, with `designFactors` for the columns that tell
+    one group's members apart; and `DesignTensorId` (a design's pool address plus a local key)
+    with its create, parse and guard functions, for a choice that leaves the design.
+  - `@platforma-sdk/model`: `ExperimentDesign` with the `ref` a block stores and the `id` a
+    `DesignTensorId` carries, `experimentDesign(ref)`, `listExperimentDesigns()` and
+    `deriveExperimentDesignOptions()` for a block model.
+  - `workflow-tengo`: `experiment-design.publish({ label, sampleAxis, data })`, and
+    `ID_DOMAIN` for the publisher's own design id.
+
+### Patch Changes
+
+- @platforma-open/milaboratories.software-ptabler@2.3.2
+- @platforma-open/milaboratories.software-ptexter@1.2.8
+
+## 7.0.0
+
+### Major Changes
+
+- b511609: Every exec must state its CPU and RAM requests: `.cpu()` and `.mem()`, or `.resources({ cpu, ram })`
+  with numbers or formulas. An exec that leaves either out is refused when the workflow is rendered
+  ("exec.builder: a cpu request is required" / "a ram request is required"), instead of running on its
+  queue's defaults (16 cores and 32 GiB on the heavy queue), which fit no command in particular. The
+  block run telemetry shows what a command really uses. A zero RAM or VRAM size string (`.mem("0GiB")`)
+  is refused the same way.
+
+### Minor Changes
+
+- 25f446f: Exec fallbacks. `exec.builder()` gains `copy()`, `fallbacks(policy)`, `verify()` and `plan()`;
+  the run result gains `getAttempts()`. On a backend with RunCommand v3 a software failure is an
+  outcome: the outcome router runs the plan the policy names for the failure reason (SoftwareError
+  by exit code or log match, OOM, GPUMissed with backendHasGPU / timeout, ...), up to the backend's attempt cap, and raises the
+  same error text as before plus the attempt history when nothing applies. A successful attempt is
+  saved with WorkdirSave v3, when the backend has it, and restarted from a fresh working directory when that directory was
+  lost (a database restored from a snapshot), within the backend's infrastructure attempt budget. An
+  attempt the infrastructure failed (`InfraError`: a launch the cluster or the host refused, an image
+  that could not be pulled) is restarted the same way, on RunCommand v3: the workflow decides on every
+  infrastructure failure, and the backend relaunches nothing itself, an OOM kill included (a block
+  without an OOM handler fails on it). Infrastructure failures do not count against the attempt cap. With fallbacks the
+  stdout / stderr stream is a `StreamCollection/1` that follows the running attempt. An exec without
+  fallbacks renders the same `exec.exec` inputs as before. On a backend without RunCommand v3 no
+  failure is seen: a GPU plan gives way to its GPUMissed plan, then the OOM plan with the most RAM
+  runs in place of the plan reached, or that plan when there is no OOM handler, with a notice.
+
+  A job that no plan can continue fails with every attempt's log kept: each attempt's stream ends on
+  its own saved file, and so does the stream a viewer follows. The backend numbers the attempts of a job: a
+  fallback or a restart links the outcome of the run it continues, and the outcome carries the job's
+  counts. An attempt whose GPU was never granted does not count against the attempt cap, and a restart
+  (the RunCommand option `restarted`) spends the backend's infrastructure attempt budget
+  (`infraAttemptLimit`). Needs a backend with milaboratory/pl#2502.
+
+  Every command, RunCommand v3 included, is linked to the block's action context, so its run records
+  carry the block. RunCommand v3 needs a backend whose v3 schema takes the link (milaboratory/pl#2471).
+
+  `getAttempts()` is a record of how a run went, not a completion signal: on a result reused from an
+  exec rendered by an SDK before this one it never resolves, so do not await it.
+
+### Patch Changes
+
+- @platforma-open/milaboratories.software-ptabler@2.3.2
+- @platforma-open/milaboratories.software-ptexter@1.2.8
+
 ## 6.25.0
 
 ### Minor Changes

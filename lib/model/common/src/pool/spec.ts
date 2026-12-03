@@ -64,12 +64,12 @@ export function isLocalPObjectKey(value: unknown): value is LocalPObjectKey {
   return Array.isArray(v.resolvePath) && typeof v.name === "string";
 }
 
-export function createGlobalPObjectId(blockId: string, exportName: string): PObjectId {
+export function createGlobalPObjectId(blockId: string, exportName: string): GlobalPObjectId {
   return canonicalizeJson({
     __isRef: true,
     blockId,
     name: exportName,
-  } satisfies PlRef) as PObjectId;
+  } satisfies PlRef) as GlobalPObjectId;
 }
 
 export function isGlobalPObjectKey(value: unknown): value is GlobalPObjectKey {

@@ -1,5 +1,104 @@
 # @milaboratories/pl-middle-layer
 
+## 2.9.0
+
+### Minor Changes
+
+- d71bf58: MCP: create a block from initialization params.
+
+  - `add_block` takes `params` (the initialization params of the block's kind), `blockIds` (ids used inside the params mapped to block ids of the project) and `before`, and accepts a block kind reference as `spec`. It adds only blocks on the current block API; a refused block creates nothing. The record-typed arguments `params` and `blockIds` carry `propertyNames: {"type":"string"}` in their advertised schema.
+  - New tool `get_block_params` returns a block's configuration as its kind's initialization params.
+  - `Project.addBlock` takes `AddBlockOps` (`init`, `requireModelAPIVersion`); new `Project.getBlockInitializationParams`. Both take block ids as `BlockId` (pl-model-common): `init.blockIds` maps to `BlockId` values.
+  - New error `BlockInitParamsRejectedError`.
+
+### Patch Changes
+
+- Updated dependencies [d71bf58]
+  - @milaboratories/pl-errors@1.5.0
+  - @milaboratories/pl-tree@1.18.13
+  - @milaboratories/pl-drivers@2.1.4
+
+## 2.8.10
+
+### Patch Changes
+
+- Updated dependencies [6829a2c]
+  - @milaboratories/pl-model-common@1.60.0
+  - @milaboratories/columns-collection-driver@0.3.4
+  - @milaboratories/pl-model-middle-layer@1.41.4
+  - @milaboratories/pf-spec-driver@1.6.6
+  - @milaboratories/pf-driver@1.9.24
+  - @milaboratories/pl-client@3.28.2
+  - @milaboratories/pl-crash-recorder@0.3.16
+  - @milaboratories/pl-drivers@2.1.3
+  - @platforma-sdk/model@1.96.1
+  - @platforma-sdk/block-tools@2.22.5
+  - @milaboratories/pl-model-backend@1.4.58
+  - @milaboratories/pl-errors@1.4.73
+  - @milaboratories/pl-tree@1.18.12
+  - @platforma-sdk/workflow-tengo@7.1.0
+
+## 2.8.9
+
+### Patch Changes
+
+- Updated dependencies [0f8e73f]
+  - @milaboratories/pl-model-common@1.59.0
+  - @platforma-sdk/model@1.95.0
+  - @platforma-sdk/workflow-tengo@7.1.0
+  - @milaboratories/columns-collection-driver@0.3.3
+  - @milaboratories/pl-model-middle-layer@1.41.3
+  - @milaboratories/pf-spec-driver@1.6.5
+  - @milaboratories/pf-driver@1.9.23
+  - @milaboratories/pl-client@3.28.1
+  - @milaboratories/pl-crash-recorder@0.3.15
+  - @milaboratories/pl-drivers@2.1.2
+  - @platforma-sdk/block-tools@2.22.4
+  - @milaboratories/pl-model-backend@1.4.57
+  - @milaboratories/pl-errors@1.4.72
+  - @milaboratories/pl-tree@1.18.11
+
+## 2.8.8
+
+### Patch Changes
+
+- Updated dependencies [2bcfded]
+  - @milaboratories/pl-client@3.28.0
+  - @milaboratories/pl-model-backend@1.4.56
+  - @milaboratories/pl-drivers@2.1.1
+  - @milaboratories/pl-errors@1.4.71
+  - @milaboratories/pl-tree@1.18.10
+  - @platforma-sdk/block-tools@2.22.3
+  - @platforma-sdk/workflow-tengo@7.0.0
+
+## 2.8.7
+
+### Patch Changes
+
+- 8e66bd2: `createPFrame` registers a column passed by an overridden id with the spec that id describes, not the bare leaf spec. A PFrame has no query nodes to apply the overrides with, so two overridden views of one column used to register with identical specs. Ids carrying an axis filter keep the leaf spec, since the frame cannot slice the data to match. `createPTable` and `createPTableV2` are unchanged.
+
+## 2.8.6
+
+### Patch Changes
+
+- Updated dependencies [a8e8cbd]
+- Updated dependencies [25f446f]
+- Updated dependencies [b511609]
+  - @milaboratories/pl-drivers@2.1.0
+  - @milaboratories/pl-model-common@1.58.0
+  - @platforma-sdk/model@1.94.0
+  - @platforma-sdk/workflow-tengo@7.0.0
+  - @milaboratories/columns-collection-driver@0.3.2
+  - @milaboratories/pl-model-middle-layer@1.41.2
+  - @milaboratories/pf-spec-driver@1.6.4
+  - @milaboratories/pf-driver@1.9.22
+  - @milaboratories/pl-client@3.27.2
+  - @milaboratories/pl-crash-recorder@0.3.14
+  - @platforma-sdk/block-tools@2.22.2
+  - @milaboratories/pl-model-backend@1.4.55
+  - @milaboratories/pl-errors@1.4.70
+  - @milaboratories/pl-tree@1.18.9
+
 ## 2.8.5
 
 ### Patch Changes
