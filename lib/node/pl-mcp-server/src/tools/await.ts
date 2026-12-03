@@ -144,8 +144,8 @@ async function stoppedAnswer(
  * pre-run may be uploading files. Its outputs are waited for first, within the same deadline: an
  * output still computing may be the one that names the files, so no imports count as done only
  * once the outputs settled (or wait for a block above that is running or has not run). A block
- * somebody runs while that wait goes on is then waited for as a run, within the same deadline,
- * so the answer never says a running block has not run.
+ * somebody runs while that wait goes on is answered as such (not finished, call again), so the
+ * answer never says a running block has not run.
  */
 export async function awaitBlockDone(
   project: AwaitProject,
@@ -253,8 +253,7 @@ export async function awaitBlockDone(
 
   /**
    * After a wait on a block that had not run, its status now: still not calculated or in limbo,
-   * or (somebody ran it meanwhile) the answer of a wait for that run, with what is left of the
-   * time.
+   * or, when somebody ran it meanwhile, an answer saying so, for the agent to wait for the run.
    */
   const stillStopped = async (
     status: "NotCalculated" | "Limbo",
@@ -267,7 +266,14 @@ export async function awaitBlockDone(
     const current = now.block.calculationStatus;
     if (current === "NotCalculated" || current === "Limbo") return { status: current };
     if (current === undefined) return { status };
-    return { result: await awaitRun() };
+    return {
+      result: timedOutResult({
+        status: current,
+        settled: false,
+        waitedMs: Date.now() - start,
+        hint: "The block was run while waiting. Call await_block_done again to wait for the run.",
+      }),
+    };
   };
 
   const blockGone = () =>
