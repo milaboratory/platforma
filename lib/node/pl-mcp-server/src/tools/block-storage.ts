@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { PluginHandle, PluginName } from "@platforma-sdk/model";
 import { isBlockStorage, normalizeBlockStorage } from "@platforma-sdk/model";
-import { isPlainObject } from "es-toolkit";
+import { isPlainObject } from "@milaboratories/helpers";
 import { importsOf, type ImportsSummary } from "./imports";
 import { outputsView, type OutputsView } from "./tokens";
 import { jsonChars } from "./value-outline";

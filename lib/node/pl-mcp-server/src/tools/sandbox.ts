@@ -1,5 +1,5 @@
 import { getQuickJS, type QuickJSHandle, type QuickJSRuntime } from "quickjs-emscripten";
-import { isPlainObject } from "es-toolkit";
+import { isPlainObject } from "@milaboratories/helpers";
 
 /** The size of the sandbox's memory, in bytes. */
 const MEMORY_LIMIT = 1024 * 1024 * 16;
