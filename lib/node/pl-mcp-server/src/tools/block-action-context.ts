@@ -1,8 +1,9 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import type { BlockActionContextNode } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
+import { projectIdInput, blockIdInput } from "./ids";
 import type { ToolContext } from "./types";
-import { errorResult, textResult } from "./types";
+import { errorResult, hints, textResult } from "./types";
 
 /** An action context tree node as the tool returns it: cut to the requested depth and history. */
 export type LimitedBlockActionContextNode = Omit<BlockActionContextNode, "children"> & {
@@ -60,6 +61,8 @@ export function registerBlockActionContextTools(server: McpServer, ctx: ToolCont
   server.registerTool(
     "get_block_action_context",
     {
+      title: "Get Block Action Context",
+      annotations: hints.read,
       description:
         "Get the block action context tree of a block run: one node per template render, each with its baggage " +
         "(name, block-pack, block-id, run-id), the render it belongs to (resource), its action transition in time order " +
@@ -68,9 +71,9 @@ export function registerBlockActionContextTools(server: McpServer, ctx: ToolCont
         "The result is cut to maxDepth levels and the latest maxTransitions per node; a node with " +
         "childrenOmitted or transitionsOmitted has more. Pass its contextId to read below it. " +
         "Reads the current state; call again to refresh.",
-      inputSchema: {
-        projectId: z.string().describe("Project ID (must be opened)"),
-        blockId: z.string().describe("Block ID"),
+      inputSchema: z.object({
+        projectId: projectIdInput.describe("Project ID (must be opened)"),
+        blockId: blockIdInput.describe("Block ID"),
         mode: z
           .enum(["prod", "staging"])
           .optional()
@@ -93,7 +96,7 @@ export function registerBlockActionContextTools(server: McpServer, ctx: ToolCont
           .optional()
           .default(20)
           .describe("Latest transitions to include per node (default 20)"),
-      },
+      }),
     },
     async ({ projectId, blockId, mode, contextId, maxDepth, maxTransitions }) => {
       const project = await ctx.getOpenedProject(projectId);

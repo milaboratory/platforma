@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import type {
   PFrameHandle,
   PTableHandle,
@@ -12,9 +12,10 @@ import {
   PFrameDriver,
 } from "@milaboratories/pl-model-common";
 import { z } from "zod";
+import { projectIdInput, blockIdInput } from "./ids";
 import type { ToolContext } from "./types";
 import { safeEval } from "./sandbox";
-import { errorResult, textResult } from "./types";
+import { errorResult, hints, textResult } from "./types";
 
 const HEX_HASH_RE = /^[a-f0-9]{64}$/;
 
@@ -122,19 +123,21 @@ export function registerDataQueryTools(server: McpServer, ctx: ToolContext): voi
   server.registerTool(
     "get_block_outputs",
     {
+      title: "Get Block Outputs",
+      annotations: hints.read,
       description:
         "Get block output values as a JSON map. " +
         "PFrame/PTable handles are resolved inline to summaries with column specs and row counts. " +
         "Use this to discover block results and available data before querying tables.",
-      inputSchema: {
-        projectId: z.string().describe("Project ID"),
-        blockId: z.string().describe("Block ID"),
+      inputSchema: z.object({
+        projectId: projectIdInput.describe("Project ID"),
+        blockId: blockIdInput.describe("Block ID"),
         maxColumns: z
           .number()
           .optional()
           .default(30)
           .describe("Max columns to show per PFrame/PTable summary (default 30)."),
-      },
+      }),
     },
     async ({ projectId, blockId, maxColumns }) => {
       const project = await ctx.getOpenedProject(projectId);
@@ -165,13 +168,15 @@ export function registerDataQueryTools(server: McpServer, ctx: ToolContext): voi
   server.registerTool(
     "list_columns",
     {
+      title: "List Columns",
+      annotations: hints.read,
       description:
         "List all columns in a PFrame with their specs. Use get_block_outputs first to find the PFrame handle.",
-      inputSchema: {
+      inputSchema: z.object({
         pFrameHandle: z
           .string()
           .describe("PFrame handle (64-char hex hash from get_block_outputs)"),
-      },
+      }),
     },
     async ({ pFrameHandle }) => {
       const pFrameDriver = ctx.requireMl().internalDriverKit.pFrameDriver;
@@ -196,10 +201,12 @@ export function registerDataQueryTools(server: McpServer, ctx: ToolContext): voi
   server.registerTool(
     "query_table",
     {
+      title: "Query Table",
+      annotations: hints.read,
       description:
         "Query data from a PTable. Returns rows as arrays of values. Use get_block_outputs first to find the PTable handle. " +
         "Use `transform` to process results server-side and return only what you need.",
-      inputSchema: {
+      inputSchema: z.object({
         pTableHandle: z
           .string()
           .describe("PTable handle (64-char hex hash from get_block_outputs)"),
@@ -229,7 +236,7 @@ export function registerDataQueryTools(server: McpServer, ctx: ToolContext): voi
           .optional()
           .default(5000)
           .describe("Timeout in ms for transform evaluation (default 5000)."),
-      },
+      }),
     },
     async ({ pTableHandle, columns, offset, limit, maxLimit, transform, transformTimeout }) => {
       const pFrameDriver = ctx.requireMl().internalDriverKit.pFrameDriver;

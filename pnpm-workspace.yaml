@@ -219,6 +219,10 @@ catalog:
 
   # Net / MCP
 
+  "@modelcontextprotocol/server": ^2.4.0
+  "@modelcontextprotocol/client": ^2.4.0
+  "@modelcontextprotocol/node": ^2.1.2
+  # The 1.x SDK: only the client of the 2025 protocol revisions in tests/mcp-server.
   "@modelcontextprotocol/sdk": ^1.32.2
   "undici": ~7.30.2
   "@grpc/grpc-js": ~1.14.6
@@ -337,6 +341,11 @@ catalog:
   "@types/semver": ^7.7.0
   "@types/mime-types": ^2.1.4
   "@types/tar-fs": ^2.0.4
+
+catalogs:
+  # zod 4, for the packages that have moved to it. The default catalog stays on zod 3.
+  zod4:
+    "zod": ^4.6.7
 
 minimumReleaseAgeExclude:
   - "@milaboratories/*"

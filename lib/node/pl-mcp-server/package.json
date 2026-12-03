@@ -30,9 +30,10 @@
     "fmt": "ts-builder format"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "catalog:",
+    "@modelcontextprotocol/node": "catalog:",
+    "@modelcontextprotocol/server": "catalog:",
     "quickjs-emscripten": "catalog:",
-    "zod": "catalog:"
+    "zod": "catalog:zod4"
   },
   "devDependencies": {
     "@milaboratories/build-configs": "workspace:*",
@@ -41,6 +42,7 @@
     "@milaboratories/pl-model-common": "workspace:*",
     "@milaboratories/ts-builder": "workspace:*",
     "@milaboratories/ts-configs": "workspace:*",
+    "@modelcontextprotocol/client": "catalog:",
     "@platforma-sdk/model": "workspace:*",
     "@types/node": "catalog:",
     "@vitest/coverage-istanbul": "catalog:",
