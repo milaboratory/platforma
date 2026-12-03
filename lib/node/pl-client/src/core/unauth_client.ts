@@ -6,7 +6,7 @@ import {
 } from "../proto-grpc/github.com/milaboratory/pl/plapi/plapiproto/api";
 import { LLPlClient } from "./ll_client";
 import { type MiLogger, notEmpty } from "@milaboratories/ts-helpers";
-import { UnauthenticatedError } from "./errors";
+import { UnauthenticatedError, isUnauthenticated } from "./errors";
 import type { BackendCapability } from "./capabilities";
 
 /** Login-flow shape advertised by the backend for a given SSO method. Extension
@@ -216,6 +216,24 @@ export class UnauthenticatedPlClient {
     } catch (e: any) {
       if (e.code === "UNAUTHENTICATED") throw new UnauthenticatedError(e.message);
       throw new Error(e);
+    }
+  }
+
+  /** Get a new JWT for the session of `token`, with a new expiry time. Use it to keep a stored
+   * session alive without new credentials. The backend refuses an expired token and a token of a
+   * session that its login method no longer accepts; this method then throws
+   * {@link UnauthenticatedError}. Requires the `auth:v2` capability. */
+  public async refreshToken(token: string): Promise<AuthInformation> {
+    if (!this.ll.hasCapability("auth:v2"))
+      throw new Error("backend does not support token refresh (no auth:v2 capability)");
+    try {
+      const jwtToken = await this.ll.refreshToken({ token });
+      if (jwtToken === "") throw new Error("empty token");
+      return { jwtToken };
+    } catch (e: any) {
+      if (e.code === "UNAUTHENTICATED" || isUnauthenticated(e))
+        throw new UnauthenticatedError(e.message);
+      throw e;
     }
   }
 
