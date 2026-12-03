@@ -4,11 +4,18 @@ import {
   applySpecOverrides,
   ColumnRegistry,
   extractPObjectId,
+  isColumnDiscoveredKey,
+  isColumnFilteredKey,
+  isColumnOverriddenKey,
+  isPObjectId,
+  parseColumnIdSafely,
   PColumnValues,
+  reconstructSpecFromId,
   ResultPoolEntriesProvider,
   SpecOverrides,
   type ColumnEntriesProvider,
   type ColumnUniversalId,
+  type ColumnUniversalKey,
   type PColumn,
   type PColumnSpec,
   type PObjectId,
@@ -113,4 +120,41 @@ export function resolvePColumnById(
     spec: applySpecOverrides(spec, overrides),
     data,
   };
+}
+
+/**
+ * {@link resolvePColumnById} for `createPFrame`. A PFrame has no query nodes to
+ * apply an id's spec overrides with, so they are folded in here: a column
+ * registered under an overridden id carries the spec that id describes, not
+ * the bare leaf spec. Without this, two overridden views of one column (say,
+ * the same metadata column qualified for each side of a pair of axes) register
+ * with identical specs.
+ *
+ * Axis filters are not reconstructed: a PFrame cannot slice the data to match
+ * a spec with fewer axes, so an id carrying a filter keeps the leaf spec, as
+ * before.
+ */
+export function resolvePFrameColumnById(
+  registry: ColumnRegistry<PlTreeNodeAccessor>,
+  id: PObjectId,
+): PColumn<PColumnValues | PlTreeNodeAccessor> {
+  const column = resolvePColumnById(registry, id);
+  return { ...column, spec: pFrameColumnSpec(column.spec, id) };
+}
+
+/**
+ * The spec a PFrame registers for `id` over the leaf column's `leafSpec`: the
+ * overrides the id encodes applied, unless the id also carries an axis filter.
+ */
+export function pFrameColumnSpec(leafSpec: PColumnSpec, id: ColumnUniversalId): PColumnSpec {
+  return hasAxisFilters(id) ? leafSpec : reconstructSpecFromId(leafSpec, id);
+}
+
+function hasAxisFilters(id: ColumnUniversalId | ColumnUniversalKey): boolean {
+  const key = typeof id !== "string" ? id : isPObjectId(id) ? undefined : parseColumnIdSafely(id);
+  if (key === undefined) return false;
+  if (isColumnFilteredKey(key)) return true;
+  if (isColumnOverriddenKey(key)) return hasAxisFilters(key.source);
+  if (isColumnDiscoveredKey(key)) return hasAxisFilters(key.column);
+  return false;
 }
