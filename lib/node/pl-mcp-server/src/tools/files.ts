@@ -762,10 +762,9 @@ export async function readFileResult(
   if ("isError" in source) return source;
 
   const max = input.transform !== undefined ? READ_MAX_TRANSFORM_BYTES : READ_MAX_BYTES;
-  const length = Math.min(
-    max,
-    Math.max(UTF8_MAX_BYTES, Math.floor(input.length ?? READ_DEFAULT_BYTES)),
-  );
+  // A text read takes at least one whole character; a base64 read returns bytes as they are.
+  const min = input.base64 === true ? 1 : UTF8_MAX_BYTES;
+  const length = Math.min(max, Math.max(min, Math.floor(input.length ?? READ_DEFAULT_BYTES)));
   const range = clampRange(Math.floor(input.offset ?? 0), length, source.size);
   let bytes: Uint8Array;
   try {
