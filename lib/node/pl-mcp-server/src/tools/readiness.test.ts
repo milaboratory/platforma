@@ -17,6 +17,7 @@ function overviewBlock(
     calculationStatus: "NotCalculated",
     stale: true,
     canRun: true,
+    outputErrors: false,
     missingReference: false,
     upstreams: [],
     title: overrides.id.toUpperCase(),
@@ -168,6 +169,8 @@ describe("buildReadiness", () => {
     expect(status({ calculationStatus: "Running" })).toBe("running");
     expect(status({ calculationStatus: "Limbo" })).toBe("limbo");
     expect(status({ calculationStatus: "Done", stale: false })).toBe("up-to-date");
+    expect(status({ calculationStatus: "Done", stale: false, outputErrors: true })).toBe("failed");
+    expect(status({ calculationStatus: "Done", stale: true, outputErrors: true })).toBe("ready");
   });
 });
 
