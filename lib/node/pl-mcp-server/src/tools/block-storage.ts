@@ -1,21 +1,10 @@
+import { isDeepStrictEqual } from "node:util";
 import type { PluginHandle, PluginName } from "@platforma-sdk/model";
 import { isBlockStorage, normalizeBlockStorage } from "@platforma-sdk/model";
 import { importsOf, type ImportsSummary } from "./imports";
-import { estimateTokens, outputsView, type OutputsView } from "./tokens";
-import {
-  bytesLength,
-  isBytesStub,
-  isRecord,
-  jsonChars,
-  outlineValue,
-  type ValueOutline,
-} from "./value-outline";
+import { outputsView, type OutputsView } from "./tokens";
+import { isRecord, jsonChars } from "./value-outline";
 import { asPluginHandle, asPluginName } from "./ids";
-
-export { outlineValue };
-
-/** Above this many estimated tokens block data (or plugin data) is outlined, not returned. */
-export const DATA_TOKEN_LIMIT = 6000;
 
 /** The most changed paths a write reports. */
 export const MAX_CHANGES = 50;
@@ -91,31 +80,18 @@ export function pluginOf(storage: StorageView, handle: PluginHandle): PluginStor
   return Object.hasOwn(storage.plugins, handle) ? storage.plugins[handle] : undefined;
 }
 
-/** A data value as a block view gives it: the value itself, or its outline when it is large. */
-export type BoundedData = { data: unknown } | { dataOutline: ValueOutline; dataHint: string };
-
-/** `data` when it is under {@link DATA_TOKEN_LIMIT} estimated tokens, its outline otherwise. */
-export function boundData(data: unknown, hint: string): BoundedData {
-  const tokens = estimateTokens(data);
-  if (typeof tokens === "number" && tokens <= DATA_TOKEN_LIMIT) return { data };
-  return {
-    dataOutline: outlineValue(data),
-    dataHint: `The data is about ${typeof tokens === "number" ? tokens : tokens.replace(/ .*/, "")} tokens, over the ${DATA_TOKEN_LIMIT}-token limit. ${hint}`,
-  };
-}
-
 /** One block as every block tool shows it. */
 export type BlockView = {
   dataVersion: DataVersion;
-  plugins?: Record<string, { name: string; dataVersion: DataVersion } & BoundedData>;
+  data: unknown;
+  plugins?: Record<string, { name: string; dataVersion: DataVersion; data: unknown }>;
   /** The files the block imports, when its outputs carry import progress. */
   imports?: ImportsSummary;
-} & OutputsView &
-  BoundedData;
+} & OutputsView;
 
 /**
- * The shared block view: data (or its outline), plugin data, the output summary and, when the
- * outputs carry import progress, the imports summary. Built from stored fields; nothing is run.
+ * The shared block view: data, plugin data, the output summary and, when the outputs carry import
+ * progress, the imports summary. Built from stored fields; nothing is run.
  *
  * @param state the block state: its raw storage and outputs
  */
@@ -126,46 +102,19 @@ export function blockView(state: { blockStorage: unknown; outputs?: unknown }): 
   const storage = readStorageView(state.blockStorage);
   const view: BlockView = {
     dataVersion: storage.dataVersion,
-    ...boundData(storage.data, "Use get_block_state with `transform`, e.g. `data.someKey`."),
+    data: storage.data,
     ...outputs,
     ...(imports !== undefined ? { imports } : {}),
   };
   const plugins = Object.entries(storage.plugins);
   if (plugins.length > 0)
     view.plugins = Object.fromEntries(
-      plugins.map(([handle, p]) => {
-        return [
-          handle,
-          {
-            name: p.name,
-            dataVersion: p.dataVersion,
-            ...boundData(
-              p.data,
-              `Use get_block_state with \`transform\`, e.g. \`plugins["${handle}"]\`.`,
-            ),
-          },
-        ];
-      }),
+      plugins.map(([handle, p]) => [
+        handle,
+        { name: p.name, dataVersion: p.dataVersion, data: p.data },
+      ]),
     );
   return view;
-}
-
-/** Whether `a` and `b` are the same JSON value. Key order of objects does not matter. */
-export function deepEqual(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  if (Array.isArray(a)) {
-    if (!Array.isArray(b) || a.length !== b.length) return false;
-    return a.every((item, i) => deepEqual(item, b[i]));
-  }
-  if (isRecord(a)) {
-    if (!isRecord(b) || Array.isArray(b)) return false;
-    // A key holding `undefined` is no key in JSON.
-    const aKeys = Object.keys(a).filter((k) => a[k] !== undefined);
-    const bKeys = Object.keys(b).filter((k) => b[k] !== undefined);
-    if (aKeys.length !== bKeys.length) return false;
-    return aKeys.every((k) => Object.hasOwn(b, k) && deepEqual(a[k], b[k]));
-  }
-  return false;
 }
 
 /** The top-level keys of `before` that `after` does not have. Both are read as JSON objects. */
@@ -224,7 +173,7 @@ export function diffValues(before: unknown, after: unknown, limit = MAX_CHANGES)
   };
 
   function walk(path: string, a: unknown, b: unknown): void {
-    if (deepEqual(a, b)) return;
+    if (isDeepStrictEqual(a, b)) return;
     if (a === undefined) return push({ path, op: "add", to: small(b) });
     if (b === undefined) return push({ path, op: "remove", from: small(a) });
     if (Array.isArray(a) && Array.isArray(b)) {
@@ -242,49 +191,4 @@ export function diffValues(before: unknown, after: unknown, limit = MAX_CHANGES)
 
   walk("", before, after);
   return more > 0 ? { changes, moreChanges: more } : { changes };
-}
-
-/** Paths of binary data in a stored value that a new value replaces with a `{bytes: N}` stub. */
-export type StubsWrittenBack = { paths: string[]; morePaths: number };
-
-/** Whether `value` holds binary data (see {@link bytesLength}) anywhere. */
-export function holdsBytes(value: unknown): boolean {
-  if (bytesLength(value) !== undefined) return true;
-  if (Array.isArray(value)) return value.some(holdsBytes);
-  if (isRecord(value)) return Object.values(value).some(holdsBytes);
-  return false;
-}
-
-/**
- * The paths where `next` holds an object of exactly the shape tool results show binary data as,
- * `{bytes: N}`, and `stored` does not hold that same object at that same path: when `stored`
- * holds binary data anywhere, such a stub most likely stands for it, read through a tool and
- * written back (to the same path, or moved: an array shifted by an item, a key renamed), and the
- * write would replace the data with its size. Nothing is found when `stored` holds no binary
- * data: a `{bytes: N}` there is data of its own. At most `limit` paths are named, the rest counted.
- */
-export function bytesStubsWrittenBack(stored: unknown, next: unknown, limit = 5): StubsWrittenBack {
-  const paths: string[] = [];
-  let more = 0;
-  if (!holdsBytes(stored)) return { paths, morePaths: 0 };
-
-  function walk(path: string, a: unknown, b: unknown): void {
-    if (isBytesStub(b)) {
-      if (!deepEqual(a, b)) {
-        if (paths.length < limit) paths.push(path || "(root)");
-        else more++;
-      }
-      return;
-    }
-    if (Array.isArray(b)) {
-      b.forEach((item, i) => walk(`${path}[${i}]`, Array.isArray(a) ? a[i] : undefined, item));
-      return;
-    }
-    if (isRecord(b))
-      for (const [key, item] of Object.entries(b))
-        walk(childPath(path, key), isRecord(a) ? ownValue(a, key) : undefined, item);
-  }
-
-  walk("", stored, next);
-  return { paths, morePaths: more };
 }

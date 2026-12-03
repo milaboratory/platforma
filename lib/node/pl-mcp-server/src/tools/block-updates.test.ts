@@ -1,23 +1,11 @@
 import { describe, expect, test } from "vitest";
-import {
-  asBlockId,
-  asProjectId,
-  type BlockCodeFeatureFlags,
-  RuntimeCapabilities,
-} from "@milaboratories/pl-model-common";
+import { asBlockId, asProjectId } from "@milaboratories/pl-model-common";
 import { ModelAPIVersionMismatchError } from "@milaboratories/pl-errors";
 import type { BlockPackSpec, BlockPackSpecAny } from "@milaboratories/pl-middle-layer";
 import { UNSUPPORTED_BLOCK_API_TEXT } from "./block-api";
 import {
   blockUpdatesOf,
-  candidateChecker,
-  countProgressReporter,
   listBlockUpdates,
-  mlRunsFlags,
-  NEEDS_NEWER_APP_TEXT,
-  type PackFlagsLookup,
-  registryFlagsLookup,
-  type RegistryListings,
   type UpdateBlocksInput,
   type UpdateBlocksOptions,
   type UpdateBlocksProject,
@@ -31,10 +19,9 @@ import {
   updateTargetInput,
 } from "./block-updates";
 import type { ReadinessOverviewBlock } from "./readiness";
-import type { WaitContext } from "./settle";
+import { progressReporter, type WaitContext } from "./settle";
 import { updateBlockSpecInput } from "./blocks";
-import { RESULT_CHAR_LIMIT } from "./types";
-import { writeQueueOf } from "./write-queue";
+import { oneAtATime } from "./block-state";
 
 const P = asProjectId("p");
 const REGISTRY = "https://registry.test/";
@@ -115,7 +102,6 @@ function fakeProject(
 function options(overrides: Partial<UpdateBlocksOptions> = {}): UpdateBlocksOptions {
   let version = 0;
   return {
-    check: unknownCheck,
     author: () => ({ authorId: "mcp", localVersion: ++version }),
     timeoutMs: 50_000,
     ...overrides,
@@ -138,7 +124,6 @@ type Answer = {
   skipped: number;
   unchanged: number;
   stoppedBy?: string;
-  omitted?: number;
   note?: string;
 };
 
@@ -159,10 +144,10 @@ function answerOf(result: { content: { text: string }[] }): Answer {
   return JSON.parse(result.content[0].text);
 }
 
-/** Holds the write queue of block `blockId` with a change until the returned function is called. */
+/** Holds the turn of block `blockId` with a change until the returned function is called. */
 function holdQueue(project: UpdateBlocksProject, blockId: string): () => void {
   let release = () => {};
-  void writeQueueOf(project).run({ blockId: asBlockId(blockId) }, async () => {
+  void oneAtATime(project, asBlockId(blockId), async () => {
     await new Promise<void>((resolve) => (release = resolve));
   });
   return () => release();
@@ -172,53 +157,6 @@ function holdQueue(project: UpdateBlocksProject, blockId: string): () => void {
 async function until(condition: () => boolean): Promise<void> {
   while (!condition()) await new Promise((resolve) => setTimeout(resolve, 1));
 }
-
-/** No pack's flags are known. */
-const unknownCheck = candidateChecker(
-  async () => undefined,
-  () => true,
-);
-
-/** The flags of a block that runs here: BlockModelV3, the PFrames and UI API this app has. */
-const RUNNABLE: BlockCodeFeatureFlags = {
-  requiresModelAPIVersion: 2,
-  requiresUIAPIVersion: 3,
-  requiresPFramesVersion: 4,
-  requiresArgsIssues: true,
-  supportsLazyState: true,
-};
-
-/**
- * A middle layer's check with fake capabilities: block API 1 and 2, UI API 1 to 3, PFrames 4,
- * args issues; the same class the middle layer enforces at load.
- */
-function fakeCapabilities() {
-  const caps = new RuntimeCapabilities()
-    .addSupportedRequirement("requiresModelAPIVersion", 1)
-    .addSupportedRequirement("requiresModelAPIVersion", 2)
-    .addSupportedRequirement("requiresUIAPIVersion", 1)
-    .addSupportedRequirement("requiresUIAPIVersion", 2)
-    .addSupportedRequirement("requiresUIAPIVersion", 3)
-    .addSupportedRequirement("requiresPFramesVersion", 4)
-    .addSupportedRequirement("requiresArgsIssues");
-  return mlRunsFlags({
-    checkBlockCompatibility: (flags) => caps.checkCompatibility(flags),
-  });
-}
-
-/** Flags known for these registry versions only, as the registry's listing gives them. */
-function flagsByVersion(byVersion: Record<string, BlockCodeFeatureFlags>): PackFlagsLookup {
-  return async (spec) =>
-    spec.type === "from-registry-v2" ? byVersion[spec.id.version] : undefined;
-}
-
-/** A checker of the fake capabilities, with flags known for these versions. */
-function checkerOf(byVersion: Record<string, BlockCodeFeatureFlags>) {
-  return candidateChecker(flagsByVersion(byVersion), fakeCapabilities());
-}
-
-/** Flags that need a newer PFrames than the fake application has. */
-const NEWER_PFRAMES: BlockCodeFeatureFlags = { ...RUNNABLE, requiresPFramesVersion: 5 };
 
 describe("blockUpdatesOf", () => {
   test("lists the suggestions with their level and the recommended one with its level", () => {
@@ -277,30 +215,17 @@ function pendingCheck(blocks: FakeBlock[], after: FakeBlock[]) {
 /** Never in. */
 const neverChecked = () => new Promise<void>(() => {});
 
-/** Registry readers: one listing for any http(s) address; any other address cannot be read. */
-const fakeRegistries: RegistryListings = {
-  blockRegistryProvider: {
-    getRegistry: (registryUrl) => {
-      if (!/^https?:/.test(registryUrl))
-        throw new Error(`Unknown protocol: ${registryUrl.split(":")[0]}:`);
-      return { listBlockPacks: async () => [] };
-    },
-  },
-};
-
 describe("list_block_updates", () => {
   const blocks = [block("a"), upgradable("b"), upgradable("c")];
 
   test("lists only blocks with an update by default, every block with all", async () => {
     const { project } = fakeProject(blocks);
-    const some = JSON.parse(
-      (await listBlockUpdates(project, { projectId: P }, unknownCheck)).content[0].text,
-    );
+    const some = JSON.parse((await listBlockUpdates(project, { projectId: P })).content[0].text);
     expect(some.blocks.map((b: { blockId: string }) => b.blockId)).toEqual(["b", "c"]);
     expect(some).toMatchObject({ total: 2, offset: 0, hasMore: false });
 
     const every = JSON.parse(
-      (await listBlockUpdates(project, { projectId: P, all: true }, unknownCheck)).content[0].text,
+      (await listBlockUpdates(project, { projectId: P, all: true })).content[0].text,
     );
     expect(every.blocks.map((b: { blockId: string }) => b.blockId)).toEqual(["a", "b", "c"]);
   });
@@ -309,15 +234,11 @@ describe("list_block_updates", () => {
     const { project } = fakeProject(blocks);
     const result = JSON.parse(
       (
-        await listBlockUpdates(
-          project,
-          {
-            projectId: P,
-            blockIds: [asBlockId("c"), asBlockId("b"), asBlockId("x")],
-            limit: 1,
-          },
-          unknownCheck,
-        )
+        await listBlockUpdates(project, {
+          projectId: P,
+          blockIds: [asBlockId("c"), asBlockId("b"), asBlockId("x")],
+          limit: 1,
+        })
       ).content[0].text,
     );
     expect(result.blocks.map((b: { blockId: string }) => b.blockId)).toEqual(["b"]);
@@ -328,7 +249,7 @@ describe("list_block_updates", () => {
     const blocks = [block("a")];
     const { refresh, arrive } = pendingCheck(blocks, [upgradable("a")]);
     const { project } = fakeProject(blocks, undefined, refresh);
-    const answer = listBlockUpdates(project, { projectId: P }, unknownCheck);
+    const answer = listBlockUpdates(project, { projectId: P });
     setTimeout(arrive, 5);
     const result = JSON.parse((await answer).content[0].text);
     expect(result.blocks.map((b: { blockId: string }) => b.blockId)).toEqual(["a"]);
@@ -339,71 +260,10 @@ describe("list_block_updates", () => {
   test("says the update check is pending when it is not in, never that there is nothing", async () => {
     const { project } = fakeProject([block("a")], undefined, neverChecked);
     const result = JSON.parse(
-      (await listBlockUpdates(project, { projectId: P }, unknownCheck, { updateCheckMs: 10 }))
-        .content[0].text,
+      (await listBlockUpdates(project, { projectId: P }, { updateCheckMs: 10 })).content[0].text,
     );
     expect(result).toMatchObject({ blocks: [], updateCheck: "pending" });
     expect(result.note).toContain("has not finished");
-  });
-
-  async function listed(check: ReturnType<typeof checkerOf>) {
-    const { project } = fakeProject([upgradable("b")]);
-    const result = JSON.parse(
-      (await listBlockUpdates(project, { projectId: P }, check)).content[0].text,
-    );
-    return result.blocks[0];
-  }
-
-  test("a candidate the application runs is ok; one without known flags is unknown", async () => {
-    const b = await listed(checkerOf({ "2.0.0": RUNNABLE, "1.1.0": RUNNABLE }));
-    expect(b.recommended).toEqual({
-      version: "2.0.0",
-      level: "major",
-      spec: registrySpec("2.0.0"),
-      compatibility: "ok",
-    });
-    // 1.0.1 is not the newest of its channel: the registry gives no flags for it.
-    expect(b.available.map((c: { compatibility: string }) => c.compatibility)).toEqual([
-      "ok",
-      "ok",
-      "unknown",
-    ]);
-  });
-
-  test("a candidate that needs a newer PFrames or UI API needs a newer app, flags unnamed", async () => {
-    const b = await listed(
-      checkerOf({ "2.0.0": NEWER_PFRAMES, "1.1.0": { ...RUNNABLE, requiresUIAPIVersion: 4 } }),
-    );
-    // The recommended update stays what the middle layer recommends, and says it cannot run.
-    expect(b.recommended).toEqual({
-      version: "2.0.0",
-      level: "major",
-      spec: registrySpec("2.0.0"),
-      compatibility: "needs-newer-app",
-    });
-    expect(b.available[1]).toEqual({
-      version: "1.1.0",
-      level: "minor",
-      spec: registrySpec("1.1.0"),
-      compatibility: "needs-newer-app",
-    });
-    expect(JSON.stringify(b)).not.toContain("requires");
-  });
-
-  test("a requirement the application has never heard of is incompatible too", async () => {
-    const b = await listed(checkerOf({ "2.0.0": { ...RUNNABLE, requiresTimeTravel: true } }));
-    expect(b.recommended.compatibility).toBe("needs-newer-app");
-    expect(JSON.stringify(b)).not.toContain("requiresTimeTravel");
-  });
-
-  test("block API 1 is unsupported by this server though the application runs it", async () => {
-    const b = await listed(checkerOf({ "2.0.0": { ...RUNNABLE, requiresModelAPIVersion: 1 } }));
-    expect(b.recommended).toMatchObject({ compatibility: "ok", blockApi: "unsupported" });
-    expect(b.available.map((c: { blockApi?: string }) => c.blockApi)).toEqual([
-      "unsupported",
-      undefined,
-      undefined,
-    ]);
   });
 });
 
@@ -437,6 +297,20 @@ describe("update_blocks", () => {
     expect(calls.map((c) => c.blockId)).toEqual(["a", "c"]);
     expect(calls[0].spec).toEqual(registrySpec("2.0.0"));
     expect(answer.done).toBe(2);
+  });
+
+  test("all: recommended leaves out what Update All leaves out", async () => {
+    const dev: BlockPackSpec = { type: "dev-v2", folder: "/blocks/b", mtime: "1" };
+    const pack: BlockPackSpec = { type: "from-pack-v2", packUrl: "file:///blocks/c" };
+    const { project, calls } = fakeProject([
+      upgradable("a"),
+      block("b", { currentBlockPack: dev, updatedBlockPack: { ...dev, mtime: "2" } }),
+      block("c", { currentBlockPack: pack, updatedBlockPack: pack }),
+      upgradable("d", { isIncompatibleWithRuntime: true }),
+    ]);
+    const answer = answerOf(await run(project, { all: "recommended" }));
+    expect(calls.map((c) => c.blockId)).toEqual(["a"]);
+    expect(answer.blocks.map((b) => b.blockId)).toEqual(["a"]);
   });
 
   test("a level the block does not have fails that block only", async () => {
@@ -491,57 +365,6 @@ describe("update_blocks", () => {
     expect(answer.blocks[1]).toMatchObject({ status: "done" });
   });
 
-  test("a target known not to run here fails before it is applied; the rest go on", async () => {
-    const { project, calls } = fakeProject([upgradable("a"), upgradable("b"), upgradable("c")]);
-    const check = checkerOf({ "2.0.0": NEWER_PFRAMES, "1.1.0": RUNNABLE });
-    const answer = answerOf(
-      await run(
-        project,
-        {
-          updates: [
-            { blockId: asBlockId("a"), to: "recommended" },
-            { blockId: asBlockId("b"), to: "minor" },
-            { blockId: asBlockId("c"), to: targetSpec("2.0.0") },
-          ],
-        },
-        { check },
-      ),
-    );
-    expect(answer.blocks[0]).toMatchObject({
-      blockId: "a",
-      status: "failed",
-      to: { version: "2.0.0" },
-    });
-    expect(answer.blocks[0].reason).toBe(NEEDS_NEWER_APP_TEXT);
-    expect(answer.blocks[0].readiness).toBeUndefined();
-    expect(answer.blocks[1]).toMatchObject({ blockId: "b", status: "done" });
-    // A spec given explicitly is checked the same way.
-    expect(answer.blocks[2]).toMatchObject({ blockId: "c", status: "failed" });
-    expect(answer).toMatchObject({ done: 1, failed: 2 });
-    expect(calls.map((c) => c.blockId)).toEqual(["b"]);
-  });
-
-  test("a target on block API 1 fails before it is applied", async () => {
-    const { project, calls } = fakeProject([upgradable("a")]);
-    const check = checkerOf({ "2.0.0": { ...RUNNABLE, requiresModelAPIVersion: 1 } });
-    const answer = answerOf(await run(project, { all: "recommended" }, { check }));
-    expect(answer.blocks[0]).toMatchObject({
-      status: "failed",
-      reason: UNSUPPORTED_BLOCK_API_TEXT,
-    });
-    expect(calls).toEqual([]);
-  });
-
-  test("a target whose flags are not known is applied", async () => {
-    const { project, calls } = fakeProject([upgradable("a")]);
-    const check = checkerOf({ "2.0.0": NEWER_PFRAMES });
-    const answer = answerOf(
-      await run(project, { updates: [{ blockId: asBlockId("a"), to: "patch" }] }, { check }),
-    );
-    expect(answer.blocks[0]).toMatchObject({ status: "done", to: { version: "1.0.1" } });
-    expect(calls.map((c) => c.blockId)).toEqual(["a"]);
-  });
-
   test("any other failure of the middle layer fails the block with its message", async () => {
     const { project } = fakeProject([upgradable("a"), upgradable("b")], (blockId) => {
       if (blockId === "a") throw new Error("runtime too old");
@@ -583,7 +406,7 @@ describe("update_blocks", () => {
       order.push("update");
     });
     let release = () => {};
-    const earlier = writeQueueOf(project).run({ blockId: asBlockId("a") }, async () => {
+    const earlier = oneAtATime(project, asBlockId("a"), async () => {
       await new Promise<void>((resolve) => (release = resolve));
       order.push("earlier write");
     });
@@ -624,57 +447,14 @@ describe("update_blocks", () => {
     expect(answer.stoppedBy).toBe("timeout");
   });
 
-  test("a large batch keeps its answer in bounds, with counts and every failed or skipped block", async () => {
-    const total = 120;
-    const controller = new AbortController();
-    const blocks = Array.from({ length: total }, (_, i) =>
-      upgradable(`block-${i}`, { title: `${i} ${"long label ".repeat(50)}` }),
-    );
-    const { project: base } = fakeProject(blocks, (blockId) => {
-      const i = Number(blockId.slice("block-".length));
-      if (i === 100) controller.abort();
-      if (i % 6 === 0) throw new Error(`refused ${"because ".repeat(1000)}`);
+  test("labels and reasons are cut short", async () => {
+    const { project } = fakeProject([upgradable("a", { title: "label ".repeat(100) })], () => {
+      throw new Error(`refused ${"because ".repeat(100)}`);
     });
-    // Every updated block comes back blocked by 20 long messages of its model.
-    const project: UpdateBlocksProject = {
-      ...base,
-      getBlockReadiness: () => ({
-        getValue: async () => ({
-          args: {
-            type: "blocked",
-            issues: Array.from({ length: 20 }, (_, n) => ({
-              severity: "error" as const,
-              message: `issue ${n} ${"x".repeat(1000)}`,
-            })),
-          },
-          prerun: { type: "staged", issues: [] },
-          missingReferences: [],
-        }),
-      }),
-    };
-    const result = await run(project, { all: "recommended" }, { signal: controller.signal });
-    expect(result.content[0].text.length).toBeLessThan(RESULT_CHAR_LIMIT);
-    const answer = answerOf(result);
-    const failed = blocks.filter((_, i) => i <= 100 && i % 6 === 0).map((b) => b.id);
-    const skipped = blocks.slice(101).map((b) => b.id);
-    expect(answer).toMatchObject({
-      done: total - failed.length - skipped.length,
-      failed: failed.length,
-      skipped: skipped.length,
-      unchanged: 0,
-      stoppedBy: "aborted",
-    });
-    const ids = (status: string) =>
-      answer.blocks.filter((b) => b.status === status).map((b) => b.blockId);
-    expect(ids("failed")).toEqual(failed);
-    expect(ids("skipped")).toEqual(skipped);
-    expect(answer.omitted).toBeGreaterThan(0);
-    expect(answer.blocks.length + (answer.omitted ?? 0)).toBe(total);
-    expect(answer.note).toContain("list_block_updates");
-    for (const b of answer.blocks) {
-      expect(b.label?.length ?? 0).toBeLessThanOrEqual(UPDATE_LABEL_CHARS);
-      expect(b.reason?.length ?? 0).toBeLessThanOrEqual(UPDATE_REASON_CHARS);
-    }
+    const answer = answerOf(await run(project, { all: "recommended" }));
+    expect(answer.blocks[0].status).toBe("failed");
+    expect(answer.blocks[0].label?.length).toBeLessThanOrEqual(UPDATE_LABEL_CHARS);
+    expect(answer.blocks[0].reason?.length).toBeLessThanOrEqual(UPDATE_REASON_CHARS);
   });
 
   test("an updated block's readiness is its status and the first blockers, cut", async () => {
@@ -701,7 +481,6 @@ describe("update_blocks", () => {
     expect(readiness?.moreBlockers).toBe(5 - UPDATE_READINESS_BLOCKERS);
     for (const b of readiness?.blockers ?? [])
       expect(b.message.length).toBeLessThanOrEqual(UPDATE_BLOCKER_CHARS);
-    expect(answer.omitted).toBeUndefined();
   });
 
   test("progress counts the blocks and only grows", async () => {
@@ -715,7 +494,7 @@ describe("update_blocks", () => {
         },
       },
     };
-    const report = countProgressReporter(ctx);
+    const report = progressReporter(ctx, "Updating blocks", 1);
     const { project } = fakeProject([upgradable("a"), block("b"), upgradable("c")]);
     await run(
       project,
@@ -736,7 +515,6 @@ describe("update_blocks", () => {
     );
     expect(sent.map((p) => p.progress)).toEqual([1, 2, 3]);
     expect(sent.every((p) => p.total === 3)).toBe(true);
-    expect(countProgressReporter(undefined)).toBeUndefined();
   });
 
   test("refuses unclear input and unknown blocks before changing anything", async () => {
@@ -816,65 +594,6 @@ describe("update_blocks", () => {
     const { project, calls } = fakeProject([upgradable("a")]);
     await run(project, { updates: [{ blockId: asBlockId("a"), to: parsed }] });
     expect(calls[0].spec).toEqual(onBeta);
-  });
-
-  test("an address no registry reader can read fails nothing but its own block", async () => {
-    const { project, calls } = fakeProject([upgradable("a"), upgradable("b")], (blockId) => {
-      if (blockId === "a") throw new Error("Unknown protocol: ftp:");
-    });
-    const check = candidateChecker(registryFlagsLookup(fakeRegistries), () => true);
-    const answer = answerOf(
-      await run(
-        project,
-        {
-          updates: [
-            {
-              blockId: asBlockId("a"),
-              to: {
-                type: "from-registry-v2",
-                registryUrl: "ftp://example.test/",
-                id: { organization: "org", name: "block", version: "1.1.0" },
-              },
-            },
-            { blockId: asBlockId("b"), to: "minor" },
-          ],
-        },
-        { check },
-      ),
-    );
-    expect(answer.blocks.map((b) => [b.blockId, b.status])).toEqual([
-      ["a", "failed"],
-      ["b", "done"],
-    ]);
-    expect(answer.blocks[0].reason).toContain("Unknown protocol");
-    expect(calls.map((c) => c.blockId)).toEqual(["a", "b"]);
-  });
-
-  test("a target that cannot be checked fails its block only", async () => {
-    const { project, calls } = fakeProject([upgradable("a"), upgradable("b")]);
-    const check = async (spec: BlockPackSpecAny) => {
-      if (spec.type === "from-registry-v2" && spec.id.version === "1.0.1")
-        throw new Error("listing unreadable");
-      return { compatibility: "unknown" as const };
-    };
-    const answer = answerOf(
-      await run(
-        project,
-        {
-          updates: [
-            { blockId: asBlockId("a"), to: "patch" },
-            { blockId: asBlockId("b"), to: "minor" },
-          ],
-        },
-        { check },
-      ),
-    );
-    expect(answer.blocks.map((b) => [b.blockId, b.status])).toEqual([
-      ["a", "failed"],
-      ["b", "done"],
-    ]);
-    expect(answer.blocks[0].reason).toContain("listing unreadable");
-    expect(calls.map((c) => c.blockId)).toEqual(["b"]);
   });
 
   test("says so when no block has a recommended update", async () => {

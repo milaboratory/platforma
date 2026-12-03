@@ -21,11 +21,3 @@ export function isBlockInitParamsRejectedError(e: unknown): e is Error & { reaso
     typeof e.reason === "string"
   );
 }
-
-/**
- * Whether `e` is a `BlockStorageChangedError` (pl-middle-layer): a conditional write found the
- * block's storage changed; `currentStorage` is what it found.
- */
-export function isBlockStorageChangedError(e: unknown): e is Error & { currentStorage: unknown } {
-  return e instanceof Error && e.name === "BlockStorageChangedError" && "currentStorage" in e;
-}

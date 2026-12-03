@@ -33,12 +33,7 @@ export function unsupportedBlockApiResult(e: unknown) {
  */
 export function blockApiGuardResult(block: { featureFlags: BlockCodeFeatureFlags | undefined }) {
   if (block.featureFlags === undefined) return undefined;
-  return isOnSupportedBlockApi(block.featureFlags)
+  return checkBlockFlag(block.featureFlags, "requiresModelAPIVersion", SUPPORTED_BLOCK_API)
     ? undefined
     : errorResult(UNSUPPORTED_BLOCK_API_TEXT);
-}
-
-/** Whether a block pack with these feature flags is on {@link SUPPORTED_BLOCK_API}. */
-export function isOnSupportedBlockApi(featureFlags: BlockCodeFeatureFlags): boolean {
-  return checkBlockFlag(featureFlags, "requiresModelAPIVersion", SUPPORTED_BLOCK_API);
 }

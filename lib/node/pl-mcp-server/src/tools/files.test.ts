@@ -4,6 +4,7 @@ import type {
   StorageEntry,
   StorageHandle,
 } from "@milaboratories/pl-model-common";
+import { asProjectId, getFilePathFromHandle } from "@milaboratories/pl-model-common";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -11,7 +12,6 @@ import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import {
   clampRange,
   decodeContent,
-  type BlobOwnerHold,
   type FileBlobDriver,
   fileHandlesResult,
   type FileLsDriver,
@@ -24,6 +24,7 @@ import {
   PATTERN_TIME_BUDGET_MS,
   PatternError,
   parseBlobHandle,
+  type ProjectHold,
   READ_CONTENT_CHARS,
   READ_MAX_BYTES,
   readFileResult,
@@ -80,8 +81,8 @@ function fakeLs(remote: Record<string, RemoteEntry[]> = {}, files: Record<string
       return file.length;
     },
     getLocalFileContent: async (h, range) => {
-      const file = files[h];
-      if (file === undefined) throw new Error("no file");
+      // A handle made for a path names a file on disk.
+      const file = files[h] ?? (await fs.readFile(getFilePathFromHandle(h)));
       const from = range?.offset ?? 0;
       return new Uint8Array(file.subarray(from, from + (range?.length ?? file.length)));
     },
@@ -388,14 +389,7 @@ describe("read_file", () => {
     expect(Buffer.from(r.base64, "base64")).toEqual(Buffer.from([0xa9, 0x20, 0x7a]));
   });
 
-  test("a text read inside a run of stray continuation bytes skips none", async () => {
-    const h = uploadHandle("/data/u.bin");
-    const { ls } = fakeLs({}, { [h]: Buffer.from([0x41, 0x80, 0x80, 0x41]) });
-    const r = out(await readFileResult(ls, noBlob, { handle: h, offset: 2 }, signal));
-    expect(r).toMatchObject({ offset: 2, bytesRead: 2, encoding: "binary" });
-  });
-
-  test("text reads a byte at a time walk the file to its end", async () => {
+  test("text reads of the shortest length walk the file to its end in whole characters", async () => {
     const h = uploadHandle("/data/u.txt");
     const content = Buffer.from("aé z😀!");
     const { ls } = fakeLs({}, { [h]: content });
@@ -409,14 +403,15 @@ describe("read_file", () => {
       offset = r.nextOffset;
     }
     expect(seen.map((s) => s.text).join("")).toBe("aé z😀!");
-    expect(seen.map((s) => s.offset)).toEqual([0, 1, 3, 4, 5, 9]);
+    // A length of 1 reads 4 bytes, the longest character; one cut at the end is left for the next.
+    expect(seen.map((s) => s.offset)).toEqual([0, 4, 5, 9]);
   });
 
   test("a read that starts inside a character reports where it really started", async () => {
     const h = uploadHandle("/data/u.txt");
     const { ls } = fakeLs({}, { [h]: Buffer.from("aé z") });
     const r = out(await readFileResult(ls, noBlob, { handle: h, offset: 2, length: 1 }, signal));
-    expect(r).toMatchObject({ offset: 3, bytesRead: 1, text: " ", nextOffset: 4 });
+    expect(r).toMatchObject({ offset: 3, bytesRead: 2, text: " z", eof: true });
   });
 
   test("an upload:// handle is read through the ls driver", async () => {
@@ -474,8 +469,8 @@ describe("read_file", () => {
   test("a blob is read holding the project that gave it; a path or an upload is not", async () => {
     const holds: string[] = [];
     let holding = false;
-    const hold: BlobOwnerHold = async (handle, read) => {
-      holds.push(handle);
+    const hold: ProjectHold = async (projectId, read) => {
+      holds.push(projectId);
       holding = true;
       try {
         return await read();
@@ -494,10 +489,14 @@ describe("read_file", () => {
     const { ls } = fakeLs();
     const handle = "blob+remote://download/PlBlob/1/42/sig/10#signature";
 
-    const r = out(await readFileResult(ls, blob, { handle, length: 4 }, signal, hold));
+    const projectId = asProjectId("p1");
+    const r = out(await readFileResult(ls, blob, { handle, projectId, length: 4 }, signal, hold));
     expect(r).toMatchObject({ source: "blob", bytesRead: 4, text: "BBBB" });
     out(await readFileResult(ls, noBlob, { path: path.join(dir, "notes.txt") }, signal, hold));
-    expect(holds).toEqual([handle]);
+    expect(holds).toEqual([projectId]);
+    expect(out(await readFileResult(ls, blob, { handle }, signal, hold))).toMatch(
+      /^ERROR: A blob handle is read with `projectId`/,
+    );
   });
 
   test("other strings and both or neither of path and handle are errors", async () => {
@@ -510,68 +509,32 @@ describe("read_file", () => {
 });
 
 describe("decoding", () => {
-  test("a character cut by the range end is read to its end", () => {
-    const bytes = Buffer.from("aé z"); // 61 c3 a9 20 7a
-    expect(decodeContent(bytes, 2)).toEqual({
+  test("a character cut by the range end is left for the next read, unless the file ends there", () => {
+    const bytes = Buffer.from("aé z").subarray(0, 2); // 61 c3
+    expect(decodeContent(bytes)).toEqual({
       encoding: "utf-8",
-      text: "aé",
+      text: "a",
       skippedBytes: 0,
-      usedBytes: 3,
+      usedBytes: 1,
     });
-    // One byte asked, and it starts a two-byte character: the read still advances.
-    expect(decodeContent(bytes.subarray(1), 1)).toMatchObject({ text: "é", usedBytes: 2 });
+    expect(decodeContent(bytes, { atEnd: true })).toEqual({ encoding: "binary", usedBytes: 2 });
   });
 
   test("a range that starts inside a character starts after it", () => {
     const bytes = Buffer.from("é z"); // c3 a9 20 7a
-    expect(decodeContent(bytes.subarray(1), 1, bytes.subarray(0, 1))).toEqual({
+    expect(decodeContent(bytes.subarray(1), { skipLead: true, atEnd: true })).toEqual({
       encoding: "utf-8",
-      text: " ",
+      text: " z",
       skippedBytes: 1,
-      usedBytes: 1,
+      usedBytes: 2,
     });
     const emoji = Buffer.from("😀x"); // f0 9f 98 80 78
-    expect(decodeContent(emoji.subarray(1), 1, emoji.subarray(0, 1))).toMatchObject({
+    expect(decodeContent(emoji.subarray(1), { skipLead: true })).toMatchObject({
       text: "x",
       skippedBytes: 3,
     });
-    expect(decodeContent(emoji.subarray(3), 1, emoji.subarray(0, 3))).toMatchObject({
-      text: "x",
-      skippedBytes: 1,
-    });
-  });
-
-  test("leading continuation bytes are skipped only when the bytes before begin their character", () => {
-    // At the start of the file: nothing before, nothing skipped; not UTF-8, so binary.
+    // At the start of the file nothing is skipped: not UTF-8, so binary.
     expect(decodeContent(Buffer.from([0x80, 0x41]))).toEqual({ encoding: "binary", usedBytes: 2 });
-    // Before them is no character they finish: binary, none skipped.
-    expect(decodeContent(Buffer.from([0x80, 0x41]), 2, Buffer.from([0x41]))).toEqual({
-      encoding: "binary",
-      usedBytes: 2,
-    });
-    // A lead byte whose character would be longer than the bytes there.
-    expect(decodeContent(Buffer.from([0xa9, 0x80, 0x41]), 3, Buffer.from([0xc3]))).toEqual({
-      encoding: "binary",
-      usedBytes: 3,
-    });
-    // An invalid sequence (an overlong form) is not a character to finish.
-    expect(decodeContent(Buffer.from([0x80, 0x41]), 2, Buffer.from([0xc0]))).toEqual({
-      encoding: "binary",
-      usedBytes: 2,
-    });
-  });
-
-  test("a range end extends only to finish a valid character", () => {
-    // 0xc3 then a non-continuation byte: nothing to finish, invalid, binary of the asked bytes.
-    expect(decodeContent(Buffer.from([0x61, 0xc3, 0x41]), 2)).toEqual({
-      encoding: "binary",
-      usedBytes: 2,
-    });
-    // ed a0 80 is a surrogate, not a character: not extended into, binary.
-    expect(decodeContent(Buffer.from([0x61, 0xed, 0xa0, 0x80]), 2)).toEqual({
-      encoding: "binary",
-      usedBytes: 2,
-    });
   });
 
   test("NUL bytes or invalid UTF-8 make it binary", () => {
@@ -580,8 +543,13 @@ describe("decoding", () => {
       encoding: "binary",
       usedBytes: 3,
     });
-    // Binary content is the asked bytes, not the extra ones read past them.
-    expect(decodeContent(Buffer.from([1, 2, 0, 3, 4, 5]), 4).usedBytes).toBe(4);
+    // An invalid sequence inside the range: binary, all of it.
+    expect(decodeContent(Buffer.from([0x61, 0xc3, 0x41]))).toEqual({
+      encoding: "binary",
+      usedBytes: 3,
+    });
+    // ed a0 80 is a surrogate, not a character.
+    expect(decodeContent(Buffer.from([0x61, 0xed, 0xa0, 0x80])).encoding).toBe("binary");
   });
 
   test("ranges and blob handles", () => {

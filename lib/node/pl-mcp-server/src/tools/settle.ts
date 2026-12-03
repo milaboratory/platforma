@@ -1,9 +1,7 @@
 import { asBlockId, type BlockId } from "@milaboratories/pl-model-common";
-import type { AuthorMarker } from "./types";
 
 /** What {@link awaitBlockSettled} reads of a block state. */
 export type SettleBlockState = {
-  author?: AuthorMarker | undefined;
   outputs?: Record<string, unknown> | undefined;
 };
 
@@ -32,12 +30,6 @@ export type SettleOptions = {
   timeoutMs: number;
   /** Ends the wait early: the request was cancelled. */
   signal?: AbortSignal;
-  /**
-   * The marker of a write to wait for: outputs count only once the block state carries it. A state
-   * carrying a later write (of this server or anybody else) ends the expectation: `superseded`.
-   * Leave it out when nothing was written (a skipped write, a new block).
-   */
-  expectAuthor?: AuthorMarker;
   /**
    * Wait for the block's run as well: a running block is not settled, and a block that is not
    * calculated or is in limbo ends the wait (`stoppedBy`).
@@ -84,8 +76,6 @@ export type SettleResult<S extends SettleBlockState> = {
   waitingOnStatus?: string;
   /** The blocks above that are running. */
   runningUpstreams: BlockId[];
-  /** A later write replaced the one the wait was for; the outputs are those of the later one. */
-  superseded?: true;
 };
 
 /** The shortest time one look at the block takes, so a computable that changes all the time does not spin. */
@@ -171,8 +161,6 @@ async function settleLoop<S extends SettleBlockState>(
   signal: AbortSignal,
 ): Promise<SettleResult<S>> {
   const computable = project.getBlockState(blockId);
-  let expectAuthor = options.expectAuthor;
-  let superseded = false;
 
   for (;;) {
     const iterationStart = Date.now();
@@ -210,34 +198,18 @@ async function settleLoop<S extends SettleBlockState>(
       pendingOutputs,
       ...(waitingOn !== undefined ? { waitingOn, waitingOnStatus: markerStatus } : {}),
       runningUpstreams,
-      ...(superseded ? { superseded: true as const } : {}),
     });
 
     if (overview !== undefined && block === undefined) return result(false, "block-gone");
-
-    if (expectAuthor !== undefined) {
-      const seen = compareAuthor(full.value.author, expectAuthor);
-      if (seen === "later") {
-        superseded = true;
-        expectAuthor = undefined;
-      }
-    }
-    const authorSeen =
-      expectAuthor === undefined || compareAuthor(full.value.author, expectAuthor) === "same";
 
     if (options.waitForRun && status === "NotCalculated") return result(false, "not-calculated");
     if (options.waitForRun && status === "Limbo") return result(false, "limbo");
     const runPending = options.waitForRun && status === "Running";
 
-    if (
-      authorSeen &&
-      !runPending &&
-      full.value.outputs !== undefined &&
-      pendingOutputs.length === 0
-    )
+    if (!runPending && full.value.outputs !== undefined && pendingOutputs.length === 0)
       return result(true);
 
-    if (authorSeen && !runPending && pendingOutputs.length > 0 && upstreamHalt !== undefined)
+    if (!runPending && pendingOutputs.length > 0 && upstreamHalt !== undefined)
       return result(false, upstreamHalt);
 
     if (signal.aborted) return result(false, options.signal?.aborted ? "aborted" : "timeout");
@@ -274,21 +246,6 @@ export function upstreamOfMarker(marker: string | undefined): BlockId | undefine
   return id === undefined ? undefined : asBlockId(id);
 }
 
-/**
- * How the author marker of a block state compares to the marker of an expected write: the same
- * write, an `earlier` one (the state has not caught up yet, or nobody marked it), or a `later` one
- * (a later write of the same writer, or a write of another writer).
- */
-export function compareAuthor(
-  actual: AuthorMarker | undefined,
-  expected: AuthorMarker,
-): "same" | "earlier" | "later" {
-  if (actual === undefined) return "earlier";
-  if (actual.authorId !== expected.authorId) return "later";
-  if (actual.localVersion < expected.localVersion) return "earlier";
-  return actual.localVersion === expected.localVersion ? "same" : "later";
-}
-
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     const timer = setTimeout(done, ms);
@@ -322,32 +279,28 @@ export type WaitContext = {
 const PROGRESS_INTERVAL_MS = 5000;
 
 /**
- * Returns a progress callback for {@link SettleOptions.onProgress} that sends a progress
- * notification at most every {@link PROGRESS_INTERVAL_MS}, when the request asked for progress
- * (carries a `progressToken`); `undefined` otherwise. Progress counts milliseconds waited; a
- * call with no more time waited than the last one sent sends nothing, so the progress a client
- * sees only grows. `message` is the default text; a call may give its own (a later phase of the
- * same wait).
+ * Returns a progress callback (for {@link SettleOptions.onProgress} and the like) that sends a
+ * progress notification once the progress grew by at least `step` since the last one sent, when
+ * the request asked for progress (carries a `progressToken`); `undefined` otherwise. By default
+ * progress counts milliseconds waited, sent at most every {@link PROGRESS_INTERVAL_MS}; a count
+ * of items takes a `step` of 1. The progress a client sees only grows. `message` is the default
+ * text; a call may give its own (a later phase of the same wait).
  */
 export function progressReporter(
   ctx: WaitContext | undefined,
   message: string,
-): ((elapsedMs: number, timeoutMs: number, phase?: string) => void) | undefined {
+  step: number = PROGRESS_INTERVAL_MS,
+): ((progress: number, total: number, phase?: string) => void) | undefined {
   const token = ctx?.mcpReq._meta?.progressToken;
   if (ctx === undefined || token === undefined) return undefined;
   let lastSent = 0;
-  return (elapsedMs, timeoutMs, phase) => {
-    if (elapsedMs - lastSent < PROGRESS_INTERVAL_MS) return;
-    lastSent = elapsedMs;
+  return (progress, total, phase) => {
+    if (progress - lastSent < step) return;
+    lastSent = progress;
     ctx.mcpReq
       .notify({
         method: "notifications/progress",
-        params: {
-          progressToken: token,
-          progress: elapsedMs,
-          total: timeoutMs,
-          message: phase ?? message,
-        },
+        params: { progressToken: token, progress, total, message: phase ?? message },
       })
       .catch(() => {
         // the client went away; the wait ends on the abort signal
