@@ -98,3 +98,30 @@ test("beginSSOLogin rejects an id no configured method carries, and reports no S
     expect(isUnimplementedError(e)).toBe(true);
   }
 });
+
+test("refresh a given token without a session", async () => {
+  const testConfig = getTestConfig();
+  if (testConfig.test_user === undefined || testConfig.test_password === undefined) {
+    console.log("skipped");
+    return;
+  }
+  const client = await UnauthenticatedPlClient.build(plAddressToTestConfig(testConfig.address));
+  if (!client.hasCapability("auth:v2")) {
+    console.log("skipped: no auth:v2");
+    return;
+  }
+  const { jwtToken } = await client.login(testConfig.test_user, testConfig.test_password);
+  expect(jwtToken).toBeDefined();
+  const claims = (t: string) => JSON.parse(Buffer.from(t.split(".")[1], "base64url").toString());
+
+  // iat has a resolution of one second; wait so the new token differs.
+  await new Promise((r) => setTimeout(r, 1100));
+  const renewed = await client.refreshToken(jwtToken!);
+  expect(renewed.jwtToken).not.toBe(jwtToken);
+  expect(claims(renewed.jwtToken!).sid).toBe(claims(jwtToken!).sid);
+  expect(claims(renewed.jwtToken!).iat).toBeGreaterThan(claims(jwtToken!).iat);
+
+  await expect(client.refreshToken(jwtToken!.slice(0, -3) + "AAA")).rejects.toThrow(
+    UnauthenticatedError,
+  );
+});

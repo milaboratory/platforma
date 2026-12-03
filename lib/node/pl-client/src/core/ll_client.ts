@@ -815,12 +815,14 @@ export class LLPlClient implements WireClientProviderFactory {
     }
   }
 
-  /** Refresh the current JWT, preserving session id and role. */
-  public async refreshToken(opts: { ttlSeconds?: bigint } = {}): Promise<string> {
+  /** Refresh a JWT, preserving session id and role. Refreshes `opts.token` when given, otherwise
+   * the JWT of this client. The backend accepts the call without authentication: the token in the
+   * request body is the credential. */
+  public async refreshToken(opts: { ttlSeconds?: bigint; token?: string } = {}): Promise<string> {
     const cl = this.clientProvider.get();
     const ttl = opts.ttlSeconds ?? BigInt(this.conf.authTTLSeconds);
     const currentToken = notEmpty(
-      this.authInformation?.jwtToken,
+      opts.token ?? this.authInformation?.jwtToken,
       "refreshToken called without a current JWT",
     );
 

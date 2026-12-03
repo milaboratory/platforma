@@ -1,5 +1,70 @@
 # @milaboratories/pl-mcp-server
 
+## 53.1.0
+
+### Minor Changes
+
+- 7a593fe: MCP server: a log of what it does. With the new `PlMcpServerOptions.logger` (a `MiLogger`) the server writes one `mcp-call` line per tool call (call id, tool, project and block ids, size of the arguments and of the content of the result, duration, outcome, calls in flight, commit conflicts of the backend client during the call), a second line with the error (stacks and causes included) for a call that threw or returned an error, a warning for a call over 5 s and for a wait that ran out of time, errors that happen outside tool handlers, and its start and stop. The call line holds of the arguments only their size, their top-level names and the project and block ids; the error of a failed call is written as it is. The secret of the URL and the values of secret arguments (`password` and the like) are replaced with `<secret>` in every line. Without a logger the server writes nothing, as before.
+
+### Patch Changes
+
+- 7c18f1c: A failed `transform` now reports the actual error (`SyntaxError: ...`, `ReferenceError: ...`, the thrown value) instead of `[object Object]`. A transform that does not parse gets a hint on writing several statements as one expression, and one stopped by the timeout says that it timed out and after how many milliseconds. An error with neither a name nor a message reads `Error`.
+
+## 53.0.0
+
+### Minor Changes
+
+- d71bf58: MCP: create a block from initialization params.
+
+  - `add_block` takes `params` (the initialization params of the block's kind), `blockIds` (ids used inside the params mapped to block ids of the project) and `before`, and accepts a block kind reference as `spec`. It adds only blocks on the current block API; a refused block creates nothing. The record-typed arguments `params` and `blockIds` carry `propertyNames: {"type":"string"}` in their advertised schema.
+  - New tool `get_block_params` returns a block's configuration as its kind's initialization params.
+  - `Project.addBlock` takes `AddBlockOps` (`init`, `requireModelAPIVersion`); new `Project.getBlockInitializationParams`. Both take block ids as `BlockId` (pl-model-common): `init.blockIds` maps to `BlockId` values.
+  - New error `BlockInitParamsRejectedError`.
+
+### Patch Changes
+
+- Updated dependencies [d71bf58]
+  - @milaboratories/pl-middle-layer@2.9.0
+
+## 52.1.0
+
+### Minor Changes
+
+- 027e706: MCP: the server is built on the v2 MCP SDK and speaks protocol revision 2026-07-28. Clients of the 2025 revisions keep working.
+
+  - Every request is answered on its own: there are no sessions and no `Mcp-Session-Id` header, for clients of any revision. A session id a client kept from an earlier run of the application is ignored instead of being refused. `GET` and `DELETE` on the endpoint answer 405.
+  - All writes made through one server instance carry one author id, whichever client made them, with a `localVersion` that grows across them. Before, each session had its own id and counter.
+  - The advertised tool input schemas are JSON Schema 2020-12 instead of draft-07, no longer carry `additionalProperties: false`, and integer arguments state the safe-integer range. Tools no longer carry `execution.taskSupport`. The server says its tool list does not change (`tools.listChanged: false`).
+  - A call to a tool the server does not have is answered with a protocol error (-32602) instead of an error result.
+  - The record-typed argument `set_block_data.data` carries `propertyNames: {"type":"string"}` in its advertised schema.
+  - The text of an input validation error differs. It is still an error result of the tool: `Input validation error: Invalid arguments for tool open_project: projectId: Invalid input: expected string, received number`, where it was `MCP error -32602: Input validation error: Invalid arguments for tool open_project: Expected string, received number at projectId`.
+  - The answer to a tool call is an event stream with a keep-alive comment every 15 seconds, for clients of any revision, so a call that takes minutes does not time out on the client.
+  - A call still being answered when `stop()` is called ends for its client with a reset connection instead of an empty stream. `stop()` does not wait for such calls, as before.
+  - The callbacks take the project id as `ProjectId` (pl-model-common) instead of `string`: `onProjectCreated`, `onProjectOpened`, `onProjectClosed`, `onProjectDeleted`, `selectBlock` and the `target` of `executeJavaScript`. Their block id is `BlockId` (pl-model-common), also exported from this package. A callback written for `string` still fits.
+
+- 263fc3f: MCP: every tool declares a title and all four behaviour hints (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`); the server sends instructions with the order of work and reports the package version instead of `0.1.0`. Short tool descriptions are rewritten to say what the tool is for.
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.8.10
+- @platforma-sdk/model@1.96.1
+
+## 52.0.0
+
+### Patch Changes
+
+- Updated dependencies [0f8e73f]
+  - @platforma-sdk/model@1.95.0
+  - @milaboratories/pl-middle-layer@2.8.9
+
+## 51.0.0
+
+### Patch Changes
+
+- Updated dependencies [a8e8cbd]
+  - @platforma-sdk/model@1.94.0
+  - @milaboratories/pl-middle-layer@2.8.6
+
 ## 50.0.0
 
 ### Patch Changes

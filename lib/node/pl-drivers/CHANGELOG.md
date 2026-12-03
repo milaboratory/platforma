@@ -1,5 +1,50 @@
 # @milaboratories/pl-drivers
 
+## 2.1.4
+
+### Patch Changes
+
+- @milaboratories/pl-tree@1.18.13
+
+## 2.1.3
+
+### Patch Changes
+
+- Updated dependencies [6829a2c]
+  - @milaboratories/pl-model-common@1.60.0
+  - @milaboratories/pl-client@3.28.2
+  - @milaboratories/pl-tree@1.18.12
+
+## 2.1.2
+
+### Patch Changes
+
+- Updated dependencies [0f8e73f]
+  - @milaboratories/pl-model-common@1.59.0
+  - @milaboratories/pl-client@3.28.1
+  - @milaboratories/pl-tree@1.18.11
+
+## 2.1.1
+
+### Patch Changes
+
+- Updated dependencies [2bcfded]
+  - @milaboratories/pl-client@3.28.0
+  - @milaboratories/pl-tree@1.18.10
+
+## 2.1.0
+
+### Minor Changes
+
+- a8e8cbd: getLogHandle on a `StreamCollection/1` (the `fileStreams` entry of an exec with fallbacks) returns a composite log handle: every attempt's log in order, each failed attempt followed by a delimiter line built from its outcome (`--- attempt 0 (root) failed: SoftwareError, exit code 2 ---`), the last attempt live while it runs. `readText` and `lastLines` read it as one text, with offsets in the joined text. The handle keeps the `log+live://` / `log+ready://` prefixes, so `PlLogView` and `isLiveLog` work unchanged; `isCompositeLogHandle` tells it apart. A bare `StreamManager/2` gets the same handle as before. A stream whose file the run never wrote (the workflow SDK sets a JSON stand-in as its final content) reads as no log.
+
+### Patch Changes
+
+- Updated dependencies [a8e8cbd]
+  - @milaboratories/pl-model-common@1.58.0
+  - @milaboratories/pl-client@3.27.2
+  - @milaboratories/pl-tree@1.18.9
+
 ## 2.0.10
 
 ### Patch Changes
