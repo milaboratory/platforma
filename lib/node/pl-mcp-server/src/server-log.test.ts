@@ -1,5 +1,6 @@
 import type { MiLogger } from "@milaboratories/helpers";
 import type { ProjectId } from "@milaboratories/pl-model-common";
+import { inspect } from "node:util";
 import { describe, expect, test } from "vitest";
 import type { McpInstanceId } from "./server";
 import type { ServerLogOptions, TxCounters } from "./server-log";
@@ -611,6 +612,62 @@ describe("a secret argument", () => {
     );
 
     expect(everything()).toContain("\n<secret> nested-value 17");
+  });
+});
+
+describe("a secret with a backslash or a quote", () => {
+  const passwords = ["back\\sl\\ash-pass", "it's-a-pass", 'say-"hi"-pass', `a\\b'c"d\`e-pass`];
+
+  test.each(passwords)(
+    "%s never reaches any line, escaped or not, from an error's properties and its cause",
+    async (password) => {
+      const { log, everything, returning, throwing } = logOnManualClock();
+      const args = { login: "someone", password };
+
+      await log.run(
+        "connect_to_server",
+        args,
+        returning(errorResult(JSON.stringify({ login: "someone", password }))),
+      );
+      await expect(
+        log.run(
+          "connect_to_server",
+          args,
+          throwing(
+            Object.assign(
+              new Error(`Cannot connect with ${password}`, {
+                cause: Object.assign(new Error(`refused: ${password}`), {
+                  request: { password },
+                }),
+              }),
+              { password, details: { password } },
+            ),
+          ),
+        ),
+      ).rejects.toThrow();
+
+      const written = everything();
+      for (const form of [
+        password,
+        JSON.stringify(password).slice(1, -1),
+        inspect(password).slice(1, -1),
+      ])
+        expect(written).not.toContain(form);
+      // No part of it is left either.
+      expect(written).not.toContain("-pass");
+      expect(written).toContain("Cannot connect with <secret>");
+      expect(written).toContain("refused: <secret>");
+    },
+  );
+
+  test("given to the log is replaced in an error's properties too", () => {
+    const secret = "se\\cr'et\"value";
+    const { log, everything } = logOnManualClock({ secrets: [secret] });
+
+    log.sdkError(Object.assign(new Error(`bad /${secret}/mcp`), { url: `/${secret}/mcp` }));
+
+    expect(everything()).not.toContain("value");
+    expect(everything()).toContain("/<secret>/mcp");
   });
 });
 
