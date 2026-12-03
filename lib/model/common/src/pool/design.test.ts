@@ -204,7 +204,8 @@ describe("designAnalyses", () => {
     expect(of(designAnalyses(roots))).toEqual([["panel:IMM", "trajectory:A"], ["panel:NAIVE"]]);
   });
 
-  test("a trajectory the arms of two panels name joins the first of them", () => {
+  test("a trajectory the arms of two panels name is a member of both", () => {
+    // a panel below another on one path: each compares its own arms over the same trajectory
     const twice: ExperimentDesignData = {
       ...data,
       trajectories: { "trajectory:A": { positions: [["A"], ["B"]], pieceOf: [null, null] } },
@@ -219,7 +220,10 @@ describe("designAnalyses", () => {
         },
       },
     };
-    expect(of(designAnalyses(twice))).toEqual([["panel:1", "trajectory:A"], ["panel:2"]]);
+    expect(of(designAnalyses(twice))).toEqual([
+      ["panel:1", "trajectory:A"],
+      ["panel:2", "trajectory:A"],
+    ]);
   });
 
   test("a partition, and a trajectory no panel covers, each stand alone", () => {

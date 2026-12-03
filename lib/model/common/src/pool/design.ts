@@ -309,7 +309,9 @@ export function designTensorSamples(
  * or a single tensor that no panel covers.
  *
  * A block filters these to the ones it can run; it does not regroup them. Enrichment keeps the
- * panels and the lone trajectories, a sort block wants the partitions.
+ * panels and the lone trajectories, a sort block wants the partitions. A trajectory is listed
+ * once per panel it runs through, so analyses can share members, and a block that runs every
+ * analysis decides what a shared one means to it.
  */
 export type DesignAnalysis = {
   /** The panel the members hang off, where one covers them. First in `tensors`. */
@@ -327,7 +329,8 @@ export type DesignAnalysis = {
  * is not published, and widening this rule later needs no schema change.
  *
  * Separate roots of one design never join, which is what keeps a ratio from crossing two
- * libraries. A trajectory named by the arms of two panels joins the first of them.
+ * libraries. A trajectory named by the arms of two panels, as one panel below another on the
+ * same path, is a member of both.
  */
 export function designAnalyses(data: ExperimentDesignData): DesignAnalysis[] {
   const id = (
@@ -338,16 +341,17 @@ export function designAnalyses(data: ExperimentDesignData): DesignAnalysis[] {
   const covered = new Set<string>();
   for (const tensor of Object.keys(data.panels)) {
     const panel = id("panel", tensor);
-    const through: DesignTensorLocalKey[] = [];
+    const through = new Set<string>();
     for (const arm of data.panels[tensor]!.arms) {
       for (const trajectory of arm.trajectories) {
-        if (data.trajectories[trajectory] === undefined) continue;
-        if (covered.has(trajectory)) continue;
-        covered.add(trajectory);
-        through.push(id("trajectory", trajectory));
+        if (data.trajectories[trajectory] !== undefined) through.add(trajectory);
       }
     }
-    out.push({ panel, tensors: [panel, ...through] });
+    for (const trajectory of through) covered.add(trajectory);
+    out.push({
+      panel,
+      tensors: [panel, ...[...through].map((trajectory) => id("trajectory", trajectory))],
+    });
   }
   for (const tensor of Object.keys(data.trajectories)) {
     if (!covered.has(tensor)) out.push({ tensors: [id("trajectory", tensor)] });
