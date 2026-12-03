@@ -75,7 +75,6 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
     async ({ projectId, blockId, transform, transformTimeout }) => {
       return await ctx.withProject(projectId, async (project) => {
         const state = await project.getBlockState(blockId).getValue();
-        ctx.rememberHandles(projectId, state.outputs);
         const data = deriveDataFromStorage(state.blockStorage);
         if (transform) {
           try {

@@ -165,8 +165,6 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
             "Block has no outputs yet.",
             "The block may not have been run. Use get_project_overview to check its calculationStatus, then run_block if needed.",
           );
-        ctx.rememberHandles(projectId, state.outputs);
-
         const outputs = state.outputs as Record<string, { ok?: boolean; value?: unknown }>;
         const driver = ctx.requireMl().internalDriverKit.pFrameDriver;
         const cache = new Map<string, unknown>();
@@ -193,14 +191,15 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
       description:
         "List all columns in a PFrame with their specs. Use get_block_outputs first to find the PFrame handle.",
       inputSchema: z.object({
+        projectId: projectIdInput.describe("Project the handle came from"),
         pFrameHandle: pFrameHandleInput.describe(
           "PFrame handle (64-char hex hash from get_block_outputs)",
         ),
       }),
     },
-    async ({ pFrameHandle }) => {
-      // The handle lives as long as a project it came from stays loaded: the read holds one.
-      return await ctx.withHandleProject(pFrameHandle, async () => {
+    async ({ projectId, pFrameHandle }) => {
+      // The handle lives as long as its project stays loaded: the read holds it.
+      return await ctx.withProject(projectId, async () => {
         const pFrameDriver = ctx.requireMl().internalDriverKit.pFrameDriver;
         let columns;
         try {
@@ -236,6 +235,7 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
         "Query data from a PTable. Returns rows as arrays of values. Use get_block_outputs first to find the PTable handle. " +
         "Use `transform` to process results server-side and return only what you need.",
       inputSchema: z.object({
+        projectId: projectIdInput.describe("Project the handle came from"),
         pTableHandle: pTableHandleInput.describe(
           "PTable handle (64-char hex hash from get_block_outputs)",
         ),
@@ -267,9 +267,18 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
           .describe("Timeout in ms for transform evaluation (default 5000)."),
       }),
     },
-    async ({ pTableHandle, columns, offset, limit, maxLimit, transform, transformTimeout }) => {
-      // The handle lives as long as a project it came from stays loaded: the read holds one.
-      return await ctx.withHandleProject(pTableHandle, async () => {
+    async ({
+      projectId,
+      pTableHandle,
+      columns,
+      offset,
+      limit,
+      maxLimit,
+      transform,
+      transformTimeout,
+    }) => {
+      // The handle lives as long as its project stays loaded: the read holds it.
+      return await ctx.withProject(projectId, async () => {
         const pFrameDriver = ctx.requireMl().internalDriverKit.pFrameDriver;
         const handle = pTableHandle;
 
