@@ -3,9 +3,7 @@ import {
   Annotation,
   canonicalizeJson,
   getAxisId,
-  getNormalizedAxesList,
   isBooleanExpression,
-  LinkerMap,
   readAnnotation,
   type AxisId,
   type AxisSpec,
@@ -201,10 +199,7 @@ export interface TableJoin {
   columns: PoolColumn[];
 }
 
-/**
- * The pool columns a table is built from, by id: the columns it names, and the linker columns of
- * each discovered one. `undefined` for an id that is no column of the pool.
- */
+/** The pool columns a table is built from, by id; `undefined` for an id that is no column of the pool. */
 export type TableColumnLookup = (id: ColumnUniversalId) => PoolColumn | undefined;
 
 /**
@@ -215,8 +210,9 @@ export type TableColumnLookup = (id: ColumnUniversalId) => PoolColumn | undefine
  * come after the join is built ({@link filterAndSortTable}), since only the built join tells the
  * axes its rows are over; the filter's size is checked here, before anything is built.
  *
- * @throws {TableRequestError} for a column not in the pool or named twice, columns that share no
- *   axis to join on, and a filter over the limits
+ * @throws {TableRequestError} for a column not in the pool or named twice, and a filter over the
+ *   limits. Columns that share no axis to join on are refused by the engine when it builds the
+ *   table.
  */
 export function createTableJoin(request: TableRequest, lookUp: TableColumnLookup): TableJoin {
   const primary = lookUpAll(request.columns, lookUp);
@@ -238,7 +234,6 @@ export function createTableJoin(request: TableRequest, lookUp: TableColumnLookup
       `Column ${twice.join(", ")} is named twice.`,
       "Name each column once, in `columns` or in `secondary`.",
     );
-  checkJoin(primary.found, secondary.found, lookUp);
   if (request.filter !== undefined) {
     const nodes = countNodes(request.filter);
     if (nodes > MAX_FILTER_NODES)
@@ -318,17 +313,6 @@ function lookUpAll(ids: readonly ColumnUniversalId[], lookUp: TableColumnLookup)
   return { found, unknown };
 }
 
-/**
- * What joins axes, for {@link checkJoin}: two axes join when their name, type and domain are the
- * same. `contextDomain` is left out: it is matched by kinship (subset, superset, overlap), not
- * equality, and the engine refuses what it cannot join.
- */
-function joinKey(axis: AxisSpec): string {
-  const id = getAxisId(axis);
-  const domain = Object.entries(id.domain ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  return JSON.stringify([id.name, id.type, domain]);
-}
-
 function axisText(axis: AxisSpec): string {
   const domain = axis.domain !== undefined && Object.keys(axis.domain).length > 0;
   const context = axis.contextDomain !== undefined && Object.keys(axis.contextDomain).length > 0;
@@ -346,112 +330,6 @@ function columnText(c: PoolColumn): string {
 const JOIN_HINT =
   "Columns join on their common axes: the same name, type and domain. list_pool_columns shows " +
   "each column's axes; pick columns over the same axis, or build a table per group.";
-
-/**
- * The axes the rows of `c`'s query are over, as the engine makes them: a column's own axes, or,
- * for a discovered id, the axes after each `linkerJoin` of its path, innermost first. A linker
- * join joins the linker with the rows inside it and projects out the linker's one side, the group
- * of the linker's axes those rows join on; the linker's other side takes its place. When a linker
- * is not found, or it is not clear which of its sides the rows join on, its axes are all kept, so
- * the check lets the engine decide rather than refuse a join that may be good.
- */
-function rowAxes(c: PoolColumn, lookUp: TableColumnLookup): AxisSpec[] {
-  let axes: AxisSpec[] = c.spec.axesSpec;
-  for (const id of [...(c.path ?? [])].reverse()) {
-    const linker = lookUp(id)?.spec.axesSpec;
-    if (linker === undefined) return [...axes, ...(c.path ?? []).flatMap(axesOf(lookUp))];
-    const inner = new Set(axes.map(joinKey));
-    const sides = LinkerMap.getAxesGroups(getNormalizedAxesList(linker)).filter((g) =>
-      g.some((a) => inner.has(joinKey(a))),
-    );
-    const oneSide = new Set(sides.length === 1 ? sides[0].map(joinKey) : []);
-    const seen = new Set<string>();
-    axes = [...linker, ...axes].filter((a) => {
-      const key = joinKey(a);
-      if (oneSide.has(key) || seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-  }
-  return axes;
-}
-
-function axesOf(lookUp: TableColumnLookup) {
-  return (id: ColumnUniversalId): AxisSpec[] => lookUp(id)?.spec.axesSpec ?? [];
-}
-
-/**
- * Refuses columns that cannot be joined: primary columns that do not all connect through common
- * axes (their join would be every row of one times every row of the other), and secondary
- * columns with no axis in common with the primary ones. Each column joins on the axes its rows are
- * over ({@link rowAxes}): for a column reached through linker columns, the axes its linkers lead
- * to, not those of its own spec.
- */
-function checkJoin(
-  primary: readonly PoolColumn[],
-  secondary: readonly PoolColumn[],
-  lookUp: TableColumnLookup,
-): void {
-  const axes = new Map([...primary, ...secondary].map((c) => [c, rowAxes(c, lookUp)]));
-  const axesOfAll = (cs: readonly PoolColumn[]) => cs.flatMap((c) => axes.get(c) ?? []);
-  const keys = (c: PoolColumn) => new Set((axes.get(c) ?? []).map(joinKey));
-  const joined = [primary[0]];
-  const joinedKeys = keys(primary[0]);
-  let left = primary.slice(1);
-  for (let grew = true; grew && left.length > 0;) {
-    grew = false;
-    for (const c of left) {
-      const own = keys(c);
-      if ([...own].some((k) => joinedKeys.has(k))) {
-        joined.push(c);
-        for (const k of own) joinedKeys.add(k);
-        grew = true;
-      }
-    }
-    left = left.filter((c) => !joined.includes(c));
-  }
-  if (left.length > 0)
-    throw new TableRequestError(
-      `These columns share no axis with ${joined.map(columnText).join(", ")}, so they cannot be ` +
-        `joined: ${left.map(columnText).join(", ")}.` +
-        `${nearMisses(axesOfAll(joined), axesOfAll(left))}${linkedText([...joined, ...left], axes)}`,
-      JOIN_HINT,
-    );
-  const apart = secondary.filter((c) => ![...keys(c)].some((k) => joinedKeys.has(k)));
-  if (apart.length > 0)
-    throw new TableRequestError(
-      `Secondary columns ${apart.map(columnText).join(", ")} share no axis with the primary ` +
-        `columns, so they cannot be joined onto them.` +
-        `${nearMisses(axesOfAll(primary), axesOfAll(apart))}${linkedText(apart, axes)}`,
-      JOIN_HINT,
-    );
-}
-
-/** What the rows of the columns reached through linkers are over, said in a sentence each. */
-function linkedText(cs: readonly PoolColumn[], axes: ReadonlyMap<PoolColumn, AxisSpec[]>): string {
-  return cs
-    .filter((c) => (c.path ?? []).length > 0)
-    .map(
-      (c) =>
-        ` The rows of ${columnText(c)}, reached through linker columns, are over ` +
-        `${(axes.get(c) ?? []).map(axisText).join(", ")}.`,
-    )
-    .join("");
-}
-
-/** Axes of the same name on both sides that do not join, said in one sentence; or nothing. */
-function nearMisses(a: readonly AxisSpec[], b: readonly AxisSpec[]): string {
-  const misses: string[] = [];
-  for (const x of b)
-    for (const y of a)
-      if (x.name === y.name && joinKey(x) !== joinKey(y)) {
-        const text = `${axisText(y)} and ${axisText(x)}`;
-        if (!misses.includes(text)) misses.push(text);
-      }
-  return misses.length === 0
-    ? ""
-    : ` Axes of the same name differ in type or domain: ${misses.join("; ")}.`;
-}
 
 function countNodes(filter: TableFilter): number {
   switch (filter.type) {
@@ -602,11 +480,8 @@ export async function createTableResult(
   const found = new Map<ColumnUniversalId, PoolColumn>();
   try {
     // Each id is looked up by itself, so a column the listing leaves out for having the same spec
-    // as another is found too; then the linkers of discovered columns, for the join check.
-    const named = [...request.columns, ...(request.secondary ?? [])];
-    await lookUpInto(project, named, found);
-    const linkers = [...found.values()].flatMap((c) => c.path ?? []);
-    await lookUpInto(project, linkers, found);
+    // as another is found too.
+    await lookUpInto(project, [...request.columns, ...(request.secondary ?? [])], found);
   } catch (err) {
     return errorResult(`Reading the result pool failed: ${errorMessage(err)}`);
   }
@@ -789,6 +664,9 @@ function refusedResult(
 }
 
 function errorMessage(err: unknown): string {
+  // A computable wraps what its body threw, taking the thrown value's message; the engine throws
+  // plain strings (a join it refuses, say), which have none: the string is the message then.
+  if (err instanceof Error && typeof err.cause === "string") return err.cause;
   return err instanceof Error ? err.message : String(err);
 }
 

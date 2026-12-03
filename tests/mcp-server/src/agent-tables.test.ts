@@ -104,12 +104,14 @@ test(
       });
       expect(byName.rows).toBe(2);
 
-      // Columns with no common axis are refused before anything is built, saying why.
+      // Columns with no common axis are refused by the engine, saying why.
       const apart = await callError(client, "create_table", {
         projectId,
         columns: [value, description],
       });
-      expect(apart).toMatch(/share no axis[\s\S]*list_pool_columns/);
+      expect(apart).toMatch(
+        /could not be built[\s\S]*axes sets are disjoint[\s\S]*list_pool_columns/,
+      );
       const unknown = await callError(client, "create_table", {
         projectId,
         columns: [JSON.stringify({ __isRef: true, blockId: blocks[0], name: "nothing" })],
@@ -211,13 +213,13 @@ test(
         columns: [population],
         secondary: [viaA.columnId],
       });
-      expect(byRegion).toMatch(/share no axis[\s\S]*reached through linker columns, are over name/);
+      expect(byRegion).toMatch(/axes sets are disjoint/);
       expect(
         await callError(client, "create_table", {
           projectId,
           columns: [viaA.columnId, population],
         }),
-      ).toMatch(/share no axis/);
+      ).toMatch(/axes sets are disjoint/);
 
       // A discovered column is referred to by its id in a filter, too.
       const north = await call(client, "create_table", {

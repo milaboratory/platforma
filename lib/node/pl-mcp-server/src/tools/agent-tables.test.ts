@@ -325,30 +325,6 @@ describe("the definition of a table", () => {
     });
   });
 
-  test("a column reached through a linker joins through the linker's axes", () => {
-    expect(() => define({ columns: [READS], secondary: [DISCOVERED] })).not.toThrow();
-    expect(() => define({ columns: [READS, DISCOVERED] })).not.toThrow();
-    // The same column as a leaf has no axis in common with `reads`.
-    expect(refusal({ columns: [READS], secondary: [DESCRIPTION] })).toMatch(
-      /Secondary columns .*Description.* share no axis with the primary/,
-    );
-    // Nor does the discovered one with a column over `donor`: the linker join projects it out.
-    expect(refusal({ columns: [DISCOVERED, DESCRIPTION] })).toMatch(/share no axis/);
-  });
-
-  test("a column reached through linkers joins on the axes its rows are over, not its spec's", () => {
-    // Over `name` through two linkers.
-    expect(() => define({ columns: [VALUE], secondary: [REGION_BY_NAME] })).not.toThrow();
-    expect(() => define({ columns: [VALUE, REGION_BY_NAME] })).not.toThrow();
-    // Not over `region`, though its spec and its second linker are.
-    expect(refusal({ columns: [REGION_SIZE], secondary: [REGION_BY_NAME] })).toMatch(
-      /Secondary columns .*Region name.* share no axis with the primary columns[\s\S]*rows of Region name .*, reached through linker columns, are over name \(String\)\./,
-    );
-    expect(refusal({ columns: [REGION_BY_NAME, REGION_SIZE] })).toMatch(
-      /These columns share no axis .*Region name.*: Region size/,
-    );
-  });
-
   test("refuses unknown, missing and repeated columns, saying what to do", () => {
     const unknown = createGlobalPObjectId("nope", "x");
     expect(() => defineByIds({ columns: [unknown] })).toThrow(/No column .*nope/);
@@ -357,17 +333,6 @@ describe("the definition of a table", () => {
     );
     expect(refusal({ columns: [] })).toMatch(/`columns` is empty/);
     expect(refusal({ columns: [READS], secondary: [READS] })).toMatch(/named twice/);
-  });
-
-  test("refuses columns that share no axis, naming the axes that differ", () => {
-    expect(refusal({ columns: [READS, OTHER] })).toMatch(
-      /share no axis .* sample \(String\) and sample \(String, domain \{"d":"x"\}\).*\| Columns join on their common axes/,
-    );
-    expect(refusal({ columns: [COUNT], secondary: [OTHER] })).toMatch(
-      /Secondary columns .*other.* share no axis with the primary/,
-    );
-    // Columns connected through a third one join.
-    expect(() => define({ columns: [READS, COUNT, QUALITY] })).not.toThrow();
   });
 
   test("refuses references outside the table and unknown or ambiguous axes", () => {
@@ -579,20 +544,6 @@ describe("createTableResult", () => {
     expect(built[0].def.query).toEqual({ type: "innerJoin", entries: [colEntry(HIDDEN)] });
   });
 
-  test("looks up the linkers of a discovered column, and builds it by its id", async () => {
-    const { project, built, lookedUp } = fakeProject();
-    out(
-      await createTableResult(
-        project,
-        PROJECT,
-        { columns: [READS.columnId], secondary: [DISCOVERED.columnId] },
-        { driver: fakeDriver(async () => 1), tables },
-      ),
-    );
-    expect(lookedUp).toEqual([[READS.columnId, DISCOVERED.columnId], [LINK.columnId]]);
-    expect(built[0].def.query).toMatchObject({ secondary: [colEntry(DISCOVERED)] });
-  });
-
   test("names the columns the middle layer refused, with what to do, and keeps nothing", async () => {
     const { project, built } = fakeProject(async () => ({
       type: "refused",
@@ -638,23 +589,6 @@ describe("createTableResult", () => {
     );
     expect(result).toMatch(/could not be built: axes are incompatible/);
     expect(built[0].computable.resets).toBe(1);
-  });
-
-  test("a request refused before building builds nothing", async () => {
-    const { project, built } = fakeProject();
-    const result = out(
-      await createTableResult(
-        project,
-        PROJECT,
-        { columns: [READS.columnId, OTHER.columnId] },
-        {
-          driver: fakeDriver(async () => 1),
-          tables,
-        },
-      ),
-    );
-    expect(result).toMatch(/share no axis/);
-    expect(built).toEqual([]);
   });
 
   /**
