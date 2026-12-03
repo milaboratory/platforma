@@ -3,7 +3,6 @@ import {
   asBlockId,
   createColumnDiscoveredId,
   createGlobalPObjectId,
-  getAxisId,
   type AxisSpec,
   type ColumnUniversalId,
   type PColumnSpec,
@@ -14,10 +13,8 @@ import {
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { AgentTables } from "../agent-tables";
 import {
-  createTableJoin,
+  createTableDef,
   createTableResult,
-  filterAndSortTable,
-  filtersOrSorts,
   tableFilterInput,
   tableSortInput,
   TableRequestError,
@@ -131,35 +128,9 @@ type Request = Omit<TableRequest, "columns" | "secondary"> & {
   secondary?: PoolColumn[];
 };
 
-/** The spec of a join over columns whose rows are over their own axes: those axes, then them. */
-function ownAxesSpec(columns: readonly PoolColumn[]): PTableColumnSpec[] {
-  const axes = new Map<string, AxisSpec>();
-  for (const c of columns) for (const a of c.spec.axesSpec) axes.set(JSON.stringify(a), a);
-  return [
-    ...[...axes.values()].map((spec): PTableColumnSpec => ({
-      type: "axis",
-      id: getAxisId(spec),
-      spec,
-    })),
-    ...columns.map((c): PTableColumnSpec => ({ type: "column", id: c.columnId, spec: c.spec })),
-  ];
-}
-
-/**
- * The definition `create_table` builds for `request`: its join, then, over the join's spec (by
- * default that of columns over their own axes), its filter and sort.
- */
-function defineByIds(
-  request: TableRequest,
-  find: TableColumnLookup = lookUp,
-  joinSpec?: PTableColumnSpec[],
-) {
-  const join = createTableJoin(request, find);
-  if (!filtersOrSorts(request)) return join;
-  return {
-    columns: join.columns,
-    def: filterAndSortTable(join, request, joinSpec ?? ownAxesSpec(join.columns)),
-  };
+/** The definition `create_table` builds for `request`. */
+function defineByIds(request: TableRequest, find: TableColumnLookup = lookUp) {
+  return createTableDef(request, find);
 }
 
 function define(request: Request) {
@@ -232,7 +203,7 @@ describe("the definition of a table", () => {
             type: "not",
             input: {
               type: "isIn",
-              input: { type: "axisRef", value: { name: "sample", type: "String" } },
+              input: { type: "axisRef", value: { name: "sample" } },
               set: ["s1"],
               negate: false,
             },
@@ -266,7 +237,7 @@ describe("the definition of a table", () => {
           nullsFirst: false,
         },
         {
-          expression: { type: "axisRef", value: { name: "clone", type: "Long" } },
+          expression: { type: "axisRef", value: { name: "clone" } },
           ascending: true,
           nullsFirst: true,
         },
@@ -335,28 +306,24 @@ describe("the definition of a table", () => {
     expect(refusal({ columns: [READS], secondary: [READS] })).toMatch(/named twice/);
   });
 
-  test("refuses references outside the table and unknown or ambiguous axes", () => {
+  test("refuses references to columns outside the table; an axis is a selector for the engine", () => {
     expect(
       refusal({ columns: [READS], filter: { type: "isNA", column: { column: QUALITY.columnId } } }),
     ).toMatch(/is not in the table.*\| Add the column to `secondary`/);
-    expect(refusal({ columns: [READS], sort: [{ axis: "clone" }] })).toMatch(
-      /no axis "clone".*Its axes: sample \(String\)/,
-    );
-    const twoSamples = column("x", "y", [
-      SAMPLE,
-      { name: "sample", type: "String", domain: { d: "x" } },
-    ]);
-    const withTwo = (id: ColumnUniversalId) =>
-      id === twoSamples.columnId ? twoSamples : lookUp(id);
-    const ambiguous = () =>
-      defineByIds({ columns: [twoSamples.columnId], sort: [{ axis: "sample" }] }, withTwo);
-    expect(ambiguous).toThrow(/2 axes "sample"/);
-    expect(() =>
-      defineByIds(
-        { columns: [twoSamples.columnId], sort: [{ axis: "sample", domain: { d: "x" } }] },
-        withTwo,
-      ),
-    ).not.toThrow();
+    const { def } = define({
+      columns: [READS],
+      sort: [{ axis: "sample", domain: { d: "x" }, contextDomain: { side: "b" } }],
+    });
+    expect(def.query).toMatchObject({
+      sortBy: [
+        {
+          expression: {
+            type: "axisRef",
+            value: { name: "sample", domain: { d: "x" }, contextDomain: { side: "b" } },
+          },
+        },
+      ],
+    });
   });
 
   test("refuses a filter over the size limit", () => {
@@ -591,111 +558,29 @@ describe("createTableResult", () => {
     expect(built[0].computable.resets).toBe(1);
   });
 
-  /**
-   * A project whose first build is the join (handle {@link JOIN}) and second the whole table
-   * ({@link HANDLE}), and a driver that gives `joinSpec` for the join.
-   */
-  function joinFirst(joinSpec: PTableColumnSpec[]) {
-    const JOIN = asPTableHandle("d".repeat(64));
-    let builds = 0;
-    const fake = fakeProject(async () => ({ type: "ok", handle: builds++ === 0 ? JOIN : HANDLE }));
-    const driver: TableDriver = {
-      getSpec: async (h) => (h === JOIN ? joinSpec : SPEC),
-      getShape: async () => ({ columns: 2, rows: 3 }),
-    };
-    return { ...fake, driver };
-  }
-
-  test("a sort refers to the axes a discovered column's linker gives its rows", async () => {
-    // `description` is over `donor`; reached through the linker, its rows are over `sample`.
-    const joinSpec: PTableColumnSpec[] = [
-      { type: "axis", id: getAxisId(SAMPLE), spec: SAMPLE },
-      { type: "column", id: DISCOVERED.columnId, spec: DESCRIPTION.spec },
-    ];
-    const { project, built, driver } = joinFirst(joinSpec);
+  test("a filter or sort builds the table once, its axes named by selectors", async () => {
+    const { project, built } = fakeProject();
     const request = { columns: [DISCOVERED.columnId], sort: [{ axis: "sample" }] };
-    const result = out(await createTableResult(project, PROJECT, request, { driver, tables }));
+    const result = out(
+      await createTableResult(project, PROJECT, request, {
+        driver: fakeDriver(async () => 3),
+        tables,
+      }),
+    );
     expect(result).toMatchObject({ pTableHandle: HANDLE, rows: 3 });
-    expect(built.map((b) => b.def.query.type)).toEqual(["innerJoin", "sort"]);
-    expect(built[1].def.query).toEqual({
-      type: "sort",
-      input: built[0].def.query,
-      sortBy: [
-        {
-          expression: { type: "axisRef", value: { name: "sample", type: "String" } },
-          ascending: true,
-          nullsFirst: false,
-        },
-      ],
-    });
-    // The join was built for its axes only; the table is kept.
-    expect(built.map((b) => b.computable.resets)).toEqual([1, 0]);
-    expect(tables.use(HANDLE)).toMatchObject({ projectId: PROJECT });
-
-    // The leaf's own axis is not one the table has.
-    const { project: again, built: builtAgain, driver: driverAgain } = joinFirst(joinSpec);
-    const refused = out(
-      await createTableResult(
-        again,
-        PROJECT,
-        { columns: [DISCOVERED.columnId], sort: [{ axis: "donor" }] },
-        { driver: driverAgain, tables },
-      ),
-    );
-    expect(refused).toMatch(/no axis "donor".*Its axes: sample \(String\)\./s);
-    expect(builtAgain.map((b) => b.computable.resets)).toEqual([1]);
-  });
-
-  test("axes that differ only in their context domain stay apart in a reference", async () => {
-    const side = (s: string): AxisSpec => ({
-      name: "g",
-      type: "String",
-      contextDomain: { side: s },
-    });
-    const pair = column("pairs", "pair", [side("a"), side("b")]);
-    const withPair = (id: ColumnUniversalId) => (id === pair.columnId ? pair : lookUp(id));
-    const joinSpec: PTableColumnSpec[] = [
-      { type: "axis", id: getAxisId(side("a")), spec: side("a") },
-      { type: "axis", id: getAxisId(side("b")), spec: side("b") },
-      { type: "column", id: pair.columnId, spec: pair.spec },
-    ];
-    const create = async (sort: TableRequest["sort"]) => {
-      const { project, built, driver } = joinFirst(joinSpec);
-      const withPairs: TableProject = {
-        ...project,
-        getPoolColumnsById: (ids) => ({ getValue: async () => ids.map(withPair) }),
-      };
-      const result = out(
-        await createTableResult(
-          withPairs,
-          PROJECT,
-          { columns: [pair.columnId], sort },
-          { driver, tables },
-        ),
-      );
-      return { result, built };
-    };
-
-    const ambiguous = await create([{ axis: "g" }]);
-    expect(ambiguous.result).toMatch(
-      /2 axes "g": g \(String, contextDomain \{"side":"a"\}\); g \(String, contextDomain \{"side":"b"\}\).*Add `domain` or `contextDomain`/s,
-    );
-    const chosen = await create([{ axis: "g", contextDomain: { side: "b" } }]);
-    expect(chosen.result).toMatchObject({ pTableHandle: HANDLE });
-    expect(chosen.built[1].def.query).toMatchObject({
-      sortBy: [
-        {
-          expression: {
-            type: "axisRef",
-            value: { name: "g", type: "String", contextDomain: { side: "b" } },
+    expect(built.map((b) => b.def.query)).toEqual([
+      {
+        type: "sort",
+        input: { type: "innerJoin", entries: [colEntry(DISCOVERED)] },
+        sortBy: [
+          {
+            expression: { type: "axisRef", value: { name: "sample" } },
+            ascending: true,
+            nullsFirst: false,
           },
-        },
-      ],
-    });
-    // The input takes `contextDomain` in a reference.
-    expect(tableSortInput.safeParse([{ axis: "g", contextDomain: { side: "b" } }]).success).toBe(
-      true,
-    );
+        ],
+      },
+    ]);
   });
 
   test("names the tables the cap dropped", async () => {

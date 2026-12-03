@@ -204,7 +204,7 @@ test(
         columns: [viaA.columnId],
         sort: [{ axis: "region" }],
       });
-      expect(notRegion).toMatch(/no axis "region"[\s\S]*Its axes: name \(String\)/);
+      expect(notRegion).toMatch(/selector matched no axes[\s\S]*"region"[\s\S]*"name"/);
       // Nor does it join onto a column over `region`, though its spec and a linker of its are:
       // refused, rather than joined into every row of one times every row of the other.
       const population = entry(blocks[0], "population").columnId;
