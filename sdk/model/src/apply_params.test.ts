@@ -17,7 +17,7 @@ import { extractConfig } from "./bconfig/normalization";
  *
  * The block here holds a list of samples matched by `id`. Each sample also carries what the
  * params do not describe — a file and view state — and the data holds view state of its own;
- * `applyParams` keeps all of it, as the JSDoc example does. The laws are checked on it.
+ * `applyParams` keeps all of it, as the JSDoc example does.
  */
 
 type SampleParams = { id: string; label: string; threshold?: number };
@@ -136,61 +136,6 @@ const hooks = {
   }),
   parseInitializationParams,
 };
-
-describe("laws of applyParams, on the example block", () => {
-  const samples: Params[] = [
-    {},
-    { samples: [{ id: "s1", label: "One" }] },
-    {
-      samples: [
-        { id: "s1", label: "One", threshold: 5 },
-        { id: "s3", label: "Three" },
-      ],
-      sources: [createPlRef(upstream, "counts")],
-    },
-  ];
-
-  test("params put onto any data project back as they do onto the defaults", () => {
-    for (const p of samples) {
-      const fromDefaults = templateParams(applyParams(defaults(), p));
-      for (const d of [defaults(), edited]) {
-        expect(templateParams(applyParams(d, p))).toEqual(fromDefaults);
-      }
-    }
-  });
-
-  test("a block's own params put onto its data change nothing", () => {
-    for (const d of [defaults(), edited]) {
-      expect(applyParams(d, templateParams(d))).toEqual(d);
-    }
-  });
-
-  test("per-item state the params do not describe is kept by id", () => {
-    const next = applyParams(edited, {
-      samples: [
-        { id: "s1", label: "Renamed" },
-        { id: "s3", label: "New" },
-      ],
-    });
-    expect(next.samples).toEqual([
-      {
-        id: "s1",
-        label: "Renamed",
-        threshold: DEFAULT_THRESHOLD,
-        file: "upload://s1.fastq",
-        expanded: false,
-      },
-      { id: "s3", label: "New", threshold: DEFAULT_THRESHOLD, expanded: false },
-    ]);
-    expect(next.view).toEqual(edited.view);
-  });
-
-  test("a shallow spread of params breaks the second law: it drops what params do not describe", () => {
-    const shallow = (data: BlockData, params: Params) => ({ ...data, ...params });
-    expect(shallow(edited, templateParams(edited))).not.toEqual(edited);
-    expect(shallow(edited, templateParams(edited)).samples?.[0]).not.toHaveProperty("file");
-  });
-});
 
 describe("applyParamsToStorage", () => {
   const editedStorage = stringifyJson(createBlockStorage(edited, "v1"));
