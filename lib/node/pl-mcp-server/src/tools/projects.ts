@@ -4,7 +4,11 @@ import { projectIdInput } from "./ids";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, textResult } from "./types";
 import { page, pagingArgs } from "./paging";
-import { exportProjectTemplate } from "./project-template";
+import {
+  exportProjectTemplate,
+  TEMPLATE_HANDLES_DEFAULT,
+  TEMPLATE_HANDLES_MAX,
+} from "./project-template";
 
 /** How many projects list_projects returns when the caller does not say. */
 export const LIST_PROJECTS_DEFAULT_LIMIT = 100;
@@ -107,47 +111,35 @@ export function registerProjectTools(server: ToolRegistrar, ctx: ToolContext): v
     "export_project_template",
     {
       title: "Export Project Template",
-      annotations: hints.read,
+      annotations: hints.additive,
       description:
-        "Export a project as a template file, to hand it over or reproduce it elsewhere: the " +
-        "`template-v1` YAML the application's Export Project as Template… writes, unchanged, so " +
-        "the application's import reads it. All or nothing: when any block cannot be written, " +
-        "nothing is exported and the error names every such block (id, label, reason).\n\n" +
-        "Returns `{ sha256, totalLength, yaml, nextOffset?, fileHandlesTotal, fileHandles, " +
-        "nextFileHandlesOffset? }`. A large template comes in pieces: while there is " +
-        "`nextOffset`, call again with `offset: nextOffset`; the pieces joined are the file. " +
-        "Each call exports anew, so if `sha256` changes, the project changed: start over. " +
-        "`fileHandles` page the same way, with `fileHandlesOffset` (and `offset: totalLength` " +
-        "once the YAML is done).\n\n" +
-        "Each file handle the params hold: `blockId`, `paramsPath`, `handle`, and the file it " +
-        "names (`localPath`, or `storage` and `storagePath`). Handles work only on the desktop " +
-        "that made them; on another, replace each with a handle of the file there " +
-        "(get_file_handles).",
+        "Export a project as a template file, to hand it over or reproduce it elsewhere: writes " +
+        "the `template-v1` YAML the application's Export Project as Template… writes, unchanged, " +
+        "to `savePath`, a new file (an existing one is never overwritten), so the application's " +
+        "import reads it. All or nothing: when any block cannot be written, nothing is written " +
+        "and the error names every such block (id, label, reason). read_file reads the file.\n\n" +
+        "Returns `{ path, bytes, fileHandlesTotal, offset, hasMore, fileHandles }`: a page of the " +
+        "file handles the params hold, each with `blockId`, `paramsPath`, `handle`, and the file " +
+        "it names (`localPath`, or `storage` and `storagePath`). Page on without `savePath`. " +
+        "Handles work only on the desktop that made them; on another, replace each with a handle " +
+        "of the file there (get_file_handles).",
       inputSchema: z.object({
         projectId: projectIdInput.describe("Project ID"),
-        offset: z
-          .number()
-          .int()
-          .min(0)
+        savePath: z
+          .string()
           .optional()
-          .describe("Where the YAML piece starts, in characters (default 0): a `nextOffset`."),
-        fileHandlesOffset: z
-          .number()
-          .int()
-          .min(0)
-          .optional()
-          .describe("The first file handle to list (default 0): a `nextFileHandlesOffset`."),
+          .describe("Absolute path of the new file to write. Omit to list the file handles only."),
+        ...pagingArgs("file handles", TEMPLATE_HANDLES_DEFAULT, TEMPLATE_HANDLES_MAX),
       }),
     },
-    async ({ projectId, offset, fileHandlesOffset }) => {
+    async (input) => {
       const ml = ctx.requireMl();
       return await exportProjectTemplate(
         {
           resolveProject: (id) => ctx.resolveProject(id),
           exportProjectAsTemplate: (id) => ml.exportProjectAsTemplate(id),
         },
-        projectId,
-        { offset, fileHandlesOffset },
+        input,
       );
     },
   );
