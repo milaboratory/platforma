@@ -1,5 +1,5 @@
 import { test, expect } from "vitest";
-import { Computable } from "./computable";
+import { Computable, ComputableError } from "./computable";
 import { WatchableValue } from "../watchable_value";
 
 test("raw computable simple test", async () => {
@@ -315,4 +315,37 @@ test("nested computable with post-process and recover 2", async () => {
   watchable.setValue(3);
 
   expect(await c.getValue()).toEqual(100);
+});
+
+test("error thrown as a string keeps its text in the message", async () => {
+  const thrown: unknown = "some of axes sets are disjoint";
+  const c1 = Computable.make((): number => {
+    throw thrown;
+  });
+
+  const err = await c1.getValue().catch((e: unknown) => e);
+  expect(err).toBeInstanceOf(ComputableError);
+  expect((err as ComputableError).message).toEqual(
+    "Computable error: some of axes sets are disjoint",
+  );
+  expect((err as ComputableError).cause).toEqual("some of axes sets are disjoint");
+});
+
+test("error thrown as an Error keeps its message", async () => {
+  const c1 = Computable.make((): number => {
+    throw new Error("Test error");
+  });
+
+  const err = await c1.getValue().catch((e: unknown) => e);
+  expect(err).toBeInstanceOf(ComputableError);
+  expect((err as ComputableError).message).toEqual("Computable error: Test error");
+  expect((err as ComputableError).cause).toBeInstanceOf(Error);
+});
+
+test("other thrown values get a string form in the message", () => {
+  expect(new ComputableError({ code: 42 }).message).toEqual('Computable error: {"code":42}');
+  expect(new ComputableError(undefined).message).toEqual("Computable error: undefined");
+  const circular: Record<string, unknown> = {};
+  circular.self = circular;
+  expect(new ComputableError(circular).message).toEqual("Computable error: [object Object]");
 });
