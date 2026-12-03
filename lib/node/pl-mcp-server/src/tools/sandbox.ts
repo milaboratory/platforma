@@ -54,7 +54,7 @@ export const TIMEOUT = "timeout";
 
 /**
  * Thrown by {@link safeEval} when the evaluation fails. The message is the whole error, for the
- * agent; `errorClass` says only what kind of failure it was, for the log.
+ * agent; `errorClass` says only what kind of failure it was, for code that treats one kind apart.
  */
 export class SandboxError extends Error {
   /** See {@link errorClassOf}, {@link THROWN_VALUE} and {@link TIMEOUT}. */

@@ -9,7 +9,7 @@ import {
 
 const TIMEOUT = 5000;
 
-/** The class of the failure `safeEval` throws: what the server's log writes of it. */
+/** The class of the failure `safeEval` throws. */
 async function failureClass(
   expression: string,
   context: Record<string, unknown> = {},

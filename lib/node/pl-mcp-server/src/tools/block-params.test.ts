@@ -23,7 +23,6 @@ import {
 } from "./block-params";
 import { sdkTypesOf } from "./sdk-types";
 import type { BlockKindReference } from "@platforma-sdk/model";
-import { transformFailureClass } from "./types";
 import { WRITE_RETRIES } from "./block-state";
 import { UNSUPPORTED_BLOCK_API_TEXT } from "./block-api";
 import { isRecord } from "./value-outline";
@@ -311,7 +310,6 @@ describe("get_block_params", () => {
     expect("isError" in result && result.isError).toBe(true);
     expect(result.content[0].text).toContain("Transform failed: TypeError");
     expect(result.content[0].text).toContain("Available variables: kind, params.");
-    expect(transformFailureClass(result)).toBe("TypeError");
   });
 });
 
