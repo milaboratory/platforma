@@ -1,12 +1,17 @@
 import type {
   ImportFileHandle,
   LocalBlobHandle,
-  ProjectId,
   LocalImportFileHandle,
+  ProjectId,
   RemoteBlobHandle,
   StorageEntry,
   StorageHandle,
   TableRange,
+} from "@milaboratories/pl-model-common";
+import {
+  getFilePathFromHandle,
+  isImportFileHandleIndex,
+  isImportFileHandleUpload,
 } from "@milaboratories/pl-model-common";
 import * as fsp from "node:fs/promises";
 import * as path from "node:path";
@@ -15,7 +20,14 @@ import { projectIdInput } from "./ids";
 import { isImportHandle } from "./imports";
 import { safeEval, SandboxError, TIMEOUT } from "./sandbox";
 import type { ToolContext, ToolRegistrar } from "./types";
-import { errorResult, hints, RESULT_CHAR_LIMIT, textResult, transformFailedResult } from "./types";
+import {
+  errorResult,
+  hints,
+  readSignal,
+  RESULT_CHAR_LIMIT,
+  textResult,
+  transformFailedResult,
+} from "./types";
 import { isRecord } from "./value-outline";
 
 /** Entries `list_files` gives by default. */
@@ -32,12 +44,8 @@ export const READ_MAX_BYTES = 65_536;
 export const READ_MAX_TRANSFORM_BYTES = 4 * 1024 * 1024;
 /** How long matching `pattern` against the names of one folder may take, in milliseconds. */
 export const PATTERN_TIME_BUDGET_MS = 500;
-/** How long one read of a block's blob may take before it is given up. */
-const BLOB_READ_TIMEOUT_MS = 60_000;
 /** Default timeout of a `transform`, in milliseconds. */
 const DEFAULT_TRANSFORM_TIMEOUT = 5000;
-/** How many new import handles of one write are checked at once. */
-const HANDLE_CHECK_CONCURRENCY = 16;
 
 /** What the file tools use of the middle layer's ls driver (`InternalLsDriver`). */
 export type FileLsDriver = {
@@ -68,11 +76,6 @@ export type FileBlobDriver = {
 // ---------------------------------------------------------------------------------------------
 // Handles parsed from strings: the only place their brands are put on.
 // ---------------------------------------------------------------------------------------------
-
-/** An `upload://` handle as the ls driver takes it; `undefined` for any other string. */
-export function asUploadHandle(s: string): LocalImportFileHandle | undefined {
-  return s.startsWith("upload://upload/") ? (s as LocalImportFileHandle) : undefined;
-}
 
 const LOCAL_BLOB_RE = /^blob\+local:\/\/download\/.*#.*$/;
 const REMOTE_BLOB_RE = /^blob\+remote:\/\/download\/.+\/(\d+)#.*$/;
@@ -456,16 +459,19 @@ type ReadSource = {
   read(range: { from: number; to: number }): Promise<Uint8Array>;
 };
 
-/** Reads a range of a local file. */
-async function readLocalRange(p: string, range: { from: number; to: number }) {
-  const fh = await fsp.open(p, "r");
-  try {
-    const buffer = Buffer.alloc(range.to - range.from);
-    const { bytesRead } = await fh.read(buffer, 0, buffer.length, range.from);
-    return new Uint8Array(buffer.subarray(0, bytesRead));
-  } finally {
-    await fh.close();
-  }
+/** Reads ranges of a local file through the ls driver, by its import handle. */
+function localSource(
+  ls: FileLsDriver,
+  kind: "local" | "upload",
+  handle: LocalImportFileHandle,
+  size: number,
+): ReadSource {
+  return {
+    kind,
+    size,
+    read: (range) =>
+      ls.getLocalFileContent(handle, { offset: range.from, length: range.to - range.from }),
+  };
 }
 
 /** The error a `read_file` of an `index://` handle gets. */
@@ -489,19 +495,13 @@ async function resolveSource(
     if (!path.isAbsolute(p)) return errorResult(`Not an absolute path: ${p}`);
     const st = await fsp.stat(p);
     if (!st.isFile()) return errorResult(`Not a file: ${p}`);
-    return { kind: "local", size: st.size, read: (range) => readLocalRange(p, range) };
+    return localSource(ls, "local", await ls.getLocalFileHandle(p), st.size);
   }
   const handle = input.handle ?? "";
-  if (handle.startsWith("index://")) return errorResult(INDEX_HANDLE_ERROR, INDEX_HANDLE_HINT);
-  const upload = asUploadHandle(handle);
-  if (upload !== undefined) {
-    const size = await ls.getLocalFileSize(upload);
-    return {
-      kind: "upload",
-      size,
-      read: (range) =>
-        ls.getLocalFileContent(upload, { offset: range.from, length: range.to - range.from }),
-    };
+  if (isImportHandle(handle)) {
+    if (isImportFileHandleIndex(handle)) return errorResult(INDEX_HANDLE_ERROR, INDEX_HANDLE_HINT);
+    const upload = handle as LocalImportFileHandle;
+    return localSource(ls, "upload", upload, await ls.getLocalFileSize(upload));
   }
   const parsed = parseBlobHandle(handle);
   if (parsed !== undefined) {
@@ -564,45 +564,35 @@ export async function invalidNewImportHandles(
 ): Promise<InvalidHandle[]> {
   const stored = new Set(importHandlesIn(current).map((h) => h.handle));
   const fresh = importHandlesIn(next).filter((h) => !stored.has(h.handle));
-  const checked = new Map<ImportFileHandle, Promise<string | undefined>>();
-  const check = (handle: ImportFileHandle): Promise<string | undefined> => {
-    const upload = asUploadHandle(handle);
-    if (upload === undefined) return Promise.resolve(indexHandleProblem(handle));
-    return ls.getLocalFileSize(upload).then(
-      () => undefined,
-      (e: unknown) => errorText(e),
-    );
-  };
-  const invalid: InvalidHandle[] = [];
-  for (let i = 0; i < fresh.length; i += HANDLE_CHECK_CONCURRENCY) {
-    const batch = fresh.slice(i, i + HANDLE_CHECK_CONCURRENCY);
-    const problems = await Promise.all(
-      batch.map(({ handle }) => {
-        let p = checked.get(handle);
-        if (p === undefined) {
-          p = check(handle);
-          checked.set(handle, p);
-        }
-        return p;
-      }),
-    );
-    batch.forEach(({ path: p }, j) => {
-      const problem = problems[j];
-      if (problem !== undefined) invalid.push({ path: p, error: problem });
-    });
-  }
-  return invalid;
+  const unique = [...new Set(fresh.map((h) => h.handle))];
+  const problems = new Map(
+    await Promise.all(unique.map(async (h) => [h, await handleProblem(ls, h)] as const)),
+  );
+  return fresh.flatMap(({ path: p, handle }) => {
+    const error = problems.get(handle);
+    return error === undefined ? [] : [{ path: p, error }];
+  });
 }
 
-function indexHandleProblem(handle: ImportFileHandle): string | undefined {
-  try {
-    const data: unknown = JSON.parse(decodeURIComponent(handle.slice("index://index/".length)));
-    if (isRecord(data) && typeof data.storageId === "string" && typeof data.path === "string")
+/** What is wrong with an import handle a write would store; `undefined` when it checks out. */
+async function handleProblem(
+  ls: Pick<FileLsDriver, "getLocalFileSize">,
+  handle: ImportFileHandle,
+): Promise<string | undefined> {
+  if (isImportFileHandleUpload(handle)) {
+    try {
+      await ls.getLocalFileSize(handle as LocalImportFileHandle);
       return undefined;
-  } catch {
-    // reported below
+    } catch (e: unknown) {
+      return errorText(e);
+    }
   }
-  return "The index:// handle does not parse.";
+  try {
+    getFilePathFromHandle(handle);
+    return undefined;
+  } catch {
+    return "The index:// handle does not parse.";
+  }
 }
 
 /** The most invalid handles a refusal names. */
@@ -730,12 +720,6 @@ export type ReadFileInput = {
   transform?: string;
   transformTimeout?: number;
 };
-
-/** The signal of one read: the tool call's, and {@link BLOB_READ_TIMEOUT_MS}. */
-export function readSignal(callSignal: AbortSignal | undefined): AbortSignal {
-  const timeout = AbortSignal.timeout(BLOB_READ_TIMEOUT_MS);
-  return callSignal === undefined ? timeout : AbortSignal.any([callSignal, timeout]);
-}
 
 /** Runs `read` holding the project `projectId` (the server's `withProject`). */
 export type ProjectHold = <T>(projectId: ProjectId, read: () => Promise<T>) => Promise<T>;

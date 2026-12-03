@@ -356,7 +356,6 @@ describe("query_table", () => {
     pTableHandle: TABLE,
     offset: 0,
     limit: 50,
-    maxLimit: 1000,
     transformTimeout: 5000,
   };
 
@@ -371,11 +370,9 @@ describe("query_table", () => {
     expect(first).toMatchObject({ rowCount: 50, totalRows: 120, hasMore: true, nextOffset: 50 });
   });
 
-  test("the row cap is 10000 whatever maxLimit says", async () => {
+  test("the row cap is 10000 whatever limit says", async () => {
     const { driver, calls } = fakeDriver();
-    const r = out(
-      await queryTableResult(driver, { ...base, columns: [0], limit: 50_000, maxLimit: 50_000 }),
-    );
+    const r = out(await queryTableResult(driver, { ...base, columns: [0], limit: 50_000 }));
     expect(calls.getData[0].range).toEqual({ offset: 0, length: QUERY_MAX_ROWS });
     // 10000 rows are over the result size limit: the answer is their outline.
     expect(r.resultTooLarge).toBe(true);
@@ -384,7 +381,6 @@ describe("query_table", () => {
         ...base,
         columns: [0],
         limit: 50_000,
-        maxLimit: 50_000,
         transform: "({ rowCount, totalRows })",
       }),
     );

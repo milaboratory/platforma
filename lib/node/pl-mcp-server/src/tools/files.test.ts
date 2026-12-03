@@ -4,7 +4,7 @@ import type {
   StorageEntry,
   StorageHandle,
 } from "@milaboratories/pl-model-common";
-import { asProjectId } from "@milaboratories/pl-model-common";
+import { asProjectId, getFilePathFromHandle } from "@milaboratories/pl-model-common";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -81,8 +81,8 @@ function fakeLs(remote: Record<string, RemoteEntry[]> = {}, files: Record<string
       return file.length;
     },
     getLocalFileContent: async (h, range) => {
-      const file = files[h];
-      if (file === undefined) throw new Error("no file");
+      // A handle made for a path names a file on disk.
+      const file = files[h] ?? (await fs.readFile(getFilePathFromHandle(h)));
       const from = range?.offset ?? 0;
       return new Uint8Array(file.subarray(from, from + (range?.length ?? file.length)));
     },

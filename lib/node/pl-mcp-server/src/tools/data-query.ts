@@ -33,7 +33,7 @@ import {
 } from "./ids";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { safeEval } from "./sandbox";
-import { errorResult, hints, textResult, transformFailedResult } from "./types";
+import { errorResult, hints, readSignal, textResult, transformFailedResult } from "./types";
 import { findBlock } from "./readiness";
 import {
   clip,
@@ -223,7 +223,7 @@ function exactValue(vector: PTableVector, row: number): string | number | null {
   return pTableValue(vector, row, { na: null });
 }
 
-/** The most rows one `query_table` call returns, whatever `maxLimit` asks for. */
+/** The most rows one `query_table` call returns. */
 export const QUERY_MAX_ROWS = 10_000;
 /** Columns `list_columns` gives by default. */
 export const LIST_COLUMNS_DEFAULT = 100;
@@ -233,8 +233,6 @@ export const LIST_COLUMNS_MAX = 1000;
 export const COLUMN_VALUES_DEFAULT = 100;
 /** The most values one `get_column_values` call asks the driver for. */
 export const COLUMN_VALUES_MAX = 10_000;
-/** How long one driver call of a data query may take before it is given up. */
-export const DATA_QUERY_TIMEOUT_MS = 60_000;
 
 /**
  * What the data query tools use of the PFrame driver: the public methods, and the internal
@@ -254,12 +252,6 @@ export type DataQueryDriver = Pick<PFrameDriver, "getSpec" | "listColumns"> & {
     signal?: AbortSignal,
   ): Promise<PTableVector[]>;
 };
-
-/** The signal of one driver call: the tool call's, and {@link DATA_QUERY_TIMEOUT_MS}. */
-export function querySignal(callSignal: AbortSignal | undefined): AbortSignal {
-  const timeout = AbortSignal.timeout(DATA_QUERY_TIMEOUT_MS);
-  return callSignal === undefined ? timeout : AbortSignal.any([callSignal, timeout]);
-}
 
 function clampInt(v: number | undefined, fallback: number, min: number, max: number): number {
   if (v === undefined || !Number.isFinite(v)) return fallback;
@@ -475,7 +467,6 @@ export type QueryTableInput = {
   columns?: number[];
   offset: number;
   limit: number;
-  maxLimit: number;
   transform?: string;
   transformTimeout: number;
 };
@@ -513,10 +504,7 @@ export async function queryTableResult(
     );
 
   const offset = clampInt(input.offset, 0, 0, Number.MAX_SAFE_INTEGER);
-  const effectiveLimit = Math.min(
-    clampInt(input.limit, 50, 0, QUERY_MAX_ROWS),
-    clampInt(input.maxLimit, 1000, 0, QUERY_MAX_ROWS),
-  );
+  const effectiveLimit = clampInt(input.limit, 50, 0, QUERY_MAX_ROWS);
   const length = Math.max(0, Math.min(effectiveLimit, totalRows - offset));
   const range = { offset, length };
 
@@ -824,7 +812,7 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
     },
     async (input, call) => {
       return await ctx.withProject(input.projectId, () =>
-        columnValuesResult(driver(), input, querySignal(call?.mcpReq.signal)),
+        columnValuesResult(driver(), input, readSignal(call?.mcpReq.signal)),
       );
     },
   );
@@ -852,15 +840,11 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
             "Column indices to retrieve (default: all). Use get_block_outputs to see column indices.",
           ),
         offset: z.number().optional().default(0).describe("Row offset (default 0)"),
-        limit: z.number().optional().default(50).describe("Number of rows to return (default 50)."),
-        maxLimit: z
+        limit: z
           .number()
           .optional()
-          .default(1000)
-          .describe(
-            `Upper bound for limit (default 1000). Raise it for large reads; never above ` +
-              `${QUERY_MAX_ROWS}.`,
-          ),
+          .default(50)
+          .describe(`Number of rows to return (default 50, at most ${QUERY_MAX_ROWS}).`),
         transform: z
           .string()
           .optional()
@@ -880,7 +864,7 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
     async (input, call) => {
       // The handle lives as long as its project stays loaded: the read holds it.
       return await ctx.withProject(input.projectId, () =>
-        queryTableResult(driver(), input, querySignal(call?.mcpReq.signal)),
+        queryTableResult(driver(), input, readSignal(call?.mcpReq.signal)),
       );
     },
   );
