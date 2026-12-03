@@ -1,15 +1,10 @@
 import { describe, expect, test } from "vitest";
 import { asBlockId, type BlockCodeFeatureFlags } from "@milaboratories/pl-model-common";
 import { ModelAPIVersionMismatchError } from "@milaboratories/pl-errors";
-import type {
-  BlockParamsModel,
-  MutateBlockStorageOps,
-  VersionedBlockData,
-} from "@milaboratories/pl-middle-layer";
-import { BlockStorageChangedError } from "@milaboratories/pl-middle-layer";
+import type { BlockParamsModel, VersionedBlockData } from "@milaboratories/pl-middle-layer";
 import type { BlockParamsProject, SetBlockParamsInput } from "./block-params";
-import { setBlockParams } from "./block-params";
-import { WRITE_RETRIES } from "./block-state";
+import { writeBlockParams } from "./block-params";
+import type { WriteOutcome } from "./block-state";
 import { UNSUPPORTED_BLOCK_API_TEXT } from "./block-api";
 import { isRecord } from "./value-outline";
 
@@ -102,7 +97,7 @@ const V3_FLAGS: BlockCodeFeatureFlags = { requiresModelAPIVersion: 2 };
 function stubProject(
   blockStorage: unknown,
   options: {
-    mutate?: (payload: Payload, ops: MutateBlockStorageOps | undefined) => void;
+    mutate?: (payload: Payload) => void;
     featureFlags?: BlockCodeFeatureFlags;
     model?: () => Promise<BlockParamsModel>;
   } = {},
@@ -115,8 +110,8 @@ function stubProject(
       }),
     },
     getBlockState: () => ({ getValue: async () => ({ blockStorage }) }),
-    mutateBlockStorage: async (_blockId, payload, _author, ops) => {
-      options.mutate?.(payload, ops);
+    mutateBlockStorage: async (_blockId, payload) => {
+      options.mutate?.(payload);
       writes.push(payload);
     },
     getBlockParamsModel: options.model ?? (async () => testModel),
@@ -132,16 +127,16 @@ function input(
   return { blockId: asBlockId("b1"), ...overrides };
 }
 
-type Result = { content: { text: string }[]; isError?: boolean };
-
-function json(result: Result): unknown {
-  expect(result.isError).toBeUndefined();
-  return JSON.parse(result.content[0].text);
+/** Whether a written outcome left the data unchanged; throws for a refused one. */
+function unchanged(outcome: WriteOutcome): boolean {
+  if (outcome.kind !== "written") throw new Error(outcome.result.content[0].text);
+  return outcome.unchanged;
 }
 
-function errorText(result: Result): string {
-  expect(result.isError).toBe(true);
-  return result.content[0].text;
+/** The error text of a refused write. */
+function errorText(outcome: WriteOutcome): string {
+  if (outcome.kind !== "refused") throw new Error("The write was not refused");
+  return outcome.result.content[0].text;
 }
 
 /** The current params of the test block over `d`. */
@@ -152,7 +147,7 @@ function paramsOf(d: Data) {
 }
 
 describe("set_block_params", () => {
-  test("writes what the params changed and keeps the rest; the answer lists no paths", async () => {
+  test("writes what the params changed and keeps the rest", async () => {
     const { project, writes } = stubProject(storage(data()));
     const p1 = {
       ...paramsOf(data()),
@@ -162,8 +157,8 @@ describe("set_block_params", () => {
         { id: "g1", label: "Group 1" },
       ],
     };
-    const result = await setBlockParams(project, author, input({ params: p1 }));
-    expect(json(result)).toEqual({ ok: true });
+    const result = await writeBlockParams(project, author, input({ params: p1 }));
+    expect(unchanged(result)).toBe(false);
     expect(writes).toEqual([
       {
         operation: "update-block-data",
@@ -180,40 +175,40 @@ describe("set_block_params", () => {
 
   test("an update expression computes the new params from the current ones", async () => {
     const { project, writes } = stubProject(storage(data({ threshold: 3 })));
-    const result = await setBlockParams(
+    const result = await writeBlockParams(
       project,
       author,
       input({ update: "({ ...params, threshold: params.threshold * 2 })" }),
     );
-    expect(json(result)).toEqual({ ok: true });
+    expect(unchanged(result)).toBe(false);
     expect(writes[0].value).toEqual(data({ threshold: 6 }));
   });
 
   test("params equal to the current ones write nothing", async () => {
     const { project, writes } = stubProject(storage(data()));
-    const result = await setBlockParams(project, author, input({ params: paramsOf(data()) }));
-    expect(json(result)).toEqual({ ok: true, unchanged: true });
+    const result = await writeBlockParams(project, author, input({ params: paramsOf(data()) }));
+    expect(unchanged(result)).toBe(true);
     expect(writes).toEqual([]);
   });
 
   test("a key the kind accepts and the params leave out is written, and not reported", async () => {
     const { project, writes } = stubProject(storage(data()));
-    const result = await setBlockParams(
+    const result = await writeBlockParams(
       project,
       author,
       input({ params: { ...paramsOf(data()), memGB: 8 } }),
     );
-    expect(json(result)).toEqual({ ok: true });
+    expect(unchanged(result)).toBe(false);
     expect(writes[0].value).toEqual(data({ memGB: 8 }));
   });
 
   test("params and update together, or neither, are refused", async () => {
     const { project, writes } = stubProject(storage(data()));
-    expect(errorText(await setBlockParams(project, author, input({})))).toContain(
+    expect(errorText(await writeBlockParams(project, author, input({})))).toContain(
       "Give either `params` or `update`",
     );
     expect(
-      errorText(await setBlockParams(project, author, input({ params: {}, update: "params" }))),
+      errorText(await writeBlockParams(project, author, input({ params: {}, update: "params" }))),
     ).toContain("Give either `params` or `update`");
     expect(writes).toEqual([]);
   });
@@ -221,7 +216,7 @@ describe("set_block_params", () => {
   test("params the block rejects are refused in the block's words", async () => {
     const { project, writes } = stubProject(storage(data()));
     const text = errorText(
-      await setBlockParams(
+      await writeBlockParams(
         project,
         author,
         input({ params: { ...paramsOf(data()), threshold: "high" } }),
@@ -238,7 +233,7 @@ describe("set_block_params", () => {
     const ours = data({ preset: { type: "file", file: "preset.json" } });
     const { project, writes } = stubProject(storage(ours));
     const text = errorText(
-      await setBlockParams(
+      await writeBlockParams(
         project,
         author,
         input({ params: { ...paramsOf(ours), preset: { type: "name", name: "other" } } }),
@@ -255,7 +250,7 @@ describe("set_block_params", () => {
     const ours = data({ preset: { type: "file", file: "preset.json" } });
     const { project, writes } = stubProject(storage(ours));
     const text = errorText(
-      await setBlockParams(
+      await writeBlockParams(
         project,
         author,
         input({ params: { ...paramsOf(ours), preset: { type: "name", name: "default" } } }),
@@ -270,7 +265,7 @@ describe("set_block_params", () => {
   test("data at another version than the model builds is refused", async () => {
     const { project, writes } = stubProject(storage(data(), "v1"));
     const text = errorText(
-      await setBlockParams(project, author, input({ params: paramsOf(data()) })),
+      await writeBlockParams(project, author, input({ params: paramsOf(data()) })),
     );
     expect(text).toContain("waits for a migration");
     expect(text).toContain("set_block_data");
@@ -281,7 +276,7 @@ describe("set_block_params", () => {
     const { project, writes } = stubProject(storage(data()), {
       model: async () => ({ ...testModel, givesParams: false }),
     });
-    const text = errorText(await setBlockParams(project, author, input({ params: {} })));
+    const text = errorText(await writeBlockParams(project, author, input({ params: {} })));
     expect(text).toContain("gives no params");
     expect(text).toContain("set_block_data");
     expect(writes).toEqual([]);
@@ -299,7 +294,7 @@ describe("set_block_params", () => {
         },
       },
     );
-    const result = await setBlockParams(project, author, input({ params: {} }));
+    const result = await writeBlockParams(project, author, input({ params: {} }));
     expect(errorText(result)).toBe(UNSUPPORTED_BLOCK_API_TEXT);
     expect(asked).toBe(false);
     expect(writes).toEqual([]);
@@ -311,58 +306,18 @@ describe("set_block_params", () => {
         throw new ModelAPIVersionMismatchError("b1", 2, 1);
       },
     });
-    const result = await setBlockParams(project, author, input({ params: paramsOf(data()) }));
+    const result = await writeBlockParams(project, author, input({ params: paramsOf(data()) }));
     expect(errorText(result)).toBe(UNSUPPORTED_BLOCK_API_TEXT);
     expect(writes).toEqual([]);
   });
 
   test("an unknown block is refused", async () => {
     const { project } = stubProject(storage(data()));
-    const result = await setBlockParams(
+    const result = await writeBlockParams(
       project,
       author,
       input({ blockId: asBlockId("nope"), params: {} }),
     );
     expect(errorText(result)).toContain("Block nope not found");
-  });
-
-  test("a write that finds the data changed merges again on the newer data", async () => {
-    // The read says threshold 1, sort asc; another write has stored threshold 5, sort desc.
-    let stored = storage(data({ threshold: 5, view: { sort: "desc" } }));
-    let tries = 0;
-    const { project } = stubProject(storage(data()), {
-      mutate: (payload, ops) => {
-        tries++;
-        if (ops?.precondition !== undefined && !ops.precondition(stored))
-          throw new BlockStorageChangedError(asBlockId("b1"), stored);
-        stored = storage(payload.value);
-      },
-    });
-    const result = await setBlockParams(
-      project,
-      author,
-      input({ update: "({ ...params, threshold: params.threshold + 1 })" }),
-    );
-    expect(json(result)).toEqual({ ok: true });
-    expect(tries).toBe(2);
-    // The expression ran again on the newer params, and the newer view state stays.
-    expect(stored.__data).toEqual(data({ threshold: 6, view: { sort: "desc" } }));
-  });
-
-  test("a write whose data keeps changing is refused after the retries", async () => {
-    let tries = 0;
-    const { project } = stubProject(storage(data()), {
-      mutate: () => {
-        tries++;
-        throw new BlockStorageChangedError(asBlockId("b1"), storage(data({ threshold: tries })));
-      },
-    });
-    const result = await setBlockParams(
-      project,
-      author,
-      input({ params: { ...paramsOf(data()), threshold: 100 } }),
-    );
-    expect(errorText(result)).toContain("changed while writing");
-    expect(tries).toBe(WRITE_RETRIES + 1);
   });
 });

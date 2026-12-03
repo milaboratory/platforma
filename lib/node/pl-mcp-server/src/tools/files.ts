@@ -1,6 +1,7 @@
 import type {
   ImportFileHandle,
   LocalBlobHandle,
+  ProjectId,
   LocalImportFileHandle,
   RemoteBlobHandle,
   StorageEntry,
@@ -10,9 +11,9 @@ import type {
 import * as fsp from "node:fs/promises";
 import * as path from "node:path";
 import { z } from "zod";
+import { projectIdInput } from "./ids";
 import { isImportHandle } from "./imports";
 import { safeEval, SandboxError, TIMEOUT } from "./sandbox";
-import type { BlobHandle } from "../handle-owners";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, RESULT_CHAR_LIMIT, textResult, transformFailedResult } from "./types";
 import { isRecord } from "./value-outline";
@@ -773,6 +774,8 @@ export async function fileHandlesResult(
 export type ReadFileInput = {
   path?: string;
   handle?: string;
+  /** The project whose block outputs gave a blob `handle`. */
+  projectId?: ProjectId;
   offset?: number;
   length?: number;
   base64?: boolean;
@@ -786,29 +789,31 @@ export function readSignal(callSignal: AbortSignal | undefined): AbortSignal {
   return callSignal === undefined ? timeout : AbortSignal.any([callSignal, timeout]);
 }
 
-/**
- * Runs `read`, a read of a blob handle, holding a project whose block outputs carried it (the
- * server's `withHandleProject`).
- */
-export type BlobOwnerHold = <T>(handle: BlobHandle, read: () => Promise<T>) => Promise<T>;
+/** Runs `read` holding the project `projectId` (the server's `withProject`). */
+export type ProjectHold = <T>(projectId: ProjectId, read: () => Promise<T>) => Promise<T>;
 
 /**
- * A bounded read of a file (`read_file`). A blob handle is read inside `holdOwner`: while the
- * project that gave the handle is held, it is not unloaded, so the block's downloaded file keeps
- * its owner and is not deleted from the cache between two pages of a read.
+ * A bounded read of a file (`read_file`). A blob handle is read inside `holdProject` on the
+ * project that gave it: while that project is held, it is not unloaded, so the block's downloaded
+ * file keeps its owner and is not deleted from the cache between two pages of a read.
  */
 export async function readFileResult(
   ls: FileLsDriver,
   blob: FileBlobDriver,
   input: ReadFileInput,
   signal: AbortSignal,
-  holdOwner?: BlobOwnerHold,
+  holdProject?: ProjectHold,
 ): Promise<ReturnType<typeof textResult> | ReturnType<typeof errorResult>> {
   if ((input.path === undefined) === (input.handle === undefined))
     return errorResult("Give either `path` or `handle`.");
-  const blobHandle = input.handle === undefined ? undefined : parseBlobHandle(input.handle)?.handle;
-  if (blobHandle !== undefined && holdOwner !== undefined)
-    return await holdOwner(blobHandle, () => readFileResult(ls, blob, input, signal));
+  const isBlob = input.handle !== undefined && parseBlobHandle(input.handle) !== undefined;
+  if (isBlob && holdProject !== undefined) {
+    if (input.projectId === undefined)
+      return errorResult(
+        "A blob handle is read with `projectId`: the project whose block outputs gave it.",
+      );
+    return await holdProject(input.projectId, () => readFileResult(ls, blob, input, signal));
+  }
 
   let source: ReadSource | ReturnType<typeof errorResult>;
   try {
@@ -989,6 +994,9 @@ export function registerFileTools(server: ToolRegistrar, ctx: ToolContext): void
           .string()
           .optional()
           .describe("An upload:// import handle, or a blob handle from a block's outputs."),
+        projectId: projectIdInput
+          .optional()
+          .describe("With a blob handle (required): the project whose block outputs gave it."),
         offset: z.number().optional().describe("Byte to start at (default 0)."),
         length: z
           .number()
@@ -1021,7 +1029,7 @@ export function registerFileTools(server: ToolRegistrar, ctx: ToolContext): void
         drivers().blob,
         input,
         readSignal(call?.mcpReq.signal),
-        (handle, read) => ctx.withHandleProject(handle, read),
+        (projectId, read) => ctx.withProject(projectId, () => read()),
       ),
   );
 }

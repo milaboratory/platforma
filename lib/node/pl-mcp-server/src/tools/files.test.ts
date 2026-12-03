@@ -4,6 +4,7 @@ import type {
   StorageEntry,
   StorageHandle,
 } from "@milaboratories/pl-model-common";
+import { asProjectId } from "@milaboratories/pl-model-common";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -11,7 +12,6 @@ import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import {
   clampRange,
   decodeContent,
-  type BlobOwnerHold,
   type FileBlobDriver,
   fileHandlesResult,
   type FileLsDriver,
@@ -24,6 +24,7 @@ import {
   PATTERN_TIME_BUDGET_MS,
   PatternError,
   parseBlobHandle,
+  type ProjectHold,
   READ_CONTENT_CHARS,
   READ_MAX_BYTES,
   readFileResult,
@@ -474,8 +475,8 @@ describe("read_file", () => {
   test("a blob is read holding the project that gave it; a path or an upload is not", async () => {
     const holds: string[] = [];
     let holding = false;
-    const hold: BlobOwnerHold = async (handle, read) => {
-      holds.push(handle);
+    const hold: ProjectHold = async (projectId, read) => {
+      holds.push(projectId);
       holding = true;
       try {
         return await read();
@@ -494,10 +495,14 @@ describe("read_file", () => {
     const { ls } = fakeLs();
     const handle = "blob+remote://download/PlBlob/1/42/sig/10#signature";
 
-    const r = out(await readFileResult(ls, blob, { handle, length: 4 }, signal, hold));
+    const projectId = asProjectId("p1");
+    const r = out(await readFileResult(ls, blob, { handle, projectId, length: 4 }, signal, hold));
     expect(r).toMatchObject({ source: "blob", bytesRead: 4, text: "BBBB" });
     out(await readFileResult(ls, noBlob, { path: path.join(dir, "notes.txt") }, signal, hold));
-    expect(holds).toEqual([handle]);
+    expect(holds).toEqual([projectId]);
+    expect(out(await readFileResult(ls, blob, { handle }, signal, hold))).toMatch(
+      /^ERROR: A blob handle is read with `projectId`/,
+    );
   });
 
   test("other strings and both or neither of path and handle are errors", async () => {

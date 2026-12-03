@@ -451,8 +451,8 @@ describe("get_block_outputs", () => {
     });
     expect(r.table.a.columns[1]).toMatchObject({ columnId: C1, index: 1 });
     expect(r.table.b).toEqual({ sameAs: "table.a" });
-    expect(r.broken).toEqual({ ok: false, status: "error", error: "upstream failed" });
-    expect(r.empty).toEqual({ ok: true, status: "ok" });
+    expect(r.broken).toEqual({ status: "error", error: "upstream failed" });
+    expect(r.empty).toEqual({ status: "ok" });
   });
 
   test("`keys` picks outputs; unknown keys are an error naming the outputs", async () => {
@@ -487,7 +487,7 @@ describe("get_block_outputs", () => {
         resolveHandles: "full",
       }),
     );
-    expect(named).toEqual({ main: { ok: false, status: "error", error: chain } });
+    expect(named).toEqual({ main: { status: "error", error: chain } });
     const all = out(
       await blockOutputsResult({ main: failed, other: failed }, driver, {
         maxColumns: 2,

@@ -1,11 +1,9 @@
 import { asBlockId } from "@milaboratories/pl-model-common";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import type { AuthorMarker } from "./types";
 import type { SettleBlockState, SettleOverviewBlock, SettleProject } from "./settle";
 import {
   awaitBlockSettled,
   clampWait,
-  compareAuthor,
   pendingOutputKeys,
   progressReporter,
   upstreamOfMarker,
@@ -78,65 +76,23 @@ function fakeProject(initial: {
   };
 }
 
-const ours: AuthorMarker = { authorId: "mcp", localVersion: 3 };
-
 describe("awaitBlockSettled", () => {
   test("settles at once when every output is computed or failed", async () => {
     const { project } = fakeProject({
-      state: { author: ours, outputs: { a: stable(1), b: failed() } },
+      state: { outputs: { a: stable(1), b: failed() } },
     });
     const result = await awaitBlockSettled(project, B, {
       timeoutMs: 1000,
-      expectAuthor: ours,
       waitForRun: false,
     });
     expect(result).toMatchObject({ settled: true, pendingOutputs: [], runningUpstreams: [] });
-    expect(result.superseded).toBeUndefined();
-  });
-
-  test("waits for the write it expects, then for the outputs", async () => {
-    const fake = fakeProject({
-      state: { author: { authorId: "mcp", localVersion: 2 }, outputs: { a: stable(1) } },
-    });
-    const wait = awaitBlockSettled(fake.project, B, {
-      timeoutMs: 5000,
-      expectAuthor: ours,
-      waitForRun: false,
-    });
-    await delay(50);
-    fake.set({ state: { author: ours, outputs: { a: pending() } } });
-    await delay(150);
-    fake.set({ state: { author: ours, outputs: { a: stable(2) } } });
-    const result = await wait;
-    expect(result.settled).toBe(true);
-    expect(result.state.outputs).toEqual({ a: stable(2) });
-  });
-
-  test("without an expected write (a skipped write, a new block) any author will do", async () => {
-    const { project } = fakeProject({
-      state: { author: { authorId: "desktop", localVersion: 9 }, outputs: { a: stable(1) } },
-    });
-    const result = await awaitBlockSettled(project, B, { timeoutMs: 1000, waitForRun: false });
-    expect(result.settled).toBe(true);
-  });
-
-  test("a later write supersedes the expected one", async () => {
-    const { project } = fakeProject({
-      state: { author: { authorId: "mcp", localVersion: 4 }, outputs: { a: stable(1) } },
-    });
-    const result = await awaitBlockSettled(project, B, {
-      timeoutMs: 1000,
-      expectAuthor: ours,
-      waitForRun: false,
-    });
-    expect(result).toMatchObject({ settled: true, superseded: true });
   });
 
   test.each([["prod_not_locked:up"], ["no_data:up:main"]])(
     "returns early when the outputs wait for a running upstream (%s)",
     async (marker) => {
       const { project } = fakeProject({
-        state: { author: ours, outputs: { a: pending() } },
+        state: { outputs: { a: pending() } },
         marker,
         blocks: [
           { id: "up", calculationStatus: "Running", upstreams: [] },
@@ -146,7 +102,6 @@ describe("awaitBlockSettled", () => {
       const started = Date.now();
       const result = await awaitBlockSettled(project, B, {
         timeoutMs: 10_000,
-        expectAuthor: ours,
         waitForRun: false,
       });
       expect(Date.now() - started).toBeLessThan(1000);
@@ -341,14 +296,6 @@ describe("helpers", () => {
     expect(upstreamOfMarker("no_data:abc:main")).toBe("abc");
     expect(upstreamOfMarker("staging_not_locked:abc")).toBeUndefined();
     expect(upstreamOfMarker(undefined)).toBeUndefined();
-  });
-
-  test("compareAuthor", () => {
-    expect(compareAuthor(ours, ours)).toBe("same");
-    expect(compareAuthor({ authorId: "mcp", localVersion: 2 }, ours)).toBe("earlier");
-    expect(compareAuthor(undefined, ours)).toBe("earlier");
-    expect(compareAuthor({ authorId: "mcp", localVersion: 4 }, ours)).toBe("later");
-    expect(compareAuthor({ authorId: "desktop", localVersion: 1 }, ours)).toBe("later");
   });
 
   test("clampWait", () => {

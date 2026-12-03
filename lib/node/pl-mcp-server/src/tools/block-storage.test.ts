@@ -1,7 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
   blockView,
-  deepEqual,
   diffValues,
   missingTopLevelKeys,
   pluginOf,
@@ -76,7 +75,7 @@ describe("blockView", () => {
       dataVersion: "v3",
       data: { a: 1 },
       plugins: { counter: { name: "counterPlugin", dataVersion: "v1", data: { count: 1 } } },
-      outputs: [{ key: "x", status: "ok", ok: true, hasValue: true, tokensEstimate: 1 }],
+      outputs: [{ key: "x", status: "ok", hasValue: true, tokensEstimate: 1 }],
     });
   });
 
@@ -87,9 +86,9 @@ describe("blockView", () => {
       outputs: { x: { ok: true, value: 5, stable: true }, main: failed, table: failed },
     });
     expect(view.outputs).toEqual([
-      { key: "x", status: "ok", ok: true, hasValue: true, tokensEstimate: 1 },
-      { key: "main", status: "error", ok: false, hasValue: false },
-      { key: "table", status: "error", ok: false, hasValue: false },
+      { key: "x", status: "ok", hasValue: true, tokensEstimate: 1 },
+      { key: "main", status: "error", hasValue: false },
+      { key: "table", status: "error", hasValue: false },
     ]);
     expect(JSON.stringify(view)).not.toContain("out of memory");
     expect(view.outputsNote).toBe(
@@ -104,26 +103,9 @@ describe("blockView", () => {
     });
     expect(view).not.toHaveProperty("outputsNote");
   });
-
-  test("large data comes as an outline with a hint", () => {
-    const big = { rows: Array.from({ length: 5000 }, (_, i) => `row-${i}-with-some-text`) };
-    const view = blockView({ blockStorage: storage(big), outputs: {} });
-    expect(view).not.toHaveProperty("data");
-    expect(view).toMatchObject({
-      dataOutline: { type: "object", keys: 1, fields: { rows: { type: "array", length: 5000 } } },
-    });
-    expect("dataHint" in view && view.dataHint).toContain("transform");
-  });
 });
 
-describe("deepEqual and missingTopLevelKeys", () => {
-  test("key order does not matter, undefined keys are no keys", () => {
-    expect(deepEqual({ a: 1, b: [1, { c: 2 }] }, { b: [1, { c: 2 }], a: 1 })).toBe(true);
-    expect(deepEqual({ a: 1, u: undefined }, { a: 1 })).toBe(true);
-    expect(deepEqual([1, 2], [2, 1])).toBe(false);
-    expect(deepEqual({ a: [] }, { a: {} })).toBe(false);
-  });
-
+describe("missingTopLevelKeys", () => {
   test("lists the dropped top-level keys", () => {
     expect(missingTopLevelKeys({ a: 1, b: 2, c: 3 }, { a: 1 })).toEqual(["b", "c"]);
     expect(missingTopLevelKeys({ a: 1 }, { a: 2, d: 4 })).toEqual([]);
@@ -203,18 +185,9 @@ describe("stripBytes", () => {
     });
   });
 
-  test("replaces the JSON forms of bytes", () => {
+  test("leaves plain data alone, the JSON forms of bytes too", () => {
     const bytes = new Uint8Array(32).fill(7);
-    const viaJson: unknown = JSON.parse(JSON.stringify({ a: bytes, b: Buffer.from(bytes) }));
-    expect(stripBytes(viaJson)).toEqual({ a: { bytes: 32 }, b: { bytes: 32 } });
-  });
-
-  test("leaves data alone: number arrays, short index-keyed objects, values over 255", () => {
-    const value = {
-      numbers: [10, 20, 30],
-      short: { "0": 1, "1": 2 },
-      big: Object.fromEntries(Array.from({ length: 20 }, (_, i) => [String(i), 1000])),
-    };
+    const value: unknown = JSON.parse(JSON.stringify({ a: bytes, numbers: [10, 20, 30] }));
     expect(stripBytes(value)).toBe(value);
   });
 });

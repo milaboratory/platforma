@@ -7,8 +7,6 @@ import { asProjectHolder } from "@milaboratories/pl-middle-layer";
 import type { MiddleLayer, Project } from "@milaboratories/pl-middle-layer";
 import type { BlockId, Branded, ProjectId } from "@milaboratories/pl-model-common";
 import { version } from "../package.json";
-import type { OwnedHandle } from "./handle-owners";
-import { HandleOwners, handlesIn } from "./handle-owners";
 import { SERVER_INSTRUCTIONS } from "./instructions";
 import { ProjectHolds } from "./project-holds";
 import type { TxCounters } from "./server-log";
@@ -153,11 +151,6 @@ export class PlMcpServer {
   private readonly log: ServerLog | undefined;
   /** The server's holds on the projects its tools work on. */
   private readonly holds: ProjectHolds<Project>;
-  /**
-   * The projects whose block outputs carried each PFrame, PTable or blob handle. A table or blob
-   * read holds one of them, as any other call on it does.
-   */
-  private readonly handleOwners = new HandleOwners(MAX_REMEMBERED_HANDLES);
 
   constructor(options: PlMcpServerOptions) {
     this.ml = options.middleLayer ?? null;
@@ -192,9 +185,6 @@ export class PlMcpServer {
       requireMl: () => this.requireMl(),
       resolveProject: (id) => this.resolveProject(id),
       withProject: (id, fn) => this.withProject(id, fn),
-      rememberHandles: (projectId, outputs) =>
-        this.handleOwners.record(projectId, handlesIn(outputs)),
-      withHandleProject: (handle, fn) => this.withHandleProject(handle, fn),
       projectHolder,
       callbacks: this.callbacks,
       getAuthorMarker: authorMarkerSource(instanceId),
@@ -207,11 +197,7 @@ export class PlMcpServer {
    */
   setMiddleLayer(ml: MiddleLayer | null | undefined) {
     const next = ml ?? null;
-    if (next !== this.ml) {
-      this.holds.releaseAll();
-      // Handles belong to the driver of the middle layer that made them.
-      this.handleOwners.clear();
-    }
+    if (next !== this.ml) this.holds.releaseAll();
     this.ml = next;
   }
 
@@ -361,15 +347,11 @@ export class PlMcpServer {
     return this.ml;
   }
 
-  /** The projects that exist, as the backend lists them now. */
-  private async listProjects(ml: MiddleLayer) {
-    await ml.projectList.refreshState();
-    return await ml.projectList.awaitStableValue();
-  }
-
   /** Resolves a project from the list by its projectId. */
   private async resolveProject(projectId: ProjectId) {
-    const projects = await this.listProjects(this.requireMl());
+    const ml = this.requireMl();
+    await ml.projectList.refreshState();
+    const projects = await ml.projectList.awaitStableValue();
     const entry = projects.find((p) => p.id === projectId);
     if (!entry) throw new Error(`Project ${projectId} not found`);
     return entry;
@@ -387,28 +369,7 @@ export class PlMcpServer {
     const entry = await this.resolveProject(projectId);
     return await this.holds.use(ml, entry.id, fn);
   }
-
-  /**
-   * Runs `fn`, a read of a PFrame, PTable or blob handle, holding a project whose block outputs
-   * carried the handle: one the middle layer has loaded, else, for a table handle, the most recent
-   * one (see {@link HandleOwners.ownerToRead}). Owners that no longer exist are forgotten. A handle
-   * with no owner to hold is read with no project held: whether it still works is for the driver
-   * to say.
-   */
-  private async withHandleProject<T>(handle: OwnedHandle, fn: () => Promise<T>): Promise<T> {
-    const ml = this.requireMl();
-    const owner = await this.handleOwners.ownerToRead(
-      handle,
-      async () => (await this.listProjects(ml)).map((p) => p.id),
-      (id) => ml.isProjectOpened(id) || ml.projectHolders(id).length > 0,
-    );
-    if (owner === undefined) return await fn();
-    return await this.holds.use(ml, owner, () => fn());
-  }
 }
-
-/** How many handles {@link PlMcpServer} remembers the owners of; the least recently used go first. */
-const MAX_REMEMBERED_HANDLES = 4096;
 
 /** Registers every tool of the server with `tools`. */
 function registerAllTools(tools: ToolRegistrar, ctx: ToolContext): void {

@@ -648,7 +648,6 @@ export async function blockOutputsResult(
     if (summary === undefined || !summary.hasValue) {
       const error = errorOf.get(key);
       result[key] = {
-        ok: summary?.ok ?? false,
         status: summary?.status ?? "error",
         ...(error !== undefined ? { error } : {}),
       };
@@ -689,7 +688,7 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
         "`columnId`, for get_column_values) and row counts; " +
         'a handle already summed up earlier appears as `{ sameAs: "<path>" }`, the path to its summary ' +
         "in this result written as a JS accessor (`main.table`, `list[0]`). " +
-        "An output that failed or has no value gives `{ ok, status, error? }` instead: status " +
+        "An output that failed or has no value gives `{ status, error? }` instead: status " +
         "error with the error text (whole for an output named in `keys`, else cut short), or " +
         "pending. " +
         "Use this to discover block results and available data before querying tables.",
@@ -724,7 +723,6 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
             "Block has no outputs yet.",
             "The block may not have been run. Use get_project_overview to check its calculationStatus, then run_block if needed.",
           );
-        ctx.rememberHandles(projectId, state.outputs);
         return await blockOutputsResult(state.outputs, driver(), {
           keys,
           maxColumns,
@@ -747,6 +745,7 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
         "table refers to it. Use get_block_outputs first to find the PFrame handle; " +
         "get_column_values reads a column's values and their `valueIds` by its `columnId`.",
       inputSchema: z.object({
+        projectId: projectIdInput.describe("Project the handle came from"),
         pFrameHandle: pFrameHandleInput.describe(
           "PFrame handle (64-char hex hash from get_block_outputs)",
         ),
@@ -777,9 +776,9 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
           ),
       }),
     },
-    async ({ pFrameHandle, ...options }) => {
-      // The handle lives as long as a project it came from stays loaded: the read holds one.
-      return await ctx.withHandleProject(pFrameHandle, () =>
+    async ({ projectId, pFrameHandle, ...options }) => {
+      // The handle lives as long as its project stays loaded: the read holds it.
+      return await ctx.withProject(projectId, () =>
         listColumnsResult(driver(), pFrameHandle, options),
       );
     },
@@ -802,6 +801,7 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
         "Missing values (NA) are left out. Column ids come from list_columns or the PFrame " +
         "summaries of get_block_outputs.",
       inputSchema: z.object({
+        projectId: projectIdInput.describe("Project the handle came from"),
         pFrameHandle: pFrameHandleInput.describe(
           "PFrame handle (64-char hex hash from get_block_outputs)",
         ),
@@ -824,7 +824,7 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
       }),
     },
     async (input, call) => {
-      return await ctx.withHandleProject(input.pFrameHandle, () =>
+      return await ctx.withProject(input.projectId, () =>
         columnValuesResult(driver(), input, querySignal(call?.mcpReq.signal)),
       );
     },
@@ -842,6 +842,7 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
         `${QUERY_MAX_ROWS} rows per call. Use get_block_outputs first to find the PTable handle. ` +
         "Use `transform` to process results server-side and return only what you need.",
       inputSchema: z.object({
+        projectId: projectIdInput.describe("Project the handle came from"),
         pTableHandle: pTableHandleInput.describe(
           "PTable handle (64-char hex hash from get_block_outputs)",
         ),
@@ -878,8 +879,8 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
       }),
     },
     async (input, call) => {
-      // The handle lives as long as a project it came from stays loaded: the read holds one.
-      return await ctx.withHandleProject(input.pTableHandle, () =>
+      // The handle lives as long as its project stays loaded: the read holds it.
+      return await ctx.withProject(input.projectId, () =>
         queryTableResult(driver(), input, querySignal(call?.mcpReq.signal)),
       );
     },
