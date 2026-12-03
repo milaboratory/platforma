@@ -102,15 +102,9 @@ mcp-call call=mcp-1a2b3c4d#57 tool=set_block_data project=NG:0x35B1EB block=0b6d
 
 `mcp-project-release` carries `id` (the server instance), `project` and `reason`: `idle` (no call on the project for `projectIdleReleaseMs`), `release-all` (the server stopped or was given another middle layer) or `dropped` (the hold was kept on a middle layer the server no longer uses). A hold the middle layer ends itself, because the project was deleted or the middle layer closed, writes no line.
 
-`mcp-call-failed` adds `argKeys` (the names of the top-level arguments) and `error` (the first line of the error); the lines after the first hold the whole error: for a thrown one its stack and the stack of every `cause`, for an error result its text. The error of a failed `transform` is the exception: the line holds only `Transform failed: ` and the class of the error (`TypeError`, `ReferenceError`, `SyntaxError`, … , `Thrown value`, `timeout`), since the rest can quote the block data the expression ran on. The agent still gets the whole error in the result.
+`mcp-call-failed` adds `argKeys` (the names of the top-level arguments) and `error` (the first line of the error); the lines after the first hold the whole error as it is: for a thrown one what Node writes of it (`util.inspect`: the stack, other properties and every error of the `cause` chain with its stack, six levels deep), for an error result its text, the error of a failed `transform` included.
 
-Argument values are never written: arguments carry passwords, block data, paths and code. A line holds of the arguments only the `projectId` and `blockId`, their size and their top-level names. Error texts quote what they were given, so every argument value is removed from them before they are written, and replaced with `<arg>`:
-
-- every string in the arguments at any depth, values and the keys of nested objects, 3 characters or longer, removed wherever it occurs in the message, the stacks and the causes;
-- for `transform`, also every name and string literal in the code, but the words of JavaScript (`null`, `function`, …);
-- the longest values first, so a value that contains another is replaced whole, and before the text is cut to the length of a line, so no part of a value is left.
-
-`projectId` and `blockId` are not removed, in their fields or in a text: they are ids, and the log needs them. Stacks are kept, with values removed. The secret of the URL is replaced with `<secret>` the same way, before anything is cut. A call refused before its handler (arguments that do not fit the schema, an unknown tool) writes no line.
+The log is written like the rest of the application's log: the line of a call holds of its arguments only the `projectId` and `blockId`, their size and their top-level names, but the text of an error is not cut, and it can quote argument values, paths and block data. Secrets are kept out of every line and replaced with `<secret>`: the secret of the URL, and the values of the secret arguments, found by name (`password`, `token`, `secret`, `apiKey`). They are replaced before anything is cut, so no part of one is left. A call refused before its handler (arguments that do not fit the schema, an unknown tool) writes no line.
 
 ## Development
 
