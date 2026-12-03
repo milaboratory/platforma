@@ -353,8 +353,8 @@ export type ColumnValuesInput = {
 
 /**
  * The column of a PFrame an agent's column id names: listed under exactly that id, or under the
- * same id written another way (escaped, other spacing or key order, a PlRef for a global id).
- * Ids of older block APIs are not `ColumnUniversalId`s: they match only as listed.
+ * same id written another way (escaped, other spacing or key order at its top level, a PlRef for a
+ * global id). Ids of older block APIs are not `ColumnUniversalId`s: they match only as listed.
  */
 function findFrameColumn(
   listed: readonly PColumnIdAndSpec[],
@@ -450,10 +450,9 @@ export async function columnValuesResult(
   // a column a block can use: a block's export itself (GlobalPObjectId). Not a column local to
   // the block that made the frame, and not a filtered, overridden or discovered id over an
   // export, since block workflows resolve leaf ids only.
-  const valueColumn = axisSpec === undefined ? parseColumnId(columnId) : undefined;
   const valueIds =
-    valueColumn !== undefined && isGlobalPObjectId(valueColumn)
-      ? createColumnValueIds({ column: valueColumn, values: values.map(String) })
+    axisSpec === undefined && isGlobalPObjectId(columnId)
+      ? createColumnValueIds({ column: columnId, values: values.map(String) })
       : undefined;
   return textResult(
     {
