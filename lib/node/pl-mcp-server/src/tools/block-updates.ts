@@ -554,9 +554,7 @@ export async function updateBlocks(
   const targets = new Map<string, UpdateTarget>(
     updates !== undefined
       ? updates.map((u) => [u.blockId, u.to])
-      : overview.blocks
-          .filter((b) => b.updatedBlockPack !== undefined)
-          .map((b) => [b.id, "recommended"]),
+      : overview.blocks.filter(isInUpdateAll).map((b) => [b.id, "recommended"]),
   );
   // Top to bottom, whatever order the caller named the blocks in.
   const plan = await Promise.all(
@@ -734,6 +732,20 @@ function clipSource(source: PackSource): PackSource {
 
 function nameOf(outcome: BlockUpdateOutcome): string {
   return outcome.label === undefined ? outcome.blockId : `"${outcome.label}" (${outcome.blockId})`;
+}
+
+/**
+ * Whether `all: "recommended"` takes the block, as the application's "Update All" does: a
+ * recommended update from a registry (a new release) of a block that works with this
+ * application. A dev block or a block from a local pack is offered its rebuild, not a release,
+ * and is left out. A version lock or a skipped version already leaves the recommendation out.
+ */
+function isInUpdateAll(block: UpdatesOverviewBlock): boolean {
+  const type = block.updatedBlockPack?.type;
+  return (
+    (type === "from-registry-v1" || type === "from-registry-v2") &&
+    block.isIncompatibleWithRuntime !== true
+  );
 }
 
 /** A block whose target needs the update check, which is not in: skipped. */
@@ -927,7 +939,8 @@ export function registerBlockUpdateTools(server: ToolRegistrar, ctx: ToolContext
         "Upgrade blocks of a project to newer versions. `updates` names the blocks and what " +
         "to move each to: `recommended`, the newest `patch`, `minor` or `major` version " +
         '(list_block_updates shows them), or a block pack spec; or `all: "recommended"` takes ' +
-        "every block with a recommended update. Blocks are updated one at a time, top to " +
+        "every block with a recommended registry update, as the application's Update All: not " +
+        "dev blocks, blocks from a local pack, or incompatible blocks. Blocks are updated one at a time, top to " +
         "bottom, the same way update_block updates one; their data is kept and migrated by the " +
         "new version. A block whose target is not available, is known not to run in this " +
         "application (`needs-newer-app`) or is on block API 1, or whose new pack is refused, " +
@@ -968,7 +981,10 @@ export function registerBlockUpdateTools(server: ToolRegistrar, ctx: ToolContext
         all: z
           .literal("recommended")
           .optional()
-          .describe("Update every block that has a recommended update. Give this or `updates`."),
+          .describe(
+            "Update every block with a recommended registry update, as Update All does. Give " +
+              "this or `updates`.",
+          ),
         timeout: z
           .number()
           .optional()

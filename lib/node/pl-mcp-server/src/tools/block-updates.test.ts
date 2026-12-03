@@ -439,6 +439,20 @@ describe("update_blocks", () => {
     expect(answer.done).toBe(2);
   });
 
+  test("all: recommended leaves out what Update All leaves out", async () => {
+    const dev: BlockPackSpec = { type: "dev-v2", folder: "/blocks/b", mtime: "1" };
+    const pack: BlockPackSpec = { type: "from-pack-v2", packUrl: "file:///blocks/c" };
+    const { project, calls } = fakeProject([
+      upgradable("a"),
+      block("b", { currentBlockPack: dev, updatedBlockPack: { ...dev, mtime: "2" } }),
+      block("c", { currentBlockPack: pack, updatedBlockPack: pack }),
+      upgradable("d", { isIncompatibleWithRuntime: true }),
+    ]);
+    const answer = answerOf(await run(project, { all: "recommended" }));
+    expect(calls.map((c) => c.blockId)).toEqual(["a"]);
+    expect(answer.blocks.map((b) => b.blockId)).toEqual(["a"]);
+  });
+
   test("a level the block does not have fails that block only", async () => {
     const onlyPatch = block("a", {
       updatedBlockPack: registrySpec("1.0.1"),
