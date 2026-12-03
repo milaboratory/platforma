@@ -2,12 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { BlockReadiness } from "@milaboratories/pl-middle-layer";
 import { asBlockId, asProjectId } from "@milaboratories/pl-model-common";
 import type { ReadinessOverviewBlock } from "./readiness";
-import {
-  buildReadiness,
-  findBlock,
-  MAX_READINESS_ISSUES,
-  READINESS_MESSAGE_CHARS,
-} from "./readiness";
+import { buildReadiness, findBlock } from "./readiness";
 import { dedupeHandleSummaries } from "./data-query";
 
 function overviewBlock(
@@ -136,33 +131,6 @@ describe("buildReadiness", () => {
     ]);
   });
 
-  test("keeps at most 20 issues of at most 500 characters, blockers first", () => {
-    const b = overviewBlock({ id: "b", canRun: false });
-    const readiness = buildReadiness(
-      b,
-      [b],
-      model({
-        args: {
-          type: "blocked",
-          issues: [
-            ...Array.from({ length: 15 }, (_, i) => ({
-              severity: "error" as const,
-              message: `${i}`.padEnd(800, "x"),
-            })),
-            ...Array.from({ length: 10 }, (_, i) => ({
-              severity: "warning" as const,
-              message: `warning ${i}`,
-            })),
-          ],
-        },
-      }),
-    );
-    expect(readiness.blockers).toHaveLength(15);
-    expect(readiness.warnings).toHaveLength(MAX_READINESS_ISSUES - 15);
-    expect(readiness.moreIssues).toBe(5);
-    expect(readiness.blockers[0].message.length).toBe(READINESS_MESSAGE_CHARS);
-  });
-
   test("status follows the stored fields", () => {
     const status = (o: Partial<ReadinessOverviewBlock>) =>
       buildReadiness(overviewBlock({ id: "b", ...o }), [], model()).status;
@@ -192,7 +160,7 @@ describe("findBlock", () => {
 });
 
 describe("dedupeHandleSummaries", () => {
-  const table = (handle: string) => ({ _type: "PTable", handle, rows: 3, columns: [{ index: 0 }] });
+  const table = (handle: string) => ({ _type: "PTable", handle, columns: [{ index: 0 }] });
 
   test("a repeated handle is given by the path to its first summary", () => {
     expect(

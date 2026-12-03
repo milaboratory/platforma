@@ -1,9 +1,9 @@
 /**
- * Short declarations of the SDK types kinds use in their params. A kind's `kind.d.ts` imports
+ * Short declarations of the SDK types kinds use in their params. A kind's `contract.d.ts` imports
  * them from `@platforma-sdk/*` and `@milaboratories/*`, which an agent cannot open; this is what
- * stands for each.
+ * stands for each. `get_block_contract` returns all of them.
  */
-const SDK_TYPES: Record<string, string> = {
+export const SDK_TYPES: Record<string, string> = {
   PlRef:
     "/** Object form of a leaf GlobalPObjectId; copy `ref` from a block's option outputs " +
     "(get_block_outputs) or from list_pool_columns. */\n" +
@@ -28,8 +28,8 @@ const SDK_TYPES: Record<string, string> = {
     "`columnId` or `ref`. */\n" +
     "type ColumnUniversalId = string;",
   ColumnValueId:
-    "/** One value of one column; copy from `valueIds` of get_column_values (a pool " +
-    "column's by `projectId`); never build it. */\n" +
+    "/** One value of one column; copy from `valueIds` of get_column_values (of a pool " +
+    "column too); never build it. */\n" +
     "type ColumnValueId = string;",
   AxisId:
     "/** Identity of an axis of a column. */\n" +
@@ -52,41 +52,3 @@ const SDK_TYPES: Record<string, string> = {
     "/** JSON text of a value of type T, in canonical form. */\n" +
     "type CanonicalizedJson<T = unknown> = string;",
 };
-
-/** SDK types the short declaration of a type refers to. */
-const SDK_TYPE_USES: Record<string, string[]> = {
-  PObjectId: ["GlobalPObjectId"],
-  GlobalPObjectId: ["PlRef"],
-  SUniversalPColumnId: ["ColumnUniversalId"],
-  PTableColumnId: ["AxisId", "ColumnUniversalId"],
-  DatasetSelection: ["PlRef", "ColumnUniversalId"],
-};
-
-/** `import { A, type B, C as D } from "@platforma-sdk/…"` (or `@milaboratories/…`), one line. */
-const SDK_IMPORT =
-  /^import\s+(?:type\s+)?\{([^}]*)\}\s+from\s+["'](?:@platforma-sdk|@milaboratories)\/[^"']+["'];?\s*$/gm;
-
-/**
- * The short declarations of the SDK types `declaration` imports, by name. Names are read from
- * its one-line `import { … } from "@platforma-sdk/…"` statements; a name with no short
- * declaration here is left out, and SDK types a short declaration refers to are added.
- */
-export function sdkTypesOf(declaration: string): Record<string, string> {
-  const result: Record<string, string> = {};
-  for (const [, names] of declaration.matchAll(SDK_IMPORT)) {
-    for (const specifier of names.split(",")) {
-      const name = specifier
-        .trim()
-        .replace(/^type\s+/, "")
-        .split(/\s+as\s+/)[0];
-      add(name);
-    }
-  }
-  return result;
-
-  function add(name: string): void {
-    if (!Object.hasOwn(SDK_TYPES, name) || Object.hasOwn(result, name)) return;
-    result[name] = SDK_TYPES[name];
-    for (const used of Object.hasOwn(SDK_TYPE_USES, name) ? SDK_TYPE_USES[name] : []) add(used);
-  }
-}

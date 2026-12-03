@@ -923,7 +923,6 @@ describe("query_table on a table of the agent's own", () => {
     pTableHandle: HANDLE,
     offset: 0,
     limit: 10,
-    maxLimit: 10,
     transformTimeout: 1000,
   };
 

@@ -8,7 +8,6 @@ import {
   Annotation,
   isPlRef,
   isPObjectId,
-  legacyColumnSelectorsToPredicate,
   readAnnotation,
   ValueType,
   type AnchorEntry,
@@ -17,14 +16,12 @@ import {
   type ColumnSelector,
   type ColumnUniversalId,
   type MatchingMode,
-  type PColumnSelector,
   type ProjectId,
   type RelaxedAxisSelector,
   type RelaxedColumnSelector,
   type StringMatcher,
 } from "@milaboratories/pl-model-common";
 import { z } from "zod";
-import { ownValue } from "./block-storage";
 import { blockIdInput, columnIdInput, parseColumnId, plRefObject, projectIdInput } from "./ids";
 import { pagingArgs } from "./paging";
 import { findBlock, type BlockLookupProject } from "./readiness";
@@ -131,36 +128,6 @@ export const poolSelectorInput = z.strictObject({
   exclude: columnSelectorInput.optional(),
 });
 
-const stringRecord = z.record(z.string(), z.string());
-
-const legacyAxisSelector = z.strictObject({
-  type: z.union([valueType, z.array(valueType)]).optional(),
-  name: z.string().optional(),
-  domain: stringRecord.optional(),
-  contextDomain: stringRecord.optional(),
-});
-
-const legacyColumnSelector: z.ZodType<PColumnSelector> = z
-  .strictObject({
-    name: z.string().optional(),
-    namePattern: regexText("`namePattern`").optional(),
-    type: z.union([valueType, z.array(valueType)]).optional(),
-    domain: stringRecord.optional(),
-    contextDomain: stringRecord.optional(),
-    axes: z.array(legacyAxisSelector).optional(),
-    partialAxesMatch: z.boolean().optional(),
-    annotations: stringRecord.optional(),
-    annotationPatterns: z.record(z.string(), regexText("An `annotationPatterns` value")).optional(),
-    matchStrategy: z.enum(["expectSingle", "expectMultiple", "takeFirst"]).optional(),
-  })
-  .meta({ id: "PColumnSelector" });
-
-/** `PColumnSelector` or an array of them, as `resultPool.getOptions` takes them. */
-export const legacySelectorInput: z.ZodType<PColumnSelector | PColumnSelector[]> = z.union([
-  legacyColumnSelector,
-  z.array(legacyColumnSelector),
-]);
-
 // Results
 
 /** What the pool tools need of a project: its overview (block titles) and its pool columns. */
@@ -175,21 +142,11 @@ export type PoolProject = BlockLookupProject<Pick<BlockStateOverview, "id" | "ti
 /** Which part of the pool a tool reads, and how it is filtered. */
 export type PoolListInput = {
   blockId?: BlockId;
-  /** Case-insensitive substring of the column's name or label. */
-  text?: string;
-  valueType?: ValueType;
-  /** Case-insensitive substring of the name of one of the column's axes. */
-  axisName?: string;
-  /** Domain key → value the column, or one of its axes, has. */
-  domain?: Record<string, string>;
-  /** Annotation key → value the column has. */
-  annotations?: Record<string, string>;
   selector?: { include?: ColumnSelector; exclude?: ColumnSelector };
   /** Columns to discover from: the pool lists what is reachable from them, with discovered ids. */
   anchors?: Record<string, AnchorEntry>;
   mode?: MatchingMode;
   maxHops?: number;
-  legacySelector?: PColumnSelector | PColumnSelector[];
   detail?: "summary" | "full";
   limit?: number;
   offset?: number;
@@ -197,6 +154,27 @@ export type PoolListInput = {
 
 const POOL_NOT_COMPLETE_NOTE =
   "Some blocks in view are still being calculated: more columns may appear when they finish.";
+
+/** The titles of the project's blocks by id, or the error result to return. */
+async function blockTitles(
+  project: PoolProject,
+  projectId: ProjectId,
+  blockId: BlockId | undefined,
+): Promise<
+  | { titles: Map<string, string>; error?: undefined }
+  | { titles?: undefined; error: ReturnType<typeof errorResult> }
+> {
+  const overview = await project.overview.getValue();
+  if (overview === undefined)
+    return { error: errorResult("Project overview not available yet. Try again.") };
+  if (blockId !== undefined) {
+    const { error } = await findBlock(project, projectId, blockId);
+    if (error) return { error };
+  }
+  const titles = new Map<string, string>();
+  for (const b of overview.blocks) if (b.title !== undefined) titles.set(b.id, b.title);
+  return { titles };
+}
 
 /** Reads the pool columns, or the error result to return. */
 async function readPool(
@@ -207,15 +185,8 @@ async function readPool(
   | { pool: PoolColumns; titles: Map<string, string>; error?: undefined }
   | { error: ReturnType<typeof errorResult> }
 > {
-  const overview = await project.overview.getValue();
-  if (overview === undefined)
-    return { error: errorResult("Project overview not available yet. Try again.") };
-  if (input.blockId !== undefined) {
-    const { error } = await findBlock(project, projectId, input.blockId);
-    if (error) return { error };
-  }
-  const titles = new Map<string, string>();
-  for (const b of overview.blocks) if (b.title !== undefined) titles.set(b.id, b.title);
+  const { titles, error } = await blockTitles(project, projectId, input.blockId);
+  if (error !== undefined) return { error };
   try {
     const pool = await project
       .getPoolColumns({
@@ -286,39 +257,6 @@ export function poolColumnEntry(c: PoolColumn, titles: Map<string, string>, full
   };
 }
 
-/** Whether a column passes the plain filters of `list_pool_columns`. */
-export function matchesPoolFilters(
-  column: Pick<PoolColumn, "spec" | "exportName">,
-  input: PoolListInput,
-): boolean {
-  const { spec } = column;
-  if (input.valueType !== undefined && spec.valueType !== input.valueType) return false;
-  const text = input.text?.toLowerCase();
-  if (text !== undefined) {
-    const label = readAnnotation(spec, Annotation.Label) ?? "";
-    const found = [spec.name, label, column.exportName].some((s) => s.toLowerCase().includes(text));
-    if (!found) return false;
-  }
-  const axisName = input.axisName?.toLowerCase();
-  if (axisName !== undefined && !spec.axesSpec.some((a) => a.name.toLowerCase().includes(axisName)))
-    return false;
-  // Filter keys are names an agent gives: only keys a spec has itself match them.
-  for (const [key, value] of Object.entries(input.domain ?? {})) {
-    const has =
-      ownValue(spec.domain ?? {}, key) === value ||
-      spec.axesSpec.some((a) => ownValue(a.domain ?? {}, key) === value);
-    if (!has) return false;
-  }
-  for (const [key, value] of Object.entries(input.annotations ?? {}))
-    if (ownValue(spec.annotations ?? {}, key) !== value) return false;
-  if (
-    input.legacySelector !== undefined &&
-    !legacyColumnSelectorsToPredicate(input.legacySelector)(spec)
-  )
-    return false;
-  return true;
-}
-
 /** The result-pool columns of a project, filtered and paged (`list_pool_columns`). */
 export async function listPoolColumnsResult(
   project: PoolProject,
@@ -328,7 +266,7 @@ export async function listPoolColumnsResult(
   const read = await readPool(project, projectId, input);
   if (read.error) return read.error;
   const { pool, titles } = read;
-  const matching = pool.columns.filter((c) => matchesPoolFilters(c, input));
+  const matching = pool.columns;
   const offset = input.offset ?? 0;
   const limit = input.limit ?? POOL_COLUMNS_DEFAULT;
   const pageItems = matching.slice(offset, offset + limit);
@@ -337,7 +275,6 @@ export async function listPoolColumnsResult(
   return textResult(
     {
       total: matching.length,
-      ...(matching.length !== pool.columns.length ? { inPool: pool.columns.length } : {}),
       offset,
       hasMore: end < matching.length,
       ...(end < matching.length ? { nextOffset: end } : {}),
@@ -345,9 +282,7 @@ export async function listPoolColumnsResult(
       columns: pageItems.map((c) => poolColumnEntry(c, titles, full)),
     },
     {
-      hint:
-        'Ask for fewer columns: a smaller `limit`, `detail: "summary"`, a `text` filter or a ' +
-        "selector.",
+      hint: 'Ask for fewer columns: a smaller `limit`, `detail: "summary"` or a `selector`.',
     },
   );
 }
@@ -373,13 +308,9 @@ export async function poolColumnResult(
     transformTimeout?: number;
   },
 ) {
-  const read = await readPool(project, projectId, input);
-  if (read.error) return read.error;
-  const { pool, titles } = read;
-  // The listing keeps one of the columns that have the same spec: the others are found by id.
-  const column =
-    pool.columns.find((c) => c.columnId === input.columnId) ??
-    (await project.getPoolColumnsById([input.columnId], input.blockId).getValue())[0];
+  const { titles, error } = await blockTitles(project, projectId, input.blockId);
+  if (error !== undefined) return error;
+  const [column] = await project.getPoolColumnsById([input.columnId], input.blockId).getValue();
   if (column === undefined)
     return errorResult(
       `Column ${input.columnId} is not in the result pool of project ${projectId}` +
@@ -409,7 +340,6 @@ export async function poolColumnResult(
             producedBy,
           },
           input.transformTimeout ?? DEFAULT_TRANSFORM_TIMEOUT,
-          { narrow: ["spec"] },
         ),
       );
     } catch (e: unknown) {
@@ -426,7 +356,6 @@ export async function poolColumnResult(
       ...(column.path !== undefined ? { path: column.path } : {}),
       exportName: column.exportName,
       producedBy,
-      ...(pool.isComplete ? {} : { isComplete: false, note: POOL_NOT_COMPLETE_NOTE }),
       spec: column.spec,
     },
     {
@@ -458,8 +387,7 @@ export function registerResultPoolTools(server: ToolRegistrar, ctx: ToolContext)
         "With `blockId`, the pool as that block sees it; without, every block's columns. " +
         "Use it to see what data a project has, and to write or check the column selector of a " +
         "block's model: `selector` takes `{ include?, exclude? }` exactly as a model passes them " +
-        'to `ColumnsCollection(["result_pool"]).filter(…)`, `legacySelector` a `PColumnSelector` ' +
-        "or an array of them, as `resultPool.getOptions(…)` takes them; the result is what the " +
+        'to `ColumnsCollection(["result_pool"]).filter(…)`; the result is what the ' +
         "selector matches here. `anchors` lists the columns reachable from those columns, through " +
         "linker columns too, with discovered ids and the linker ids in `path`; `ref` is the " +
         "object form of a leaf's `columnId`; `exportName` is the name its block exports the " +
@@ -471,40 +399,16 @@ export function registerResultPoolTools(server: ToolRegistrar, ctx: ToolContext)
         blockId: blockIdInput
           .optional()
           .describe("See the pool as this block does: its own columns and those of blocks above."),
-        text: z
-          .string()
-          .optional()
-          .describe(
-            "Only columns whose name, label or export name contains this (case-insensitive).",
-          ),
-        valueType: z
-          .enum(ValueType)
-          .optional()
-          .describe("Only columns of this value type: Int, Long, Float, Double, String, Bytes."),
-        axisName: z
-          .string()
-          .optional()
-          .describe("Only columns with an axis whose name contains this (case-insensitive)."),
-        domain: z
-          .record(z.string(), z.string())
-          .optional()
-          .describe(
-            "Only columns with these domain values, on the column or on one of its axes, e.g. " +
-              '`{"pl7.app/vdj/chain": "IGHeavy"}`.',
-          ),
-        annotations: z
-          .record(z.string(), z.string())
-          .optional()
-          .describe(
-            'Only columns with these annotation values, e.g. `{"pl7.app/isAnchor": "true"}`.',
-          ),
         selector: poolSelectorInput
           .optional()
           .describe(
             "`{ include?, exclude? }` of `ColumnsCollection.filter`: a `ColumnSelector` each " +
               "(one selector or an array, any of which may match). A selector has `name`, " +
               "`type`, `domain`, `contextDomain`, `annotations`, `axes`, `partialAxesMatch`; a " +
-              'matcher is `{ type: "exact" | "regex", value }`, and a plain string is a regex.',
+              'matcher is `{ type: "exact" | "regex", value }`; a plain string is a regex found ' +
+              "anywhere in the value, case-sensitive (`^…$` for all of it). E.g. by label " +
+              '`{ include: { annotations: { "pl7.app/label": "Score" } } }`; by type and axis ' +
+              '`{ include: { type: "Double", axes: [{ name: "pl7.app/sampleId" }] } }`.',
           ),
         anchors: z
           .record(z.string(), poolAnchorInput)
@@ -528,13 +432,6 @@ export function registerResultPoolTools(server: ToolRegistrar, ctx: ToolContext)
           .max(8)
           .optional()
           .describe("With `anchors`, the most linker columns on the way (default 4)."),
-        legacySelector: legacySelectorInput
-          .optional()
-          .describe(
-            "A `PColumnSelector` or an array of them (any may match), the form " +
-              "`resultPool.getOptions` takes: exact `name`, `namePattern` regex, `type`, " +
-              "`domain`, `axes`, `annotations`, `annotationPatterns`.",
-          ),
         detail: z
           .enum(["summary", "full"])
           .optional()
@@ -555,7 +452,7 @@ export function registerResultPoolTools(server: ToolRegistrar, ctx: ToolContext)
       annotations: hints.read,
       description:
         "Get one column of the result pool with its whole spec: `{ columnId, ref?, path?, " +
-        "exportName, producedBy: { blockId, label? }, isComplete?, spec }`, the spec with every " +
+        "exportName, producedBy: { blockId, label? }, spec }`, the spec with every " +
         "domain and annotation of the column and its axes. Column ids come from " +
         "list_pool_columns. Specs only, no values: get_column_values reads them. " +
         "Read part of a large spec with `transform`, e.g. `spec.annotations`.",

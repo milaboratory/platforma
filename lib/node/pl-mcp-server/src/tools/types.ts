@@ -15,7 +15,6 @@ import type {
   ToolCallback,
 } from "@modelcontextprotocol/server";
 import type { AgentTables } from "../agent-tables";
-import type { OwnedHandle } from "../handle-owners";
 import type { McpInstanceId, PlMcpServerCallbacks } from "../server";
 import { jsonChars, outlineValue, stripBytes } from "./value-outline";
 
@@ -34,22 +33,6 @@ export interface ToolContext {
   withProject: <T>(
     projectId: ProjectId,
     fn: (project: Project, ml: MiddleLayer) => Promise<T>,
-  ) => Promise<T>;
-  /**
-   * Records the project as an owner of every PFrame, PTable or blob handle in `outputs`, the
-   * outputs of one of its blocks. Tools that return block outputs call it, so a later read of a
-   * handle can hold a project it came from.
-   */
-  rememberHandles: (projectId: ProjectId, outputs: unknown) => void;
-  /**
-   * Runs `fn`, a read of a PFrame, PTable or blob handle, holding a loaded project the handle was
-   * recorded for by {@link rememberHandles}; `fn` is told which. With no owner loaded `fn` runs
-   * holding nothing (no project is loaded for it) and is told `undefined`, and the driver alone
-   * decides whether the handle still works.
-   */
-  withHandleProject: <T>(
-    handle: OwnedHandle,
-    fn: (owner: ProjectId | undefined) => Promise<T>,
   ) => Promise<T>;
   /**
    * The tables agents built with create_table, by handle: reads find their project here, and
@@ -149,6 +132,15 @@ export const hints = {
     openWorldHint: false,
   },
 } as const satisfies Record<string, ToolHints>;
+
+/** How long one driver read of a tool (a table, a column's values, a file) may take. */
+export const READ_TIMEOUT_MS = 60_000;
+
+/** The signal of one driver read: the tool call's, and {@link READ_TIMEOUT_MS}. */
+export function readSignal(callSignal: AbortSignal | undefined): AbortSignal {
+  const timeout = AbortSignal.timeout(READ_TIMEOUT_MS);
+  return callSignal === undefined ? timeout : AbortSignal.any([callSignal, timeout]);
+}
 
 /** The most characters the text of a tool result may have. */
 export const RESULT_CHAR_LIMIT = 60_000;

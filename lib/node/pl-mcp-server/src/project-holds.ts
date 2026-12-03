@@ -18,7 +18,7 @@ export interface HoldSource<P> {
  * pending, but it made no progress for {@link ProjectHoldsOptions.maxIdleWithoutProgress} idle times
  * in a row.
  */
-export type KeptHoldRelease = "idle" | "release-all" | "dropped" | "uploads-stalled";
+export type KeptHoldRelease = "idle" | "release-all" | "uploads-stalled";
 
 /** Work a project still does that needs it loaded, as {@link ProjectHoldsOptions.pendingWork} tells it. */
 export type PendingWork = {
@@ -64,7 +64,6 @@ export interface ProjectHoldsOptions<P = unknown> {
 export type KeptHoldKeep = "imports";
 
 type Kept<P> = {
-  source: HoldSource<P>;
   hold: Hold<P>;
   timer: NodeJS.Timeout;
   /** Counts the calls that ended on the project: a check that started before one is stale. */
@@ -111,7 +110,7 @@ export class ProjectHolds<P> {
       try {
         return await fn(hold.project);
       } finally {
-        if (generation === this.generation) this.keep(source, id, hold);
+        if (generation === this.generation) this.keep(id, hold);
         else void hold.release();
       }
     } finally {
@@ -135,18 +134,8 @@ export class ProjectHolds<P> {
     for (const id of this.kept.keys()) this.release(id, "release-all");
   }
 
-  /** The projects held between calls. */
-  get keptProjects(): ProjectId[] {
-    return [...this.kept.keys()];
-  }
-
   /** Makes the hold of a finished call the kept one, or gives it back when one is kept already. */
-  private keep(source: HoldSource<P>, id: ProjectId, hold: Hold<P>): void {
-    const current = this.kept.get(id);
-    if (current !== undefined && (current.source !== source || current.hold.ended)) {
-      // Kept on a middle layer that is no longer the server's, or ended under us.
-      this.release(id, "dropped");
-    }
+  private keep(id: ProjectId, hold: Hold<P>): void {
     if (hold.ended) return;
 
     const kept = this.kept.get(id);
@@ -160,7 +149,6 @@ export class ProjectHolds<P> {
     }
 
     const entry: Kept<P> = {
-      source,
       hold,
       uses: 0,
       idleWithoutProgress: 0,

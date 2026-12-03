@@ -2,14 +2,8 @@ import {
   BlockInitParamsRejectedError,
   ModelAPIVersionMismatchError,
 } from "@milaboratories/pl-errors";
-import { BlockStorageChangedError } from "@milaboratories/pl-middle-layer";
-import { asBlockId } from "@milaboratories/pl-model-common";
 import { describe, expect, test } from "vitest";
-import {
-  isBlockInitParamsRejectedError,
-  isBlockStorageChangedError,
-  isModelApiVersionMismatchError,
-} from "./errors";
+import { isBlockInitParamsRejectedError, isModelApiVersionMismatchError } from "./errors";
 
 /** An error made by another copy of the package: same name and fields, another class. */
 function copied(name: string, fields: Record<string, unknown> = {}): Error {
@@ -28,13 +22,6 @@ describe("error guards", () => {
     expect(
       isBlockInitParamsRejectedError(copied("BlockInitParamsRejectedError", { reason: "x" })),
     ).toBe(true);
-
-    expect(isBlockStorageChangedError(new BlockStorageChangedError(asBlockId("b"), { a: 1 }))).toBe(
-      true,
-    );
-    expect(
-      isBlockStorageChangedError(copied("BlockStorageChangedError", { currentStorage: 1 })),
-    ).toBe(true);
   });
 
   test("take nothing else for them", () => {
@@ -42,6 +29,5 @@ describe("error guards", () => {
     expect(isModelApiVersionMismatchError({ name: "ModelAPIVersionMismatchError" })).toBe(false);
     // Without its reason the error cannot be answered in the block's words.
     expect(isBlockInitParamsRejectedError(copied("BlockInitParamsRejectedError"))).toBe(false);
-    expect(isBlockStorageChangedError(copied("BlockStorageChangedError"))).toBe(false);
   });
 });

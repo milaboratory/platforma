@@ -7,6 +7,7 @@ import { projectIdInput, blockIdInput } from "./ids";
 import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, textResult } from "./types";
 import {
+  oneAtATime,
   readinessOf,
   type ReadinessProject,
   settleAfterChange,
@@ -17,7 +18,6 @@ import {
 import { blockStatus, type BlockLookupProject, findBlock, unknownBlockResult } from "./readiness";
 import { clampWait } from "./settle";
 import { page, pagingArgs } from "./paging";
-import { writeQueueOf } from "./write-queue";
 import { isBlockInitParamsRejectedError } from "./errors";
 import { SUPPORTED_BLOCK_API, unsupportedBlockApiResult } from "./block-api";
 
@@ -116,15 +116,6 @@ export type AddBlockDeps = {
   ) => Promise<BlockPackSpecAny>;
   author: AuthorMarker;
 };
-
-/**
- * Adds the block the input describes, started from its params when it carries them, and returns
- * the result of the tool without waiting for the block: {@link addNewBlock}.
- */
-export async function addBlock(deps: AddBlockDeps, input: Omit<AddBlockInput, "wait" | "timeout">) {
-  const added = await addNewBlock(deps, input);
-  return "result" in added ? added.result : textResult({ blockId: added.blockId });
-}
 
 /**
  * Adds the block the input describes, started from its params when it carries them. Every way the
@@ -254,13 +245,13 @@ export type BlockPackProject = Pick<Project, "updateBlockPack">;
 
 /**
  * The one way this server moves a block to another block pack (`update_block`, `update_blocks`):
- * in the block's turn of the project's write queue, asking the middle layer for a pack on the
+ * in the block's turn among this server's changes of it ({@link oneAtATime}), asking the middle layer for a pack on the
  * current block API. Answers the error result of the shared block API guard when the pack is
  * refused for its block API (nothing is changed), `undefined` when the block was moved; any other
  * failure is thrown.
  *
  * `beforeWrite` runs when the block's turn starts, right before the write: what it throws is
- * thrown here and nothing is changed. A caller that waited in the queue checks there whether it
+ * thrown here and nothing is changed. A caller that waited for its turn checks there whether it
  * still wants the write.
  */
 export async function applyBlockPack(
@@ -270,7 +261,7 @@ export async function applyBlockPack(
   options: { resetArgs: boolean; author: AuthorMarker; beforeWrite?: () => void },
 ): Promise<ReturnType<typeof errorResult> | undefined> {
   try {
-    await writeQueueOf(project).run({ blockId }, async () => {
+    await oneAtATime(project, blockId, async () => {
       options.beforeWrite?.();
       await project.updateBlockPack(blockId, spec, options.resetArgs, options.author, {
         requireModelAPIVersion: SUPPORTED_BLOCK_API,
@@ -350,12 +341,7 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
         }
         const added = await addNewBlock(
           {
-            // A new block changes the block list: the add runs alone among this server's
-            // changes of the project (the kind is resolved before, outside the queue).
-            project: {
-              addBlock: (...args) =>
-                writeQueueOf(project).run("project", () => project.addBlock(...args)),
-            },
+            project,
             resolveKind: (kind, registryUrl, allowUnstable) =>
               ml.blockRegistryProvider
                 .getRegistry(registryUrl ?? centralBlockRegistryUrl())
@@ -434,7 +420,7 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
       return await ctx.withProject(projectId, async (project) => {
         const { error } = await findBlock(project, projectId, blockId, { nothingChanged: true });
         if (error) return error;
-        await writeQueueOf(project).run({ blockId }, () =>
+        await oneAtATime(project, blockId, () =>
           project.deleteBlock(blockId, ctx.getAuthorMarker()),
         );
         return textResult({ ok: true });
@@ -506,9 +492,7 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
         const known = new Set(overview?.blocks.map((b) => b.id));
         const unknown = blockIds.find((id) => !known.has(id));
         if (unknown !== undefined) return unknownBlockResult(projectId, unknown, true);
-        await writeQueueOf(project).run("project", () =>
-          project.reorderBlocks(blockIds, ctx.getAuthorMarker()),
-        );
+        await project.reorderBlocks(blockIds, ctx.getAuthorMarker());
         return textResult({ ok: true });
       });
     },
