@@ -396,20 +396,24 @@ function secretArgumentValues(args: unknown): string[] {
 
 /**
  * Replaces each of a few strings in a text with `<secret>`, the longest first, so a secret that
- * contains another is replaced whole.
+ * contains another is replaced whole. A secret is also found in the escaped forms it takes in a
+ * formatted text: inside a JSON string and inside a string written by `util.inspect` (the
+ * properties of an error), where a backslash or a quote is written with a backslash.
  */
 class Redactor {
-  private readonly secrets: readonly string[];
+  /** The secrets as given. */
+  private readonly given: readonly string[];
+  /** Every form of every secret, the longest first. */
+  private readonly forms: readonly string[];
 
   constructor(secrets: Iterable<string>) {
-    this.secrets = [...new Set(secrets)]
-      .filter((secret) => secret.length > 0)
-      .sort((a, b) => b.length - a.length);
+    this.given = [...new Set(secrets)].filter((secret) => secret.length > 0);
+    this.forms = [...new Set(this.given.flatMap(escapedForms))].sort((a, b) => b.length - a.length);
   }
 
   /** A redactor that removes `more` as well. */
   with(more: Iterable<string>): Redactor {
-    return new Redactor([...this.secrets, ...more]);
+    return new Redactor([...this.given, ...more]);
   }
 
   redact(text: string): string;
@@ -417,9 +421,14 @@ class Redactor {
   redact(text: string | undefined): string | undefined {
     if (text === undefined) return text;
     let redacted = text;
-    for (const secret of this.secrets) redacted = redacted.replaceAll(secret, SECRET_MARK);
+    for (const form of this.forms) redacted = redacted.replaceAll(form, SECRET_MARK);
     return redacted;
   }
+}
+
+/** A secret as it is, and as it is written inside a JSON string and by `util.inspect`. */
+function escapedForms(secret: string): string[] {
+  return [secret, JSON.stringify(secret).slice(1, -1), inspect(secret).slice(1, -1)];
 }
 
 function cut(id: string | undefined): string | undefined {
