@@ -13,9 +13,30 @@ env:
 
 jobs:
   test:
+    name: test (${{ matrix.backend.title }})
     # hz self-hosted DinD runner — this job runs pl-compose (docker compose up a
     # Platforma backend), so it needs a real Docker daemon.
     runs-on: hz-ubuntu-dind
+    # The legacy row reports failures without blocking the PR.
+    continue-on-error: ${{ matrix.backend.legacy }}
+    strategy:
+      fail-fast: false
+      matrix:
+        backend:
+          - title: pl main
+            registry: 511903394050.dkr.ecr.eu-central-1.amazonaws.com/pl
+            tag: main
+            cache-key: ""
+            legacy: false
+          # The pl version of the legacy local FS stand (pl helm values_local-staging-legacy.hz.yaml).
+          - title: pl 1.45.3
+            registry: quay.io/milaboratories/platforma
+            tag: "1.45.3"
+            cache-key: pl-1.45.3
+            legacy: true
+    env:
+      # Gives the legacy row its own turbo test cache, so a cache hit on pl main does not skip it.
+      TEST_CACHE_CRUTCH: ${{ matrix.backend.cache-key }}
     steps:
       - name: Generate GitHub App token
         id: app-token
@@ -92,8 +113,8 @@ jobs:
           # without this the backend advertises no scratch and those tests skip themselves.
           PL_HAS_SCRATCH_SPACE: "true"
         with:
-          pl-docker-registry: ${{ format('{0}/{1}', steps.ecr-login.outputs.registry, 'pl') }}
-          pl-docker-tag: main
+          pl-docker-registry: ${{ matrix.backend.registry }}
+          pl-docker-tag: ${{ matrix.backend.tag }}
           pl-test-assets-dir: assets
           pl-log-level: info
 
@@ -114,7 +135,7 @@ jobs:
         run: pnpm run ${{ inputs.no-cache && 'ci:test:local+no-cache' || 'ci:test:local' }}
 
       - name: Upload coverage
-        if: always()
+        if: always() && !matrix.backend.legacy
         uses: milaboratory/github-ci/actions/node/upload-coverage@v4
         with:
           test-coverage-reports: "**/coverage/lcov.info"
