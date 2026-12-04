@@ -721,6 +721,11 @@ export class ProjectMutator {
     return info;
   }
 
+  /** The model of the block's current pack, as this transaction sees it. */
+  public getBlockConfig(blockId: BlockId): BlockConfig {
+    return this.getBlockInfo(blockId).config;
+  }
+
   /** Create a plain JSON resource value from a JS object (no compression). */
   private createJsonFieldValue(obj: unknown): BlockFieldStateValue {
     const value = Buffer.from(JSON.stringify(obj));

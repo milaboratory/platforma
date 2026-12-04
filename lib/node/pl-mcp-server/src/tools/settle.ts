@@ -1,0 +1,271 @@
+import { asBlockId, type BlockId } from "@milaboratories/pl-model-common";
+import { clamp } from "@milaboratories/helpers";
+import { delay } from "es-toolkit";
+
+/** What {@link awaitBlockSettled} reads of a block state. */
+export type SettleBlockState = {
+  outputs?: Record<string, unknown> | undefined;
+};
+
+/** What {@link awaitBlockSettled} reads of a block of the project overview. */
+export type SettleOverviewBlock = {
+  id: string;
+  calculationStatus: string;
+  upstreams: string[];
+};
+
+/** The block state computable as {@link awaitBlockSettled} uses it; a middle-layer `Computable`. */
+export type SettleStateComputable<S extends SettleBlockState> = {
+  getFullValue(): Promise<{ value: S; uTag: string; unstableMarker?: string | undefined }>;
+  awaitChange(abortSignal?: AbortSignal, uTag?: string): Promise<void>;
+};
+
+/** What {@link awaitBlockSettled} needs of a project; a `Project` of the middle layer has it. */
+export type SettleProject<S extends SettleBlockState> = {
+  overview: { getValue(): Promise<{ blocks: SettleOverviewBlock[] } | undefined> };
+  getBlockState(blockId: BlockId): SettleStateComputable<S>;
+};
+
+/** Options of {@link awaitBlockSettled}. */
+export type SettleOptions = {
+  /** The longest the wait takes. */
+  timeoutMs: number;
+  /** Ends the wait early: the request was cancelled. */
+  signal?: AbortSignal;
+  /**
+   * Wait for the block's run as well: a running block is not settled, and a block that is not
+   * calculated or is in limbo ends the wait (`stoppedBy`).
+   */
+  waitForRun: boolean;
+  /**
+   * Called on every look at the block, for progress notifications: at least every
+   * {@link WAKE_INTERVAL_MS}, also while the block does not change.
+   */
+  onProgress?: (elapsedMs: number, timeoutMs: number) => void;
+};
+
+/** How {@link awaitBlockSettled} ended. */
+export type SettleResult<S extends SettleBlockState> = {
+  /** Every output of the block is computed or failed (and with `waitForRun`, the run is over). */
+  settled: boolean;
+  /**
+   * Why the wait ended unsettled: out of time, the request was cancelled, the outputs wait for an
+   * upstream block that is running (`waitingOn`), or (with `waitForRun`) the block is not
+   * calculated or is in limbo. `block-gone`: the block was removed while waiting.
+   */
+  stoppedBy?:
+    | "timeout"
+    | "aborted"
+    | "upstream-running"
+    | "not-calculated"
+    | "limbo"
+    | "block-gone";
+  waitedMs: number;
+  /** The block's calculation status when the wait ended. */
+  calculationStatus: string | undefined;
+  /** The last block state read. */
+  state: S;
+  /** The outputs that have no final value yet. */
+  pendingOutputs: string[];
+  /** The running upstream block the pending outputs wait for, when the block state names it. */
+  waitingOn?: BlockId;
+  /** The blocks above that are running. */
+  runningUpstreams: BlockId[];
+};
+
+/** The shortest time one look at the block takes, so a computable that changes all the time does not spin. */
+const MIN_ITERATION_MS = 100;
+
+/**
+ * The longest one look at the block waits for a change before looking again: a wait on a block
+ * that does not change still wakes on schedule, so its progress notifications go out.
+ */
+export const WAKE_INTERVAL_MS = 5000;
+
+/**
+ * Waits until every output of a block is either computed (stable) or failed. Only the outputs of
+ * this block count: the block state's own `stable` flag also waits for the titles of every other
+ * block of the project.
+ *
+ * Returns early, unsettled, when the pending outputs wait for an upstream block that is running:
+ * the block state is marked `prod_not_locked:<id>` or `no_data:<id>:<export>` and block `<id>` is
+ * running. The outputs settle only after that block finishes, which may take longer than any wait
+ * here. (With `waitForRun` and the block itself running, the wait goes on: the run includes the
+ * upstream.)
+ */
+export async function awaitBlockSettled<S extends SettleBlockState>(
+  project: SettleProject<S>,
+  blockId: BlockId,
+  options: SettleOptions,
+): Promise<SettleResult<S>> {
+  const start = Date.now();
+  const deadline = new AbortController();
+  const deadlineTimer = setTimeout(() => deadline.abort(), Math.max(0, options.timeoutMs));
+  const signal = options.signal
+    ? AbortSignal.any([options.signal, deadline.signal])
+    : deadline.signal;
+  try {
+    return await settleLoop(project, blockId, options, start, signal);
+  } finally {
+    clearTimeout(deadlineTimer);
+  }
+}
+
+async function settleLoop<S extends SettleBlockState>(
+  project: SettleProject<S>,
+  blockId: BlockId,
+  options: SettleOptions,
+  start: number,
+  signal: AbortSignal,
+): Promise<SettleResult<S>> {
+  const computable = project.getBlockState(blockId);
+
+  for (;;) {
+    const iterationStart = Date.now();
+    const full = await computable.getFullValue();
+    const overview = await project.overview.getValue();
+    const blocks = overview?.blocks ?? [];
+    const block = blocks.find((b) => b.id === blockId);
+    const status = block?.calculationStatus;
+    const running = new Set(
+      blocks.filter((b) => b.calculationStatus === "Running").map((b) => b.id),
+    );
+    const pendingOutputs = pendingOutputKeys(full.value.outputs);
+    const runningUpstreams = (block?.upstreams ?? [])
+      .filter((id) => running.has(id))
+      .map(asBlockId);
+    const waitingOn = upstreamOfMarker(full.unstableMarker);
+
+    const result = (
+      settled: boolean,
+      stoppedBy?: SettleResult<S>["stoppedBy"],
+    ): SettleResult<S> => ({
+      settled,
+      ...(stoppedBy === undefined ? {} : { stoppedBy }),
+      waitedMs: Date.now() - start,
+      calculationStatus: status,
+      state: full.value,
+      pendingOutputs,
+      ...(waitingOn !== undefined && running.has(waitingOn) ? { waitingOn } : {}),
+      runningUpstreams,
+    });
+
+    if (overview !== undefined && block === undefined) return result(false, "block-gone");
+
+    if (options.waitForRun && status === "NotCalculated") return result(false, "not-calculated");
+    if (options.waitForRun && status === "Limbo") return result(false, "limbo");
+    const runPending = options.waitForRun && status === "Running";
+
+    if (!runPending && full.value.outputs !== undefined && pendingOutputs.length === 0)
+      return result(true);
+
+    if (
+      !runPending &&
+      pendingOutputs.length > 0 &&
+      waitingOn !== undefined &&
+      running.has(waitingOn)
+    )
+      return result(false, "upstream-running");
+
+    if (signal.aborted) return result(false, options.signal?.aborted ? "aborted" : "timeout");
+    options.onProgress?.(Date.now() - start, options.timeoutMs);
+
+    const wake = new AbortController();
+    const wakeTimer = setTimeout(() => wake.abort(), WAKE_INTERVAL_MS);
+    try {
+      await computable.awaitChange(AbortSignal.any([signal, wake.signal]), full.uTag);
+    } catch {
+      // the wait ended or the wake-up came; the next look decides
+    } finally {
+      clearTimeout(wakeTimer);
+    }
+    const spent = Date.now() - iterationStart;
+    if (spent < MIN_ITERATION_MS && !signal.aborted)
+      // An abort ends the pause early (`delay` rejects then); the next look sees the signal.
+      await delay(MIN_ITERATION_MS - spent, { signal }).catch(() => {});
+  }
+}
+
+/** The keys of outputs that are computed but not final yet (`stable: false`). */
+export function pendingOutputKeys(outputs: Record<string, unknown> | undefined): string[] {
+  if (outputs === undefined) return [];
+  return Object.entries(outputs)
+    .filter(
+      ([, o]) =>
+        typeof o === "object" &&
+        o !== null &&
+        "ok" in o &&
+        o.ok === true &&
+        "stable" in o &&
+        o.stable === false,
+    )
+    .map(([key]) => key);
+}
+
+/**
+ * The upstream block an unstable marker of the result pool names: `prod_not_locked:<id>` (the
+ * block's results are not final yet) or `no_data:<id>:<export>` (an export of it has no data yet).
+ */
+export function upstreamOfMarker(marker: string | undefined): BlockId | undefined {
+  if (marker === undefined) return undefined;
+  const match = /^(?:prod_not_locked:(.+)|no_data:([^:]+):)/.exec(marker);
+  const id = match?.[1] ?? match?.[2];
+  return id === undefined ? undefined : asBlockId(id);
+}
+
+/** The context of a tool call, as far as a waiting tool uses it. */
+export type WaitContext = {
+  mcpReq: {
+    signal: AbortSignal;
+    _meta?: { progressToken?: string | number; [key: string]: unknown } | undefined;
+    notify: (notification: {
+      method: "notifications/progress";
+      params: {
+        progressToken: string | number;
+        progress: number;
+        total?: number;
+        message?: string;
+      };
+    }) => Promise<void>;
+  };
+};
+
+/** How often a waiting tool sends a progress notification. */
+const PROGRESS_INTERVAL_MS = 5000;
+
+/**
+ * Returns a progress callback for {@link SettleOptions.onProgress} that sends a progress
+ * notification at most every {@link PROGRESS_INTERVAL_MS}, when the request asked for progress
+ * (carries a `progressToken`); `undefined` otherwise. Progress counts milliseconds waited.
+ */
+export function progressReporter(
+  ctx: WaitContext | undefined,
+  message: string,
+): ((elapsedMs: number, timeoutMs: number) => void) | undefined {
+  const token = ctx?.mcpReq._meta?.progressToken;
+  if (ctx === undefined || token === undefined) return undefined;
+  let lastSent = 0;
+  return (elapsedMs, timeoutMs) => {
+    if (elapsedMs - lastSent < PROGRESS_INTERVAL_MS) return;
+    lastSent = elapsedMs;
+    ctx.mcpReq
+      .notify({
+        method: "notifications/progress",
+        params: { progressToken: token, progress: elapsedMs, total: timeoutMs, message },
+      })
+      .catch(() => {
+        // the client went away; the wait ends on the abort signal
+      });
+  };
+}
+
+/** Clamps a wait the caller asked for to `[min, max]`; `fallback` when none was asked for. */
+export function clampWait(
+  requested: number | undefined,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  if (requested === undefined || !Number.isFinite(requested)) return fallback;
+  return clamp(Math.round(requested), min, max);
+}

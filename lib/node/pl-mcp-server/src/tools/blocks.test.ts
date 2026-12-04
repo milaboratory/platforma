@@ -6,7 +6,7 @@ import {
   ModelAPIVersionMismatchError,
 } from "@milaboratories/pl-errors";
 import type { AddBlockDeps, AddBlockInput } from "./blocks";
-import { addBlock } from "./blocks";
+import { addNewBlock } from "./blocks";
 import { UNSUPPORTED_BLOCK_API_TEXT } from "./block-api";
 
 const devSpec: AddBlockInput["spec"] = { type: "dev-v2", folder: "/blocks/enter-numbers" };
@@ -43,21 +43,24 @@ function depsRecording(outcome: () => string, resolved: BlockPackSpecAny = resol
   return { deps, calls, kinds };
 }
 
-function input(overrides: Partial<AddBlockInput> = {}): AddBlockInput {
+function input(overrides: Partial<AddBlockInput> = {}): Omit<AddBlockInput, "wait" | "timeout"> {
   return { projectId: asProjectId("project"), label: "Block", spec: devSpec, ...overrides };
 }
 
-function textOf(result: Awaited<ReturnType<typeof addBlock>>): string {
-  return result.content[0].text;
+/** The error text of a refused add. */
+function errorText(added: Awaited<ReturnType<typeof addNewBlock>>): string {
+  if (!("result" in added)) throw new Error("The block was added");
+  expect(added.result.isError).toBe(true);
+  return added.result.content[0].text;
 }
 
 describe("add_block", () => {
   test("adds a block in its default state when no params are given", async () => {
     const { deps, calls } = depsRecording(() => "new-block");
 
-    const result = await addBlock(deps, input());
+    const result = await addNewBlock(deps, input());
 
-    expect(JSON.parse(textOf(result))).toEqual({ blockId: "new-block" });
+    expect(result).toEqual({ blockId: "new-block" });
     expect(calls).toEqual([
       {
         label: "Block",
@@ -71,7 +74,7 @@ describe("add_block", () => {
   test("passes params, block ids and position to the project", async () => {
     const { deps, calls } = depsRecording(() => "new-block");
 
-    await addBlock(
+    await addNewBlock(
       deps,
       input({
         params: { numbers: [1] },
@@ -90,7 +93,7 @@ describe("add_block", () => {
   test("adds the block a kind resolves to", async () => {
     const { deps, calls, kinds } = depsRecording(() => "new-block");
 
-    await addBlock(deps, input({ spec: { type: "kind", kind: "@org/block.kind@1.0.0" } }));
+    await addNewBlock(deps, input({ spec: { type: "kind", kind: "@org/block.kind@1.0.0" } }));
 
     expect(kinds).toEqual([
       { kind: "@org/block.kind@1.0.0", registryUrl: undefined, allowUnstable: false },
@@ -104,14 +107,13 @@ describe("add_block", () => {
       throw new Error("no-matching-kind-version");
     };
 
-    const result = await addBlock(
+    const result = await addNewBlock(
       deps,
       input({ spec: { type: "kind", kind: "@org/block.kind@9.0.0" } }),
     );
 
-    expect(result).toMatchObject({ isError: true });
-    expect(textOf(result)).toContain("no-matching-kind-version");
-    expect(textOf(result)).toContain("Nothing was created");
+    expect(errorText(result)).toContain("no-matching-kind-version");
+    expect(errorText(result)).toContain("Nothing was created");
     expect(calls).toEqual([]);
   });
 
@@ -120,10 +122,9 @@ describe("add_block", () => {
       throw new ModelAPIVersionMismatchError("new-block", 2, 1);
     });
 
-    const result = await addBlock(deps, input());
+    const result = await addNewBlock(deps, input());
 
-    expect(result).toMatchObject({ isError: true });
-    expect(textOf(result)).toBe(UNSUPPORTED_BLOCK_API_TEXT);
+    expect(errorText(result)).toBe(UNSUPPORTED_BLOCK_API_TEXT);
   });
 
   test("reports params the block does not accept, in the block's words", async () => {
@@ -131,11 +132,10 @@ describe("add_block", () => {
       throw new BlockInitParamsRejectedError("'numbers' must be an array of numbers.");
     });
 
-    const result = await addBlock(deps, input({ params: { numbers: "x" } }));
+    const result = await addNewBlock(deps, input({ params: { numbers: "x" } }));
 
-    expect(result).toMatchObject({ isError: true });
-    expect(textOf(result)).toContain("'numbers' must be an array of numbers.");
-    expect(textOf(result)).toContain("Nothing was created");
+    expect(errorText(result)).toContain("'numbers' must be an array of numbers.");
+    expect(errorText(result)).toContain("Nothing was created");
   });
 
   test("lets an unexpected failure through", async () => {
@@ -143,6 +143,6 @@ describe("add_block", () => {
       throw new Error("backend is down");
     });
 
-    await expect(addBlock(deps, input())).rejects.toThrow("backend is down");
+    await expect(addNewBlock(deps, input())).rejects.toThrow("backend is down");
   });
 });

@@ -1,7 +1,266 @@
+import { isDeepStrictEqual } from "node:util";
+import type { BlockId } from "@milaboratories/pl-model-common";
+import type { BlockParamsModel } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
 import { projectIdInput, blockIdInput } from "./ids";
-import type { ToolContext, ToolRegistrar } from "./types";
-import { hints, textResult } from "./types";
+import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
+import { errorResult, hints, textResult, transformFailedResult } from "./types";
+import { findBlock } from "./readiness";
+import {
+  type BlockDataProject,
+  type ComputeNext,
+  DEFAULT_EXPRESSION_TIMEOUT,
+  refuse,
+  settleAfterChange,
+  type WriteOutcome,
+  type WriteRefused,
+  WRITE_WAIT_DEFAULT_MS,
+  WRITE_WAIT_MAX_MS,
+  WRITE_WAIT_MIN_MS,
+  writeBlockData,
+} from "./block-state";
+import { diffValues, readStorageView } from "./block-storage";
+import { clampWait } from "./settle";
+import { safeEval } from "./sandbox";
+import { unsupportedBlockApiResult } from "./block-api";
+import { mergeThreeWay } from "./params-merge";
+
+/** The most conflicting or differing paths a refusal of set_block_params names. */
+const MAX_NAMED_PATHS = 20;
+
+/** Where a refusal of set_block_params sends the agent. */
+const USE_SET_BLOCK_DATA =
+  "Write the block's data with set_block_data instead: read it with get_block_state, change it " +
+  "and write it back.";
+
+/** What {@link writeBlockParams} needs of a project; a `Project` of the middle layer has it. */
+export type BlockParamsProject = BlockDataProject & {
+  getBlockParamsModel(blockId: BlockId): Promise<BlockParamsModel>;
+};
+
+const setBlockParamsInput = z.object({
+  projectId: projectIdInput.describe("Project ID"),
+  blockId: blockIdInput.describe("Block ID"),
+  params: z
+    .unknown()
+    .optional()
+    .describe(
+      "The whole new params of the block's kind: the value get_block_params returned, changed. " +
+        "Not a patch. Give `params` or `update`, not both.",
+    ),
+  update: z
+    .string()
+    .optional()
+    .describe(
+      "Instead of `params`: a JS expression evaluated in the server against the current params, " +
+        "available as `params`; its value is the whole new params. " +
+        "Example: `({ ...params, threshold: 2 })`.",
+    ),
+  updateTimeout: z
+    .number()
+    .optional()
+    .describe(
+      `Timeout in ms for the \`update\` expression (default ${DEFAULT_EXPRESSION_TIMEOUT}).`,
+    ),
+  wait: z
+    .boolean()
+    .optional()
+    .describe(
+      "Wait for the block's outputs to settle on the new data before answering (default true).",
+    ),
+  timeout: z
+    .number()
+    .optional()
+    .describe(
+      `The longest wait in ms (default ${WRITE_WAIT_DEFAULT_MS}, at most ${WRITE_WAIT_MAX_MS}).`,
+    ),
+});
+
+/** Input of the `set_block_params` tool. */
+export type SetBlockParamsInput = z.infer<typeof setBlockParamsInput>;
+
+/**
+ * Writes a block's configuration as its kind's params (D-040, Q-047). The new data is a three-way
+ * merge ({@link mergeThreeWay}): base `init(p0)` from the current params `p0 = templateParams(data)`,
+ * theirs `init(p1)` from the new params, ours the current data. Refused, with nothing written, when
+ * the block gives no params, its data waits for a migration, the kind rejects `p1`, the merge
+ * conflicts, or the merged data does not give back the params of `init(p1)`.
+ *
+ * The write is {@link writeBlockData}'s: one at a time per block.
+ */
+export async function writeBlockParams(
+  project: BlockParamsProject,
+  author: AuthorMarker,
+  input: Omit<SetBlockParamsInput, "projectId" | "wait" | "timeout">,
+): Promise<WriteOutcome> {
+  const { blockId, params, update, updateTimeout } = input;
+  if ((params === undefined) === (update === undefined))
+    return refuse(
+      errorResult(
+        "Give either `params` or `update`. Nothing was changed.",
+        "`params` is the whole new params; `update` is an expression computing them from the " +
+          "current ones.",
+      ),
+    );
+
+  const computeNext: ComputeNext = async (current, rawStorage) => {
+    let found: BlockParamsModel;
+    try {
+      found = await project.getBlockParamsModel(blockId);
+    } catch (e: unknown) {
+      const unsupported = unsupportedBlockApiResult(e);
+      if (unsupported) return refuse(unsupported);
+      throw e;
+    }
+    return await mergeParams(found, blockId, current, readStorageView(rawStorage).dataVersion, {
+      params,
+      update,
+      updateTimeout,
+    });
+  };
+  return await writeBlockData(project, author, { blockId, computeNext });
+}
+
+/** The data set_block_params writes over `current` (at `dataVersion`), or why it writes none. */
+async function mergeParams(
+  model: BlockParamsModel,
+  blockId: BlockId,
+  current: unknown,
+  dataVersion: string | undefined,
+  input: Pick<SetBlockParamsInput, "params" | "update" | "updateTimeout">,
+): Promise<WriteRefused | { kind: "next"; next: unknown }> {
+  if (!model.givesParams)
+    return refuse(
+      errorResult(
+        `Block ${blockId} gives no params: this version of the block was built before blocks ` +
+          "had them. Nothing was changed.",
+        USE_SET_BLOCK_DATA,
+      ),
+    );
+  if (dataVersion === undefined)
+    return refuse(
+      errorResult(
+        `Block ${blockId} keeps no versioned data yet, so its params cannot be merged into it. ` +
+          "Nothing was changed.",
+        USE_SET_BLOCK_DATA,
+      ),
+    );
+
+  const p0 = model.paramsOf({ dataVersion, data: current });
+  if (p0.error !== undefined)
+    return refuse(
+      errorResult(
+        `The block's model could not derive its params from its data: ${p0.error.message}. ` +
+          "Nothing was changed.",
+        USE_SET_BLOCK_DATA,
+      ),
+    );
+
+  const p1 = await newParams(p0.value, input);
+  if (p1.kind === "refused") return p1;
+
+  const base = model.dataOf(p0.value);
+  if (base.error !== undefined)
+    return refuse(
+      errorResult(
+        "The block's model cannot build its data from its own current params: " +
+          `${base.error.message}. Nothing was changed.`,
+        USE_SET_BLOCK_DATA,
+      ),
+    );
+  if (base.value.dataVersion !== dataVersion)
+    return refuse(
+      errorResult(
+        `The block's data is at version ${dataVersion}; its model builds version ` +
+          `${base.value.dataVersion}, so the data waits for a migration. Nothing was changed.`,
+        USE_SET_BLOCK_DATA,
+      ),
+    );
+
+  const theirs = model.dataOf(p1.params);
+  if (theirs.error !== undefined)
+    return refuse(
+      errorResult(
+        `The block does not accept these params: ${theirs.error.message}. Nothing was changed.`,
+        "get_block_params gives the current params; change them and send them whole.",
+      ),
+    );
+
+  const { merged, conflicts } = mergeThreeWay(base.value.data, theirs.value.data, current);
+  if (conflicts.length > 0)
+    return refuse(
+      errorResult(
+        "The new params change parts of the block's data that also hold changes the params do " +
+          `not describe: ${named(conflicts)}. Nothing was changed.`,
+        USE_SET_BLOCK_DATA,
+      ),
+    );
+
+  // The merged data must give back what the new params alone give: otherwise the merge kept
+  // something of the current data that overrides the new params.
+  const wanted = model.paramsOf(theirs.value);
+  const got = model.paramsOf({ dataVersion, data: merged });
+  if (wanted.error !== undefined || got.error !== undefined)
+    return refuse(
+      errorResult(
+        "The block's model could not derive params from the new data: " +
+          `${(wanted.error ?? got.error)?.message}. Nothing was changed.`,
+        USE_SET_BLOCK_DATA,
+      ),
+    );
+  if (!isDeepStrictEqual(wanted.value, got.value))
+    return refuse(
+      errorResult(
+        "The block's data merged with the new params would not give these params back; they " +
+          "differ at " +
+          `${named(diffValues(wanted.value, got.value, MAX_NAMED_PATHS).changes.map((c) => c.path))}. ` +
+          "Nothing was changed.",
+        USE_SET_BLOCK_DATA,
+      ),
+    );
+
+  return { kind: "next", next: merged };
+}
+
+/** The new params: `params`, or the value of `update` over the current params `p0`. */
+async function newParams(
+  p0: unknown,
+  input: Pick<SetBlockParamsInput, "params" | "update" | "updateTimeout">,
+): Promise<WriteRefused | { kind: "params"; params: unknown }> {
+  if (input.update === undefined) return { kind: "params", params: input.params };
+  let value: unknown;
+  try {
+    value = await safeEval(
+      input.update,
+      { params: p0 },
+      input.updateTimeout ?? DEFAULT_EXPRESSION_TIMEOUT,
+    );
+  } catch (e: unknown) {
+    return refuse(
+      transformFailedResult(
+        e,
+        "Nothing was changed. The expression gets the current params as `params` and must " +
+          "return the whole new params, e.g. `({ ...params, key: 1 })`.",
+      ),
+    );
+  }
+  if (value === undefined || value === null)
+    return refuse(
+      errorResult(
+        "The `update` expression returned no value. Nothing was changed.",
+        "Return the whole new params, e.g. `({ ...params, key: 1 })`.",
+      ),
+    );
+  return { kind: "params", params: value };
+}
+
+/** The first {@link MAX_NAMED_PATHS} of `paths`, and how many more there are. */
+function named(paths: string[]): string {
+  const shown = paths.slice(0, MAX_NAMED_PATHS).join(", ");
+  return paths.length > MAX_NAMED_PATHS
+    ? `${shown} and ${paths.length - MAX_NAMED_PATHS} more`
+    : shown;
+}
 
 export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext): void {
   server.registerTool(
@@ -12,9 +271,11 @@ export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext
       description:
         "Get a block's configuration as the initialization params of its kind: what a project " +
         "template stores for this block. The block's own model derives them from its current data. " +
-        "Pass the result as `params` of add_block, with a block of the same kind, to create a " +
-        "block configured the same way. Read-only: params usually leave out view state, so to " +
-        "change an existing block use get_block_state and set_block_data.\n\n" +
+        "Change them with set_block_params. Pass the result as `params` of add_block, with a " +
+        "block of the same kind, to create a block configured the same way. Params leave out " +
+        "view state (table filters, plot settings) and values that do not travel in a template, " +
+        "such as file handles and per-sample values. The kind may still accept them: " +
+        "set_block_params writes them, get_block_state shows them.\n\n" +
         "Returns `{ kind, params }`. `kind` is absent for a block that declares none.",
       inputSchema: z.object({
         projectId: projectIdInput.describe("Project ID"),
@@ -23,7 +284,62 @@ export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext
     },
     async ({ projectId, blockId }) => {
       return await ctx.withProject(projectId, async (project) => {
+        const { error } = await findBlock(project, projectId, blockId);
+        if (error) return error;
         return textResult(await project.getBlockInitializationParams(blockId));
+      });
+    },
+  );
+
+  server.registerTool(
+    "set_block_params",
+    {
+      title: "Set Block Params",
+      annotations: hints.destructive,
+      description:
+        "Configure a block through its kind's params, the values get_block_params returns. " +
+        "Send the whole new `params`, or `update`, an expression the server evaluates against " +
+        "the current params. The block's own model builds data from the new params, and the " +
+        "server merges it into the current data: what the params changed is written, the rest " +
+        "(view state such as table filters and plot settings) is kept. Elements of lists that " +
+        "carry an `id` follow their id. A write equal to the current data is skipped " +
+        "(`unchanged: true`). The write re-derives the block's args; the block's results, and " +
+        "those of blocks below it, become stale until they run again.\n\n" +
+        "Refused, with nothing changed, when the block gives no params, its data waits for a " +
+        "migration, the block rejects the params, the new params change a part of the data that " +
+        "also holds other changes, or the merged data would not give the params back; the error " +
+        "names the paths. set_block_data writes the data directly then. Keys the kind accepts " +
+        "but its params leave out are written too and do not show in get_block_params " +
+        "afterwards: file handles (from get_file_handles), per-sample values, resource " +
+        "settings. Give files here when the kind accepts them; set_block_data only when it " +
+        "does not.\n\n" +
+        "By default the call then waits (up to `timeout`) for the block's outputs to settle on " +
+        "the new data, as set_block_data does.\n\n" +
+        "Result: `{ ok, unchanged?, settled, waitedMs, readiness, outputs, outputsNote?, " +
+        "note? }`, " +
+        "as set_block_data gives them, without the changed paths.",
+      inputSchema: setBlockParamsInput,
+    },
+    async ({ projectId, wait, timeout, ...input }, call) => {
+      return await ctx.withProject(projectId, async (project) => {
+        const author = ctx.getAuthorMarker();
+        const outcome = await writeBlockParams(project, author, input);
+        if (outcome.kind === "refused") return outcome.result;
+        return textResult({
+          ok: true,
+          ...(outcome.unchanged ? { unchanged: true } : {}),
+          ...(await settleAfterChange(project, input.blockId, {
+            wait: wait ?? true,
+            timeoutMs: clampWait(
+              timeout,
+              WRITE_WAIT_DEFAULT_MS,
+              WRITE_WAIT_MIN_MS,
+              WRITE_WAIT_MAX_MS,
+            ),
+            call,
+            notePrerun: true,
+          })),
+        });
       });
     },
   );

@@ -16,6 +16,7 @@ import { projectIdInput, blockIdInput, pFrameHandleInput, pTableHandleInput } fr
 import type { ToolContext, ToolRegistrar } from "./types";
 import { safeEval } from "./sandbox";
 import { errorResult, hints, textResult, transformFailedResult } from "./types";
+import { findBlock } from "./readiness";
 
 const HEX_HASH_RE = /^[a-f0-9]{64}$/;
 
@@ -128,6 +129,46 @@ async function resolveHandlesInValue(
   return out;
 }
 
+/**
+ * Replaces every PFrame or PTable summary of `outputs` (output key → resolved value) whose handle
+ * an earlier one already summed up with `{ sameAs: "<path>" }`, the path to that first summary in
+ * `outputs`, written as a JavaScript accessor: `main.table`, `list[0]`, `["a key"].x`. Outputs are
+ * walked in their order, values depth-first. A block often gives the same table in two outputs
+ * (D-025): each summary is then given once, and every repeat names the one it repeats.
+ */
+export function dedupeHandleSummaries(outputs: Record<string, unknown>): Record<string, unknown> {
+  const firstSeen = new Map<string, string>();
+  const walk = (value: unknown, path: string): unknown => {
+    if (typeof value !== "object" || value === null) return value;
+    if (Array.isArray(value)) return value.map((v, i) => walk(v, `${path}[${i}]`));
+    const record: Record<string, unknown> = Object.fromEntries(Object.entries(value));
+    const handle = record.handle;
+    if ((record._type === "PTable" || record._type === "PFrame") && typeof handle === "string") {
+      const first = firstSeen.get(handle);
+      if (first !== undefined) return { sameAs: first };
+      firstSeen.set(handle, path);
+      return record;
+    }
+    return Object.fromEntries(
+      Object.entries(record).map(([k, v]) => [k, walk(v, `${path}${propertyAccessor(k)}`)]),
+    );
+  };
+  return Object.fromEntries(
+    Object.entries(outputs).map(([key, v]) => [
+      key,
+      walk(v, JS_IDENTIFIER.test(key) ? key : propertyAccessor(key)),
+    ]),
+  );
+}
+
+/** A name JavaScript accepts after a dot. */
+const JS_IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
+
+/** How JavaScript reads property `key`: `.key`, or `["key"]` for a key that is not a plain name. */
+function propertyAccessor(key: string): string {
+  return JS_IDENTIFIER.test(key) ? `.${key}` : `[${JSON.stringify(key)}]`;
+}
+
 /** Converts a PTableVector column to a JSON-serializable array using the SDK helper. */
 function vectorToJson(vector: PTableVector, rows: number): (string | number | null)[] {
   const result: (string | number | null)[] = [];
@@ -145,7 +186,9 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
       annotations: hints.read,
       description:
         "Get block output values as a JSON map. " +
-        "PFrame/PTable handles are resolved inline to summaries with column specs and row counts. " +
+        "PFrame/PTable handles are resolved inline to summaries with column specs and row counts; " +
+        'a handle already summed up earlier appears as `{ sameAs: "<path>" }`, the path to its summary ' +
+        "in this result written as a JS accessor (`main.table`, `list[0]`). " +
         "Use this to discover block results and available data before querying tables.",
       inputSchema: z.object({
         projectId: projectIdInput.describe("Project ID"),
@@ -159,6 +202,8 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
     },
     async ({ projectId, blockId, maxColumns }) => {
       return await ctx.withProject(projectId, async (project) => {
+        const { error } = await findBlock(project, projectId, blockId);
+        if (error) return error;
         const state = await project.getBlockState(blockId).getValue();
         if (!state.outputs)
           return errorResult(
@@ -178,7 +223,11 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
           result[key] = await resolveHandlesInValue(output.value, driver, maxColumns, cache);
         }
 
-        return textResult(result);
+        return textResult(dedupeHandleSummaries(result), {
+          hint:
+            "Read one output at a time: get_block_state with `transform`, e.g. " +
+            "`outputs.<key>?.value`; or a smaller `maxColumns`.",
+        });
       });
     },
   );

@@ -155,11 +155,15 @@ describe("project handles", () => {
           expect(await blockIds(client, projectId)).toEqual([blockId]);
 
           await withTabClosedAfterCommit(ml, projectId, "mutateBlockStorage", () =>
-            call(client, "set_block_data", { projectId, blockId, data: { numbers: [1, 2, 3] } }),
+            call(client, "set_block_data", {
+              projectId,
+              blockId,
+              update: "({ ...data, numbers: [1, 2, 3] })",
+            }),
           );
           expect(
             await call(client, "get_block_state", { projectId, blockId, transform: "data" }),
-          ).toEqual({ numbers: [1, 2, 3] });
+          ).toEqual({ numbers: [1, 2, 3], labels: [], description: "" });
 
           await withTabClosedAfterCommit(ml, projectId, "runBlock", () =>
             call(client, "run_block", { projectId, blockId }),
@@ -237,7 +241,9 @@ describe("project handles", () => {
             `Project ${inUse} was not deleted: it is still in use by another agent or by the ` +
               "user in the application.",
           );
-          const listed = (await call(client, "list_projects", {})) as { projectId: string }[];
+          const { projects: listed } = (await call(client, "list_projects", {})) as {
+            projects: { projectId: string }[];
+          };
           expect(listed.map((p) => p.projectId)).toContain(inUse);
           // The refusal took nothing from the application.
           expect(tab.ended).toBe(false);
@@ -332,10 +338,9 @@ describe("project handles", () => {
         expect(ml.isProjectOpened(projectId)).toBe(false);
 
         const lastModified = async () => {
-          const listed = (await call(client, "list_projects", {})) as {
-            projectId: string;
-            lastModified: string;
-          }[];
+          const { projects: listed } = (await call(client, "list_projects", {})) as {
+            projects: { projectId: string; lastModified: string }[];
+          };
           return listed.find((p) => p.projectId === projectId)?.lastModified;
         };
         // The list follows the backend with a delay; it has to show the last write first.

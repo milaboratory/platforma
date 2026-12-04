@@ -190,3 +190,80 @@ test("before places the new block ahead of an existing one", { timeout: 60_000 }
     expect(await blockIdsOf(client, projectId)).toEqual([secondId, firstId]);
   });
 });
+
+test(
+  "set_block_params writes what the params change and keeps the rest of the data",
+  { timeout: 60_000 },
+  async () => {
+    await withMcpServer(async ({ client }) => {
+      const projectId = await newProject(client, "Params: set");
+
+      const { blockId } = (await call(client, "add_block", {
+        projectId,
+        label: "Enter Numbers",
+        spec: enterNumbersSpec,
+        params: { numbers: [3, 1, 2] },
+      })) as { blockId: string };
+      // `labels` and `description` are data the kind's params do not describe.
+      await call(client, "set_block_data", {
+        projectId,
+        blockId,
+        data: { numbers: [3, 1, 2], labels: ["kept"], description: "kept too" },
+      });
+
+      const written = (await call(client, "set_block_params", {
+        projectId,
+        blockId,
+        params: { numbers: [7, 8] },
+      })) as Record<string, unknown>;
+      expect(written).toMatchObject({ ok: true });
+      expect(written).not.toHaveProperty("changes");
+      expect(await blockData(client, projectId, blockId)).toEqual({
+        numbers: [7, 8],
+        labels: ["kept"],
+        description: "kept too",
+      });
+
+      await call(client, "set_block_params", {
+        projectId,
+        blockId,
+        update: "({ numbers: [...params.numbers, 9] })",
+      });
+      const { params } = (await call(client, "get_block_params", { projectId, blockId })) as {
+        params: unknown;
+      };
+      expect(params).toEqual({ numbers: [7, 8, 9] });
+
+      const same = (await call(client, "set_block_params", {
+        projectId,
+        blockId,
+        params: { numbers: [7, 8, 9] },
+        wait: false,
+      })) as Record<string, unknown>;
+      expect(same).toMatchObject({ ok: true, unchanged: true });
+    });
+  },
+);
+
+test("set_block_params refuses params the kind rejects", { timeout: 60_000 }, async () => {
+  await withMcpServer(async ({ client }) => {
+    const projectId = await newProject(client, "Params: set rejected");
+
+    const { blockId } = (await call(client, "add_block", {
+      projectId,
+      label: "Enter Numbers",
+      spec: enterNumbersSpec,
+      params: { numbers: [1] },
+    })) as { blockId: string };
+
+    const error = expectToolError(
+      await client.callTool({
+        name: "set_block_params",
+        arguments: { projectId, blockId, params: { numbers: "not numbers" } },
+      }),
+    );
+    expect(error).toContain("'numbers' must be an array of numbers");
+    expect(error).toContain("Nothing was changed");
+    expect(await blockData(client, projectId, blockId)).toMatchObject({ numbers: [1] });
+  });
+});

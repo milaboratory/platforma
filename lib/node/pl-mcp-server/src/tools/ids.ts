@@ -4,7 +4,18 @@ import {
   type PFrameHandle,
   type PTableHandle,
 } from "@milaboratories/pl-model-common";
+import type { PluginHandle, PluginName } from "@platforma-sdk/model";
 import { z } from "zod";
+
+/** Brands a plugin handle: a key of a block's plugins, as get_block_state lists them. */
+export function asPluginHandle(handle: string): PluginHandle {
+  return handle as PluginHandle;
+}
+
+/** Brands a plugin name (a plugin type) read from a block's plugin registry. */
+export function asPluginName(name: string): PluginName {
+  return name as PluginName;
+}
 
 /** Brands a string handed back by an agent as a PFrame handle; the driver says whether it is one. */
 export function asPFrameHandle(handle: string): PFrameHandle {
@@ -24,6 +35,9 @@ export const projectIdInput = z.string().transform(asProjectId);
 
 /** A block id argument of a tool. The agent sends a string; the tool receives a `BlockId`. */
 export const blockIdInput = z.string().transform(asBlockId);
+
+/** A plugin handle argument of a tool. */
+export const pluginHandleInput = z.string().transform(asPluginHandle);
 
 /** A PFrame handle argument of a tool, as get_block_outputs gave it. */
 export const pFrameHandleInput = z.string().transform(asPFrameHandle);

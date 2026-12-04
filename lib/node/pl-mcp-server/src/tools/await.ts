@@ -1,11 +1,68 @@
-import { isTimeoutError } from "@milaboratories/pl-middle-layer";
-import { deriveDataFromStorage } from "@platforma-sdk/model";
+import type { BlockId, ProjectId } from "@milaboratories/pl-model-common";
+import type { BlockStateOverview, Project } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
 import { projectIdInput, blockIdInput } from "./ids";
 import type { ToolContext, ToolRegistrar } from "./types";
-import { summarizeOutputs } from "./tokens";
+import { blockView, readStorageView } from "./block-storage";
+import { readinessOf } from "./block-state";
+import { findBlock } from "./readiness";
 import { safeEval } from "./sandbox";
+import { awaitBlockSettled, clampWait, pendingOutputKeys, progressReporter } from "./settle";
 import { errorResult, hints, textResult, timedOutResult, transformFailedResult } from "./types";
+
+/**
+ * The default wait of `await_block_done`, in milliseconds: under the 60 s after which common MCP
+ * clients give up on a request (D-018).
+ */
+export const AWAIT_DEFAULT_MS = 50_000;
+/** The shortest wait `await_block_done` takes. */
+export const AWAIT_MIN_MS = 1_000;
+/** The longest wait `await_block_done` takes, for clients whose request timeout is that long. */
+export const AWAIT_MAX_MS = 600_000;
+
+/** What a block in limbo means, and what brings it back. */
+export const LIMBO_NOTE =
+  "The block is in limbo: its results are from before a block above it changed. That happens " +
+  "when a block above failed or was stopped, and also when a block above was run again: a run " +
+  "of an upstream block moves the settled blocks below it to limbo. run_block on this block " +
+  "runs it again, together with the stale blocks above it.";
+
+/** What a block that is not calculated means. */
+export const NOT_CALCULATED_NOTE =
+  "The block has not been run, or its run was reset before it finished. There is nothing to " +
+  "wait for: run_block starts it, then call await_block_done again.";
+
+/** The block's overview fields every answer of `await_block_done` carries. */
+function blockInfo(block: BlockStateOverview) {
+  return {
+    id: block.id,
+    title: block.title ?? block.label,
+    calculationStatus: block.calculationStatus,
+    canRun: block.canRun,
+    stale: block.stale,
+    outputErrors: block.outputErrors,
+  };
+}
+
+/** The answer for a block whose status ends the wait without results: not calculated, in limbo. */
+async function stoppedAnswer(
+  project: Project,
+  projectId: ProjectId,
+  blockId: BlockId,
+  status: "NotCalculated" | "Limbo",
+) {
+  const { block, error } = await findBlock(project, projectId, blockId);
+  if (error) return error;
+  const state = await project.getBlockState(blockId).getValue();
+  return textResult({
+    status,
+    note: status === "Limbo" ? LIMBO_NOTE : NOT_CALCULATED_NOTE,
+    block: blockInfo(block),
+    readiness: await readinessOf(project, blockId),
+    ...blockView(state),
+    outputsSettled: pendingOutputKeys(state.outputs).length === 0,
+  });
+}
 
 export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): void {
   server.registerTool(
@@ -14,19 +71,32 @@ export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): voi
       title: "Wait for Block",
       annotations: hints.read,
       description:
-        "Wait for a block to finish computation and outputs to stabilize. " +
-        "Returns block status, data, and concise output summary with token estimates. " +
-        "Use `transform` to extract specific data server-side on completion.",
+        "Wait for a block's run to finish and its outputs to settle. Returns the block status " +
+        "and the block view of get_block_state (data, plugins, output summary, readiness). Use " +
+        "`transform` to extract specific data server-side on completion.\n\n" +
+        `Waits up to \`timeout\` (default ${AWAIT_DEFAULT_MS} ms, under the 60 s after which ` +
+        "most clients give up; raise it only when your client waits longer). A wait that runs " +
+        "out is not an error: `{ timedOut: true, status, pendingOutputs, waitingOn?, " +
+        "runningUpstreams }`, the block is not finished: call again. A block that was never run " +
+        "(status NotCalculated) or is in limbo (results from before a block above changed: it " +
+        "failed, was stopped, or ran again) returns at once with a `note`; run_block starts it.",
       inputSchema: z.object({
         projectId: projectIdInput.describe("Project ID"),
         blockId: blockIdInput.describe("Block ID to wait for"),
-        timeout: z.number().optional().default(120000).describe("Timeout in ms (default 120000)"),
+        timeout: z
+          .number()
+          .optional()
+          .default(AWAIT_DEFAULT_MS)
+          .describe(
+            `The longest wait in ms (default ${AWAIT_DEFAULT_MS}, from ${AWAIT_MIN_MS} to ` +
+              `${AWAIT_MAX_MS}).`,
+          ),
         transform: z
           .string()
           .optional()
           .describe(
             "JS expression evaluated server-side when block completes. " +
-              "Available variables: `data` (block args), `outputs` (raw outputs), `block` (status info). " +
+              "Available variables: `data` (block data), `outputs` (raw outputs), `block` (status info). " +
               "Omit for default concise summary.",
           ),
         transformTimeout: z
@@ -36,115 +106,80 @@ export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): voi
           .describe("Timeout in ms for transform evaluation (default 5000)."),
       }),
     },
-    async ({ projectId, blockId, timeout, transform, transformTimeout }) => {
+    async ({ projectId, blockId, timeout, transform, transformTimeout }, call) => {
       return await ctx.withProject(projectId, async (project) => {
-        const deadline = Date.now() + timeout;
+        const found = await findBlock(project, projectId, blockId);
+        if (found.error) return found.error;
+        const initial = found.block.calculationStatus;
+        if (initial === "NotCalculated" || initial === "Limbo")
+          return await stoppedAnswer(project, projectId, blockId, initial);
 
-        while (Date.now() < deadline) {
-          const overview = await project.overview.getValue();
-          if (!overview) continue;
-          const block = overview.blocks.find((b) => b.id === blockId);
-          if (!block)
-            return errorResult(
-              `Block ${blockId} not found in project ${projectId}.`,
-              "Use get_project_overview to list all block IDs in this project.",
-            );
+        const timeoutMs = clampWait(timeout, AWAIT_DEFAULT_MS, AWAIT_MIN_MS, AWAIT_MAX_MS);
+        const settle = await awaitBlockSettled(project, blockId, {
+          timeoutMs,
+          signal: call?.mcpReq.signal,
+          waitForRun: true,
+          onProgress: progressReporter(call, "Waiting for the block to finish"),
+        });
 
-          // Terminal error states — return immediately
-          if (block.calculationStatus === "Limbo") {
-            return errorResult(
-              "Block entered Limbo state (upstream failed or was stopped).",
-              "Check upstream blocks with get_project_overview. Fix or re-run the failed upstream, then retry.",
-            );
-          }
+        if (settle.stoppedBy === "block-gone")
+          return errorResult(
+            `Block ${blockId} was removed from project ${projectId} while waiting.`,
+            "Use get_project_overview to list the block ids of the project.",
+          );
+        if (settle.stoppedBy === "not-calculated")
+          return await stoppedAnswer(project, projectId, blockId, "NotCalculated");
+        if (settle.stoppedBy === "limbo")
+          return await stoppedAnswer(project, projectId, blockId, "Limbo");
 
-          if (block.calculationStatus === "NotCalculated") {
-            return errorResult(
-              "Block has not been started.",
-              "Use run_block to start it first, then call await_block_done.",
-            );
-          }
+        if (!settle.settled)
+          return timedOutResult({
+            status: settle.calculationStatus ?? "Unknown",
+            settled: false,
+            waitedMs: settle.waitedMs,
+            pendingOutputs: settle.pendingOutputs,
+            ...(settle.waitingOn !== undefined ? { waitingOn: settle.waitingOn } : {}),
+            runningUpstreams: settle.runningUpstreams,
+            hint:
+              settle.stoppedBy === "upstream-running" && settle.waitingOn !== undefined
+                ? `The outputs wait for block ${settle.waitingOn} above, which is running: ` +
+                  "await_block_done on it, then on this block."
+                : settle.calculationStatus === "Running"
+                  ? "Not finished: the block is still running. Call await_block_done again."
+                  : "Not finished: some outputs are still computing. Call await_block_done again.",
+          });
 
-          if (block.calculationStatus === "Done") {
-            // Await stable block state with remaining time budget
-            const remaining = Math.max(deadline - Date.now(), 1000);
-            let state;
-            try {
-              state = await project
-                .getBlockState(blockId)
-                .awaitStableValue(AbortSignal.timeout(remaining));
-            } catch (e: unknown) {
-              if (isTimeoutError(e)) {
-                return timedOutResult({
-                  status: "Done",
-                  note: "Computation done but outputs did not stabilize in time. Retry with a longer timeout.",
-                });
-              }
-              return errorResult(
-                `Failed to get block state: ${e instanceof Error ? e.message : String(e)}`,
-              );
-            }
+        const { block, error } = await findBlock(project, projectId, blockId);
+        if (error) return error;
+        const state = settle.state;
+        const info = blockInfo(block);
 
-            const data = deriveDataFromStorage(state.blockStorage);
-
-            const blockInfo = {
-              id: block.id,
-              title: block.title ?? block.label,
-              calculationStatus: block.calculationStatus,
-              canRun: block.canRun,
-              stale: block.stale,
-              outputErrors: block.outputErrors,
-            };
-
-            if (transform) {
-              try {
-                const result = await safeEval(
-                  transform,
-                  {
-                    data,
-                    outputs: state.outputs,
-                    block: blockInfo,
-                  },
-                  transformTimeout,
-                );
-                return textResult({ status: "Done", block: blockInfo, result });
-              } catch (e: unknown) {
-                return transformFailedResult(
-                  e,
-                  "Check your JS expression syntax. Available variables: data, outputs, block.",
-                );
-              }
-            }
-
-            return textResult({
-              status: "Done",
-              block: blockInfo,
-              data,
-              outputs: summarizeOutputs(state.outputs as Record<string, unknown> | undefined),
-            });
-          }
-
-          // Still running — wait up to 5s for overview to change, then re-poll.
-          // Minimum 500ms delay to avoid busy-looping if awaitChange resolves immediately.
-          const pollStart = Date.now();
+        if (transform) {
           try {
-            const result = await project.overview.getFullValue();
-            await project.overview.awaitChange(AbortSignal.timeout(5000), result.uTag);
-          } catch {
-            // timeout or abort — just re-poll
-          }
-          const elapsed = Date.now() - pollStart;
-          if (elapsed < 500) {
-            await new Promise((r) => setTimeout(r, 500 - elapsed));
+            const result = await safeEval(
+              transform,
+              {
+                data: readStorageView(state.blockStorage).data,
+                outputs: state.outputs,
+                block: info,
+              },
+              transformTimeout,
+            );
+            return textResult({ status: "Done", block: info, result });
+          } catch (e: unknown) {
+            return transformFailedResult(
+              e,
+              "Check your JS expression syntax. Available variables: data, outputs, block.",
+            );
           }
         }
 
-        // Timed out while running
-        const overview = await project.overview.getValue();
-        const block = overview?.blocks.find((b) => b.id === blockId);
-        return timedOutResult({
-          status: block?.calculationStatus ?? "Unknown",
-          hint: "The block is still running. Call await_block_done again with a longer timeout.",
+        return textResult({
+          status: "Done",
+          block: info,
+          waitedMs: settle.waitedMs,
+          readiness: await readinessOf(project, blockId),
+          ...blockView(state),
         });
       });
     },

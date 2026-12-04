@@ -15,6 +15,7 @@ import type {
   ToolCallback,
 } from "@modelcontextprotocol/server";
 import type { McpInstanceId, PlMcpServerCallbacks } from "../server";
+import { jsonChars, outlineValue, stripBytes } from "./value-outline";
 
 export type { AuthorMarker };
 
@@ -126,15 +127,64 @@ export const hints = {
   },
 } as const satisfies Record<string, ToolHints>;
 
-export function textResult(data: unknown) {
+/** The most characters the text of a tool result may have. */
+export const RESULT_CHAR_LIMIT = 60_000;
+
+/** What a tool says when its result is over {@link RESULT_CHAR_LIMIT} and it has no better hint. */
+const DEFAULT_OVER_LIMIT_HINT =
+  "Ask for a part of it: use `transform` where the tool has one (get_block_state, " +
+  "await_block_done, query_table), or narrower arguments.";
+
+/**
+ * Returns the result of a tool: `data` as JSON text. Every tool result goes through here, so two
+ * rules hold for all of them:
+ *
+ * - binary data is replaced by `{bytes: N}` (see {@link stripBytes}): it never helps an agent and
+ *   its JSON is many times its size;
+ * - a result over {@link RESULT_CHAR_LIMIT} characters is replaced by an outline of it (keys, types
+ *   and sizes, see {@link outlineValue}) with `hint`, saying how to ask for a part. It is not an
+ *   error: the agent learns what is there and asks again.
+ */
+export function textResult(data: unknown, options: { hint?: string } = {}) {
+  const value = stripBytes(data);
+  const text = JSON.stringify(value) ?? "null";
+  if (text.length <= RESULT_CHAR_LIMIT) return { content: [{ type: "text" as const, text }] };
   return {
-    content: [{ type: "text" as const, text: JSON.stringify(data) }],
+    content: [
+      {
+        type: "text" as const,
+        text: JSON.stringify(overLimitOutline(value, text.length, options.hint)),
+      },
+    ],
   };
 }
 
-/** Return an MCP error result with an actionable hint for the AI agent. */
+/** What stands for a result over the limit; the outline loses depth until it fits. */
+function overLimitOutline(value: unknown, chars: number, hint: string | undefined) {
+  const head = {
+    resultTooLarge: true,
+    chars,
+    limit: RESULT_CHAR_LIMIT,
+    note: "The result is over the size limit; this outline shows its keys, types and sizes (chars).",
+    hint: hint ?? DEFAULT_OVER_LIMIT_HINT,
+  };
+  for (const maxDepth of [3, 2, 1, 0]) {
+    const outlined = { ...head, outline: outlineValue(value, { maxDepth }) };
+    if (jsonChars(outlined) <= RESULT_CHAR_LIMIT) return outlined;
+  }
+  return head;
+}
+
+/**
+ * Return an MCP error result with an actionable hint for the AI agent. The text is cut at
+ * {@link RESULT_CHAR_LIMIT} characters.
+ */
 export function errorResult(message: string, hint?: string) {
-  const text = hint ? `${message}\n\nHint: ${hint}` : message;
+  const full = hint ? `${message}\n\nHint: ${hint}` : message;
+  const text =
+    full.length <= RESULT_CHAR_LIMIT
+      ? full
+      : `${full.slice(0, RESULT_CHAR_LIMIT - 40)}… [cut: ${full.length} chars in all]`;
   return {
     content: [{ type: "text" as const, text }],
     isError: true,
