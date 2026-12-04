@@ -22,7 +22,7 @@ import {
 } from "./block-params";
 import { SDK_TYPES } from "./sdk-types";
 import type { BlockKindReference } from "@platforma-sdk/model";
-import type { WriteOutcome } from "./block-state";
+import { writeBlockData, type WriteOutcome } from "./block-state";
 import { UNSUPPORTED_BLOCK_API_TEXT } from "./block-api";
 
 const kind = "@platforma-open/org.numbers.kind@1.0.0" as BlockKindReference;
@@ -535,7 +535,7 @@ describe("set_block_params", () => {
         { id: "g1", label: "Group 1" },
       ],
     };
-    const result = await writeBlockParams(project, author, input({ params: p1 }));
+    const result = await writeBlockParams({ project, author, input: input({ params: p1 }) });
     expect(unchanged(result)).toBe(false);
     expect(writes).toEqual([
       {
@@ -553,51 +553,57 @@ describe("set_block_params", () => {
 
   test("an update expression computes the new params from the current ones", async () => {
     const { project, writes } = stubProject(storage(data({ threshold: 3 })));
-    const result = await writeBlockParams(
+    const result = await writeBlockParams({
       project,
       author,
-      input({ update: "({ ...params, threshold: params.threshold * 2 })" }),
-    );
+      input: input({ update: "({ ...params, threshold: params.threshold * 2 })" }),
+    });
     expect(unchanged(result)).toBe(false);
     expect(writes[0].value).toEqual(data({ threshold: 6 }));
   });
 
   test("an update expression that changes `params` in place writes the change", async () => {
     const { project, writes } = stubProject(storage(data({ threshold: 3 })));
-    const result = await writeBlockParams(
+    const result = await writeBlockParams({
       project,
       author,
-      input({ update: "(() => { params.threshold = 6; return params; })()" }),
-    );
+      input: input({ update: "(() => { params.threshold = 6; return params; })()" }),
+    });
     expect(unchanged(result)).toBe(false);
     expect(writes[0].value).toEqual(data({ threshold: 6 }));
   });
 
   test("params equal to the current ones write nothing", async () => {
     const { project, writes } = stubProject(storage(data()));
-    const result = await writeBlockParams(project, author, input({ params: paramsOf(data()) }));
+    const result = await writeBlockParams({
+      project,
+      author,
+      input: input({ params: paramsOf(data()) }),
+    });
     expect(unchanged(result)).toBe(true);
     expect(writes).toEqual([]);
   });
 
   test("a key the kind accepts and the params leave out is written, and not reported", async () => {
     const { project, writes } = stubProject(storage(data()));
-    const result = await writeBlockParams(
+    const result = await writeBlockParams({
       project,
       author,
-      input({ params: { ...paramsOf(data()), memGB: 8 } }),
-    );
+      input: input({ params: { ...paramsOf(data()), memGB: 8 } }),
+    });
     expect(unchanged(result)).toBe(false);
     expect(writes[0].value).toEqual(data({ memGB: 8 }));
   });
 
   test("params and update together, or neither, are refused", async () => {
     const { project, writes } = stubProject(storage(data()));
-    expect(errorText(await writeBlockParams(project, author, input({})))).toContain(
+    expect(errorText(await writeBlockParams({ project, author, input: input({}) }))).toContain(
       "Give either `params` or `update`",
     );
     expect(
-      errorText(await writeBlockParams(project, author, input({ params: {}, update: "params" }))),
+      errorText(
+        await writeBlockParams({ project, author, input: input({ params: {}, update: "params" }) }),
+      ),
     ).toContain("Give either `params` or `update`");
     expect(writes).toEqual([]);
   });
@@ -605,11 +611,11 @@ describe("set_block_params", () => {
   test("params the block rejects are refused in the block's words", async () => {
     const { project, writes } = stubProject(storage(data()));
     const text = errorText(
-      await writeBlockParams(
+      await writeBlockParams({
         project,
         author,
-        input({ params: { ...paramsOf(data()), threshold: "high" } }),
-      ),
+        input: input({ params: { ...paramsOf(data()), threshold: "high" } }),
+      }),
     );
     expect(text).toContain("threshold must be a number");
     expect(text).toContain("Nothing was changed");
@@ -622,11 +628,11 @@ describe("set_block_params", () => {
     const ours = data({ preset: { type: "file", file: "preset.json" } });
     const { project, writes } = stubProject(storage(ours));
     const text = errorText(
-      await writeBlockParams(
+      await writeBlockParams({
         project,
         author,
-        input({ params: { ...paramsOf(ours), preset: { type: "name", name: "other" } } }),
-      ),
+        input: input({ params: { ...paramsOf(ours), preset: { type: "name", name: "other" } } }),
+      }),
     );
     expect(text).toContain("preset.name");
     expect(text).toContain("set_block_data");
@@ -639,11 +645,11 @@ describe("set_block_params", () => {
     const ours = data({ preset: { type: "file", file: "preset.json" } });
     const { project, writes } = stubProject(storage(ours));
     const text = errorText(
-      await writeBlockParams(
+      await writeBlockParams({
         project,
         author,
-        input({ params: { ...paramsOf(ours), preset: { type: "name", name: "default" } } }),
-      ),
+        input: input({ params: { ...paramsOf(ours), preset: { type: "name", name: "default" } } }),
+      }),
     );
     expect(text).toContain("would not give these params back");
     expect(text).toContain("preset");
@@ -654,7 +660,7 @@ describe("set_block_params", () => {
   test("data at another version than the model builds is refused", async () => {
     const { project, writes } = stubProject(storage(data(), "v1"));
     const text = errorText(
-      await writeBlockParams(project, author, input({ params: paramsOf(data()) })),
+      await writeBlockParams({ project, author, input: input({ params: paramsOf(data()) }) }),
     );
     expect(text).toContain("waits for a migration");
     expect(text).toContain("set_block_data");
@@ -665,7 +671,9 @@ describe("set_block_params", () => {
     const { project, writes } = stubProject(storage(data()), {
       model: async () => ({ ...testModel, givesParams: false }),
     });
-    const text = errorText(await writeBlockParams(project, author, input({ params: {} })));
+    const text = errorText(
+      await writeBlockParams({ project, author, input: input({ params: {} }) }),
+    );
     expect(text).toContain("gives no params");
     expect(text).toContain("set_block_data");
     expect(writes).toEqual([]);
@@ -683,7 +691,7 @@ describe("set_block_params", () => {
         },
       },
     );
-    const result = await writeBlockParams(project, author, input({ params: {} }));
+    const result = await writeBlockParams({ project, author, input: input({ params: {} }) });
     expect(errorText(result)).toBe(UNSUPPORTED_BLOCK_API_TEXT);
     expect(asked).toBe(false);
     expect(writes).toEqual([]);
@@ -695,18 +703,22 @@ describe("set_block_params", () => {
         throw new ModelAPIVersionMismatchError("b1", 2, 1);
       },
     });
-    const result = await writeBlockParams(project, author, input({ params: paramsOf(data()) }));
+    const result = await writeBlockParams({
+      project,
+      author,
+      input: input({ params: paramsOf(data()) }),
+    });
     expect(errorText(result)).toBe(UNSUPPORTED_BLOCK_API_TEXT);
     expect(writes).toEqual([]);
   });
 
   test("an unknown block is refused", async () => {
     const { project } = stubProject(storage(data()));
-    const result = await writeBlockParams(
+    const result = await writeBlockParams({
       project,
       author,
-      input({ blockId: asBlockId("nope"), params: {} }),
-    );
+      input: input({ blockId: asBlockId("nope"), params: {} }),
+    });
     expect(errorText(result)).toContain("Block nope not found");
   });
 });
@@ -717,7 +729,7 @@ describe("set_block_params with a block that declares applyParams", () => {
     const { model, calls } = applyingModel();
     const { project, writes } = stubProject(storage(ours), { model: async () => model });
     const p1 = { ...paramsOf(ours), threshold: 2, groups: [{ id: "g2", label: "Second" }] };
-    const result = await writeBlockParams(project, author, input({ params: p1 }));
+    const result = await writeBlockParams({ project, author, input: input({ params: p1 }) });
     expect(unchanged(result)).toBe(false);
     expect(calls.applyParams).toBe(1);
     expect(writes).toEqual([
@@ -733,11 +745,11 @@ describe("set_block_params with a block that declares applyParams", () => {
     const { project, writes } = stubProject(storage(data({ threshold: 3 })), {
       model: async () => model,
     });
-    const result = await writeBlockParams(
+    const result = await writeBlockParams({
       project,
       author,
-      input({ update: "({ ...params, threshold: params.threshold * 2 })" }),
-    );
+      input: input({ update: "({ ...params, threshold: params.threshold * 2 })" }),
+    });
     expect(unchanged(result)).toBe(false);
     expect(writes[0].value).toEqual(data({ threshold: 6 }));
   });
@@ -745,7 +757,11 @@ describe("set_block_params with a block that declares applyParams", () => {
   test("a block's own params write nothing", async () => {
     const { model } = applyingModel();
     const { project, writes } = stubProject(storage(data()), { model: async () => model });
-    const result = await writeBlockParams(project, author, input({ params: paramsOf(data()) }));
+    const result = await writeBlockParams({
+      project,
+      author,
+      input: input({ params: paramsOf(data()) }),
+    });
     expect(unchanged(result)).toBe(true);
     expect(writes).toEqual([]);
   });
@@ -759,11 +775,11 @@ describe("set_block_params with a block that declares applyParams", () => {
     const ours = data({ view: { sort: "desc" } });
     const { project, writes } = stubProject(storage(ours), { model: async () => model });
     const text = errorText(
-      await writeBlockParams(
+      await writeBlockParams({
         project,
         author,
-        input({ params: { ...paramsOf(ours), threshold: 9 } }),
-      ),
+        input: input({ params: { ...paramsOf(ours), threshold: 9 } }),
+      }),
     );
     expect(text).toContain("applyParams does not give its params back");
     expect(text).toContain("threshold");
@@ -775,11 +791,11 @@ describe("set_block_params with a block that declares applyParams", () => {
     const { model } = applyingModel();
     const { project, writes } = stubProject(storage(data()), { model: async () => model });
     const text = errorText(
-      await writeBlockParams(
+      await writeBlockParams({
         project,
         author,
-        input({ params: { ...paramsOf(data()), threshold: "high" } }),
-      ),
+        input: input({ params: { ...paramsOf(data()), threshold: "high" } }),
+      }),
     );
     expect(text).toContain("threshold must be a number");
     expect(writes).toEqual([]);
@@ -794,7 +810,7 @@ describe("set_block_params with a block that declares applyParams", () => {
       model: async () => model,
     });
     const text = errorText(
-      await writeBlockParams(project, author, input({ params: paramsOf(data()) })),
+      await writeBlockParams({ project, author, input: input({ params: paramsOf(data()) }) }),
     );
     expect(text).toContain("applyParams could not put these params onto its data");
     expect(text).toContain("cannot read this view");
@@ -806,23 +822,131 @@ describe("set_block_params with a block that declares applyParams", () => {
     const ours = data({ preset: { type: "file", file: "preset.json" } });
     const { project, writes } = stubProject(storage(ours));
     const text = errorText(
-      await writeBlockParams(
+      await writeBlockParams({
         project,
         author,
-        input({ params: { ...paramsOf(ours), preset: { type: "name", name: "other" } } }),
-      ),
+        input: input({ params: { ...paramsOf(ours), preset: { type: "name", name: "other" } } }),
+      }),
     );
     expect(text).toContain("preset.name");
     expect(writes).toEqual([]);
 
     const { model } = applyingModel();
     const applied = stubProject(storage(ours), { model: async () => model });
-    const result = await writeBlockParams(
-      applied.project,
+    const result = await writeBlockParams({
+      project: applied.project,
       author,
-      input({ params: { ...paramsOf(ours), preset: { type: "name", name: "other" } } }),
-    );
+      input: input({ params: { ...paramsOf(ours), preset: { type: "name", name: "other" } } }),
+    });
     expect(unchanged(result)).toBe(false);
     expect(applied.writes[0].value).toEqual(data({ preset: { type: "name", name: "other" } }));
+  });
+});
+
+describe("set_block_params and import handles", () => {
+  const handle = (p: string) =>
+    `upload://upload/${encodeURIComponent(JSON.stringify({ localPath: p }))}`;
+  const good = handle("/data/good.json");
+  const changed = handle("/data/changed.json");
+  /** An ls driver for which only `good` names an unchanged file. */
+  const ls = {
+    getLocalFileSize: async (h: string) => {
+      if (h !== good) throw new Error("File has changed since the handle was created.");
+      return 1;
+    },
+  };
+  const withPreset = (file: string) => ({
+    ...paramsOf(data()),
+    preset: { type: "file", file },
+  });
+
+  test("a new handle that checks out is written", async () => {
+    const { project, writes } = stubProject(storage(data()));
+    const result = await writeBlockParams({
+      project,
+      author,
+      input: input({ params: withPreset(good) }),
+      importHandles: ls,
+    });
+    expect(unchanged(result)).toBe(false);
+    expect(writes[0].value).toEqual(data({ preset: { type: "file", file: good } }));
+  });
+
+  test("a new handle whose file changed is refused by its path; nothing is written", async () => {
+    const { project, writes } = stubProject(storage(data()));
+    const text = errorText(
+      await writeBlockParams({
+        project,
+        author,
+        input: input({ params: withPreset(changed) }),
+        importHandles: ls,
+      }),
+    );
+    expect(text).toMatch(/preset\.file: File has changed.*Nothing was changed/s);
+    expect(writes).toEqual([]);
+  });
+
+  test("a block that applies params gets the same check", async () => {
+    const { model } = applyingModel();
+    const { project, writes } = stubProject(storage(data()), { model: async () => model });
+    const text = errorText(
+      await writeBlockParams({
+        project,
+        author,
+        input: input({ params: withPreset(changed) }),
+        importHandles: ls,
+      }),
+    );
+    expect(text).toContain("preset.file: File has changed");
+    expect(writes).toEqual([]);
+  });
+
+  test("a foreign handle is refused with the message set_block_data gives", async () => {
+    const foreign = `upload://upload/${encodeURIComponent(
+      JSON.stringify({ localPath: "/data/other.json", pathSignature: "elsewhere" }),
+    )}`;
+    const foreignLs = {
+      getLocalFileSize: async () => {
+        throw new Error("The handle was signed on another computer.");
+      },
+    };
+    const byParams = stubProject(storage(data()));
+    const paramsText = errorText(
+      await writeBlockParams({
+        project: byParams.project,
+        author,
+        input: input({ params: withPreset(foreign) }),
+        importHandles: foreignLs,
+      }),
+    );
+    const byData = stubProject(storage(data()));
+    const dataText = errorText(
+      await writeBlockData({
+        project: byData.project,
+        author,
+        input: {
+          blockId: asBlockId("b1"),
+          data: data({ preset: { type: "file", file: foreign } }),
+        },
+        importHandles: foreignLs,
+      }),
+    );
+    expect(paramsText).toBe(dataText);
+    expect(paramsText).toContain("preset.file: The handle was signed on another computer.");
+    expect(byParams.writes).toEqual([]);
+    expect(byData.writes).toEqual([]);
+  });
+
+  test("a handle the current data holds is not checked again", async () => {
+    const current = data({ preset: { type: "file", file: changed } });
+    const { project, writes } = stubProject(storage(current));
+    const result = await writeBlockParams({
+      project,
+      author,
+      input: input({ params: { ...withPreset(changed), threshold: 5 } }),
+      importHandles: ls,
+    });
+    expect(unchanged(result)).toBe(false);
+    expect(writes[0].value).toEqual({ ...current, threshold: 5 });
   });
 });

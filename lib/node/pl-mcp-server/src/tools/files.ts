@@ -497,8 +497,9 @@ function raceAbort<T>(start: () => Promise<T>, signal: AbortSignal): Promise<T> 
 export const INDEX_HANDLE_ERROR =
   "An index:// handle names a file in a remote data library; MCP cannot read it from here.";
 export const INDEX_HANDLE_HINT =
-  "Give the handle to the block (set_block_data) and read what the block makes of it: blocks " +
-  "that read such a file in their pre-run give its content, or a part of it, as an output blob " +
+  "Give the handle to the block (set_block_params when its kind takes the file in its params, " +
+  "set_block_data otherwise) and read what the block makes of it: blocks that read such a file " +
+  "in their pre-run give its content, or a part of it, as an output blob " +
   "(a blob+remote:// or blob+local:// handle in get_block_state outputs); read_file reads that " +
   "handle.";
 
@@ -904,7 +905,8 @@ export function registerFileTools(server: ToolRegistrar, ctx: ToolContext): void
       annotations: hints.read,
       description:
         "Make import handles for files: this is how files are given to a block. Put a handle " +
-        "into the block's data where the block takes a file (set_block_data). When the block " +
+        "where the block takes a file: into its params with set_block_params when its kind " +
+        "takes the file there, otherwise into its data with set_block_data. When the block " +
         "uses the file (its pre-run, which follows every change of the data, or its run), a " +
         "file of this computer is uploaded to the server, a file of a data library is used " +
         "where it is. get_block_state shows the progress under `imports`; await_block_done " +

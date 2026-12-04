@@ -150,6 +150,17 @@ const DEFAULT_OVER_LIMIT_HINT =
   "Ask for a part of it: use `transform` where the tool has one (get_block_state, " +
   "await_block_done, query_table), or narrower arguments.";
 
+/** Options of {@link textResult}. */
+export type TextResultOptions = {
+  /** What to ask for instead, said by the outline of a result over the limit. */
+  hint?: string;
+  /**
+   * Top-level keys of `data` that the outline of a result over the limit gives whole, next to
+   * the outline of the rest: the small fields an agent acts on.
+   */
+  keep?: readonly string[];
+};
+
 /**
  * Returns the result of a tool: `data` as JSON text. Every tool result goes through here, so two
  * rules hold for all of them:
@@ -157,10 +168,11 @@ const DEFAULT_OVER_LIMIT_HINT =
  * - binary data is replaced by `{bytes: N}` (see {@link stripBytes}): it never helps an agent and
  *   its JSON is many times its size;
  * - a result over {@link RESULT_CHAR_LIMIT} characters is replaced by an outline of it (keys, types
- *   and sizes, see {@link outlineValue}) with `hint`, saying how to ask for a part. It is not an
- *   error: the agent learns what is there and asks again.
+ *   and sizes, see {@link outlineValue}) with `hint`, saying how to ask for a part, and the
+ *   top-level fields named in `keep`, whole. It is not an error: the agent learns what is there
+ *   and asks again.
  */
-export function textResult(data: unknown, options: { hint?: string } = {}) {
+export function textResult(data: unknown, options: TextResultOptions = {}) {
   const value = stripBytes(data);
   const text = JSON.stringify(value) ?? "null";
   if (text.length <= RESULT_CHAR_LIMIT) return { content: [{ type: "text" as const, text }] };
@@ -168,26 +180,55 @@ export function textResult(data: unknown, options: { hint?: string } = {}) {
     content: [
       {
         type: "text" as const,
-        text: JSON.stringify(overLimitOutline(value, text.length, options.hint)),
+        text: JSON.stringify(overLimitOutline(value, text.length, options)),
       },
     ],
   };
 }
 
-/** What stands for a result over the limit; the outline loses depth until it fits. */
-function overLimitOutline(value: unknown, chars: number, hint: string | undefined) {
+/**
+ * What stands for a result over the limit; the outline loses depth until it fits. The fields
+ * named in `keep` go whole beside it; when even they do not fit, only the head is left.
+ */
+function overLimitOutline(value: unknown, chars: number, options: TextResultOptions) {
   const head = {
     resultTooLarge: true,
     chars,
     limit: RESULT_CHAR_LIMIT,
     note: "The result is over the size limit; this outline shows its keys, types and sizes (chars).",
-    hint: hint ?? DEFAULT_OVER_LIMIT_HINT,
+    hint: options.hint ?? DEFAULT_OVER_LIMIT_HINT,
   };
+  const { kept, rest } = splitKept(value, options.keep ?? [], new Set(Object.keys(head)));
+  const names = Object.keys(kept);
+  if (names.length > 0)
+    head.note += ` Its top-level fields ${names.join(", ")} are given whole, beside the outline.`;
   for (const maxDepth of [3, 2, 1, 0]) {
-    const outlined = { ...head, outline: outlineValue(value, { maxDepth }) };
+    const outlined = { ...head, ...kept, outline: outlineValue(rest, { maxDepth }) };
     if (jsonChars(outlined) <= RESULT_CHAR_LIMIT) return outlined;
   }
   return head;
+}
+
+/**
+ * The top-level fields of `value` named in `keep` (a key of the outline's own head excepted), and
+ * `value` without them.
+ */
+function splitKept(
+  value: unknown,
+  keep: readonly string[],
+  reserved: ReadonlySet<string>,
+): { kept: Record<string, unknown>; rest: unknown } {
+  if (keep.length === 0 || typeof value !== "object" || value === null || Array.isArray(value))
+    return { kept: {}, rest: value };
+  const wanted = new Set(keep);
+  const isKept = ([key, item]: [string, unknown]) =>
+    wanted.has(key) && !reserved.has(key) && item !== undefined;
+  const entries = Object.entries(value);
+  // `Object.fromEntries` defines own keys: a key such as `__proto__` stays a key.
+  return {
+    kept: Object.fromEntries(entries.filter(isKept)),
+    rest: Object.fromEntries(entries.filter((e) => !isKept(e))),
+  };
 }
 
 /**

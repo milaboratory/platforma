@@ -146,6 +146,19 @@ export type WriteInput = Omit<SetBlockDataInput, "projectId" | "wait" | "timeout
   computeNext?: ComputeNext;
 };
 
+/** The arguments of {@link writeBlockData}. */
+export type WriteBlockDataArgs = {
+  project: BlockDataProject;
+  /** The author marker the write carries. */
+  author: AuthorMarker;
+  input: WriteInput;
+  /**
+   * When given, the import handles the new value adds must check out (see
+   * {@link invalidNewImportHandles}).
+   */
+  importHandles?: ImportHandleChecker;
+};
+
 /** What {@link writeBlockData} did. */
 export type WriteOutcome =
   | WriteRefused
@@ -167,7 +180,7 @@ export async function writeAndSettle(
   call?: WaitContext,
 ) {
   const { wait, timeout, ...write } = input;
-  const outcome = await writeBlockData(project, author, write, importHandles);
+  const outcome = await writeBlockData({ project, author, input: write, importHandles });
   if (outcome.kind === "refused") return outcome.result;
   return textResult({
     ok: true,
@@ -209,12 +222,12 @@ function writeSummary(outcome: Extract<WriteOutcome, { kind: "written" }>) {
  * Returns whether the value was written and its changed paths, or the error result of a refusal
  * (nothing is written then).
  */
-export async function writeBlockData(
-  project: BlockDataProject,
-  author: AuthorMarker,
-  input: WriteInput,
-  importHandles?: ImportHandleChecker,
-): Promise<WriteOutcome> {
+export async function writeBlockData({
+  project,
+  author,
+  input,
+  importHandles,
+}: WriteBlockDataArgs): Promise<WriteOutcome> {
   return await oneAtATime(project, input.blockId, () =>
     writeNow(project, author, input, importHandles),
   );
@@ -398,6 +411,34 @@ async function planWrite(
   }
 
   return { kind: "write", current, next };
+}
+
+/**
+ * The top-level fields of the default get_block_state answer that stay whole when the answer is
+ * over the size limit: small, and what an agent acts on. The data, plugins and output list are
+ * outlined.
+ */
+export const BLOCK_STATE_KEPT_FIELDS = [
+  "dataVersion",
+  "outputsSettled",
+  "outputsNote",
+  "imports",
+  "readiness",
+] as const;
+
+/** The default answer of get_block_state: the block's view, its outputs settled or not, readiness. */
+export function blockStateResult(
+  state: { blockStorage: unknown; outputs?: Record<string, unknown> },
+  readiness: Readiness | undefined,
+) {
+  return textResult(
+    {
+      ...blockView(state),
+      outputsSettled: pendingOutputKeys(state.outputs).length === 0,
+      readiness,
+    },
+    { keep: BLOCK_STATE_KEPT_FIELDS },
+  );
 }
 
 /** What {@link readinessOf} reads of a project; a middle-layer `Project` has it. */
@@ -618,7 +659,9 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
         "current data (staged) or still show an earlier one. The options a block offers for " +
         "results of blocks above appear only once those results exist, and some blocks publish " +
         "results only from their run: if an option is missing and the block above has not run, " +
-        "run it first (run_block, await_block_done).\n\n" +
+        "run it first (run_block, await_block_done). An answer over the size limit is an " +
+        "outline of keys, types and sizes, with " +
+        `${BLOCK_STATE_KEPT_FIELDS.map((k) => `\`${k}\``).join(", ")} given whole.\n\n` +
         "Transform examples:\n" +
         "- `outputs.logs?.value` — one output value\n" +
         "- `data.settings` — one part of the data\n" +
@@ -669,11 +712,7 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
             );
           }
         }
-        return textResult({
-          ...blockView(state),
-          outputsSettled: pendingOutputKeys(state.outputs).length === 0,
-          readiness: await readinessOf(project, blockId),
-        });
+        return blockStateResult(state, await readinessOf(project, blockId));
       });
     },
   );
@@ -710,10 +749,11 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
         "get_block_state gives it, the block's own messages " +
         "on what keeps it from running; `note` says when the pre-run outputs still show the " +
         "previous configuration.\n\n" +
-        "Files are given to a block as import handles from get_file_handles, written where the " +
-        "block's data takes a file. A handle the current data does not hold yet must check out " +
-        "(a local file that exists unchanged since the handle was made), or the write is " +
-        "refused; `imports` in the result and in get_block_state shows the upload progress.",
+        "Files are given to a block as import handles from get_file_handles: with " +
+        "set_block_params when its kind takes the file in its params, otherwise written here " +
+        "where the block's data takes a file. A handle the current data does not hold yet must " +
+        "check out (a local file that exists unchanged since the handle was made), or the write " +
+        "is refused; `imports` in the result and in get_block_state shows the upload progress.",
       inputSchema: setBlockDataInput,
     },
     async ({ projectId, ...input }, call) => {
