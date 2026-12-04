@@ -421,6 +421,33 @@ describe("query_table", () => {
     expect(calls.getData).toHaveLength(0);
   });
 
+  test("a binary column gives each value's size, with a note, instead of failing the call", async () => {
+    const { driver } = fakeDriver({ rows: 3 });
+    const bytes: PTableVector = {
+      type: "Bytes",
+      data: [new Uint8Array(4), null, new Uint8Array(10)],
+    };
+    driver.getData = async (_h, columns) =>
+      columns.map((c): PTableVector =>
+        c === 1 ? bytes : { type: "Int", data: Int32Array.of(0, 1, 2) },
+      );
+    const r = out(await queryTableResult(driver, base));
+    expect(r.rows).toEqual([
+      [0, { bytes: 4 }],
+      [1, null],
+      [2, { bytes: 10 }],
+    ]);
+    expect(r.note).toContain("Columns 1 hold binary values");
+  });
+
+  test("an empty `columns` is refused: there would be no next page to read", async () => {
+    const { driver, calls } = fakeDriver();
+    expect(out(await queryTableResult(driver, { ...base, columns: [] }))).toMatch(
+      /^ERROR: `columns` is empty/,
+    );
+    expect(calls.getData).toHaveLength(0);
+  });
+
   test("transform sees totalRows", async () => {
     const { driver } = fakeDriver({ rows: 7 });
     expect(
@@ -430,6 +457,7 @@ describe("query_table", () => {
 });
 
 describe("get_block_outputs", () => {
+  const block = { calculationStatus: "Done", stale: false };
   const outputs = {
     frame: { ok: true, value: FRAME },
     table: { ok: true, value: { a: TABLE, b: TABLE } },
@@ -439,15 +467,12 @@ describe("get_block_outputs", () => {
 
   test("summaries carry column ids; failed and empty outputs carry their status", async () => {
     const { driver, calls } = fakeDriver();
-    const r = out(await blockOutputsResult(outputs, driver, { maxColumns: 2 }));
+    const r = out(await blockOutputsResult(outputs, driver, { block, maxColumns: 2 })).outputs;
     // Counting rows would build the whole join of a table: summaries do not.
     expect(calls.getShape).toBe(0);
     expect(r.table.a.rows).toBeUndefined();
     expect(r.table.a.columnCount).toBe(2);
-    expect(r.frame.columns[0]).toMatchObject({
-      columnId: C1,
-      name: "pl7.app/vdj/sequence",
-    });
+    expect(r.frame.columns[0]).toMatchObject({ columnId: C1, name: "pl7.app/vdj/sequence" });
     expect(r.table.a.columns[1]).toMatchObject({ columnId: C1, index: 1 });
     expect(r.table.b).toEqual({ sameAs: "table.a" });
     expect(r.broken).toMatchObject({ status: "error" });
@@ -456,11 +481,23 @@ describe("get_block_outputs", () => {
 
   test("`keys` picks outputs; unknown keys are an error naming the outputs", async () => {
     const { driver } = fakeDriver();
-    const r = out(await blockOutputsResult(outputs, driver, { keys: ["broken"], maxColumns: 2 }));
+    const r = out(
+      await blockOutputsResult(outputs, driver, { block, keys: ["broken"], maxColumns: 2 }),
+    ).outputs;
     expect(Object.keys(r)).toEqual(["broken"]);
     expect(
-      out(await blockOutputsResult(outputs, driver, { keys: ["nope"], maxColumns: 2 })),
+      out(await blockOutputsResult(outputs, driver, { block, keys: ["nope"], maxColumns: 2 })),
     ).toMatch(/no outputs nope.*frame, table, broken, empty/s);
+  });
+
+  test("keeps `__proto__` and `constructor` keys of an output's value", async () => {
+    const { driver } = fakeDriver();
+    const value: unknown = JSON.parse('{"__proto__": {"a": 1}, "constructor": 2}');
+    const r = out(
+      await blockOutputsResult({ data: { ok: true, value } }, driver, { block, maxColumns: 2 }),
+    ).outputs;
+    expect(Object.keys(r.data)).toEqual(["__proto__", "constructor"]);
+    expect(JSON.stringify(r.data)).toBe('{"__proto__":{"a":1},"constructor":2}');
   });
 
   test("an output named in `keys` gives its error; unnamed, a note says how to read it", async () => {
@@ -469,15 +506,41 @@ describe("get_block_outputs", () => {
     const failed = { ok: false, errors: [{ message: chain }] };
     const named = out(
       await blockOutputsResult({ main: failed, other: failed }, driver, {
+        block,
         keys: ["main"],
         maxColumns: 2,
       }),
-    );
+    ).outputs;
     expect(named).toEqual({ main: { status: "error", error: chain } });
     const all = out(
-      await blockOutputsResult({ main: failed, other: failed }, driver, { maxColumns: 2 }),
-    );
+      await blockOutputsResult({ main: failed, other: failed }, driver, { block, maxColumns: 2 }),
+    ).outputs;
     expect(all.main.error).toBeUndefined();
     expect(all.main.note).toContain('keys: ["main"]');
+  });
+
+  test("the result says where the block's run stands, and when its results are stale", async () => {
+    const { driver } = fakeDriver();
+    const options = { maxColumns: 2 };
+    expect(out(await blockOutputsResult(outputs, driver, { ...options, block }))).toMatchObject({
+      calculationStatus: "Done",
+      stale: false,
+    });
+    const stale = out(
+      await blockOutputsResult(outputs, driver, {
+        ...options,
+        block: { calculationStatus: "Done", stale: true },
+      }),
+    );
+    expect(stale).toMatchObject({ calculationStatus: "Done", stale: true });
+    expect(stale.note).toContain("earlier configuration");
+    // A block that has not run is stale by definition; there is nothing earlier to warn about.
+    const notRun = out(
+      await blockOutputsResult(outputs, driver, {
+        ...options,
+        block: { calculationStatus: "NotCalculated", stale: true },
+      }),
+    );
+    expect(notRun.note).toBeUndefined();
   });
 });

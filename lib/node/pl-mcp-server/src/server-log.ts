@@ -7,13 +7,30 @@ import type { ToolRegistrar } from "./tools/types";
 import { isTimedOutResult } from "./tools/types";
 
 /**
- * A call taking longer than this many milliseconds is reported as slow, unless its tool is one of
- * {@link WAITING_TOOLS}.
+ * A call taking longer than this many milliseconds is reported as slow, unless it was asked to
+ * wait ({@link waitsByDesign}).
  */
 export const SLOW_CALL_MS = 5000;
 
-/** Tools whose job is to wait: a long call of one of these is not reported as slow. */
-const WAITING_TOOLS: ReadonlySet<string> = new Set(["await_block_done"]);
+/**
+ * Whether a call of `tool` with `args` was asked to wait, so that taking long is its job and not
+ * slowness: `await_block_done` always; `set_block_data` and `set_block_params` unless
+ * `wait: false` (they wait by default); `add_block` with `wait: true`.
+ */
+export function waitsByDesign(tool: string, args: unknown): boolean {
+  const wait = typeof args === "object" && args !== null && "wait" in args ? args.wait : undefined;
+  switch (tool) {
+    case "await_block_done":
+      return true;
+    case "set_block_data":
+    case "set_block_params":
+      return wait !== false;
+    case "add_block":
+      return wait === true;
+    default:
+      return false;
+  }
+}
 
 /** Longest id written to a line; a longer one is cut, so that a line stays a line. */
 const MAX_ID_LENGTH = 200;
@@ -79,7 +96,8 @@ type StartedCall = {
   id: string;
   /**
    * The arguments, as the handler got them. They are not written: they are read only to find the
-   * values of secret arguments (see {@link SECRET_ARGUMENTS}), and only when the call failed.
+   * values of secret arguments (see {@link SECRET_ARGUMENTS}) when the call failed, and to tell
+   * whether it was asked to wait ({@link waitsByDesign}).
    */
   args: unknown;
   tool: string;
@@ -326,7 +344,11 @@ export class ServerLog {
     if (!finish.thrown && attempt(() => isTimedOutResult(finish.result)) === true)
       this.write("warn", () => `mcp-call-timeout ${fields({ ...subject, ms })}`);
 
-    if (ms !== undefined && ms > this.slowCallMs && !WAITING_TOOLS.has(call.tool))
+    if (
+      ms !== undefined &&
+      ms > this.slowCallMs &&
+      attempt(() => waitsByDesign(call.tool, call.args)) !== true
+    )
       this.write(
         "warn",
         () => `mcp-call-slow ${fields({ ...subject, ms, thresholdMs: this.slowCallMs })}`,

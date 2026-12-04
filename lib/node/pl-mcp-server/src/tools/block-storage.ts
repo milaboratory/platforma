@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { PluginHandle, PluginName } from "@platforma-sdk/model";
-import { isBlockStorage } from "@platforma-sdk/model";
+import { isBlockStorage, normalizeBlockStorage } from "@platforma-sdk/model";
 import { isPlainObject } from "@milaboratories/helpers";
 import { importsOf, type ImportsSummary } from "./imports";
 import { outputsView, type OutputsView } from "./tokens";
@@ -13,52 +13,59 @@ export const MAX_CHANGES = 50;
 /** The most characters of a value a reported change carries; a larger one is given by its size. */
 const CHANGE_VALUE_CHARS = 200;
 
+/**
+ * The version of a block's or a plugin's data model, as stored: a string; a number in storage
+ * written by early SDK releases, shown as it is (the SDK's `normalizeBlockStorage` replaces it
+ * with its legacy marker, which says less).
+ */
+export type DataVersion = string | number | undefined;
+
+/** The stored `__dataVersion` of `entry`. */
+function dataVersionOf(entry: unknown): DataVersion {
+  if (!isPlainObject(entry)) return undefined;
+  const version = entry.__dataVersion;
+  return typeof version === "string" || typeof version === "number" ? version : undefined;
+}
+
 /** The data of one plugin of a block. */
 export type PluginStorage = {
   /** The plugin type (its globally unique name). */
   name: PluginName;
-  dataVersion: string | undefined;
+  dataVersion: DataVersion;
   data: unknown;
 };
 
 /** What a block keeps in its storage, read without running its model. */
 export type StorageView = {
-  dataVersion: string | undefined;
+  dataVersion: DataVersion;
   data: unknown;
   /** Plugin handle → its data; plugins the block registers, nothing else. */
   plugins: Record<PluginHandle, PluginStorage>;
 };
 
 /**
- * Reads a block's raw storage (`blockStorage` of the block state). Storage in another format (a
- * block that has not written any yet) is read as the data itself, as the SDK's
- * `normalizeBlockStorage` does.
+ * Reads a block's raw storage (`blockStorage` of the block state) through the SDK's
+ * `normalizeBlockStorage`: the data, and the data of every plugin the block registers. Storage in
+ * another format (a block that has not written any yet) is read as the data itself, as the SDK
+ * does, with no version. Data versions are read as stored ({@link DataVersion}).
  */
 export function readStorageView(rawStorage: unknown): StorageView {
   if (!isBlockStorage(rawStorage)) return { dataVersion: undefined, data: rawStorage, plugins: {} };
-  const registry: Record<string, unknown> = rawStorage.__pluginRegistry ?? {};
-  const stored: Record<string, unknown> = rawStorage.__plugins ?? {};
+  const storage = normalizeBlockStorage(rawStorage);
+  const stored = new Map<string, unknown>(Object.entries(storage.__plugins ?? {}));
   // `Object.fromEntries` defines own keys, so a handle such as `__proto__` stays a key.
   const plugins: Record<PluginHandle, PluginStorage> = Object.fromEntries(
-    Object.entries(registry).map(([handle, name]) => {
-      const entry = ownValue(stored, handle);
+    Object.entries(storage.__pluginRegistry ?? {}).map(([handle, name]) => {
+      const entry = stored.get(handle);
       const plugin: PluginStorage = {
         name: asPluginName(String(name)),
-        dataVersion:
-          isPlainObject(entry) && typeof entry.__dataVersion === "string"
-            ? entry.__dataVersion
-            : undefined,
+        dataVersion: dataVersionOf(entry),
         data: isPlainObject(entry) ? entry.__data : undefined,
       };
       return [asPluginHandle(handle), plugin];
     }),
   );
-  const version = rawStorage.__dataVersion;
-  return {
-    dataVersion: typeof version === "string" ? version : undefined,
-    data: rawStorage.__data,
-    plugins,
-  };
+  return { dataVersion: dataVersionOf(rawStorage), data: storage.__data, plugins };
 }
 
 /**
@@ -76,9 +83,9 @@ export function pluginOf(storage: StorageView, handle: PluginHandle): PluginStor
 
 /** One block as every block tool shows it. */
 export type BlockView = {
-  dataVersion: string | undefined;
+  dataVersion: DataVersion;
   data: unknown;
-  plugins?: Record<string, { name: string; dataVersion: string | undefined; data: unknown }>;
+  plugins?: Record<string, { name: string; dataVersion: DataVersion; data: unknown }>;
   /** The files the block imports, when its outputs carry import progress. */
   imports?: ImportsSummary;
 } & OutputsView;

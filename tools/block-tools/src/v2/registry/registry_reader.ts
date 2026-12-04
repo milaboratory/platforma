@@ -82,6 +82,15 @@ function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+function isAbortError(e: unknown): boolean {
+  return e instanceof Error && (e.name === "AbortError" || e.name === "TimeoutError");
+}
+
+/** Whether a failed registry read is worth another try: not an absent file, not an abort. */
+function isRetriableRead(e: unknown, signal: AbortSignal | undefined): boolean {
+  return !isFileNotFound(e) && !isAbortError(e) && signal?.aborted !== true;
+}
+
 /** `{org}/{name}/{version}/{fileName}` under `kinds/` for a kind reference `{name}@{version}`. */
 function kindFilePath(ref: BlockKindReference, fileName: string): string {
   const { name, version } = parseKindRef(ref);
@@ -317,19 +326,18 @@ export class RegistryV2Reader {
   ): Promise<KindOverview | undefined> {
     const { org, name } = npmNameToKindPath(kindNpmName);
     const relPath = `${org}/${name}/${KindOverviewFileName}`;
+    const signal = options?.signal;
     try {
-      return await retry(
-        async () => {
-          const bytes = await this.kindsRootFolderReader.readFile(relPath, {
-            signal: options?.signal,
-          });
-          return KindOverview.parse(JSON.parse(Buffer.from(bytes).toString()));
-        },
+      // Only the read is retried: content that does not parse would not parse again.
+      const bytes = await retry(
+        async () => await this.kindsRootFolderReader.readFile(relPath, { signal }),
         Retry2TimesWithDelay,
-        (e) => !isFileNotFound(e),
+        (e) => isRetriableRead(e, signal),
       );
+      return KindOverview.parse(JSON.parse(Buffer.from(bytes).toString()));
     } catch (e: unknown) {
       if (isFileNotFound(e)) return undefined;
+      if (isAbortError(e) || signal?.aborted === true) throw e;
       throw new RegistryReadError(
         `Reading the overview of kind ${kindNpmName} from the registry failed: ${errorText(e)}`,
         { cause: e },
@@ -354,7 +362,7 @@ export class RegistryV2Reader {
       return await retry(
         async () => await this.kindsRootFolderReader.readFile(path, { signal: options?.signal }),
         Retry2TimesWithDelay,
-        (e) => !isFileNotFound(e),
+        (e) => isRetriableRead(e, options?.signal),
       );
     } catch (e: unknown) {
       if (isFileNotFound(e)) return undefined;

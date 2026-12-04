@@ -30,6 +30,8 @@ export interface ToolContext {
   withProject: <T>(projectId: ProjectId, fn: (project: Project) => Promise<T>) => Promise<T>;
   /** The holder of this server's holds, as the middle layer's `projectHolders` lists them. */
   projectHolder: ProjectHolder;
+  /** How many tool calls of this server are working on the project now. */
+  callsInFlight: (projectId: ProjectId) => number;
   callbacks: PlMcpServerCallbacks;
   /**
    * Returns the marker for the next write made through MCP. All writes of one server instance carry

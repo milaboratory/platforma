@@ -7,8 +7,9 @@ import type {
 import {
   Annotation,
   getAxisId,
-  isPFrameDriverError,
   isValueNA,
+  ValueType,
+  isPFrameDriverError,
   pTableValue,
   readAnnotation,
   type AxisSpec,
@@ -33,7 +34,7 @@ import {
   pTableHandleInput,
 } from "./ids";
 import type { ToolContext, ToolRegistrar } from "./types";
-import { safeEval } from "./sandbox";
+import { expressionTimeoutText, safeEval } from "./sandbox";
 import {
   errorResult,
   hints,
@@ -42,7 +43,7 @@ import {
   textResult,
   transformFailedResult,
 } from "./types";
-import { findBlock } from "./readiness";
+import { findBlock, STALE_RESULTS_NOTE } from "./readiness";
 import { clipMiddle, failedOutputsNote, outputErrorText, summarizeOutputs } from "./tokens";
 
 const HEX_HASH_RE = /^[a-f0-9]{64}$/;
@@ -65,13 +66,16 @@ function isUnknownHandleError(err: unknown): err is Error {
   return isPFrameDriverError(err) && /^Invalid P(Frame|Table) handle/.test(err.message);
 }
 
+/** What summing up the handles of block outputs uses of the PFrame driver. */
+export type OutputsDriver = Pick<PFrameDriver, "getSpec" | "listColumns">;
+
 /**
  * Try to resolve a 64-char hex handle as PTable, then PFrame.
  * Returns a summary object or the original string if neither works.
  */
 async function resolveHandle(
   handle: string,
-  driver: Pick<PFrameDriver, "getSpec" | "listColumns">,
+  driver: OutputsDriver,
   maxColumns: number,
   cache: Map<string, unknown>,
 ): Promise<unknown> {
@@ -137,7 +141,7 @@ async function resolveHandle(
  */
 async function resolveHandlesInValue(
   value: unknown,
-  driver: Parameters<typeof resolveHandle>[1],
+  driver: OutputsDriver,
   maxColumns: number,
   cache: Map<string, unknown>,
 ): Promise<unknown> {
@@ -149,11 +153,12 @@ async function resolveHandlesInValue(
   if (Array.isArray(value)) {
     return Promise.all(value.map((v) => resolveHandlesInValue(v, driver, maxColumns, cache)));
   }
-  const out: Record<string, unknown> = {};
+  const entries: [string, unknown][] = [];
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    out[k] = await resolveHandlesInValue(v, driver, maxColumns, cache);
+    entries.push([k, await resolveHandlesInValue(v, driver, maxColumns, cache)]);
   }
-  return out;
+  // `Object.fromEntries` defines own keys: a key such as `__proto__` stays a key of the copy.
+  return Object.fromEntries(entries);
 }
 
 /**
@@ -196,11 +201,19 @@ function propertyAccessor(key: string): string {
   return JS_IDENTIFIER.test(key) ? `.${key}` : `[${JSON.stringify(key)}]`;
 }
 
-/** Converts a PTableVector column to a JSON-serializable array using the SDK helper. */
-function vectorToJson(vector: PTableVector, rows: number): (string | number | null)[] {
-  const result: (string | number | null)[] = [];
+/**
+ * Converts a PTableVector column to a JSON-serializable array using the SDK helper. Binary values,
+ * which the helper does not read, are given by their size, `{bytes: N}`; NA as `null`.
+ */
+function vectorToJson(vector: PTableVector, rows: number): unknown[] {
+  const result: unknown[] = [];
   for (let i = 0; i < rows; i++) {
-    result.push(pTableValue(vector, i));
+    if (vector.type === ValueType.Bytes) {
+      const value: unknown = vector.data[i];
+      result.push(
+        isValueNA(vector, i) || !(value instanceof Uint8Array) ? null : { bytes: value.length },
+      );
+    } else result.push(pTableValue(vector, i));
   }
   return result;
 }
@@ -491,6 +504,11 @@ export async function queryTableResult(
     throw err;
   }
 
+  if (columns !== undefined && columns.length === 0)
+    return errorResult(
+      "`columns` is empty: there is nothing to read.",
+      "Leave `columns` out to read every column, or name the indices of the ones you need.",
+    );
   const columnIndices = columns ?? spec.map((_: PTableColumnSpec, i: number) => i);
   const outOfRange = columnIndices.filter((i) => !Number.isInteger(i) || i < 0 || i >= spec.length);
   if (outOfRange.length > 0)
@@ -534,6 +552,15 @@ export async function queryTableResult(
       label: readAnnotation(s.spec, Annotation.Label),
     };
   });
+  const bytesColumns = columnIndices.filter((_, i) => vectors[i]?.type === ValueType.Bytes);
+  const bytesNote =
+    bytesColumns.length > 0
+      ? {
+          note:
+            `Columns ${bytesColumns.join(", ")} hold binary values; they are given by their ` +
+            "size, `{bytes: N}`.",
+        }
+      : {};
   const hasMore = offset + actualRows < totalRows;
 
   if (transform) {
@@ -560,6 +587,7 @@ export async function queryTableResult(
       totalRows,
       hasMore,
       ...(hasMore ? { nextOffset: offset + actualRows } : {}),
+      ...bytesNote,
       columns: columnHeaders,
       rows,
     },
@@ -569,6 +597,8 @@ export async function queryTableResult(
 
 /** Options of {@link blockOutputsResult}. */
 export type BlockOutputsOptions = {
+  /** The block the outputs are of: where its run stands, and whether its results follow its data. */
+  block: { calculationStatus: string; stale: boolean };
   keys?: string[];
   maxColumns: number;
 };
@@ -577,14 +607,15 @@ export type BlockOutputsOptions = {
 export const NAMED_OUTPUT_ERROR_CHARS = RESULT_CHAR_LIMIT / 2;
 
 /**
- * The outputs of a block for `get_block_outputs`: output key → value, PFrame and PTable handles
- * summed up (once per handle). An output that failed, or has no value, gives its `status`
- * instead; a failed output named in `keys` also its error text, one not named a note saying how
- * to read it.
+ * The outputs of a block for `get_block_outputs`: `{ calculationStatus, stale, note?, outputs }`,
+ * `outputs` output key → value, PFrame and PTable handles summed up (once per handle). An output
+ * that failed, or has no value, gives its `status` instead; a failed output named in `keys` also
+ * its error text, one not named a note saying how to read it. `note` says when the results are
+ * from an earlier configuration.
  */
 export async function blockOutputsResult(
   outputs: Record<string, unknown>,
-  driver: Pick<PFrameDriver, "getSpec" | "listColumns">,
+  driver: OutputsDriver,
   options: BlockOutputsOptions,
 ) {
   const all = Object.keys(outputs);
@@ -620,11 +651,20 @@ export async function blockOutputsResult(
     result[key] = await resolveHandlesInValue(value, driver, options.maxColumns, cache);
   }
 
-  return textResult(dedupeHandleSummaries(result), {
-    hint:
-      "Ask for fewer outputs (`keys`), a smaller `maxColumns`, or read one output with " +
-      "get_block_state `transform`, e.g. `outputs.<key>?.value`.",
-  });
+  const { calculationStatus, stale } = options.block;
+  return textResult(
+    {
+      calculationStatus,
+      stale,
+      ...(calculationStatus === "Done" && stale ? { note: STALE_RESULTS_NOTE } : {}),
+      outputs: dedupeHandleSummaries(result),
+    },
+    {
+      hint:
+        "Ask for fewer outputs (`keys`), a smaller `maxColumns`, or read one output with " +
+        "get_block_state `transform`, e.g. `outputs.<key>?.value`.",
+    },
+  );
 }
 
 function errorMessage(err: unknown): string {
@@ -644,7 +684,9 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
       title: "Get Block Outputs",
       annotations: hints.read,
       description:
-        "Get block output values as a JSON map, output key → value. " +
+        "Get block output values: `{ calculationStatus, stale, note?, outputs }`, `outputs` a " +
+        "JSON map, output key → value. `stale: true` with `calculationStatus` Done means the " +
+        "results are from an earlier configuration (`note` says so); run_block runs it again. " +
         "PFrame/PTable handles are resolved inline to summaries with column specs (with " +
         "`columnId`, for get_column_values); query_table counts rows; " +
         'a handle already summed up earlier appears as `{ sameAs: "<path>" }`, the path to its summary ' +
@@ -668,7 +710,7 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
     },
     async ({ projectId, blockId, keys, maxColumns }) => {
       return await ctx.withProject(projectId, async (project) => {
-        const { error } = await findBlock(project, projectId, blockId);
+        const { block, error } = await findBlock(project, projectId, blockId);
         if (error) return error;
         const state = await project.getBlockState(blockId).getValue();
         if (!state.outputs)
@@ -676,7 +718,7 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
             "Block has no outputs yet.",
             "The block may not have been run. Use get_project_overview to check its calculationStatus, then run_block if needed.",
           );
-        return await blockOutputsResult(state.outputs, driver(), { keys, maxColumns });
+        return await blockOutputsResult(state.outputs, driver(), { block, keys, maxColumns });
       });
     },
   );
@@ -799,7 +841,8 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
           .array(z.number())
           .optional()
           .describe(
-            "Column indices to retrieve (default: all). Use get_block_outputs to see column indices.",
+            "Column indices to retrieve (default: all; not empty). Use get_block_outputs to see " +
+              "column indices. Binary columns give each value's size, `{bytes: N}`.",
           ),
         offset: z.number().optional().default(0).describe("Row offset (default 0)"),
         limit: z
@@ -820,7 +863,7 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
           .number()
           .optional()
           .default(5000)
-          .describe("Timeout in ms for transform evaluation (default 5000)."),
+          .describe(expressionTimeoutText("transform evaluation", 5000)),
       }),
     },
     async (input, call) => {

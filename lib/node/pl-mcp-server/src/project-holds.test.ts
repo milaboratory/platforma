@@ -183,11 +183,13 @@ describe("ProjectHolds", () => {
 
   describe("while the project has pending work (Q-002)", () => {
     let pending: Map<ProjectId, number>;
+    let bytes: Map<ProjectId, number>;
     let checks: ProjectId[];
     let kept: [ProjectId, string, number][];
 
     beforeEach(() => {
       pending = new Map();
+      bytes = new Map();
       checks = [];
       kept = [];
       holds = new ProjectHolds<FakeProject>({
@@ -199,7 +201,7 @@ describe("ProjectHolds", () => {
           checks.push(id);
           const n = pending.get(id) ?? 0;
           if (n < 0) throw new Error("cannot tell");
-          return n;
+          return { count: n, progress: bytes.get(id) ?? 0 };
         },
         onKeep: (id, reason, n) => kept.push([id, reason, n]),
       });
@@ -228,6 +230,35 @@ describe("ProjectHolds", () => {
       expect(checks).toEqual([P1, P1, P1]);
     });
 
+    test("work that does not move is let go after 5 idle times in a row, saying why", async () => {
+      pending.set(P1, 2);
+      await holds.use(source, P1, async () => {});
+      // The first check has nothing to compare with; five more find the same work.
+      await vi.advanceTimersByTimeAsync(IDLE_MS * 5);
+      expect(source.holds(P1)).toBe(1);
+      expect(kept).toHaveLength(5);
+      await vi.advanceTimersByTimeAsync(IDLE_MS);
+      expect(source.holds(P1)).toBe(0);
+      expect(released).toEqual([[P1, "uploads-stalled"]]);
+    });
+
+    test("bytes moving keep the hold; a call starts the count again", async () => {
+      pending.set(P1, 1);
+      await holds.use(source, P1, async () => {});
+      for (let i = 1; i <= 8; i++) {
+        bytes.set(P1, i * 100);
+        await vi.advanceTimersByTimeAsync(IDLE_MS);
+      }
+      expect(source.holds(P1)).toBe(1);
+
+      // Stuck now: four idle times without progress, then a call, then four more.
+      await vi.advanceTimersByTimeAsync(IDLE_MS * 4);
+      await holds.use(source, P1, async () => {});
+      await vi.advanceTimersByTimeAsync(IDLE_MS * 4);
+      expect(source.holds(P1)).toBe(1);
+      expect(released).toEqual([]);
+    });
+
     test("a project with no pending work is released as before", async () => {
       await holds.use(source, P1, async () => {});
       await vi.advanceTimersByTimeAsync(IDLE_MS);
@@ -252,7 +283,7 @@ describe("ProjectHolds", () => {
         onRelease: (id, reason) => released.push([id, reason]),
         pendingWork: async () => {
           await gate.promise;
-          return 0;
+          return { count: 0, progress: 0 };
         },
       });
       await holds.use(source, P1, async () => {});
@@ -272,7 +303,7 @@ describe("ProjectHolds", () => {
         onRelease: (id, reason) => released.push([id, reason]),
         pendingWork: async () => {
           await gate.promise;
-          return 3;
+          return { count: 3, progress: 0 };
         },
         onKeep: (id, reason, n) => kept.push([id, reason, n]),
       });
@@ -284,6 +315,34 @@ describe("ProjectHolds", () => {
       expect(source.holds(P1)).toBe(0);
       expect(kept).toEqual([]);
       expect(released).toEqual([[P1, "release-all"]]);
+    });
+  });
+
+  describe("calls in flight", () => {
+    test("are counted per project from before the acquire until the call ends", async () => {
+      const gate = deferred();
+      const call = holds.use(source, P1, () => gate.promise);
+      expect(holds.callsInFlight(P1)).toBe(1);
+      expect(holds.callsInFlight(P2)).toBe(0);
+      const second = holds.use(source, P1, async () => {});
+      expect(holds.callsInFlight(P1)).toBe(2);
+      await second;
+      expect(holds.callsInFlight(P1)).toBe(1);
+      gate.resolve();
+      await call;
+      // The kept hold is no call.
+      expect(holds.callsInFlight(P1)).toBe(0);
+      expect(source.holds(P1)).toBe(1);
+    });
+
+    test("a call whose acquire fails is no longer counted", async () => {
+      const failing: HoldSource<FakeProject> = {
+        acquireProject: async () => {
+          throw new Error("not found");
+        },
+      };
+      await expect(holds.use(failing, P1, async () => {})).rejects.toThrow("not found");
+      expect(holds.callsInFlight(P1)).toBe(0);
     });
   });
 });

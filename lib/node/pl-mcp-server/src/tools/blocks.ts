@@ -1,21 +1,24 @@
-import { asBlockId, type BlockId } from "@milaboratories/pl-model-common";
+import { asBlockId, type BlockId, type ProjectId } from "@milaboratories/pl-model-common";
 import type { BlockPackSpecAny, Project } from "@milaboratories/pl-middle-layer";
 import { BlockKindRef, CentralBlockRegistry } from "@milaboratories/pl-middle-layer";
-import { BlockInitParamsRejectedError } from "@milaboratories/pl-errors";
 import type { BlockKindReference } from "@platforma-sdk/model";
 import { z } from "zod";
 import { projectIdInput, blockIdInput } from "./ids";
 import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, textResult } from "./types";
 import {
+  oneAtATime,
+  readinessOf,
+  type ReadinessProject,
   settleAfterChange,
   WRITE_WAIT_DEFAULT_MS,
   WRITE_WAIT_MAX_MS,
   WRITE_WAIT_MIN_MS,
 } from "./block-state";
-import { findBlock, unknownBlockResult } from "./readiness";
+import { blockStatus, type BlockLookupProject, findBlock, unknownBlockResult } from "./readiness";
 import { clampWait } from "./settle";
 import { page, pagingArgs } from "./paging";
+import { isBlockInitParamsRejectedError } from "./errors";
 import { SUPPORTED_BLOCK_API, unsupportedBlockApiResult } from "./block-api";
 
 /** How many blocks list_available_blocks returns when the caller does not say. */
@@ -160,14 +163,86 @@ export async function addNewBlock(
   } catch (e: unknown) {
     const unsupported = unsupportedBlockApiResult(e);
     if (unsupported) return { result: unsupported };
-    if (e instanceof BlockInitParamsRejectedError)
+    if (isBlockInitParamsRejectedError(e))
       return refuse(
         `The block did not accept the params: ${e.reason}. Nothing was created.`,
-        "Fix the params and call add_block again. get_block_params on a configured block " +
-          "of the same kind shows the expected shape.",
+        "Fix the params and call add_block again. get_block_contract on the kind shows the " +
+          "params it accepts.",
       );
     throw e;
   }
+}
+
+/** What `run_block` needs of a project; a middle-layer `Project` has it. */
+export type RunProject = ReadinessProject & {
+  /**
+   * Starts the block and the stale blocks above it; the middle layer answers with the ids of the
+   * blocks it started (older middle layers answer nothing).
+   */
+  runBlock(blockId: BlockId): Promise<readonly BlockId[] | void>;
+};
+
+/**
+ * Runs a block, unless it cannot run: the readiness is computed first, and a block with blockers
+ * is refused with them, nothing started. The result names the blocks started, or says there was
+ * nothing to run (the block and the blocks above it are up to date).
+ */
+export async function runBlockResult(project: RunProject, projectId: ProjectId, blockId: BlockId) {
+  const { block, error } = await findBlock(project, projectId, blockId, { nothingChanged: true });
+  if (error) return error;
+  const readiness = await readinessOf(project, blockId);
+  if (readiness !== undefined && readiness.blockers.length > 0)
+    return errorResult(
+      `Block ${blockId} cannot run; nothing was started. ` +
+        readiness.blockers
+          .map((b) => `[${b.kind}${b.blockId !== undefined ? ` ${b.blockId}` : ""}] ${b.message}`)
+          .join(" "),
+      "Fix what the blockers name: set_block_params changes the block's params, " +
+        "set_block_data its data; get_block_state shows its readiness. A blocker of a block " +
+        "above is fixed on that block.",
+    );
+  const started = await project.runBlock(blockId);
+  const nothingToRun = Array.isArray(started)
+    ? started.length === 0
+    : blockStatus(block) === "up-to-date";
+  if (nothingToRun)
+    return textResult({
+      ok: true,
+      nothingToRun: true,
+      note:
+        "The block and the blocks above it are up to date: nothing was started. Its results " +
+        "follow its current data; get_block_outputs reads them.",
+    });
+  return textResult(Array.isArray(started) ? { ok: true, started } : { ok: true, started: true });
+}
+
+/** What `update_block` needs of a project; a middle-layer `Project` has it. */
+export type UpdateProject = BlockLookupProject<{ id: string }> & Pick<Project, "updateBlockPack">;
+
+/**
+ * Moves a block to another block pack. Nothing is changed when the block is not in the project or
+ * the pack is refused (the shared block API guard included).
+ */
+export async function updateBlockResult(
+  project: UpdateProject,
+  input: { projectId: ProjectId; blockId: BlockId; spec: BlockPackSpecAny; resetArgs?: boolean },
+  author: AuthorMarker,
+) {
+  const { projectId, blockId } = input;
+  const { error } = await findBlock(project, projectId, blockId, { nothingChanged: true });
+  if (error) return error;
+  try {
+    await oneAtATime(project, blockId, () =>
+      project.updateBlockPack(blockId, input.spec, input.resetArgs ?? false, author, {
+        requireModelAPIVersion: SUPPORTED_BLOCK_API,
+      }),
+    );
+  } catch (e: unknown) {
+    const unsupported = unsupportedBlockApiResult(e);
+    if (unsupported) return unsupported;
+    throw e;
+  }
+  return textResult({ ok: true });
 }
 
 export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): void {
@@ -184,7 +259,14 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
         "`params` are the initialization params of the block's kind: the block's own model checks " +
         "them and builds its initial state from them. Without `params` the block starts in its " +
         "default state. get_block_contract shows the params a kind accepts, get_block_params the " +
-        "params of an existing block.\n\n" +
+        "params of an existing block. Without params, configure the block afterwards: read its " +
+        "options outputs (get_block_outputs; references to results of blocks above come from " +
+        "there), then write them into its params with set_block_params, or into its data with " +
+        "set_block_data for what params do not cover. Params and data can name the same thing " +
+        "differently: read the data with get_block_state before writing it. A block offers results " +
+        "of blocks above only once they exist, and some blocks publish results only from their " +
+        "run: if an option is missing and the block above has not run, run it first (run_block, " +
+        "await_block_done).\n\n" +
         "References to other blocks inside `params` must hold real block ids of this project, " +
         "copied from tool results. Params copied from another project or a template hold other " +
         "ids: map each of them to a block of this project with `blockIds`.\n\n" +
@@ -241,7 +323,9 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
       title: "Update Block",
       annotations: hints.destructive,
       description:
-        "Update an existing block's pack (reload from registry or dev folder). Use after rebuilding a dev block to pick up changes without removing/re-adding it.",
+        "Update an existing block's pack (reload from registry or dev folder). Use after " +
+        "rebuilding a dev block to pick up changes without removing/re-adding it. Only block " +
+        "packs on the current block API are taken; on any error nothing is changed.",
       inputSchema: z.object({
         projectId: projectIdInput.describe("Project ID"),
         blockId: blockIdInput.describe("Block ID to update"),
@@ -265,21 +349,20 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
         resetArgs: z
           .boolean()
           .optional()
-          .describe("Reset block arguments to initial values (default: false)"),
+          .describe(
+            "Start the block over from its initial state: its data and the data of its plugins " +
+              "are discarded (default: false, the data is kept and migrated).",
+          ),
       }),
     },
     async ({ projectId, blockId, spec, resetArgs }) => {
-      return await ctx.withProject(projectId, async (project) => {
-        const { error } = await findBlock(project, projectId, blockId, { nothingChanged: true });
-        if (error) return error;
-        await project.updateBlockPack(
-          blockId,
-          spec as BlockPackSpecAny,
-          resetArgs ?? false,
+      return await ctx.withProject(projectId, (project) =>
+        updateBlockResult(
+          project,
+          { projectId, blockId, spec: spec as BlockPackSpecAny, resetArgs },
           ctx.getAuthorMarker(),
-        );
-        return textResult({ ok: true });
-      });
+        ),
+      );
     },
   );
 
@@ -299,7 +382,9 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
       return await ctx.withProject(projectId, async (project) => {
         const { error } = await findBlock(project, projectId, blockId, { nothingChanged: true });
         if (error) return error;
-        await project.deleteBlock(blockId, ctx.getAuthorMarker());
+        await oneAtATime(project, blockId, () =>
+          project.deleteBlock(blockId, ctx.getAuthorMarker()),
+        );
         return textResult({ ok: true });
       });
     },
@@ -312,19 +397,22 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
       // Starts work like an additive tool, but replaces results and stops blocks computing below.
       annotations: { ...hints.additive, destructiveHint: true },
       description:
-        "Run a block. Stale upstream blocks are started automatically. A run replaces the previous results of each block it starts; downstream blocks that are still computing are stopped and their unfinished work is lost.",
+        "Run a block. Stale upstream blocks are started automatically. A run replaces the " +
+        "previous results of each block it starts; downstream blocks that are still computing " +
+        "are stopped and their unfinished work is lost.\n\n" +
+        "A block that cannot run (its readiness has blockers) is refused with the blockers, and " +
+        "nothing is started. Result: `{ ok, started }`, the ids of the blocks started (or " +
+        "`true` when the application does not say which), or `{ ok, nothingToRun: true }` when " +
+        "the block and the blocks above it are up to date. await_block_done waits for the run.",
       inputSchema: z.object({
         projectId: projectIdInput.describe("Project ID"),
         blockId: blockIdInput.describe("Block ID to run"),
       }),
     },
     async ({ projectId, blockId }) => {
-      return await ctx.withProject(projectId, async (project) => {
-        const { error } = await findBlock(project, projectId, blockId, { nothingChanged: true });
-        if (error) return error;
-        await project.runBlock(blockId);
-        return textResult({ ok: true });
-      });
+      return await ctx.withProject(projectId, (project) =>
+        runBlockResult(project, projectId, blockId),
+      );
     },
   );
 
@@ -366,7 +454,7 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
         const known = new Set(overview?.blocks.map((b) => b.id));
         const unknown = blockIds.find((id) => !known.has(id));
         if (unknown !== undefined) return unknownBlockResult(projectId, unknown, true);
-        await project.reorderBlocks(blockIds);
+        await project.reorderBlocks(blockIds, ctx.getAuthorMarker());
         return textResult({ ok: true });
       });
     },
@@ -392,8 +480,10 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
     async ({ query, limit, offset }) => {
       if (!ctx.callbacks.listAvailableBlocks) {
         return errorResult(
-          "Block registry is not available.",
-          "This usually means the desktop app encounters a problem connecting block registry. Check Settings > Override Main Registry find which registry really in use and check connection.",
+          "Block listing is not available in this environment.",
+          "The block list comes from the registries of the desktop application, and the " +
+            "application running this server did not provide block listing. add_block with a " +
+            "`kind` spec, and get_block_contract, resolve blocks without it.",
         );
       }
       const blocks = await ctx.callbacks.listAvailableBlocks(query);
@@ -437,7 +527,9 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
       if (!ctx.callbacks.getBlockInfo) {
         return errorResult(
           "Block info is not available in this environment.",
-          'Maybe the name of the block was written incerrectly. Use list_available_blocks to browse blocks instead. Or ask user to check "Additional Registries" in Settings panel',
+          "Block info comes from the registries of the desktop application, and this server " +
+            "is not running inside it. add_block with a `kind` spec, and get_block_contract, " +
+            "resolve blocks without it.",
         );
       }
       const registry = registryId ?? registryUrl;

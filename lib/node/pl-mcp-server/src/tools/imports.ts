@@ -202,30 +202,48 @@ export function unfinishedImports(summary: ImportsSummary | undefined): number {
   return summary.total - summary.done - (summary.foreign ?? 0);
 }
 
-/** What {@link unfinishedImportsOfProject} reads of a project; a middle-layer `Project` has it. */
+/** What {@link pendingUploadsOfProject} reads of a project; a middle-layer `Project` has it. */
 export type ImportsProject = {
-  overview: {
-    getValue(): Promise<{ blocks: { id: string; calculationStatus: string }[] } | undefined>;
-  };
+  overview: { getValue(): Promise<{ blocks: { id: string }[] } | undefined> };
   getBlockState(blockId: BlockId): { getValue(): Promise<{ outputs?: unknown }> };
 };
 
 /**
- * The number of unfinished imports of a project's running blocks (Q-002). Only running blocks
- * are read: a block whose run needs a file stays running until the file is in, and reading only
- * those keeps the check from computing the outputs of every block. A block whose state cannot be
- * read counts as having none.
+ * The uploads among `entries` that are still to go: files of this computer whose upload is in
+ * progress or not started. Not counted: done ones, foreign ones (another computer sends them),
+ * failed ones (retrying after an error; they may never succeed) and files of a data library
+ * (indexed where they are; the project need not stay loaded for them).
  */
-export async function unfinishedImportsOfProject(project: ImportsProject): Promise<number> {
+export function uploadsToFinish(entries: readonly ImportEntry[]): ImportEntry[] {
+  return entries.filter(
+    (e) => e.isUpload && (e.state === "inProgress" || e.state === "notStarted"),
+  );
+}
+
+/** The uploads of a project still to go ({@link uploadsToFinish}), and how far they got. */
+export type PendingUploads = {
+  count: number;
+  /** Bytes uploaded so far, summed over every upload of the project, done ones included. */
+  bytesProcessed: number;
+};
+
+/**
+ * The uploads still to go of every block of a project (Q-002): a block's pre-run starts uploads
+ * as well as its run, so no block is skipped. Reading a block's outputs computes them, so this is
+ * meant for the moment a kept hold's idle time is over, not for every call; a block whose state
+ * cannot be read counts as having none.
+ */
+export async function pendingUploadsOfProject(project: ImportsProject): Promise<PendingUploads> {
   const overview = await project.overview.getValue();
-  let pending = 0;
+  const pending: PendingUploads = { count: 0, bytesProcessed: 0 };
   for (const block of overview?.blocks ?? []) {
-    if (block.calculationStatus !== "Running") continue;
     try {
       const state = await project.getBlockState(asBlockId(block.id)).getValue();
-      pending += unfinishedImports(
-        importsOf(isPlainObject(state.outputs) ? state.outputs : undefined),
-      );
+      const uploads = collectImports(
+        isPlainObject(state.outputs) ? state.outputs : undefined,
+      ).filter((e) => e.isUpload);
+      pending.count += uploadsToFinish(uploads).length;
+      pending.bytesProcessed += uploads.reduce((sum, e) => sum + (e.bytesProcessed ?? 0), 0);
     } catch {
       // a block removed meanwhile, or outputs that fail as a whole: nothing to wait for here
     }

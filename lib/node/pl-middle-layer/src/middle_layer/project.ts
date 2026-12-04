@@ -155,6 +155,12 @@ export type AddBlockOps = {
   requireModelAPIVersion?: number;
 };
 
+/** Options of {@link Project.updateBlockPack}. */
+export type UpdateBlockPackOps = {
+  /** Refuse a block pack whose model API version differs from this one. */
+  requireModelAPIVersion?: number;
+};
+
 /** Data access object, to manipulate and read single opened (!) project data. */
 export class Project {
   /** Data for the left panel, contain basic information about block status. */
@@ -582,15 +588,29 @@ export class Project {
   /**
    * Update block to new block pack, optionally resetting args and ui state to
    * initial values
+   *
+   * @throws ModelAPIVersionMismatchError when `ops.requireModelAPIVersion` differs from the
+   *   model API version of the new block pack; nothing is changed
    * */
   public async updateBlockPack(
     blockId: string,
     blockPackSpec: BlockPackSpecAny,
     resetArgs: boolean = false,
     author?: AuthorMarker,
+    ops: UpdateBlockPackOps = {},
   ): Promise<void> {
     const preparedBp = await this.env.bpPreparer.prepare(blockPackSpec);
     const blockCfg = extractConfig(preparedBp.config);
+
+    if (
+      ops.requireModelAPIVersion !== undefined &&
+      blockCfg.modelAPIVersion !== ops.requireModelAPIVersion
+    )
+      throw new ModelAPIVersionMismatchError(
+        blockId,
+        ops.requireModelAPIVersion,
+        blockCfg.modelAPIVersion,
+      );
 
     this.env.runtimeCapabilities.throwIfIncompatible(blockCfg.featureFlags);
     throwIfMissingServerCapabilities(this.env.pl, preparedBp.requiredCapabilities);
@@ -680,16 +700,20 @@ export class Project {
    * Renders production part of the block starting all connected heavy computations.
    * Upstream blocks of the specified block will be started automatically if in
    * stale state.
+   *
+   * @returns the ids of the blocks whose production was started, in project order; empty when
+   *   the block and the blocks above it were up to date and nothing was started
    * */
-  public async runBlock(blockId: string): Promise<void> {
-    await withProject(
+  public async runBlock(blockId: string): Promise<BlockId[]> {
+    const started = await withProject(
       this.env.projectHelper,
       this.env.pl,
       this.rid,
-      (mut) => mut.renderProduction([blockId], true),
+      (mut) => [...mut.renderProduction([blockId], true)].map(asBlockId),
       { name: "runBlock", lockId: this.projectLockId },
     );
     await this.refreshAfterWrite();
+    return started;
   }
 
   /**

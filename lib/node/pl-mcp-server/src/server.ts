@@ -9,6 +9,7 @@ import type { BlockId, Branded, ProjectId } from "@milaboratories/pl-model-commo
 import { version } from "../package.json";
 import { SERVER_INSTRUCTIONS } from "./instructions";
 import { ProjectHolds } from "./project-holds";
+import { findListedProject } from "./project-list";
 import type { TxCounters } from "./server-log";
 import { ServerLog } from "./server-log";
 import type { ToolContext, ToolRegistrar } from "./tools/types";
@@ -24,7 +25,7 @@ import { registerAwaitTools } from "./tools/await";
 import { registerLogTools } from "./tools/logs";
 import { registerDataQueryTools } from "./tools/data-query";
 import { registerFileTools } from "./tools/files";
-import { unfinishedImportsOfProject } from "./tools/imports";
+import { pendingUploadsOfProject } from "./tools/imports";
 import { registerScreenshotTool } from "./tools/screenshot";
 import { registerUIInteractionTools } from "./tools/ui-interaction";
 
@@ -120,8 +121,9 @@ export interface PlMcpServerOptions {
   /**
    * How long, in milliseconds, the server keeps holding a project after the last tool call on it
    * ended. Holding keeps the project loaded, so the next call does not load it again; the price is
-   * the project's maintenance loop running meanwhile. A project whose running blocks still have
-   * files to upload is held on for as long as that lasts. Default
+   * the project's maintenance loop running meanwhile. A project whose blocks still have files to
+   * upload is held on while the uploads move; after 5 idle times in a row with no byte uploaded
+   * (15 minutes at the default) it is let go, and the log says so. Default
    * {@link DEFAULT_PROJECT_IDLE_RELEASE_MS}.
    */
   projectIdleReleaseMs?: number;
@@ -172,8 +174,11 @@ export class PlMcpServer {
       idleMs: options.projectIdleReleaseMs ?? DEFAULT_PROJECT_IDLE_RELEASE_MS,
       onRelease: (projectId, reason) => this.log?.projectReleased(projectId, reason),
       // Q-002: an upload runs only while its project is loaded, so a project with files still
-      // uploading stays held after the agent's last call.
-      pendingWork: (_projectId, project) => unfinishedImportsOfProject(project),
+      // uploading stays held after the agent's last call, while the uploads move.
+      pendingWork: async (_projectId, project) => {
+        const uploads = await pendingUploadsOfProject(project);
+        return { count: uploads.count, progress: uploads.bytesProcessed };
+      },
       onKeep: (projectId, reason, pending) => this.log?.projectKept(projectId, reason, pending),
     });
     this.toolContext = {
@@ -182,6 +187,7 @@ export class PlMcpServer {
       resolveProject: (id) => this.resolveProject(id),
       withProject: (id, fn) => this.withProject(id, fn),
       projectHolder,
+      callsInFlight: (projectId) => this.holds.callsInFlight(projectId),
       callbacks: this.callbacks,
       getAuthorMarker: authorMarkerSource(instanceId),
     };
@@ -343,12 +349,12 @@ export class PlMcpServer {
     return this.ml;
   }
 
-  /** Resolves a project from the list by its projectId. */
+  /**
+   * Resolves a project from the list by its projectId: the list as the middle layer last read it,
+   * read again from the backend only when the project is not in it (see {@link findListedProject}).
+   */
   private async resolveProject(projectId: ProjectId) {
-    const ml = this.requireMl();
-    await ml.projectList.refreshState();
-    const projects = await ml.projectList.awaitStableValue();
-    const entry = projects.find((p) => p.id === projectId);
+    const entry = await findListedProject(this.requireMl().projectList, projectId);
     if (!entry) throw new Error(`Project ${projectId} not found`);
     return entry;
   }

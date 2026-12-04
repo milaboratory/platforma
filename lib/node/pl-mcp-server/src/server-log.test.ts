@@ -286,6 +286,39 @@ describe("a slow call", () => {
 
     expect(lines.map((line) => line.level)).toEqual(["info"]);
   });
+
+  test("of a write asked to wait for the block is not reported; one that was not is", async () => {
+    const { log, lines, returning } = logOnManualClock();
+
+    // set_block_data and set_block_params wait by default; add_block only with `wait: true`.
+    await log.run("set_block_data", { projectId: "p-1" }, returning(textResult(1), 30_000));
+    await log.run("set_block_params", { projectId: "p-1" }, returning(textResult(1), 30_000));
+    await log.run("add_block", { projectId: "p-1", wait: true }, returning(textResult(1), 30_000));
+    expect(lines.map((line) => line.level)).toEqual(["info", "info", "info"]);
+
+    await log.run(
+      "set_block_data",
+      { projectId: "p-1", wait: false },
+      returning(textResult(1), 30_000),
+    );
+    await log.run(
+      "set_block_params",
+      { projectId: "p-1", wait: false },
+      returning(textResult(1), 30_000),
+    );
+    await log.run("add_block", { projectId: "p-1" }, returning(textResult(1), 30_000));
+    expect(lines.map((line) => line.level)).toEqual([
+      "info",
+      "info",
+      "info",
+      "info",
+      "warn",
+      "info",
+      "warn",
+      "info",
+      "warn",
+    ]);
+  });
 });
 
 describe("a wait that ran out of time", () => {

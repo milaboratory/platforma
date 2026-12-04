@@ -22,6 +22,21 @@ export function blockStatus(
   return b.canRun ? "ready" : "blocked";
 }
 
+/** What a block's results are when its data, or the data of a block above, changed after its run. */
+export const STALE_RESULTS_NOTE =
+  "The results are from an earlier configuration: the block's data, or the data of a block " +
+  "above, changed after its last run. run_block runs it again.";
+
+/**
+ * `{ stale: true, note }` for a block whose run is over but whose results no longer follow its
+ * data ({@link STALE_RESULTS_NOTE}); nothing for any other block.
+ */
+export function staleResults(
+  b: Pick<BlockStateOverview, "calculationStatus" | "stale">,
+): { stale: true; note: string } | Record<string, never> {
+  return b.calculationStatus === "Done" && b.stale ? { stale: true, note: STALE_RESULTS_NOTE } : {};
+}
+
 /** One thing that keeps a block from running. */
 export type ReadinessBlocker = {
   /**

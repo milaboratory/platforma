@@ -34,8 +34,8 @@ import {
   collectImports,
   importsOf,
   MAX_IMPORT_ENTRIES,
+  pendingUploadsOfProject,
   unfinishedImports,
-  unfinishedImportsOfProject,
 } from "./imports";
 
 /** The JSON of a tool result, or its error text prefixed with `ERROR: `. */
@@ -732,30 +732,41 @@ describe("import progress in outputs", () => {
     expect(summary?.morePending).toBe(5);
   });
 
-  test("a project's unfinished imports count running blocks only", async () => {
-    const states: Record<string, unknown> = {
-      run: { outputs: { h: { ok: true, value: progress(false) } } },
-      done: { outputs: { h: { ok: true, value: progress(false) } } },
+  test("a project's pending uploads count every block, uploads in progress or not started only", async () => {
+    const states: Record<string, { outputs?: unknown }> = {
+      // A block that never ran: its pre-run started the upload.
+      prerun: {
+        outputs: {
+          h: {
+            ok: true,
+            value: progress(false, { status: { progress: 0.1, bytesProcessed: 10 } }),
+          },
+        },
+      },
+      running: { outputs: { h: { ok: true, value: progress(false) } } },
+      other: {
+        outputs: {
+          done: { ok: true, value: progress(true, { status: { bytesProcessed: 5 } }) },
+          failed: { ok: true, value: progress(false, { lastError: "denied" }) },
+          foreign: { ok: true, value: progress(false, { isUploadSignMatch: false }) },
+          library: { ok: true, value: { done: false, isUpload: false } },
+        },
+      },
     };
     const read: string[] = [];
-    const pending = await unfinishedImportsOfProject({
+    const pending = await pendingUploadsOfProject({
       overview: {
-        getValue: async () => ({
-          blocks: [
-            { id: "run", calculationStatus: "Running" },
-            { id: "done", calculationStatus: "Done" },
-          ],
-        }),
+        getValue: async () => ({ blocks: [{ id: "prerun" }, { id: "running" }, { id: "other" }] }),
       },
       getBlockState: (id) => ({
         getValue: async () => {
           read.push(id);
-          return states[id] as { outputs?: unknown };
+          return states[id];
         },
       }),
     });
-    expect(pending).toBe(1);
-    expect(read).toEqual(["run"]);
+    expect(pending).toEqual({ count: 2, bytesProcessed: 15 });
+    expect(read).toEqual(["prerun", "running", "other"]);
   });
 
   test("awaitImportsDone waits for the state to show them done", async () => {

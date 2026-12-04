@@ -126,8 +126,8 @@ test(
         expect(done.status).toBe("Done");
         expect(done.data).toEqual({ numbers: [10, 20, 30], labels: [], description: "" });
 
-        const outputs = (await call(legacy, "get_block_outputs", { projectId, blockId })) as {
-          numbers?: unknown;
+        const { outputs } = (await call(legacy, "get_block_outputs", { projectId, blockId })) as {
+          outputs: { numbers?: unknown };
         };
         expect(outputs.numbers).toEqual([10, 20, 30]);
 

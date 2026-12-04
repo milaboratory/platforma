@@ -34,6 +34,29 @@ describe("readStorageView", () => {
     });
   });
 
+  test("a numeric data version of early storage is kept as it is", () => {
+    const view = readStorageView({
+      __pl_a7f3e2b9__: "v1",
+      __dataVersion: 1,
+      __data: { a: 1 },
+      __pluginRegistry: { counter: "counterPlugin" },
+      __plugins: { counter: { __dataVersion: 2, __data: { count: 1 } } },
+    });
+    expect(view.dataVersion).toBe(1);
+    expect(view.data).toEqual({ a: 1 });
+    expect(view.plugins[asPluginHandle("counter")]).toEqual({
+      name: "counterPlugin",
+      dataVersion: 2,
+      data: { count: 1 },
+    });
+  });
+
+  test("storage without plugin fields has no plugins", () => {
+    expect(
+      readStorageView({ __pl_a7f3e2b9__: "v1", __dataVersion: "v1", __data: 5 }).plugins,
+    ).toEqual({});
+  });
+
   test("a plugin handle that is a prototype key is a plugin like any other", () => {
     const raw = JSON.parse(
       '{"__pl_a7f3e2b9__":"v1","__dataVersion":"v3","__data":{},' +
@@ -190,6 +213,22 @@ describe("stripBytes", () => {
     const value: unknown = JSON.parse(JSON.stringify({ a: bytes, numbers: [10, 20, 30] }));
     expect(stripBytes(value)).toBe(value);
   });
+
+  test("keeps `__proto__` and `constructor` keys in the copy", () => {
+    const value: Record<string, unknown> = JSON.parse('{"__proto__": {"a": 1}, "constructor": 2}');
+    const inner = Object.getOwnPropertyDescriptor(value, "__proto__")?.value as Record<
+      string,
+      unknown
+    >;
+    inner.blob = new Uint8Array(2);
+    const stripped = stripBytes(value);
+    expect(stripped).not.toBe(value);
+    expect(Object.keys(stripped as object)).toEqual(["__proto__", "constructor"]);
+    expect(Object.getPrototypeOf(stripped)).toBe(Object.prototype);
+    expect(JSON.stringify(stripped)).toBe(
+      '{"__proto__":{"a":1,"blob":{"bytes":2}},"constructor":2}',
+    );
+  });
 });
 
 describe("outlineValue", () => {
@@ -215,5 +254,17 @@ describe("outlineValue", () => {
     const wide = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`k${i}`, i]));
     const outline = outlineValue(wide, { maxKeys: 10 });
     expect(outline).toMatchObject({ type: "object", keys: 100, moreKeys: 90 });
+  });
+
+  test("keeps `__proto__` and `constructor` keys among the fields", () => {
+    const outline = outlineValue(JSON.parse('{"__proto__": {"a": 1}, "constructor": 2}'));
+    expect(outline.type).toBe("object");
+    const fields = outline.type === "object" ? outline.fields : undefined;
+    expect(Object.keys(fields ?? {})).toEqual(["__proto__", "constructor"]);
+    expect(Object.getPrototypeOf(fields)).toBe(Object.prototype);
+    expect(JSON.stringify(fields)).toBe(
+      '{"__proto__":{"type":"object","chars":7,"keys":1,"fields":{"a":{"type":"number","chars":1}}},' +
+        '"constructor":{"type":"number","chars":1}}',
+    );
   });
 });

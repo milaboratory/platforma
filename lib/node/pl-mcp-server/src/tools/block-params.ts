@@ -11,6 +11,7 @@ import { z } from "zod";
 import { blockSpecInput, centralBlockRegistryUrl } from "./blocks";
 import { SDK_TYPES } from "./sdk-types";
 import { projectIdInput, blockIdInput } from "./ids";
+import { expressionTimeoutText, safeEval } from "./sandbox";
 import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, textResult, transformFailedResult } from "./types";
 import { findBlock } from "./readiness";
@@ -27,9 +28,8 @@ import {
   WRITE_WAIT_MIN_MS,
   writeBlockData,
 } from "./block-state";
-import { diffValues, readStorageView } from "./block-storage";
+import { type DataVersion, diffValues, readStorageView } from "./block-storage";
 import { clampWait } from "./settle";
-import { safeEval } from "./sandbox";
 import { unsupportedBlockApiResult } from "./block-api";
 import { mergeThreeWay } from "./params-merge";
 
@@ -67,9 +67,7 @@ const setBlockParamsInput = z.object({
   updateTimeout: z
     .number()
     .optional()
-    .describe(
-      `Timeout in ms for the \`update\` expression (default ${DEFAULT_EXPRESSION_TIMEOUT}).`,
-    ),
+    .describe(expressionTimeoutText("the `update` expression", DEFAULT_EXPRESSION_TIMEOUT)),
   wait: z
     .boolean()
     .optional()
@@ -134,7 +132,7 @@ async function mergeParams(
   model: BlockParamsModel,
   blockId: BlockId,
   current: unknown,
-  dataVersion: string | undefined,
+  dataVersion: DataVersion,
   input: Pick<SetBlockParamsInput, "params" | "update" | "updateTimeout">,
 ): Promise<WriteRefused | { kind: "next"; next: unknown }> {
   if (!model.givesParams)
@@ -150,6 +148,14 @@ async function mergeParams(
       errorResult(
         `Block ${blockId} keeps no versioned data yet, so its params cannot be merged into it. ` +
           "Nothing was changed.",
+        USE_SET_BLOCK_DATA,
+      ),
+    );
+  if (typeof dataVersion !== "string")
+    return refuse(
+      errorResult(
+        `Block ${blockId} keeps its data in the format of an early SDK release, so its params ` +
+          "cannot be merged into it. Nothing was changed.",
         USE_SET_BLOCK_DATA,
       ),
     );
@@ -399,6 +405,38 @@ export async function getBlockContract(deps: GetBlockContractDeps, input: GetBlo
   });
 }
 
+/** Default timeout of a `transform` of `get_block_params`, in milliseconds. */
+const DEFAULT_TRANSFORM_TIMEOUT = 5000;
+
+/**
+ * The answer of `get_block_params`: the block's kind and params, or, with `transform`, the value
+ * of that expression evaluated in the sandbox against them (variables `kind` and `params`).
+ */
+export async function blockParamsResult(
+  initialization: { kind: BlockKindReference | undefined; params: unknown },
+  transform: string | undefined,
+  transformTimeout: number,
+) {
+  if (!transform)
+    return textResult(initialization, {
+      hint: "Read part of the params with `transform`, e.g. `params.<key>`.",
+    });
+  try {
+    return textResult(
+      await safeEval(
+        transform,
+        { kind: initialization.kind, params: initialization.params },
+        transformTimeout,
+      ),
+    );
+  } catch (e: unknown) {
+    return transformFailedResult(
+      e,
+      "Check your JS expression syntax. Available variables: kind, params.",
+    );
+  }
+}
+
 export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext): void {
   server.registerTool(
     "get_block_params",
@@ -413,17 +451,34 @@ export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext
         "view state (table filters, plot settings) and values that do not travel in a template, " +
         "such as file handles and per-sample values. The kind may still accept them: " +
         "set_block_params writes them, get_block_state shows them.\n\n" +
-        "Returns `{ kind, params }`. `kind` is absent for a block that declares none.",
+        "Returns `{ kind, params }`. `kind` is absent for a block that declares none. Read " +
+        "part of large params with `transform`, e.g. `params.settings`.",
       inputSchema: z.object({
         projectId: projectIdInput.describe("Project ID"),
         blockId: blockIdInput.describe("Block ID"),
+        transform: z
+          .string()
+          .optional()
+          .describe(
+            "JS expression evaluated server-side against the params. Available variables: " +
+              "`kind` (the block's kind), `params` (its params). Omit for `{ kind, params }`.",
+          ),
+        transformTimeout: z
+          .number()
+          .optional()
+          .default(DEFAULT_TRANSFORM_TIMEOUT)
+          .describe(expressionTimeoutText("transform evaluation", DEFAULT_TRANSFORM_TIMEOUT)),
       }),
     },
-    async ({ projectId, blockId }) => {
+    async ({ projectId, blockId, transform, transformTimeout }) => {
       return await ctx.withProject(projectId, async (project) => {
         const { error } = await findBlock(project, projectId, blockId);
         if (error) return error;
-        return textResult(await project.getBlockInitializationParams(blockId));
+        return await blockParamsResult(
+          await project.getBlockInitializationParams(blockId),
+          transform,
+          transformTimeout,
+        );
       });
     },
   );

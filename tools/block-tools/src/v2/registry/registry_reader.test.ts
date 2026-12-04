@@ -89,3 +89,51 @@ test("a failed read of a kind overview is a registry error with its text", async
     reader.resolveKind(`${kindName}@1.0.0` as BlockKindReference, { allowUnstable: false }),
   ).rejects.toBeInstanceOf(RegistryReadError);
 });
+
+/** A registry with one kind file, `file`, whose reads `respond` answers; it counts the reads. */
+function kindFileRegistry(respond: (read: number, signal?: AbortSignal) => Promise<Buffer>) {
+  let reads = 0;
+  const folder: FolderReader = {
+    rootUrl: new URL("https://registry.invalid/"),
+    relativeReader: () => folder,
+    readFile: async (_file, options) => await respond(++reads, options?.signal),
+    getContentReader: () => async () => Buffer.alloc(0),
+  };
+  return { folder, reads: () => reads };
+}
+
+const kindRef = `${kindName}@1.0.0` as BlockKindReference;
+
+test("an aborted read of a kind file is not retried", async () => {
+  const { folder, reads } = kindFileRegistry(async () => {
+    const e = new Error("This operation was aborted");
+    e.name = "AbortError";
+    throw e;
+  });
+  const reader = new RegistryV2Reader(folder);
+
+  await expect(reader.readKindFile(kindRef, "kind.d.ts")).rejects.toBeInstanceOf(RegistryReadError);
+  expect(reads()).toBe(1);
+});
+
+test("a kind overview that does not parse is read once, and is a registry error", async () => {
+  const { folder, reads } = kindFileRegistry(async () => Buffer.from("{ not json"));
+  const reader = new RegistryV2Reader(folder);
+
+  await expect(reader.getKindOverview(kindName)).rejects.toBeInstanceOf(RegistryReadError);
+  expect(reads()).toBe(1);
+});
+
+test("a kind overview read the caller aborts is not retried, and is the abort", async () => {
+  const controller = new AbortController();
+  const { folder, reads } = kindFileRegistry(async () => {
+    controller.abort();
+    throw controller.signal.reason;
+  });
+  const reader = new RegistryV2Reader(folder);
+
+  await expect(
+    reader.getKindOverview(kindName, { signal: controller.signal }),
+  ).rejects.not.toBeInstanceOf(RegistryReadError);
+  expect(reads()).toBe(1);
+});

@@ -1,8 +1,13 @@
 import { describe, expect, test } from "vitest";
 import { asBlockId, type BlockCodeFeatureFlags } from "@milaboratories/pl-model-common";
 import { ModelAPIVersionMismatchError } from "@milaboratories/pl-errors";
-import type { BlockDataProject, SetBlockDataInput, WriteOutcome } from "./block-state";
-import { blockStatus, writeBlockData } from "./block-state";
+import type {
+  BlockDataProject,
+  ChangeProject,
+  SetBlockDataInput,
+  WriteOutcome,
+} from "./block-state";
+import { blockStatus, settleAfterChange, writeAndSettle, writeBlockData } from "./block-state";
 import { RESULT_CHAR_LIMIT, textResult } from "./types";
 import { UNSUPPORTED_BLOCK_API_TEXT } from "./block-api";
 import { asPluginHandle } from "./ids";
@@ -178,6 +183,29 @@ describe("set_block_data", () => {
     });
     expect(writes).toEqual([
       { operation: "update-block-data", value: { numbers: [1, 2], labels: ["x"] } },
+    ]);
+  });
+
+  test("an update expression that changes `data` in place writes every change", async () => {
+    const { project, writes } = stubProject(
+      storage({ a: 1, gone: true, nested: { b: 1 }, list: [1] }),
+    );
+    const result = await writeBlockData(
+      project,
+      author,
+      input({
+        update:
+          "(() => { data.a = 2; data.nested.b = 2; delete data.gone; data.added = 3; " +
+          "data.list.push(2); return data; })()",
+        removeKeys: ["gone"],
+      }),
+    );
+    expect(written(result)).toMatchObject({ unchanged: false });
+    expect(writes).toEqual([
+      {
+        operation: "update-block-data",
+        value: { a: 2, nested: { b: 2 }, list: [1, 2], added: 3 },
+      },
     ]);
   });
 
@@ -389,5 +417,64 @@ describe("set_block_data and import handles", () => {
     );
     expect(result.kind).toBe("written");
     expect(writes).toHaveLength(1);
+  });
+});
+
+describe("a write whose block cannot be read afterwards", () => {
+  /** A block `b1` whose storage writes land, and whose state then fails to read. */
+  function projectFailingAfterWrite() {
+    const writes: Payload[] = [];
+    const block = {
+      id: "b1",
+      featureFlags: V3_FLAGS,
+      calculationStatus: "NotCalculated" as const,
+      stale: true,
+      canRun: true,
+      outputErrors: false,
+      missingReference: false,
+      upstreams: [],
+    };
+    const project: BlockDataProject & ChangeProject = {
+      overview: { getValue: async () => ({ blocks: [block] }) },
+      getBlockState: () => ({
+        getValue: async () => ({ blockStorage: storage({ a: 1 }) }),
+        getFullValue: async () => {
+          throw new Error("backend went away");
+        },
+        awaitChange: async () => {},
+      }),
+      getBlockReadiness: () => ({ getValue: async () => undefined }),
+      mutateBlockStorage: async (_blockId, payload) => {
+        writes.push(payload);
+      },
+    };
+    return { project, writes };
+  }
+
+  test("is ok with settled: false and the error, so the agent does not write again", async () => {
+    const { project, writes } = projectFailingAfterWrite();
+    const result = await writeAndSettle(project, author, {
+      blockId: asBlockId("b1"),
+      data: { a: 2 },
+    });
+    expect("isError" in result).toBe(false);
+    expect(JSON.parse(result.content[0].text)).toMatchObject({
+      ok: true,
+      changes: [{ path: "a", op: "replace", from: 1, to: 2 }],
+      settled: false,
+      settleError: "backend went away",
+    });
+    expect(writes).toHaveLength(1);
+  });
+
+  test("settleAfterChange never throws", async () => {
+    const { project } = projectFailingAfterWrite();
+    expect(
+      await settleAfterChange(project, asBlockId("b1"), {
+        wait: true,
+        timeoutMs: 1000,
+        notePrerun: false,
+      }),
+    ).toMatchObject({ settled: false, settleError: "backend went away" });
   });
 });

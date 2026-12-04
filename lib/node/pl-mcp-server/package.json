@@ -31,6 +31,7 @@
   },
   "dependencies": {
     "@milaboratories/helpers": "workspace:*",
+    "@milaboratories/pl-model-common": "workspace:*",
     "@modelcontextprotocol/node": "catalog:",
     "@modelcontextprotocol/server": "catalog:",
     "es-toolkit": "catalog:",
@@ -41,7 +42,6 @@
     "@milaboratories/build-configs": "workspace:*",
     "@milaboratories/pl-errors": "workspace:*",
     "@milaboratories/pl-middle-layer": "workspace:*",
-    "@milaboratories/pl-model-common": "workspace:*",
     "@milaboratories/ts-builder": "workspace:*",
     "@milaboratories/ts-configs": "workspace:*",
     "@modelcontextprotocol/client": "catalog:",

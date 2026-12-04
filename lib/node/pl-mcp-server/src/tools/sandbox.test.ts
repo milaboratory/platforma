@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { safeEval, SandboxError } from "./sandbox";
+import { describe, expect, it, vi } from "vitest";
+import { MAX_EXPRESSION_TIMEOUT_MS, safeEval, SandboxError } from "./sandbox";
 
 const TIMEOUT = 5000;
 
@@ -112,12 +112,6 @@ describe("safeEval", () => {
     expect(await safeEval("rows.length + 1", ROWS, TIMEOUT)).toBe(3);
   });
 
-  it("reports a failed context setup with the real error", async () => {
-    const message = await failureMessage("1", { "not-an-identifier": 1 });
-    expect(message).toMatch(/^Context setup failed: SyntaxError: /);
-    expect(message).not.toContain("single expression");
-  });
-
   it("says that the setup step timed out", async () => {
     // QuickJS calls the interrupt handler once when an evaluation starts, so a deadline already in the past
     // stops the setup step.
@@ -152,7 +146,6 @@ describe("safeEval", () => {
       "Error",
     );
     expect(await failureClass(ENDLESS_LOOP, {}, 50)).toBe("timeout");
-    expect(await failureClass("1", { "not-an-identifier": 1 })).toBe("SyntaxError");
   });
 
   it.each([
@@ -165,7 +158,6 @@ describe("safeEval", () => {
     ["thrown function", "(() => { throw function f() {}; })()", {}, TIMEOUT],
     ["value JSON cannot hold", "10n", {}, TIMEOUT],
     ["endless loop", ENDLESS_LOOP, {}, 50],
-    ["context setup", "1", { "not-an-identifier": 1 }, TIMEOUT],
     [
       "error without name or message",
       '(() => { const e = new Error(""); e.name = ""; throw e; })()',
@@ -180,4 +172,130 @@ describe("safeEval", () => {
       expect(message).not.toContain("[object Object]");
     },
   );
+
+  it("clamps a timeout over the limit to it", async () => {
+    // Every look at the clock is a second later, so the loop runs out of time at once.
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 1000));
+    try {
+      expect(await failureMessage(ENDLESS_LOOP, {}, 600_000)).toBe(
+        `Evaluation timed out after ${MAX_EXPRESSION_TIMEOUT_MS} ms`,
+      );
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("gives null for an expression whose value is undefined, not a host error", async () => {
+    expect(await safeEval("outputs.missing?.value", { outputs: {} }, TIMEOUT)).toBeNull();
+    expect(await safeEval("undefined", {}, TIMEOUT)).toBeNull();
+    expect(await safeEval("() => 1", {}, TIMEOUT)).toBeNull();
+  });
+
+  it("takes an expression that ends in a line comment", async () => {
+    expect(await safeEval("rows.length // how many", ROWS, TIMEOUT)).toBe(2);
+  });
+
+  it("gives the expression only the variables it names", async () => {
+    // `big` would not fit in the sandbox; an expression that does not name it never pays for it.
+    const big = "x".repeat(20 * 1024 * 1024);
+    expect(await safeEval("rows.length", { ...ROWS, big }, TIMEOUT)).toBe(2);
+    expect(await failureMessage("missing", { rows: [] })).toMatch(/ReferenceError/);
+  });
+
+  it("gives only the outputs the expression reads by name", async () => {
+    const big = "x".repeat(20 * 1024 * 1024);
+    const outputs = { qc: { ok: true, value: 7 }, table: { ok: true, value: big } };
+    expect(await safeEval("outputs.qc?.value", { outputs }, TIMEOUT)).toBe(7);
+    expect(await safeEval('outputs["qc"].value + 1', { outputs }, TIMEOUT)).toBe(8);
+    // A key computed at run time is read alone too.
+    expect(await safeEval('outputs["q" + "c"].value', { outputs }, TIMEOUT)).toBe(7);
+    expect(await safeEval("Object.keys(outputs)", { outputs }, TIMEOUT)).toEqual(["qc", "table"]);
+  });
+
+  it("reads a record as a plain object: keys, `in`, spread, JSON", async () => {
+    const data = JSON.parse('{"a": 1, "__proto__": {"b": 2}}') as Record<string, unknown>;
+    expect(await safeEval('"a" in data && !("z" in data)', { data }, TIMEOUT)).toBe(true);
+    expect(await safeEval("({ ...data, c: 3 })", { data }, TIMEOUT)).toEqual(
+      JSON.parse('{"a": 1, "__proto__": {"b": 2}, "c": 3}'),
+    );
+    expect(await safeEval("JSON.stringify(data)", { data }, TIMEOUT)).toBe(JSON.stringify(data));
+    expect(await safeEval("data.hasOwnProperty('a')", { data }, TIMEOUT)).toBe(true);
+  });
+
+  describe("keeps the writes of an expression, as on a plain object", () => {
+    const current = () => ({ x: 1, nested: { y: 1 }, list: [1], gone: true });
+    /** Runs the statements `body` and returns `variable` after them. */
+    const after = (variable: string, body: string) =>
+      safeEval(`(() => { ${body}; return ${variable}; })()`, { [variable]: current() }, TIMEOUT);
+
+    // `outputs` as a read transform names it, `data` as an update of the block's data does.
+    describe.each(["outputs", "data"])("of %s", (v) => {
+      it("an assignment", async () => {
+        expect(await after(v, `${v}.x = 2`)).toEqual({ ...current(), x: 2 });
+      });
+
+      it("a nested assignment, before and after a change of the record itself", async () => {
+        expect(await after(v, `${v}.nested.y = 2`)).toEqual({ ...current(), nested: { y: 2 } });
+        expect(await after(v, `${v}.nested.y = 2; ${v}.x = 2; ${v}.nested.z = 3`)).toEqual({
+          ...current(),
+          x: 2,
+          nested: { y: 2, z: 3 },
+        });
+      });
+
+      it("a delete", async () => {
+        const { gone: _, ...rest } = current();
+        expect(await after(v, `delete ${v}.gone`)).toEqual(rest);
+        expect(
+          await safeEval(`delete ${v}.gone && "gone" in ${v}`, { [v]: current() }, TIMEOUT),
+        ).toBe(false);
+      });
+
+      it("an added key", async () => {
+        expect(await after(v, `${v}.added = 3`)).toEqual({ ...current(), added: 3 });
+      });
+
+      it("a push to an array", async () => {
+        expect(await after(v, `${v}.list.push(2)`)).toEqual({ ...current(), list: [1, 2] });
+      });
+
+      it("the keys and a spread after writes", async () => {
+        const writes = `${v}.x = 2; delete ${v}.gone; ${v}.added = 3`;
+        expect(await after(v, writes)).toEqual({
+          x: 2,
+          nested: { y: 1 },
+          list: [1],
+          added: 3,
+        });
+        expect(
+          await safeEval(
+            `(() => { ${writes}; return Object.keys(${v}); })()`,
+            { [v]: current() },
+            TIMEOUT,
+          ),
+        ).toEqual(["x", "nested", "list", "added"]);
+        expect(
+          await safeEval(
+            `(() => { ${writes}; return { ...${v} }; })()`,
+            { [v]: current() },
+            TIMEOUT,
+          ),
+        ).toEqual({ x: 2, nested: { y: 1 }, list: [1], added: 3 });
+      });
+
+      it("a frozen record and an assigned variable", async () => {
+        expect(await after(v, `${v}.x = 2; Object.freeze(${v})`)).toEqual({ ...current(), x: 2 });
+        expect(await after(v, `${v} = { ...${v}, x: 2 }`)).toEqual({ ...current(), x: 2 });
+      });
+    });
+  });
+
+  it("says how to read less when the values do not fit in the sandbox", async () => {
+    const big = "x".repeat(20 * 1024 * 1024);
+    const outputs = { qc: { ok: true, value: 7 }, table: { ok: true, value: big } };
+    const message = await failureMessage("Object.values(outputs)", { outputs });
+    expect(message).toMatch(/out of memory/i);
+    expect(message).toContain("outputs.<key>?.value");
+  });
 });

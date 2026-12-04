@@ -14,7 +14,12 @@ import type {
   GetBlockContractInput,
   SetBlockParamsInput,
 } from "./block-params";
-import { DECLARATION_CAP_BYTES, getBlockContract, writeBlockParams } from "./block-params";
+import {
+  blockParamsResult,
+  DECLARATION_CAP_BYTES,
+  getBlockContract,
+  writeBlockParams,
+} from "./block-params";
 import { SDK_TYPES } from "./sdk-types";
 import type { BlockKindReference } from "@platforma-sdk/model";
 import type { WriteOutcome } from "./block-state";
@@ -270,6 +275,31 @@ describe("get_block_contract", () => {
   });
 });
 
+describe("get_block_params", () => {
+  const initialization = { kind, params: { numbers: [1, 2, 3], title: "Sum" } };
+
+  test("without transform, returns the kind and the params", async () => {
+    const result = await blockParamsResult(initialization, undefined, 5000);
+    expect("isError" in result).toBe(false);
+    expect(JSON.parse(result.content[0].text)).toEqual(initialization);
+  });
+
+  test("transform reads part of the params, and the kind", async () => {
+    const part = await blockParamsResult(initialization, "params.numbers", 5000);
+    expect(JSON.parse(part.content[0].text)).toEqual([1, 2, 3]);
+
+    const both = await blockParamsResult(initialization, "({ kind, title: params.title })", 5000);
+    expect(JSON.parse(both.content[0].text)).toEqual({ kind, title: "Sum" });
+  });
+
+  test("a failed transform is an error result with a hint", async () => {
+    const result = await blockParamsResult(initialization, "params.numbers.foo.bar", 5000);
+    expect("isError" in result && result.isError).toBe(true);
+    expect(result.content[0].text).toContain("Transform failed: TypeError");
+    expect(result.content[0].text).toContain("Available variables: kind, params.");
+  });
+});
+
 type Payload = { operation: string; value: unknown };
 
 /**
@@ -441,6 +471,17 @@ describe("set_block_params", () => {
       project,
       author,
       input({ update: "({ ...params, threshold: params.threshold * 2 })" }),
+    );
+    expect(unchanged(result)).toBe(false);
+    expect(writes[0].value).toEqual(data({ threshold: 6 }));
+  });
+
+  test("an update expression that changes `params` in place writes the change", async () => {
+    const { project, writes } = stubProject(storage(data({ threshold: 3 })));
+    const result = await writeBlockParams(
+      project,
+      author,
+      input({ update: "(() => { params.threshold = 6; return params; })()" }),
     );
     expect(unchanged(result)).toBe(false);
     expect(writes[0].value).toEqual(data({ threshold: 6 }));

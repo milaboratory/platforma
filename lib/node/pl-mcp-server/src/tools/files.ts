@@ -19,7 +19,7 @@ import { z } from "zod";
 import { clamp, isPlainObject, trimChars } from "@milaboratories/helpers";
 import { projectIdInput } from "./ids";
 import { isImportHandle } from "./imports";
-import { safeEval, SandboxError, TIMEOUT } from "./sandbox";
+import { expressionTimeoutText, safeEval, SandboxError, TIMEOUT } from "./sandbox";
 import type { ToolContext, ToolRegistrar } from "./types";
 import {
   errorResult,
@@ -904,9 +904,11 @@ export function registerFileTools(server: ToolRegistrar, ctx: ToolContext): void
       annotations: hints.read,
       description:
         "Make import handles for files: this is how files are given to a block. Put a handle " +
-        "into the block's data where the block takes a file (set_block_data); when the block " +
-        "runs, a file of this computer is uploaded to the server, a file of a data library is " +
-        "used where it is. get_block_state shows the progress under `imports`.\n\n" +
+        "into the block's data where the block takes a file (set_block_data). When the block " +
+        "uses the file (its pre-run, which follows every change of the data, or its run), a " +
+        "file of this computer is uploaded to the server, a file of a data library is used " +
+        "where it is. get_block_state shows the progress under `imports`; await_block_done " +
+        "with waitForImports waits for it.\n\n" +
         "`paths`: absolute paths of files of this computer, or with `storage`, paths in that " +
         "storage (as list_files gives them). Result: `{ handles: [{ path, handle, size? }], " +
         `errors?: [{ path, error }] }\`, in the order asked. At most ${MAX_HANDLES} files per ` +
@@ -973,7 +975,7 @@ export function registerFileTools(server: ToolRegistrar, ctx: ToolContext): void
         transformTimeout: z
           .number()
           .optional()
-          .describe(`Timeout in ms for the transform (default ${DEFAULT_TRANSFORM_TIMEOUT}).`),
+          .describe(expressionTimeoutText("the transform", DEFAULT_TRANSFORM_TIMEOUT)),
       }),
     },
     async (input, call) =>

@@ -40,15 +40,14 @@ export function stripBytes(value: unknown): unknown {
         }
         return out ?? v;
       }
-      let out: Record<string, unknown> | undefined;
-      for (const [key, item] of Object.entries(v)) {
+      let changed = false;
+      const entries = Object.entries(v).map(([key, item]) => {
         const next = walk(item);
-        if (next !== item) {
-          out ??= { ...v };
-          out[key] = next;
-        }
-      }
-      return out ?? v;
+        if (next !== item) changed = true;
+        return [key, next] as const;
+      });
+      // `Object.fromEntries` defines own keys: a key such as `__proto__` stays a key of the copy.
+      return changed ? Object.fromEntries(entries) : v;
     } finally {
       inProgress.delete(v);
     }
@@ -124,14 +123,14 @@ export function outlineValue(value: unknown, options: OutlineOptions = {}): Valu
       const entries = Object.entries(v);
       const outline: ValueOutline = { type: "object", chars, keys: entries.length };
       if (entries.length > 0 && depth < maxDepth && budget > 0) {
-        const fields: Record<string, ValueOutline> = {};
-        let shown = 0;
+        const fields: [string, ValueOutline][] = [];
         for (const [key, item] of entries) {
-          if (shown >= maxKeys || budget <= 0) break;
-          fields[key] = walk(item, depth + 1);
-          shown++;
+          if (fields.length >= maxKeys || budget <= 0) break;
+          fields.push([key, walk(item, depth + 1)]);
         }
-        outline.fields = fields;
+        const shown = fields.length;
+        // `Object.fromEntries` defines own keys: a key such as `__proto__` stays a key of the outline.
+        outline.fields = Object.fromEntries(fields);
         if (shown < entries.length) outline.moreKeys = entries.length - shown;
       }
       return outline;
