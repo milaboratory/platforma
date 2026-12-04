@@ -24,7 +24,7 @@ export const AVAILABLE_BLOCKS_DEFAULT_LIMIT = 100;
 export const AVAILABLE_BLOCKS_MAX_LIMIT = 500;
 
 /** Where a kind is resolved when the caller names no registry. */
-function centralBlockRegistryUrl(): string {
+export function centralBlockRegistryUrl(): string {
   if (CentralBlockRegistry.type !== "remote-v2")
     throw new Error("The central block registry is expected to be a v2 remote registry.");
   return CentralBlockRegistry.url;
@@ -34,43 +34,44 @@ function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+/** The ways a tool input names a block: by kind, as an exact registry block, or a dev folder. */
+export const blockSpecInput = z.union([
+  z.object({
+    type: z.literal("kind"),
+    kind: z
+      .string()
+      .describe(
+        'Block kind reference "<package name>@<version or range>", ' +
+          'e.g. "@platforma-open/milaboratories.samples-and-data.kind@1.2.0"',
+      ),
+    registryUrl: z
+      .string()
+      .optional()
+      .describe("Registry to resolve the kind in (default: the central block registry)"),
+    allowUnstable: z
+      .boolean()
+      .optional()
+      .describe("Also consider blocks not published to the stable channel"),
+  }),
+  z.object({
+    type: z.literal("from-registry-v2"),
+    registryUrl: z.string().describe("Registry URL"),
+    id: z.object({
+      organization: z.string(),
+      name: z.string(),
+      version: z.string(),
+    }),
+  }),
+  z.object({
+    type: z.literal("dev-v2"),
+    folder: z.string().describe("Path to block folder"),
+  }),
+]);
+
 const addBlockInput = z.object({
   projectId: projectIdInput.describe("Project ID"),
   label: z.string().describe("Block label"),
-  spec: z
-    .union([
-      z.object({
-        type: z.literal("kind"),
-        kind: z
-          .string()
-          .describe(
-            'Block kind reference "<package name>@<version or range>", ' +
-              'e.g. "@platforma-open/milaboratories.samples-and-data.kind@1.2.0"',
-          ),
-        registryUrl: z
-          .string()
-          .optional()
-          .describe("Registry to resolve the kind in (default: the central block registry)"),
-        allowUnstable: z
-          .boolean()
-          .optional()
-          .describe("Also consider blocks not published to the stable channel"),
-      }),
-      z.object({
-        type: z.literal("from-registry-v2"),
-        registryUrl: z.string().describe("Registry URL"),
-        id: z.object({
-          organization: z.string(),
-          name: z.string(),
-          version: z.string(),
-        }),
-      }),
-      z.object({
-        type: z.literal("dev-v2"),
-        folder: z.string().describe("Path to block folder"),
-      }),
-    ])
-    .describe("Which block to add"),
+  spec: blockSpecInput.describe("Which block to add"),
   params: z
     .record(z.string(), z.unknown())
     .optional()
@@ -182,7 +183,8 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
         "block folder).\n\n" +
         "`params` are the initialization params of the block's kind: the block's own model checks " +
         "them and builds its initial state from them. Without `params` the block starts in its " +
-        "default state. get_block_params shows the params of an existing block.\n\n" +
+        "default state. get_block_contract shows the params a kind accepts, get_block_params the " +
+        "params of an existing block.\n\n" +
         "References to other blocks inside `params` must hold real block ids of this project, " +
         "copied from tool results. Params copied from another project or a template hold other " +
         "ids: map each of them to a block of this project with `blockIds`.\n\n" +

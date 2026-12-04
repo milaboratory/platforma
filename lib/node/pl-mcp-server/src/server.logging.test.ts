@@ -239,8 +239,14 @@ describe("the tools of the server", () => {
       .map((line) => / tool=(\S+) /.exec(line.text)?.[1]);
     expect(logged).toEqual(reached);
     // Only the tools whose arguments are more than plain values are not reached this way.
-    expect(refused).toEqual(["add_block", "update_block", "reorder_blocks", "get_file_handles"]);
-    expect(reached).toHaveLength(tools.length - 4);
+    expect(refused).toEqual([
+      "add_block",
+      "update_block",
+      "reorder_blocks",
+      "get_block_contract",
+      "get_file_handles",
+    ]);
+    expect(reached).toHaveLength(tools.length - 5);
   });
 
   test("a call refused before its handler writes no line", async () => {

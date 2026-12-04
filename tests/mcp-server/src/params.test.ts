@@ -192,6 +192,25 @@ test("before places the new block ahead of an existing one", { timeout: 60_000 }
 });
 
 test(
+  "get_block_contract points to the kind.d.ts of a dev block's kind built before declarations",
+  { timeout: 60_000 },
+  async () => {
+    await withMcpServer(async ({ client }) => {
+      const contract = (await call(client, "get_block_contract", { spec: enterNumbersSpec })) as {
+        kind: string;
+        declarationUrl: string;
+        notes: string[];
+      };
+
+      expect(contract.kind).toContain("test-enter-numbers.kind@");
+      expect(contract.declarationUrl).toMatch(/^file:.*\/dist\/kind\.d\.ts$/);
+      expect(contract).not.toHaveProperty("declaration");
+      expect(contract.notes.join(" ")).toContain("Rebuilding the kind package");
+    });
+  },
+);
+
+test(
   "set_block_params writes what the params change and keeps the rest of the data",
   { timeout: 60_000 },
   async () => {
@@ -241,6 +260,38 @@ test(
         wait: false,
       })) as Record<string, unknown>;
       expect(same).toMatchObject({ ok: true, unchanged: true });
+    });
+  },
+);
+
+// Reads the central block registry: the kind resolves to a published block, whose kind files are
+// read from the registry. This version was published before kinds carried a declaration.
+test(
+  "get_block_contract points to the kind.d.ts of a published kind",
+  { timeout: 60_000 },
+  async () => {
+    await withMcpServer(async ({ client }) => {
+      const kind = "@platforma-open/milaboratories.samples-and-data.kind@1.2.0";
+      const contract = (await call(client, "get_block_contract", {
+        spec: { type: "kind", kind },
+      })) as { kind: string; declarationUrl: string; notes: string[] };
+
+      expect(contract.kind).toBe(kind);
+      expect(contract.declarationUrl).toMatch(
+        /\/kinds\/milaboratories\/samples-and-data\/1\.2\.0\/kind\.d\.ts$/,
+      );
+      expect(contract).not.toHaveProperty("declaration");
+      expect(contract.notes.join(" ")).toContain("One comes with the next release of the block.");
+
+      const error = expectToolError(
+        await client.callTool({
+          name: "get_block_contract",
+          arguments: {
+            spec: { type: "kind", kind: "@platforma-open/milaboratories.no-such-block.kind@1.0.0" },
+          },
+        }),
+      );
+      expect(error).toContain("was not resolved to a block");
     });
   },
 );

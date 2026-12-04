@@ -15,6 +15,18 @@ export const KindsPrefix = "kinds/";
 
 export const KindOverviewFileName = "overview.json";
 export const KindManifestFileName = "manifest.json";
+/**
+ * The declaration of a kind's params written for agents to read (`get_block_contract`): one file,
+ * the kind's own types written out, the SDK types they use imported by name. A kind version
+ * without it was built before; its declarations are only in {@link KindDeclarationFileName}.
+ */
+export const KindContractFileName = "contract.d.ts";
+
+/**
+ * The declarations kind versions were published with before {@link KindContractFileName}: every
+ * dependency inlined, tens of KB. Readers only point to it.
+ */
+export const KindDeclarationFileName = "kind.d.ts";
 
 /** Location of a kind inside the `kinds/` tree, split into path segments. */
 export interface KindPathLocation {

@@ -1,12 +1,274 @@
 import { describe, expect, test } from "vitest";
 import { asBlockId, type BlockCodeFeatureFlags } from "@milaboratories/pl-model-common";
 import { ModelAPIVersionMismatchError } from "@milaboratories/pl-errors";
-import type { BlockParamsModel, VersionedBlockData } from "@milaboratories/pl-middle-layer";
+import type {
+  BlockPackSpecAny,
+  BlockParamsModel,
+  DescribedBlockPack,
+  VersionedBlockData,
+} from "@milaboratories/pl-middle-layer";
 import { isPlainObject } from "@milaboratories/helpers";
-import type { BlockParamsProject, SetBlockParamsInput } from "./block-params";
-import { writeBlockParams } from "./block-params";
+import type {
+  BlockParamsProject,
+  GetBlockContractDeps,
+  GetBlockContractInput,
+  SetBlockParamsInput,
+} from "./block-params";
+import { DECLARATION_CAP_BYTES, getBlockContract, writeBlockParams } from "./block-params";
+import { SDK_TYPES } from "./sdk-types";
+import type { BlockKindReference } from "@platforma-sdk/model";
 import type { WriteOutcome } from "./block-state";
 import { UNSUPPORTED_BLOCK_API_TEXT } from "./block-api";
+
+const kind = "@platforma-open/org.numbers.kind@1.0.0" as BlockKindReference;
+const resolvedSpec: BlockPackSpecAny = {
+  type: "from-registry-v2",
+  registryUrl: "https://registry.test/",
+  id: { organization: "org", name: "numbers", version: "1.2.3" },
+};
+const contractUrl = "https://registry.test/kinds/org/numbers/1.0.0/contract.d.ts";
+const kindDtsUrl = "https://registry.test/kinds/org/numbers/1.0.0/kind.d.ts";
+const builtDts =
+  'import { PlRef } from "@platforma-sdk/model";\n' +
+  "/** Numbers to sum. */\n" +
+  "type BlockParams = { numbers?: number[]; source?: PlRef };\n" +
+  'export declare const kind: import("@platforma-sdk/block-kind").CompiledBlockKind<BlockParams>;\n';
+
+/** An error with the name the registry reader gives its read failures. */
+function registryReadError(message: string): Error {
+  const e = new Error(message);
+  e.name = "RegistryReadError";
+  return e;
+}
+
+function deps(
+  described: () => Promise<DescribedBlockPack>,
+  resolve: () => Promise<BlockPackSpecAny> = async () => resolvedSpec,
+) {
+  const describedSpecs: BlockPackSpecAny[] = [];
+  const value: GetBlockContractDeps = {
+    resolveKind: async () => await resolve(),
+    describeBlockPack: async (spec) => {
+      describedSpecs.push(spec);
+      return await described();
+    },
+  };
+  return { deps: value, described: describedSpecs };
+}
+
+const byKind: GetBlockContractInput = { spec: { type: "kind", kind } };
+
+function resultOf(result: Awaited<ReturnType<typeof getBlockContract>>) {
+  return { isError: "isError" in result, text: result.content[0].text };
+}
+
+describe("get_block_contract", () => {
+  test("returns the contract of the kind the resolved block implements, whole", async () => {
+    const { deps: d, described } = deps(async () => ({
+      kind,
+      declaredKind: kind,
+      declaration: { text: builtDts, url: contractUrl },
+    }));
+
+    const result = resultOf(await getBlockContract(d, byKind));
+
+    expect(described).toEqual([resolvedSpec]);
+    expect(result.isError).toBe(false);
+    expect(JSON.parse(result.text)).toEqual({
+      kind,
+      source: "contract.d.ts",
+      declaration: builtDts,
+      sdkTypes: SDK_TYPES,
+    });
+  });
+
+  test("short declarations of id types say which form each takes and which tool gives it", () => {
+    const types = SDK_TYPES;
+    expect(types.ColumnValueId).toContain("copy from `valueIds` of get_column_values");
+    expect(types.ColumnValueId).toContain("never build it");
+    expect(types.GlobalPObjectId).toContain("list_columns and get_block_outputs");
+    expect(types.PObjectId).toContain("A leaf column id only");
+    expect(types.PObjectId).toContain("never a filtered, discovered or overridden id");
+    expect(types.PlRef).toContain("Object form of a leaf GlobalPObjectId");
+  });
+
+  test("ColumnUniversalId says block workflows take leaf ids and where to copy one", () => {
+    const types = SDK_TYPES;
+    expect(types.ColumnUniversalId).toContain("Block workflows resolve leaf ids only today");
+    expect(types.ColumnUniversalId).toContain("the id the block offers in its option outputs");
+    expect(types.ColumnUniversalId).not.toContain("discovered");
+  });
+
+  test("DatasetSelection declares each enrichment's id and label and says where to copy one", () => {
+    const types = SDK_TYPES;
+    expect(types.DatasetSelection).toContain(
+      "readonly enrichments?: readonly { readonly id: ColumnUniversalId; readonly label: string }[]",
+    );
+    expect(types.DatasetSelection).not.toContain("unknown[]");
+    expect(types.DatasetSelection).toContain("copy each from `enrichments`");
+    expect(types.DatasetSelection).toContain("never build one");
+  });
+
+  test("a declaration over the cap is its size and URL, not its text", async () => {
+    const big = builtDts + `/** ${"x".repeat(DECLARATION_CAP_BYTES)} */\n`;
+    const { deps: d } = deps(async () => ({
+      kind,
+      declaredKind: kind,
+      declaration: { text: big, url: contractUrl },
+    }));
+
+    const result = JSON.parse(resultOf(await getBlockContract(d, byKind)).text);
+
+    expect(result).toEqual({
+      kind,
+      source: "contract.d.ts",
+      declarationBytes: Buffer.byteLength(big),
+      declarationUrl: contractUrl,
+      notes: [
+        `The declaration is ${Buffer.byteLength(big)} bytes, over the ${DECLARATION_CAP_BYTES} ` +
+          "this tool returns. Read it at `declarationUrl`.",
+      ],
+    });
+  });
+
+  test("a kind published before declarations is a note pointing to its file and the block", async () => {
+    const { deps: d } = deps(async () => ({
+      kind,
+      declaredKind: kind,
+      legacyDeclarationUrl: kindDtsUrl,
+      homepage: "https://github.com/org/numbers",
+    }));
+
+    const result = JSON.parse(resultOf(await getBlockContract(d, byKind)).text);
+
+    expect(result).toEqual({
+      kind,
+      declarationUrl: kindDtsUrl,
+      homepage: "https://github.com/org/numbers",
+      notes: [
+        `Kind ${kind} has no contract.d.ts: it was built before kinds carried a declaration ` +
+          "agents can read. One comes with the next release of the block. `declarationUrl` is " +
+          "its kind.d.ts, with every dependency inlined (tens of KB); the params are the type " +
+          "argument of `kind`. The block's homepage is `homepage`.",
+      ],
+    });
+    expect(result).not.toHaveProperty("declaration");
+  });
+
+  test("a dev block reads the kind package it depends on", async () => {
+    const newer = "@platforma-open/org.numbers.kind@1.1.0" as BlockKindReference;
+    const fileUrl = "file:///blocks/numbers/node_modules/kind/dist/contract.d.ts";
+    const legacyUrl = "file:///blocks/numbers/node_modules/kind/dist/kind.d.ts";
+    const built = deps(async () => ({
+      kind,
+      declaredKind: newer,
+      declaration: { text: builtDts, url: fileUrl },
+    }));
+    const dev: GetBlockContractInput = { spec: { type: "dev-v2", folder: "/blocks/numbers" } };
+
+    const result = JSON.parse(resultOf(await getBlockContract(built.deps, dev)).text);
+
+    expect(built.described).toEqual([dev.spec]);
+    expect(result).toMatchObject({
+      kind,
+      declaredKind: newer,
+      source: "contract.d.ts",
+      declaration: builtDts,
+    });
+
+    // A dev kind package built before declarations is rebuilt, not released.
+    const legacy = JSON.parse(
+      resultOf(
+        await getBlockContract(
+          deps(async () => ({
+            kind,
+            declaredKind: kind,
+            legacyDeclarationUrl: legacyUrl,
+          })).deps,
+          dev,
+        ),
+      ).text,
+    );
+    expect(legacy).toMatchObject({ kind, declarationUrl: legacyUrl });
+    expect(legacy).not.toHaveProperty("homepage");
+    expect(legacy.notes[0]).toContain(
+      "Rebuilding the kind package with a current @milaboratories/ts-builder adds one.",
+    );
+  });
+
+  test("an unknown kind and an unreadable registry are told apart", async () => {
+    const missing = resultOf(
+      await getBlockContract(
+        deps(
+          async () => {
+            throw new Error("unreachable");
+          },
+          async () => {
+            throw new Error("no-matching-kind-version");
+          },
+        ).deps,
+        byKind,
+      ),
+    );
+    expect(missing.isError).toBe(true);
+    expect(missing.text).toContain(`Kind "${kind}" was not resolved to a block`);
+    expect(missing.text).toContain("Check the kind name and version.");
+
+    const outage = resultOf(
+      await getBlockContract(
+        deps(
+          async () => {
+            throw new Error("unreachable");
+          },
+          async () => {
+            throw registryReadError("Reading the overview failed: HTTP 503");
+          },
+        ).deps,
+        byKind,
+      ),
+    );
+    expect(outage.isError).toBe(true);
+    expect(outage.text).toContain("Reading the overview failed: HTTP 503");
+    expect(outage.text).toContain("The registry could not be read");
+    expect(outage.text).not.toContain("Check the kind name");
+  });
+
+  test("a kind file that cannot be read is an error naming the registry", async () => {
+    const result = resultOf(
+      await getBlockContract(
+        deps(async () => {
+          throw registryReadError("Reading contract.d.ts failed: HTTP 500");
+        }).deps,
+        byKind,
+      ),
+    );
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("The block was not read: Reading contract.d.ts failed: HTTP 500");
+    expect(result.text).toContain("The registry could not be read");
+  });
+
+  test("a block without a kind, or a kind without declarations, is a note", async () => {
+    const noKind = JSON.parse(
+      resultOf(await getBlockContract(deps(async () => ({})).deps, byKind)).text,
+    );
+    expect(noKind).toEqual({
+      notes: ["This block declares no kind, so add_block takes no params for it."],
+    });
+
+    const noFiles = JSON.parse(
+      resultOf(
+        await getBlockContract(deps(async () => ({ kind, declaredKind: kind })).deps, byKind),
+      ).text,
+    );
+    expect(noFiles).toEqual({
+      kind,
+      notes: [
+        `Kind ${kind} has no contract.d.ts: it was built before kinds carried a declaration ` +
+          "agents can read. One comes with the next release of the block.",
+      ],
+    });
+  });
+});
 
 type Payload = { operation: string; value: unknown };
 

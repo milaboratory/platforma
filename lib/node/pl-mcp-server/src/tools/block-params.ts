@@ -1,7 +1,15 @@
 import { isDeepStrictEqual } from "node:util";
 import type { BlockId } from "@milaboratories/pl-model-common";
-import type { BlockParamsModel } from "@milaboratories/pl-middle-layer";
+import type {
+  BlockPackSpecAny,
+  BlockParamsModel,
+  DescribedBlockPack,
+} from "@milaboratories/pl-middle-layer";
+import { BlockKindRef, KindContractFileName } from "@milaboratories/pl-middle-layer";
+import type { BlockKindReference } from "@platforma-sdk/model";
 import { z } from "zod";
+import { blockSpecInput, centralBlockRegistryUrl } from "./blocks";
+import { SDK_TYPES } from "./sdk-types";
 import { projectIdInput, blockIdInput } from "./ids";
 import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, textResult, transformFailedResult } from "./types";
@@ -262,6 +270,135 @@ function named(paths: string[]): string {
     : shown;
 }
 
+const getBlockContractInput = z.object({
+  spec: blockSpecInput.describe("The block, named as for add_block"),
+});
+
+/** Input of the `get_block_contract` tool. */
+export type GetBlockContractInput = z.infer<typeof getBlockContractInput>;
+
+/** What `get_block_contract` needs from the application. */
+export type GetBlockContractDeps = {
+  /** Resolves a kind reference to the block implementing it; throws when there is none. */
+  resolveKind: (
+    kind: BlockKindReference,
+    registryUrl: string | undefined,
+    allowUnstable: boolean,
+  ) => Promise<BlockPackSpecAny>;
+  describeBlockPack: (spec: BlockPackSpecAny) => Promise<DescribedBlockPack>;
+};
+
+function errorMessage(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+/** Thrown by the block registry reader when the registry answered, but not with the file. */
+function isRegistryReadError(e: unknown): boolean {
+  return e instanceof Error && e.name === "RegistryReadError";
+}
+
+/** The size over which `get_block_contract` returns where the declaration is, not its text. */
+export const DECLARATION_CAP_BYTES = 16 * 1024;
+
+const REGISTRY_HINT =
+  "The registry could not be read; this says nothing about the kind. Try again.";
+
+/**
+ * Returns the declaration of the kind the block in `input` implements, whose type argument of
+ * `kind` is what `params` of add_block accepts. A kind built before kinds carried a declaration
+ * agents read gets a note and where to look instead.
+ */
+export async function getBlockContract(deps: GetBlockContractDeps, input: GetBlockContractInput) {
+  const { spec } = input;
+
+  let blockPackSpec: BlockPackSpecAny;
+  if (spec.type === "kind") {
+    try {
+      blockPackSpec = await deps.resolveKind(
+        BlockKindRef.parse(spec.kind),
+        spec.registryUrl,
+        spec.allowUnstable ?? false,
+      );
+    } catch (e: unknown) {
+      return isRegistryReadError(e)
+        ? errorResult(`Kind "${spec.kind}" was not resolved: ${errorMessage(e)}`, REGISTRY_HINT)
+        : errorResult(
+            `Kind "${spec.kind}" was not resolved to a block: ${errorMessage(e)}`,
+            "Check the kind name and version. Pass allowUnstable: true if the block is not " +
+              "published to the stable channel, or registryUrl if it lives in another registry.",
+          );
+    }
+  } else {
+    blockPackSpec = spec;
+  }
+
+  let described: DescribedBlockPack;
+  try {
+    described = await deps.describeBlockPack(blockPackSpec);
+  } catch (e: unknown) {
+    return errorResult(
+      `The block was not read: ${errorMessage(e)}`,
+      isRegistryReadError(e) ? REGISTRY_HINT : undefined,
+    );
+  }
+
+  if (described.kind === undefined)
+    return textResult({
+      notes: ["This block declares no kind, so add_block takes no params for it."],
+    });
+  const declaredKind = described.declaredKind;
+  const identity = {
+    kind: described.kind,
+    ...(declaredKind !== undefined && declaredKind !== described.kind ? { declaredKind } : {}),
+  };
+  const declaration = described.declaration;
+  if (declaration === undefined) {
+    if (declaredKind === undefined)
+      return textResult({
+        ...identity,
+        notes: ["Kind declarations are read only for registry and dev blocks."],
+      });
+    const { legacyDeclarationUrl: url, homepage } = described;
+    return textResult({
+      ...identity,
+      ...(url !== undefined ? { declarationUrl: url } : {}),
+      ...(homepage !== undefined ? { homepage } : {}),
+      notes: [
+        `Kind ${declaredKind} has no ${KindContractFileName}: it was built before kinds carried ` +
+          "a declaration agents can read. " +
+          (spec.type === "dev-v2"
+            ? "Rebuilding the kind package with a current @milaboratories/ts-builder adds one."
+            : "One comes with the next release of the block.") +
+          (url !== undefined
+            ? " `declarationUrl` is its kind.d.ts, with every dependency inlined (tens of KB); " +
+              "the params are the type argument of `kind`."
+            : "") +
+          (homepage !== undefined ? " The block's homepage is `homepage`." : ""),
+      ],
+    });
+  }
+
+  const bytes = Buffer.byteLength(declaration.text, "utf8");
+  if (bytes > DECLARATION_CAP_BYTES)
+    return textResult({
+      ...identity,
+      source: KindContractFileName,
+      declarationBytes: bytes,
+      declarationUrl: declaration.url,
+      notes: [
+        `The declaration is ${bytes} bytes, over the ${DECLARATION_CAP_BYTES} this tool ` +
+          "returns. Read it at `declarationUrl`.",
+      ],
+    });
+
+  return textResult({
+    ...identity,
+    source: KindContractFileName,
+    declaration: declaration.text,
+    sdkTypes: SDK_TYPES,
+  });
+}
+
 export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext): void {
   server.registerTool(
     "get_block_params",
@@ -288,6 +425,43 @@ export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext
         if (error) return error;
         return textResult(await project.getBlockInitializationParams(blockId));
       });
+    },
+  );
+
+  server.registerTool(
+    "get_block_contract",
+    {
+      title: "Get Block Contract",
+      annotations: hints.read,
+      description:
+        "Get the params a block kind accepts at creation: the kind's TypeScript declaration " +
+        `(\`${KindContractFileName}\`), ` +
+        "where `params` of add_block is the type argument of the exported `kind` " +
+        "(usually `BlockParams`). `spec` names the block as add_block does. This describes " +
+        "creation params only; the data of an existing block is read with get_block_state.\n\n" +
+        "Returns `{ kind, source, declaration, sdkTypes, notes? }`. `declaration` is the whole " +
+        "file: the kind's own types, with the SDK types they use imported; `sdkTypes` declares " +
+        "the SDK types kinds use in short form. For a column or value id it names the form (PlRef object, " +
+        "GlobalPObjectId string, leaf PObjectId, any ColumnUniversalId, ColumnValueId) and the " +
+        "tool that gives it; ids go into params as written, the server never narrows one to its " +
+        "leaf. Over 16 KB, `declaration` is replaced by `declarationBytes` and `declarationUrl`. " +
+        "A kind published before kinds carried this declaration returns no `declaration`: a " +
+        "note says so, with `declarationUrl` of its published file and the block's `homepage` " +
+        "when it names one.",
+      inputSchema: getBlockContractInput,
+    },
+    async (input) => {
+      const ml = ctx.requireMl();
+      return await getBlockContract(
+        {
+          resolveKind: (kind, registryUrl, allowUnstable) =>
+            ml.blockRegistryProvider
+              .getRegistry(registryUrl ?? centralBlockRegistryUrl())
+              .resolveKind(kind, { allowUnstable }),
+          describeBlockPack: (spec) => ml.describeBlockPack(spec),
+        },
+        input,
+      );
     },
   );
 
