@@ -85,10 +85,10 @@ _assertValidScratchRequest := func(amount, ctx) {
 // Builder ids, one per builder and per copy(): the identity the cycle check of verify() keys on.
 _lastBuilderId := 0
 
-// _outputLabel names a saved output of the exec built by `st` for its output metrics: two execs
-// may save files of one name, and each future field of an output is a new resource, so the label
-// carries the builder id to keep one label one output.
-_outputLabel := func(st, fileName) { return "exec" + string(st.id) + "/" + fileName }
+// Run ids, one per run(), for the output metrics of its result: two runs may save files of one
+// name (two builders, or one builder run twice), and each future field of an output is a new
+// resource, so the label of an output carries the id of its run to keep one label one output.
+_lastRunId := 0
 
 /**
  * The whole state of one builder, in one map, so copy() is a clone of it.
@@ -2183,6 +2183,9 @@ _makeBuilder := func(st) {
 			fin := planned.st
 
 			tpl := render.create(assets.importTemplate(":exec.exec"), planned.inputs, planned.renderOpts)
+			_lastRunId += 1
+			runId := _lastRunId
+			outputLabel := func(fileName) { return "run" + string(runId) + "/" + fileName }
 
 			res := undefined
 			res = ll.toStrict(oop.inherit(tpl, {
@@ -2224,7 +2227,7 @@ _makeBuilder := func(st) {
 				 * @return formula
 				 */
 				metric: func(name, fileName, ...opts) {
-					return execFormula.outputMetric(name, _outputLabel(st, fileName), res.getFileContent(fileName), opts...)
+					return execFormula.outputMetric(name, outputLabel(fileName), res.getFileContent(fileName), opts...)
 				},
 
 				/**
@@ -2232,7 +2235,8 @@ _makeBuilder := func(st) {
 				 * its metrics as one JSON object.
 				 */
 				stdoutMetric: func(name, ...opts) {
-					return execFormula.outputMetric(name, _outputLabel(st, "stdout"), res.getStdoutContent(), opts...)
+					// labelled by the file stdout is saved as, so metric(name, <that file>) reads the same output
+					return execFormula.outputMetric(name, outputLabel(fin.stdout), res.getStdoutContent(), opts...)
 				},
 
 				/**

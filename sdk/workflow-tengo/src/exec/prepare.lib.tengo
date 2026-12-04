@@ -92,7 +92,7 @@ implInputs := func(inputs, raw, ...opts) {
 			}
 		}
 		if is_undefined(customMetricsField) {
-			resolver.custom = execQuota.customResolver(inputs[execConstants.META_INPUT_CUSTOM_METRICS], onFail)
+			resolver.custom = execQuota.customResolver(inputs[execConstants.META_INPUT_CUSTOM_METRICS], now, onFail)
 		}
 		execQuota.applyFormulas(quota, now, resolver, onFail)
 	}

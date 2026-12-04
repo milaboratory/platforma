@@ -7,6 +7,7 @@
 
 ll := import(":ll")
 maps := import(":maps")
+slices := import(":slices")
 execConstants := import(":exec.constants")
 execFormula := import(":exec.formula")
 
@@ -20,25 +21,47 @@ DIMS := [
 
 // customResolver reads the custom and output metrics of `customMetricsMap` (source key -> a ready
 // content resource: a metric template's output, a JSON object or one integer, or the saved JSON
-// output an output metric reads). A malformed output fails the run with the metric's name.
-customResolver := func(customMetricsMap, onFail) {
-	collected := {}
-	return func(node) {
-		key := node.source + "/" + node.name + (node.output ? "/" + node.key : "")
-		if is_undefined(collected[key]) {
-			ll.assert(!is_undefined(customMetricsMap) && !is_undefined(customMetricsMap[node.source]),
-				"exec.tpl: a formula reads custom metric %q, but its output is missing from the %s input", node.name, execConstants.META_INPUT_CUSTOM_METRICS)
-			data := customMetricsMap[node.source].getData()
-			parsed := node.output ? execFormula.parseOutputMetric(node, data) : execFormula.parseMetricOutput([node.name], data)
-			if !is_undefined(parsed.err) {
-				if !is_undefined(onFail) {
-					onFail(parsed.err)
-				}
-				ll.panic("%s", parsed.err)
-			}
-			collected[key] = node.output ? parsed.value : parsed.values[node.name]
+// output an output metric reads) that `formulas` read. A template's output is parsed once, with
+// every metric the formulas read from it: a bare integer is accepted only when one metric reads
+// it. An output metric is read per node, with its own key and default. A malformed output fails
+// the run with the metric's name.
+customResolver := func(customMetricsMap, formulas, onFail) {
+	names := {}
+	for _, formula in formulas {
+		for key, used in execFormula.referencedSources(formula) {
+			names[key] = is_undefined(names[key]) ? used.names : slices.unique(append(copy(names[key]), used.names...))
 		}
-		return collected[key]
+	}
+	parsed := {}
+	fail := func(err) {
+		ll.assert(!is_undefined(onFail), "%s", err)
+		// as exec.formula.evaluateResource: the caller was told, and does not use the result
+		onFail(err)
+	}
+	return func(node) {
+		ll.assert(!is_undefined(customMetricsMap) && !is_undefined(customMetricsMap[node.source]),
+			"exec.tpl: a formula reads metric %q, but its output is missing from the %s input", node.name, execConstants.META_INPUT_CUSTOM_METRICS)
+		if node.output {
+			res := execFormula.parseOutputMetric(node, customMetricsMap[node.source].getData())
+			if !is_undefined(res.err) {
+				fail(res.err)
+				return 0
+			}
+			return res.value
+		}
+		if is_undefined(parsed[node.source]) {
+			sourceNames := is_undefined(names[node.source]) ? [node.name] : names[node.source]
+			res := execFormula.parseMetricOutput(sourceNames, customMetricsMap[node.source].getData())
+			if !is_undefined(res.err) {
+				fail(res.err)
+				res.values = {}
+				for name in sourceNames { res.values[name] = 0 }
+			}
+			parsed[node.source] = res.values
+		}
+		v := parsed[node.source][node.name]
+		ll.assert(!is_undefined(v), "exec.tpl: custom metric %q is not among the metrics read from %q", node.name, node.source)
+		return v
 	}
 }
 
@@ -72,7 +95,7 @@ applyFormulas := func(quota, formulas, resolver, onFail) {
  */
 applyPendingFormulas := func(quota, pending, customMetricsMap) {
 	res := maps.clone(quota)
-	applyFormulas(res, pending, { custom: customResolver(customMetricsMap, undefined) }, undefined)
+	applyFormulas(res, pending, { custom: customResolver(customMetricsMap, pending, undefined) }, undefined)
 	return res
 }
 

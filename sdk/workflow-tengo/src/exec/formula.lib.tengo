@@ -172,8 +172,11 @@ evaluate = func(node, resolver) {
 		b := evaluate(node.b, resolver)
 		ll.assert(b != 0, "exec.formula.evaluate: division by zero")
 		a := evaluate(node.a, resolver)
-		// ceiling division; assumes a >= 0 (resource metrics — sizes, line counts — are non-negative)
-		return (a + b - 1) / b
+		// ceiling division, for any signs: a .minus() before it may make a negative. Integer
+		// division truncates toward zero, which is the ceiling unless the quotient is positive.
+		q := a / b
+		if a % b != 0 && (a < 0) == (b < 0) { q += 1 }
+		return q
 	}
 
 	if op == "atLeast" { a := evaluate(node.a, resolver); b := evaluate(node.b, resolver); return a > b ? a : b }
@@ -693,6 +696,15 @@ _const := func(n) { ll.assert(is_int(n), "exec.formula: unit amount must be an i
 
 _NAME_RE := "^[A-Za-z][A-Za-z0-9_]*$"
 
+// _refKey identifies a file a custom metric was given: the same name may hold another sample's
+// file in another call, and the two must not share one metric job.
+_refKey := func(ref) {
+	if smart.isResource(ref) { return "r" + string(ref.id) }
+	if smart.isField(ref) { return "f" + string(ref.id.ResourceID) + "/" + ref.id.Name }
+	ll.assert(is_string(ref) || is_int(ref), "exec.formula.customMetric: a file must be a resource or a field, got %v", ref)
+	return string(ref)
+}
+
 // _sourceKey identifies the job a custom metric needs: its template and the files it reads.
 // Two metrics with the same key are computed by one run of the template.
 // The template is keyed by its name (assets.importTemplate records it), which is the same in
@@ -708,7 +720,11 @@ _sourceKey := func(tpl, input) {
 	}
 	if is_undefined(input) { return tplKey + "|all" }
 	if is_string(input) { return tplKey + "|tag:" + input }
-	return tplKey + "|files:" + text.join(slices.quickSort(maps.getKeys(input)), ",")
+	files := []
+	for fn in slices.quickSort(maps.getKeys(input)) {
+		files = append(files, fn + "=" + _refKey(input[fn]))
+	}
+	return tplKey + "|files:" + text.join(files, ",")
 }
 
 /**

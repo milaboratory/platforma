@@ -406,7 +406,10 @@ TestCustomMetricAst := func() {
 	test.isEqual(7, f.astOf(f.customMetric("reads", "reads", _statsTpl, { default: 7 })).default)
 	test.isEqual("101|all", f.astOf(f.customMetric("reads", undefined, _statsTpl)).source)
 	explicit := f.astOf(f.customMetric("reads", { "b.fq": "r2", "a.fq": "r1" }, _statsTpl))
-	test.isEqual("101|files:a.fq,b.fq", explicit.source)
+	test.isEqual("101|files:a.fq=r1,b.fq=r2", explicit.source)
+	// the same names over other files: another job
+	other := f.astOf(f.customMetric("reads", { "b.fq": "s2", "a.fq": "s1" }, _statsTpl))
+	test.isEqual("101|files:a.fq=s1,b.fq=s2", other.source)
 	test.isEqual(["a.fq", "b.fq"], slices.quickSort(explicit.files))
 }
 
@@ -598,6 +601,10 @@ TestTimesTakesADecimalMultiplier := func() {
 	// a whole float is a plain multiplication
 	test.isEqual({ op: "times", a: { op: "const", value: 7 }, b: { op: "const", value: 25 } }, f.astOf(f.const(7).times(25.0)))
 	test.isEqual(0, eval(f.const(7).times(0.0)))
+	// a negative operand rounds up too: -2 x 1.5 = -3, plus 4 = 1
+	test.isEqual(1, eval(f.const(0).minus(2).times(1.5).plus(4)))
+	test.isEqual(-1, f._internal.evaluate(f.resolveAst(f.const(-3).dividedBy(2), {}, []), {}))
+	test.isEqual(4, eval(f.const(7).dividedBy(2)))
 	// three places, in lowest terms
 	test.isEqual({ op: "dividedBy", a: { op: "times", a: { op: "const", value: 3 }, b: { op: "const", value: 83 } }, b: { op: "const", value: 10 } }, f.astOf(f.const(3).times(8.3)))
 }
