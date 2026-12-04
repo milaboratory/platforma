@@ -1,6 +1,7 @@
 import type { ProjectHolder, ProjectId } from "@milaboratories/pl-middle-layer";
 import { isProjectInUseError } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
+import { asTemplateId } from "@milaboratories/pl-model-common";
 import { projectIdInput } from "./ids";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { errorResult, hints, textResult } from "./types";
@@ -10,6 +11,13 @@ import {
   TEMPLATE_HANDLES_DEFAULT,
   TEMPLATE_HANDLES_MAX,
 } from "./project-template";
+import {
+  createdBlocks,
+  createProjectFromTemplate,
+  LIST_TEMPLATES_DEFAULT_LIMIT,
+  LIST_TEMPLATES_MAX_LIMIT,
+  templateListPage,
+} from "./project-from-template";
 
 /** How many projects list_projects returns when the caller does not say. */
 export const LIST_PROJECTS_DEFAULT_LIMIT = 100;
@@ -116,6 +124,114 @@ export function registerProjectTools(server: ToolRegistrar, ctx: ToolContext): v
       const projectId = await ctx.requireMl().createProject({ label });
       await ctx.callbacks.onProjectCreated?.(projectId);
       return textResult({ projectId });
+    },
+  );
+
+  server.registerTool(
+    "list_templates",
+    {
+      title: "List Templates",
+      annotations: hints.read,
+      description:
+        "List the project templates stored in the application (its template list: templates " +
+        "saved from projects, imported from files, or copied from shares), " +
+        `${LIST_TEMPLATES_DEFAULT_LIMIT} at a time. Result: \`{ templates: [{ templateId, label, ` +
+        "description?, blockCount, created, sourceProjectLabel?, sender? }], total, offset, " +
+        "hasMore }`; page with `offset` and `limit`, or narrow with `nameContains`. " +
+        "create_project_from_template takes a `templateId`.",
+      inputSchema: z.object({
+        ...pagingArgs("templates", LIST_TEMPLATES_DEFAULT_LIMIT, LIST_TEMPLATES_MAX_LIMIT),
+        nameContains: z
+          .string()
+          .optional()
+          .describe("Only templates whose label contains this text (case-insensitive)."),
+      }),
+    },
+    async (input) => {
+      const ml = ctx.requireMl();
+      await ml.templateList.refreshState();
+      return textResult(templateListPage(await ml.templateList.awaitStableValue(), input), {
+        hint:
+          "Ask for fewer templates: a smaller `limit` with `offset` to page, or `nameContains` " +
+          "to narrow by label.",
+      });
+    },
+  );
+
+  server.registerTool(
+    "create_project_from_template",
+    {
+      title: "Create Project from Template",
+      annotations: hints.additive,
+      description:
+        "Create a project from a template, as the application's Create Project from Template " +
+        "does: every block the template lists, in its order, each configured from the " +
+        "template's params, with the references between them. The template is a file " +
+        "(`templatePath`: the `template-v1` YAML export_project_template and the application's " +
+        "Export Project as Template… write) or a template of the application's list " +
+        "(`templateId` from list_templates). Each block is the newest stable block implementing " +
+        "its kind (with `allowUnstable`, pre-release ones too), unless the template pins a " +
+        "version or names a folder. All or nothing: when any block cannot be created, no " +
+        "project is left and the error names every such entry (id, kind, reason).\n\n" +
+        "Result: `{ projectId, label, blocks: [{ blockId, entryId, kind, label, blockPack, " +
+        "readiness }], unresolvedFileHandlesTotal?, unresolvedFileHandles?, blocksError?, " +
+        "unresolvedFileHandlesError?, announceError?, note? }`. `entryId` " +
+        "is the block's id in the template; `readiness` as get_block_state gives it. " +
+        "`unresolvedFileHandles` lists the import file handles of the params that do not " +
+        "resolve here (`blockId`, `paramsPath`, the file they name, `error`): files of the " +
+        "computer that made the template, or of a storage this connection lacks; replace them " +
+        "with handles of files here (get_file_handles, set_block_params). Once the project is " +
+        "created the result has its `projectId`: a read after the create that fails comes back " +
+        "as `blocksError` (and `blocks` with their ids only) or `unresolvedFileHandlesError`, " +
+        "with a `note`; the project exists, do not create it again.",
+      inputSchema: z.object({
+        templatePath: z
+          .string()
+          .optional()
+          .describe("Absolute path of a template file. Give this or `templateId`."),
+        templateId: z
+          .string()
+          .transform(asTemplateId)
+          .optional()
+          .describe("A template of the application's list, from list_templates."),
+        label: z
+          .string()
+          .optional()
+          .describe(
+            "Project name (default: the template's label, or the file's name when it has none).",
+          ),
+        allowUnstable: z
+          .boolean()
+          .optional()
+          .describe("Also consider blocks not published to the stable channel (default false)."),
+      }),
+    },
+    async (input) => {
+      const ml = ctx.requireMl();
+      const author = ctx.getAuthorMarker();
+      return await createProjectFromTemplate(
+        {
+          listTemplates: async () => {
+            await ml.templateList.refreshState();
+            return await ml.templateList.awaitStableValue();
+          },
+          templateDocument: async (id) => (await ml.getTemplateData(id)).document,
+          blockPackProvider: ctx.callbacks.templateBlockPackProvider,
+          createProjectFromTemplateDocument: (document, label, provider, options) =>
+            ml.createProjectFromTemplateDocument(document, label, provider, {
+              ...options,
+              author,
+            }),
+          createProjectFromTemplate: (id, label, provider, options) =>
+            ml.createProjectFromTemplate(id, label, provider, { ...options, author }),
+          onProjectCreated: ctx.callbacks.onProjectCreated,
+          // Read under a hold of this server, as any call on the project.
+          createdBlocks: (projectId, entries) =>
+            ctx.withProject(projectId, (project) => createdBlocks(project, entries)),
+          files: ml.internalDriverKit.lsDriver,
+        },
+        input,
+      );
     },
   );
 

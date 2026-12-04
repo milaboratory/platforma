@@ -716,8 +716,9 @@ export class MiddleLayer {
 
   /**
    * Creates the blocks a `template-v1` document describes in an existing project, in the
-   * order the document lists them — the backing call for a "Create Project from Template
-   * file…" command, which is `createProject` followed by this.
+   * order the document lists them. A new project from a document is
+   * {@link createProjectFromTemplateDocument}, which leaves no project when this would place
+   * nothing.
    *
    * Takes a project id rather than an open {@link Project}, like
    * {@link exportProjectAsTemplate} and for the same reason: applying a template is a
@@ -775,7 +776,7 @@ export class MiddleLayer {
    * block — for a document that may not have a project yet.
    *
    * Neither stage creates anything, which is what lets a caller run them before it decides to
-   * create a project at all: {@link createProjectFromTemplate} does exactly that, so an
+   * create a project at all: {@link createProjectFromTemplateDocument} does exactly that, so an
    * unapplicable template leaves no empty project behind.
    */
   private async prepareTemplateEntries(
@@ -1101,9 +1102,8 @@ export class MiddleLayer {
   /**
    * Creates one project holding every block the stored template lists, in the template's order.
    *
-   * Resolution and preparation run before the project exists, so a template with an entry
-   * nothing can supply a block for leaves no empty project in the list. The one write that
-   * follows is all or nothing, and an entry it rejects takes the project with it.
+   * {@link createProjectFromTemplateDocument} over the stored template's document: the same
+   * all-or-nothing rule holds.
    *
    * @param id template to apply
    * @param label label for the new project
@@ -1123,19 +1123,67 @@ export class MiddleLayer {
     } = {},
   ): Promise<CreateProjectFromTemplateOutcome> {
     const stored = await this.getTemplateData(id);
+    return await this.createProjectFromTemplateDocument(stored.document, label, provider, options);
+  }
 
-    const preparation = await this.prepareTemplateEntries(stored.document, provider, {
+  /**
+   * Creates one project holding every block a template document lists, in the document's order:
+   * the "Create Project from Template" of a template file, once its text is parsed.
+   *
+   * All or nothing: either the project is created with every block of the document, or no
+   * project is left at all.
+   *
+   * - Resolution and preparation run before the project exists, so a document with an entry
+   *   nothing can supply a block for creates no project.
+   * - The one write that follows is a single transaction; an entry it rejects means the project
+   *   holds none of the blocks, and the project, created moments ago by this call, is deleted.
+   * - An apply that throws (a registry or the backend failed, not the document) deletes the
+   *   project the same way, and the error propagates.
+   *
+   * @param document a parsed template document
+   * @param label label for the new project
+   * @param provider where each entry's block comes from
+   * @param options `allowUnstable` widens resolution to pre-release implementations; `folder` is
+   *   where the new project lands
+   * @returns the new project and the block each entry became, or every entry that could not be
+   *   created, with nothing left behind
+   */
+  public async createProjectFromTemplateDocument(
+    document: ProjectTemplateV1,
+    label: string,
+    provider: BlockPackProvider,
+    options: {
+      allowUnstable?: boolean;
+      author?: AuthorMarker;
+      /** Where the project lands; the top level when left out. */
+      folder?: FolderId;
+    } = {},
+  ): Promise<CreateProjectFromTemplateOutcome> {
+    const preparation = await this.prepareTemplateEntries(document, provider, {
       allowUnstable: options.allowUnstable ?? false,
     });
     if (preparation.problems.length > 0) return { ok: false, problems: preparation.problems };
 
     const projectId = await this.createProject({ label }, options.folder);
-    const report = await this.applyPreparedEntries(
-      projectId,
-      stored.document,
-      preparation.prepared,
-      options.author,
-    );
+    let report: TemplateApplyReport;
+    try {
+      report = await this.applyPreparedEntries(
+        projectId,
+        document,
+        preparation.prepared,
+        options.author,
+      );
+    } catch (e: unknown) {
+      // Nothing landed: the transaction went with the throw. The error that matters is the
+      // apply's, so a failed delete is logged rather than thrown in its place.
+      await this.deleteProject(projectId).catch((deleteError: unknown) =>
+        this.env.logger.warn(
+          `Project ${projectId}, left empty by a failed template apply, was not deleted: ` +
+            ensureError(deleteError).message,
+        ),
+      );
+      throw e;
+    }
     if (report.problems.length > 0) {
       // The apply is one transaction, so the project holds none of the blocks: it is the empty
       // project this call created moments ago and nothing else, and leaving it in the list would

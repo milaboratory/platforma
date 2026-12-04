@@ -11,7 +11,7 @@ import {
   isImportFileHandleIndex,
   isImportFileHandleUpload,
 } from "@milaboratories/pl-model-common";
-import { importHandlesIn } from "./files";
+import { type FileLsDriver, handleProblem, importHandlesIn } from "./files";
 import { page } from "./paging";
 import { errorResult, textResult } from "./types";
 
@@ -61,6 +61,42 @@ export function templateFileHandles(
       ...fileOf(handle),
     })),
   );
+}
+
+/** What {@link unresolvedTemplateFileHandles} uses of the middle layer's ls driver. */
+export type TemplateFileChecker = Pick<FileLsDriver, "getLocalFileSize" | "getStorageList">;
+
+/**
+ * The file handles of `handles` that do not resolve here, each with why: a handle that does not
+ * parse; a handle of a local file that was not made on this computer, or whose file is gone or
+ * changed since it was made; a handle of a storage this connection does not have. In the order of
+ * `handles`.
+ */
+export async function unresolvedTemplateFileHandles(
+  ls: TemplateFileChecker,
+  handles: readonly TemplateFileHandle[],
+): Promise<{ handle: TemplateFileHandle; error: string }[]> {
+  if (handles.length === 0) return [];
+  let storages: Promise<Set<string>> | undefined;
+  const storageIds = () =>
+    (storages ??= ls.getStorageList().then((list) => new Set(list.map((s) => s.id))));
+  const problemOf = async (h: TemplateFileHandle): Promise<string | undefined> => {
+    if ("error" in h) return h.error;
+    if ("storage" in h)
+      return (await storageIds()).has(h.storage)
+        ? undefined
+        : `No storage "${h.storage}" on this connection.`;
+    return await handleProblem(ls, h.handle);
+  };
+  // One check per handle, however many params hold it.
+  const unique = [...new Map(handles.map((h) => [h.handle, h])).values()];
+  const problems = new Map(
+    await Promise.all(unique.map(async (h) => [h.handle, await problemOf(h)] as const)),
+  );
+  return handles.flatMap((handle) => {
+    const error = problems.get(handle.handle);
+    return error === undefined ? [] : [{ handle, error }];
+  });
 }
 
 /** One line of a refusal: the block by label and id, and what stands in its way. */
@@ -126,10 +162,19 @@ export async function exportProjectTemplate(
     input.offset,
     input.limit ?? TEMPLATE_HANDLES_DEFAULT,
   );
-  return textResult({
-    ...(savePath !== undefined ? { path: savePath, bytes: Buffer.byteLength(yaml, "utf8") } : {}),
-    fileHandlesTotal: total,
-    ...paging,
-    fileHandles: items,
-  });
+  return textResult(
+    {
+      ...(savePath !== undefined ? { path: savePath, bytes: Buffer.byteLength(yaml, "utf8") } : {}),
+      fileHandlesTotal: total,
+      ...paging,
+      fileHandles: items,
+    },
+    {
+      // The file is written: a call again with the same path is refused, the file being there.
+      keep: ["path", "bytes", "fileHandlesTotal", "offset", "hasMore"],
+      hint:
+        "The file is written (`path`). Ask for fewer file handles: a smaller `limit` with " +
+        "`offset` to page, without `savePath`, which would export again.",
+    },
+  );
 }

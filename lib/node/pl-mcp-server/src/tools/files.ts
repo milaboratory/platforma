@@ -594,8 +594,11 @@ export async function invalidNewImportHandles(
   });
 }
 
-/** What is wrong with an import handle a write would store; `undefined` when it checks out. */
-async function handleProblem(
+/**
+ * What is wrong with an import handle a write would store; `undefined` when it checks out (see
+ * {@link invalidNewImportHandles}).
+ */
+export async function handleProblem(
   ls: Pick<FileLsDriver, "getLocalFileSize">,
   handle: ImportFileHandle,
 ): Promise<string | undefined> {

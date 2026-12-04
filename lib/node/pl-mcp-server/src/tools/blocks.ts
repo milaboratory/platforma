@@ -297,6 +297,12 @@ export async function updateBlockResult(
   return refused ?? textResult({ ok: true });
 }
 
+/**
+ * The fields of an add_block result an outline over the limit gives whole: the new block's id, so
+ * that the agent reaches it rather than adding it again, and whether its outputs settled.
+ */
+const ADDED_BLOCK_KEPT_FIELDS = ["blockId", "settled", "settleError", "waitingOn", "note"] as const;
+
 export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): void {
   server.registerTool(
     "add_block",
@@ -351,21 +357,29 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
           input,
         );
         if ("result" in added) return added.result;
-        return textResult({
-          blockId: added.blockId,
-          // No marker to wait for: the block's storage was created, not written by a call.
-          ...(await settleAfterChange(project, added.blockId, {
-            wait: wait ?? false,
-            timeoutMs: clampWait(
-              timeout,
-              WRITE_WAIT_DEFAULT_MS,
-              WRITE_WAIT_MIN_MS,
-              WRITE_WAIT_MAX_MS,
-            ),
-            call,
-            notePrerun: false,
-          })),
-        });
+        return textResult(
+          {
+            blockId: added.blockId,
+            // No marker to wait for: the block's storage was created, not written by a call.
+            ...(await settleAfterChange(project, added.blockId, {
+              wait: wait ?? false,
+              timeoutMs: clampWait(
+                timeout,
+                WRITE_WAIT_DEFAULT_MS,
+                WRITE_WAIT_MIN_MS,
+                WRITE_WAIT_MAX_MS,
+              ),
+              call,
+              notePrerun: false,
+            })),
+          },
+          {
+            keep: ADDED_BLOCK_KEPT_FIELDS,
+            hint:
+              "The block was added, `blockId` names it: do not add it again. get_block_state " +
+              "reads it; its `transform` asks for a part.",
+          },
+        );
       });
     },
   );
