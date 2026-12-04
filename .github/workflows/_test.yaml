@@ -193,7 +193,8 @@ jobs:
           MI_LICENSE: ${{ secrets.MI_LICENSE }}
           NPMJS_TOKEN: ${{ secrets.NPMJS_TOKEN }}
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: pnpm run ${{ inputs.no-cache && 'ci:test:local+no-cache' || 'ci:test:local' }}
+        # The legacy row runs every package past a failure, so one run lists every incompatibility.
+        run: pnpm run ${{ inputs.no-cache && 'ci:test:local+no-cache' || 'ci:test:local' }} ${{ matrix.backend.legacy && '--continue' || '' }}
 
       - name: Upload coverage
         if: always() && !matrix.backend.legacy
