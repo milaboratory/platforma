@@ -1,5 +1,12 @@
 # @milaboratories/pl-mcp-server
 
+## 56.0.0
+
+### Patch Changes
+
+- Updated dependencies [6ed24dc]
+  - @milaboratories/pl-middle-layer@2.12.0
+
 ## 55.0.0
 
 ### Major Changes

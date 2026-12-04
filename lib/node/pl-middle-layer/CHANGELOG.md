@@ -1,5 +1,22 @@
 # @milaboratories/pl-middle-layer
 
+## 2.12.0
+
+### Minor Changes
+
+- 6ed24dc: When the backend supports `templateInstall:v1`, it installs block workflows from a platform Blob: registry packs via `BlobImportExternal`, dev packs uploaded via `BlobUpload`. The client-side path stays as a deprecated fallback (also forced by MI_DISABLE_TEMPLATE_INSTALL).
+
+### Patch Changes
+
+- Updated dependencies [6ed24dc]
+  - @milaboratories/pl-client@3.28.4
+  - @milaboratories/pl-model-backend@1.4.60
+  - @milaboratories/pl-drivers@2.2.1
+  - @milaboratories/pl-errors@1.5.2
+  - @milaboratories/pl-tree@1.18.15
+  - @platforma-sdk/block-tools@2.24.1
+  - @platforma-sdk/workflow-tengo@7.2.0
+
 ## 2.11.0
 
 ### Minor Changes

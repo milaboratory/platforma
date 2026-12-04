@@ -1,5 +1,13 @@
 # @platforma-sdk/pl-cli
 
+## 0.14.8
+
+### Patch Changes
+
+- Updated dependencies [6ed24dc]
+  - @milaboratories/pl-middle-layer@2.12.0
+  - @milaboratories/pl-client@3.28.4
+
 ## 0.14.7
 
 ### Patch Changes
