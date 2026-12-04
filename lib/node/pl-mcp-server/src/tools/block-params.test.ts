@@ -22,7 +22,7 @@ import {
 } from "./block-params";
 import { SDK_TYPES } from "./sdk-types";
 import type { BlockKindReference } from "@platforma-sdk/model";
-import type { WriteOutcome } from "./block-state";
+import { writeBlockData, type WriteOutcome } from "./block-state";
 import { UNSUPPORTED_BLOCK_API_TEXT } from "./block-api";
 
 const kind = "@platforma-open/org.numbers.kind@1.0.0" as BlockKindReference;
@@ -824,5 +824,98 @@ describe("set_block_params with a block that declares applyParams", () => {
     );
     expect(unchanged(result)).toBe(false);
     expect(applied.writes[0].value).toEqual(data({ preset: { type: "name", name: "other" } }));
+  });
+});
+
+describe("set_block_params and import handles", () => {
+  const handle = (p: string) =>
+    `upload://upload/${encodeURIComponent(JSON.stringify({ localPath: p }))}`;
+  const good = handle("/data/good.json");
+  const changed = handle("/data/changed.json");
+  /** An ls driver for which only `good` names an unchanged file. */
+  const ls = {
+    getLocalFileSize: async (h: string) => {
+      if (h !== good) throw new Error("File has changed since the handle was created.");
+      return 1;
+    },
+  };
+  const withPreset = (file: string) => ({
+    ...paramsOf(data()),
+    preset: { type: "file", file },
+  });
+
+  test("a new handle that checks out is written", async () => {
+    const { project, writes } = stubProject(storage(data()));
+    const result = await writeBlockParams(project, author, input({ params: withPreset(good) }), ls);
+    expect(unchanged(result)).toBe(false);
+    expect(writes[0].value).toEqual(data({ preset: { type: "file", file: good } }));
+  });
+
+  test("a new handle whose file changed is refused by its path; nothing is written", async () => {
+    const { project, writes } = stubProject(storage(data()));
+    const text = errorText(
+      await writeBlockParams(project, author, input({ params: withPreset(changed) }), ls),
+    );
+    expect(text).toMatch(/preset\.file: File has changed.*Nothing was changed/s);
+    expect(writes).toEqual([]);
+  });
+
+  test("a block that applies params gets the same check", async () => {
+    const { model } = applyingModel();
+    const { project, writes } = stubProject(storage(data()), { model: async () => model });
+    const text = errorText(
+      await writeBlockParams(project, author, input({ params: withPreset(changed) }), ls),
+    );
+    expect(text).toContain("preset.file: File has changed");
+    expect(writes).toEqual([]);
+  });
+
+  test("a foreign handle is refused with the message set_block_data gives", async () => {
+    const foreign = `upload://upload/${encodeURIComponent(
+      JSON.stringify({ localPath: "/data/other.json", pathSignature: "elsewhere" }),
+    )}`;
+    const foreignLs = {
+      getLocalFileSize: async () => {
+        throw new Error("The handle was signed on another computer.");
+      },
+    };
+    const byParams = stubProject(storage(data()));
+    const paramsText = errorText(
+      await writeBlockParams(
+        byParams.project,
+        author,
+        input({ params: withPreset(foreign) }),
+        foreignLs,
+      ),
+    );
+    const byData = stubProject(storage(data()));
+    const dataText = errorText(
+      await writeBlockData(
+        byData.project,
+        author,
+        {
+          blockId: asBlockId("b1"),
+          data: data({ preset: { type: "file", file: foreign } }),
+        },
+        foreignLs,
+      ),
+    );
+    expect(paramsText).toBe(dataText);
+    expect(paramsText).toContain("preset.file: The handle was signed on another computer.");
+    expect(byParams.writes).toEqual([]);
+    expect(byData.writes).toEqual([]);
+  });
+
+  test("a handle the current data holds is not checked again", async () => {
+    const current = data({ preset: { type: "file", file: changed } });
+    const { project, writes } = stubProject(storage(current));
+    const result = await writeBlockParams(
+      project,
+      author,
+      input({ params: { ...withPreset(changed), threshold: 5 } }),
+      ls,
+    );
+    expect(unchanged(result)).toBe(false);
+    expect(writes[0].value).toEqual({ ...current, threshold: 5 });
   });
 });

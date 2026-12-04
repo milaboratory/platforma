@@ -20,6 +20,7 @@ import {
   type BlockDataProject,
   type ComputeNext,
   DEFAULT_EXPRESSION_TIMEOUT,
+  type ImportHandleChecker,
   refuse,
   settleAfterChange,
   type WriteOutcome,
@@ -95,12 +96,14 @@ export type SetBlockParamsInput = z.infer<typeof setBlockParamsInput>;
  * the kind rejects `p1`, the merge conflicts, or the new data does not give back the params of
  * `init(p1)`.
  *
- * The write is {@link writeBlockData}'s: one at a time per block.
+ * The write is {@link writeBlockData}'s: one at a time per block, and with `importHandles` the
+ * import handles the new data adds must check out, as for set_block_data.
  */
 export async function writeBlockParams(
   project: BlockParamsProject,
   author: AuthorMarker,
   input: Omit<SetBlockParamsInput, "projectId" | "wait" | "timeout">,
+  importHandles?: ImportHandleChecker,
 ): Promise<WriteOutcome> {
   const { blockId, params, update, updateTimeout } = input;
   if ((params === undefined) === (update === undefined))
@@ -127,7 +130,7 @@ export async function writeBlockParams(
       updateTimeout,
     });
   };
-  return await writeBlockData(project, author, { blockId, computeNext });
+  return await writeBlockData(project, author, { blockId, computeNext }, importHandles);
 }
 
 /** The data set_block_params writes over `current` (at `dataVersion`), or why it writes none. */
@@ -611,7 +614,8 @@ export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext
         "but its params leave out are written too and do not show in get_block_params " +
         "afterwards: file handles (from get_file_handles), per-sample values, resource " +
         "settings. Give files here when the kind accepts them; set_block_data only when it " +
-        "does not.\n\n" +
+        "does not. A file handle the current data does not hold yet must check out (a local " +
+        "file that exists unchanged since the handle was made), or the write is refused.\n\n" +
         "By default the call then waits (up to `timeout`) for the block's outputs to settle on " +
         "the new data, as set_block_data does; a wait that runs out is not an error.\n\n" +
         "Result: `{ ok, unchanged?, settled, waitedMs, readiness, outputs, outputsNote?, " +
@@ -622,7 +626,12 @@ export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext
     async ({ projectId, wait, timeout, ...input }, call) => {
       return await ctx.withProject(projectId, async (project) => {
         const author = ctx.getAuthorMarker();
-        const outcome = await writeBlockParams(project, author, input);
+        const outcome = await writeBlockParams(
+          project,
+          author,
+          input,
+          ctx.requireMl().internalDriverKit.lsDriver,
+        );
         if (outcome.kind === "refused") return outcome.result;
         return textResult({
           ok: true,

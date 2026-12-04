@@ -7,10 +7,18 @@ import type {
   SetBlockDataInput,
   WriteOutcome,
 } from "./block-state";
-import { blockStatus, settleAfterChange, writeAndSettle, writeBlockData } from "./block-state";
+import {
+  BLOCK_STATE_KEPT_FIELDS,
+  blockStateResult,
+  blockStatus,
+  settleAfterChange,
+  writeAndSettle,
+  writeBlockData,
+} from "./block-state";
 import { RESULT_CHAR_LIMIT, textResult } from "./types";
 import { UNSUPPORTED_BLOCK_API_TEXT } from "./block-api";
 import { asPluginHandle } from "./ids";
+import type { Readiness } from "./readiness";
 
 type Payload = { operation: string; value: unknown; pluginId?: string };
 
@@ -380,6 +388,27 @@ describe("tool results", () => {
   test("a result under the limit is the JSON itself", () => {
     expect(textResult({ a: 1 }).content[0].text).toBe('{"a":1}');
   });
+
+  test("a result over the limit keeps the named top-level fields whole", () => {
+    const big = {
+      status: { ok: false, blockers: ["no input"] },
+      rows: Array.from({ length: 20000 }, (_, i) => `row-${i}`),
+      chars: "a field named like the outline's own",
+    };
+    const parsed: unknown = JSON.parse(
+      textResult(big, { keep: ["status", "chars", "absent"] }).content[0].text,
+    );
+    expect(parsed).toMatchObject({
+      resultTooLarge: true,
+      status: { ok: false, blockers: ["no input"] },
+      outline: { type: "object", fields: { rows: { type: "array", length: 20000 } } },
+    });
+    const outlined = parsed as { chars: unknown; note: string; outline: { fields: object } };
+    // `chars` of the outline's head is not replaced by the field of that name.
+    expect(typeof outlined.chars).toBe("number");
+    expect(outlined.note).toContain("status are given whole");
+    expect(Object.keys(outlined.outline.fields)).toEqual(["rows", "chars"]);
+  });
 });
 
 describe("set_block_data and import handles", () => {
@@ -476,5 +505,45 @@ describe("a write whose block cannot be read afterwards", () => {
         notePrerun: false,
       }),
     ).toMatchObject({ settled: false, settleError: "backend went away" });
+  });
+});
+
+describe("get_block_state over the size limit", () => {
+  const readiness: Readiness = {
+    status: "blocked",
+    blockers: [{ kind: "args", message: "Select a dataset." }],
+    warnings: [],
+    prerun: "staged",
+  };
+
+  test("keeps readiness and the other small fields whole", () => {
+    const big = { rows: Array.from({ length: 20000 }, (_, i) => `row-${i}`) };
+    const result = blockStateResult(
+      { blockStorage: storage(big), outputs: { table: { ok: true, value: 1 } } },
+      readiness,
+    );
+    const text = result.content[0].text;
+    expect(text.length).toBeLessThanOrEqual(RESULT_CHAR_LIMIT);
+    const parsed = JSON.parse(text) as Record<string, unknown>;
+    expect(parsed).toMatchObject({
+      resultTooLarge: true,
+      dataVersion: "v1",
+      outputsSettled: true,
+      readiness,
+      outline: { type: "object", fields: { data: { type: "object" } } },
+    });
+    for (const key of Object.keys(parsed.outline as object))
+      expect(BLOCK_STATE_KEPT_FIELDS).not.toContain(key);
+  });
+
+  test("an answer under the limit is the whole view", () => {
+    const result = blockStateResult({ blockStorage: storage({ a: 1 }), outputs: {} }, readiness);
+    expect(JSON.parse(result.content[0].text)).toEqual({
+      dataVersion: "v1",
+      data: { a: 1 },
+      outputs: [],
+      outputsSettled: true,
+      readiness,
+    });
   });
 });
