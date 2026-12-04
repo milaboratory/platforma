@@ -117,6 +117,10 @@ jobs:
           ROOT="$(mktemp -d -p "${RUNNER_TEMP}")"
           mkdir -p "${ROOT}/main/log" "${ROOT}/packages" "${ROOT}/home"
           echo "${PL_TEST_USER}:$(openssl passwd -apr1 "${PL_TEST_PASSWORD}")" > "${ROOT}/htpasswd"
+          # The entrypoint needs a passwd entry for the runner UID. The docker daemon runs on
+          # another host than this job, so the job's own /etc/passwd does not reach the container.
+          printf 'root:x:0:0:root:/root:/bin/sh\npl:x:%s:%s:pl:/pl-home:/bin/sh\n' "$(id -u)" "$(id -g)" > "${ROOT}/passwd"
+          printf 'root:x:0:\npl:x:%s:\n' "$(id -g)" > "${ROOT}/group"
           echo "main-root=${ROOT}/main" >> "$GITHUB_OUTPUT"
           docker pull --quiet "${PL_IMAGE}"
           docker run --detach --name platforma-backend \
@@ -130,8 +134,8 @@ jobs:
             --volume "${GITHUB_WORKSPACE}/assets:/library" \
             --volume "${GITHUB_WORKSPACE}:${GITHUB_WORKSPACE}" \
             --volume "${ROOT}/htpasswd:/etc/htpasswd:ro" \
-            --volume /etc/passwd:/etc/passwd:ro \
-            --volume /etc/group:/etc/group:ro \
+            --volume "${ROOT}/passwd:/etc/passwd:ro" \
+            --volume "${ROOT}/group:/etc/group:ro" \
             "${PL_IMAGE}" \
             --auth-htpasswd=/etc/htpasswd \
             --listen-address=0.0.0.0 \
