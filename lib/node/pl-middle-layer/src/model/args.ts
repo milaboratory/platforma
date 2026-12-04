@@ -1,6 +1,7 @@
 import { assertNever } from "@milaboratories/ts-helpers";
 import type { PlRef } from "@platforma-sdk/model";
-import { peelJsonLayers } from "@milaboratories/pl-model-common";
+import { asBlockId, peelJsonLayers } from "@milaboratories/pl-model-common";
+import type { MissingBlockReference } from "./args_derivation";
 
 export function outputRef(blockId: string, name: string, requireEnrichments?: boolean): PlRef {
   if (requireEnrichments) return { __isRef: true, blockId, name, requireEnrichments };
@@ -93,4 +94,31 @@ function recordRef(
     result.upstreams.add(blockId);
     if (requireEnrichments) result.upstreamsRequiringEnrichments.add(blockId);
   } else result.missingReferences = true;
+}
+
+/**
+ * The references in a block's args to blocks it cannot read from: blocks the project does not
+ * have, and blocks that are not above it. Each block is listed once, in the order first found.
+ *
+ * @param args - The block's args
+ * @param blockId - The block the args belong to
+ * @param blockIdsInOrder - Every block of the project, top to bottom
+ */
+export function missingBlockReferences(
+  args: unknown,
+  blockId: string,
+  blockIdsInOrder: readonly string[],
+): MissingBlockReference[] {
+  const position = blockIdsInOrder.indexOf(blockId);
+  const above = new Set(position < 0 ? [] : blockIdsInOrder.slice(0, position));
+  const known = new Set(blockIdsInOrder);
+  const missing: MissingBlockReference[] = [];
+  for (const referenced of inferAllReferencedBlocks(args).upstreams) {
+    if (above.has(referenced)) continue;
+    missing.push({
+      blockId: asBlockId(referenced),
+      reason: known.has(referenced) ? "not-above" : "unknown-block",
+    });
+  }
+  return missing;
 }

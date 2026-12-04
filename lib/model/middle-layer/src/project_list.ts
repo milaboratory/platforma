@@ -9,7 +9,8 @@ export interface ProjectListEntry {
   created: Date;
   /** Last modification timestamp. */
   lastModified: Date;
-  /** True if project is opened */
+  /** True if the project is loaded in this middle layer, whoever holds it: the application, an MCP
+   * server or any other holder. */
   opened: boolean;
   /** Project meta, namely label */
   meta: ProjectMeta;

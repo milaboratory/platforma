@@ -1,5 +1,74 @@
 # @platforma-sdk/pl-cli
 
+## 0.14.7
+
+### Patch Changes
+
+- Updated dependencies [64a1de9]
+- Updated dependencies [1dc83a7]
+- Updated dependencies [634dcbf]
+- Updated dependencies [573d788]
+- Updated dependencies [38f3f9c]
+- Updated dependencies [6a06842]
+- Updated dependencies [f7f60e5]
+- Updated dependencies [7e5ac29]
+- Updated dependencies [337792c]
+  - @milaboratories/pl-middle-layer@2.11.0
+  - @milaboratories/pl-client@3.28.3
+
+## 0.14.6
+
+### Patch Changes
+
+- Updated dependencies [f8700df]
+  - @milaboratories/pl-middle-layer@2.10.1
+
+## 0.14.5
+
+### Patch Changes
+
+- Updated dependencies [f2c3ab5]
+  - @milaboratories/pl-middle-layer@2.10.0
+
+## 0.14.4
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.9.1
+
+## 0.14.3
+
+### Patch Changes
+
+- Updated dependencies [d71bf58]
+  - @milaboratories/pl-middle-layer@2.9.0
+
+## 0.14.2
+
+### Patch Changes
+
+- @milaboratories/pl-client@3.28.2
+- @milaboratories/pl-middle-layer@2.8.10
+
+## 0.14.1
+
+### Patch Changes
+
+- @milaboratories/pl-client@3.28.1
+- @milaboratories/pl-middle-layer@2.8.9
+
+## 0.14.0
+
+### Minor Changes
+
+- 2bcfded: pl-cli: add `login`, `logout` and `session list|select|remove`. `login` needs `--method <id>` (SSO with the same PKCE flow as the Desktop App, or a password/token method); `login --list-methods` shows the login methods of the Backend. Commands use the stored session of the Backend instance when no credentials are given; sessions are keyed by the instance ID from the ping answer. Without `--address`, commands use the default session (set by `login` and `session select`): its stored address, only if the Backend there has the same instance ID. `pl-cli login` and stored sessions need Backend v3.6.0 or newer; on older Backends give `--user/--password` per command. Library API: `createPlConnection` now uses stored sessions by default; give `sessionStore: null` for the old behaviour (explicit credentials only). pl-client: add `UnauthenticatedPlClient.refreshToken(token)` to renew a stored token without new credentials.
+
+### Patch Changes
+
+- Updated dependencies [2bcfded]
+  - @milaboratories/pl-client@3.28.0
+  - @milaboratories/pl-middle-layer@2.8.8
+
 ## 0.13.6
 
 ### Patch Changes

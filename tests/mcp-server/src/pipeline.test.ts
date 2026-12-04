@@ -1,12 +1,7 @@
 import { test, expect } from "vitest";
 import { withMcpServer } from "./with-mcp";
+import { parseResult } from "./tool-call";
 import path from "node:path";
-
-function parseResult(result: unknown): unknown {
-  const r = result as { content?: { type: string; text: string }[] };
-  if (!r.content?.[0]) throw new Error("No content in result");
-  return JSON.parse(r.content[0].text);
-}
 
 const enterNumbersBlockFolder = path.resolve(
   import.meta.dirname,
@@ -24,7 +19,6 @@ test("await_block_done waits for completion", { timeout: 60_000 }, async () => {
     const { projectId } = parseResult(
       await client.callTool({ name: "create_project", arguments: { label: "Pipeline Test" } }),
     ) as { projectId: string };
-    await client.callTool({ name: "open_project", arguments: { projectId } });
 
     // Add enter-numbers block and set data
     const { blockId: enterId } = parseResult(
@@ -38,10 +32,12 @@ test("await_block_done waits for completion", { timeout: 60_000 }, async () => {
       }),
     ) as { blockId: string };
 
-    await client.callTool({
-      name: "set_block_data",
-      arguments: { projectId, blockId: enterId, data: { numbers: [10, 20, 30] } },
-    });
+    parseResult(
+      await client.callTool({
+        name: "set_block_data",
+        arguments: { projectId, blockId: enterId, update: "({ ...data, numbers: [10, 20, 30] })" },
+      }),
+    );
 
     // Run and await
     await client.callTool({ name: "run_block", arguments: { projectId, blockId: enterId } });
@@ -54,42 +50,85 @@ test("await_block_done waits for completion", { timeout: 60_000 }, async () => {
     ) as { status: string; data: unknown; outputs: unknown };
 
     expect(result.status).toBe("Done");
-    expect(result.data).toEqual({ numbers: [10, 20, 30] });
+    expect(result.data).toEqual({ numbers: [10, 20, 30], labels: [], description: "" });
 
     // Cleanup
-    await client.callTool({ name: "close_project", arguments: { projectId } });
     await client.callTool({ name: "delete_project", arguments: { projectId } });
   });
 });
 
-test("await_block_done timeout", { timeout: 30_000 }, async () => {
-  await withMcpServer(async ({ client }) => {
-    const { projectId } = parseResult(
-      await client.callTool({ name: "create_project", arguments: { label: "Timeout Test" } }),
-    ) as { projectId: string };
-    await client.callTool({ name: "open_project", arguments: { projectId } });
+test(
+  "await_block_done answers at once for a block that never ran, and a short wait is not an error",
+  { timeout: 60_000 },
+  async () => {
+    await withMcpServer(async ({ client }) => {
+      const { projectId } = parseResult(
+        await client.callTool({ name: "create_project", arguments: { label: "Timeout Test" } }),
+      ) as { projectId: string };
 
-    const { blockId } = parseResult(
-      await client.callTool({
-        name: "add_block",
-        arguments: {
-          projectId,
-          label: "Enter Numbers",
-          spec: { type: "dev-v2", folder: enterNumbersBlockFolder },
-        },
-      }),
-    ) as { blockId: string };
+      const { blockId } = parseResult(
+        await client.callTool({
+          name: "add_block",
+          arguments: {
+            projectId,
+            label: "Enter Numbers",
+            spec: { type: "dev-v2", folder: enterNumbersBlockFolder },
+          },
+        }),
+      ) as { blockId: string };
 
-    // Don't run the block — await should return error immediately for NotCalculated
-    const rawResult = await client.callTool({
-      name: "await_block_done",
-      arguments: { projectId, blockId, timeout: 3000 },
+      // Not run: nothing to wait for, a result with a note rather than an error.
+      const started = Date.now();
+      const notRun = parseResult(
+        await client.callTool({
+          name: "await_block_done",
+          arguments: { projectId, blockId, timeout: 30000 },
+        }),
+      ) as { status: string; note: string };
+      expect(Date.now() - started).toBeLessThan(10_000);
+      expect(notRun.status).toBe("NotCalculated");
+      expect(notRun.note).toContain("run_block");
+
+      // A wait shorter than the run: either the run finished, or a "call again" result.
+      parseResult(
+        await client.callTool({
+          name: "set_block_data",
+          arguments: { projectId, blockId, update: "({ ...data, numbers: [1, 2] })" },
+        }),
+      );
+      await client.callTool({ name: "run_block", arguments: { projectId, blockId } });
+      const short = await client.callTool({
+        name: "await_block_done",
+        arguments: { projectId, blockId, timeout: 1000 },
+      });
+      const r = parseResult(short) as {
+        status: string;
+        timedOut?: boolean;
+        pendingOutputs?: string[];
+        runningUpstreams?: string[];
+        hint?: string;
+      };
+      // Ran out of time: a "call again" result naming what is pending. Else the run is done.
+      expect(
+        r.timedOut === true
+          ? {
+              pendingOutputs: Array.isArray(r.pendingOutputs),
+              runningUpstreams: r.runningUpstreams,
+              callAgain: r.hint?.includes("Call await_block_done again"),
+            }
+          : { status: r.status },
+      ).toEqual(
+        r.timedOut === true
+          ? { pendingOutputs: true, runningUpstreams: [], callAgain: true }
+          : { status: "Done" },
+      );
+
+      const done = parseResult(
+        await client.callTool({ name: "await_block_done", arguments: { projectId, blockId } }),
+      ) as { status: string };
+      expect(done.status).toBe("Done");
+
+      await client.callTool({ name: "delete_project", arguments: { projectId } });
     });
-    const r = rawResult as { content?: { type: string; text: string }[]; isError?: boolean };
-    expect(r.isError).toBe(true);
-    expect(r.content?.[0]?.text).toContain("not been started");
-
-    await client.callTool({ name: "close_project", arguments: { projectId } });
-    await client.callTool({ name: "delete_project", arguments: { projectId } });
-  });
-});
+  },
+);

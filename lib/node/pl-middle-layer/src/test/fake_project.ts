@@ -19,8 +19,15 @@ import {
 /** What a project field holds: a resource, an error, or nothing yet. */
 export type FieldContent = SignedResourceId | { error: SignedResourceId } | "unresolved";
 
-/** Columns of a result list by name: the spec of each and the cells of its data. */
-export type Columns = Record<string, { spec: PColumnSpec; cells: string[] }>;
+/**
+ * Columns of a result list by name: the spec of each and the cells of its data. `data` says what
+ * the column's data field holds: a ready resource (the default), nothing (`missing`), a resource
+ * still being calculated (`notReady`) or an error (`failed`).
+ */
+export type Columns = Record<
+  string,
+  { spec: PColumnSpec; cells: string[]; data?: "ready" | "missing" | "notReady" | "failed" }
+>;
 
 /**
  * State of a result list: `locked` — complete; `open` — more columns may come; `failed` — it has
@@ -77,6 +84,13 @@ export class FakeProject {
     return id;
   }
 
+  /** Marks a resource made by this project as still being calculated. */
+  private notReady(id: SignedResourceId): void {
+    const i = this.nodes.findIndex((n) => n.id === id);
+    if (i < 0) throw new Error("Not a resource of this project");
+    this.nodes[i] = { ...this.nodes[i], resourceReady: false, final: false };
+  }
+
   /** An error a resource or field can hold. */
   error(message: string): SignedResourceId {
     return this.value("json/resourceError", { message });
@@ -94,12 +108,14 @@ export class FakeProject {
   extend(id: SignedResourceId, columns: Columns, { state }: FrameState): void {
     const fields = this.frameFields.get(id);
     if (fields === undefined) throw new Error("Not a result list of this project");
-    for (const [name, { spec, cells }] of Object.entries(columns)) {
+    for (const [name, { spec, cells, data: state = "ready" }] of Object.entries(columns)) {
       const data = Object.fromEntries(cells.map((cell, i) => [`["s${i}"]`, cell]));
       fields.push(field("Input", `${name}.spec`, this.value("PColumnSpec", spec)));
-      fields.push(
-        field("Input", `${name}.data`, this.value("PColumnData/Json", { keyLength: 1, data })),
-      );
+      if (state === "missing") continue;
+      const value = this.value("PColumnData/Json", { keyLength: 1, data });
+      if (state === "notReady") this.notReady(value);
+      if (state === "failed") fields.push(fieldError("Input", `${name}.data`, this.error("boom")));
+      else fields.push(field("Input", `${name}.data`, value));
     }
     const error = state === "failed" ? this.error("render failed") : NullSignedResourceId;
     this.nodes.push({
@@ -196,6 +212,17 @@ const PROJECT_FIELDS: readonly FakeProjectField[] = [
 
 function field(type: FieldType, name: string, value: SignedResourceId): FieldData {
   return { name, type, value, error: NullSignedResourceId, status: "Resolved", valueIsFinal: true };
+}
+
+function fieldError(type: FieldType, name: string, error: SignedResourceId): FieldData {
+  return {
+    name,
+    type,
+    value: NullSignedResourceId,
+    error,
+    status: "Resolved",
+    valueIsFinal: true,
+  };
 }
 
 function projectField(name: string, content: FieldContent): FieldData {

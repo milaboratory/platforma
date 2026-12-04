@@ -16,6 +16,7 @@ import {
 import type { BlockKindReference } from "@milaboratories/pl-model-common";
 import { parseKindRef } from "@milaboratories/pl-model-common";
 import type { FolderReader } from "../../io";
+import { isFileNotFound } from "../../io";
 import canonicalize from "canonicalize";
 import {
   GlobalOverviewFileName,
@@ -33,6 +34,7 @@ import { LRUCache } from "lru-cache";
 import * as semver from "semver";
 import { calculateSha256 } from "../../util";
 import { retry, Retry2TimesWithDelay } from "@milaboratories/ts-helpers";
+import { util } from "@platforma-sdk/package-builder-lib";
 
 export type RegistryV2ReaderOps = {
   /** Number of milliseconds to cache retrieved block list for */
@@ -66,6 +68,34 @@ export function inferUpdateSuggestions(currentVersion: string, availableVersions
   if (major) suggestions.push({ type: "major", update: major });
 
   return suggestions;
+}
+
+/**
+ * A registry file could not be read for a reason other than its absence: the network, the
+ * server, or content that does not parse. The message carries the cause's text.
+ */
+export class RegistryReadError extends Error {
+  name = "RegistryReadError";
+}
+
+function errorText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+function isAbortError(e: unknown): boolean {
+  return e instanceof Error && (e.name === "AbortError" || e.name === "TimeoutError");
+}
+
+/** Whether a failed registry read is worth another try: not an absent file, not an abort. */
+function isRetriableRead(e: unknown, signal: AbortSignal | undefined): boolean {
+  return !isFileNotFound(e) && !isAbortError(e) && signal?.aborted !== true;
+}
+
+/** `{org}/{name}/{version}/{fileName}` under `kinds/` for a kind reference `{name}@{version}`. */
+function kindFilePath(ref: BlockKindReference, fileName: string): string {
+  const { name, version } = parseKindRef(ref);
+  const { org, name: kindName } = npmNameToKindPath(name);
+  return `${org}/${kindName}/${version}/${fileName}`;
 }
 
 export class RegistryV2Reader {
@@ -286,6 +316,9 @@ export class RegistryV2Reader {
    *
    * Client-side selector→version resolution is left to the §6 resolution
    * concern; this method only fetches and parses.
+   *
+   * @throws RegistryReadError when the overview is there but cannot be read or parsed, so an
+   * outage is not reported as a missing kind.
    */
   public async getKindOverview(
     kindNpmName: string,
@@ -293,17 +326,74 @@ export class RegistryV2Reader {
   ): Promise<KindOverview | undefined> {
     const { org, name } = npmNameToKindPath(kindNpmName);
     const relPath = `${org}/${name}/${KindOverviewFileName}`;
+    const signal = options?.signal;
     try {
-      return await retry(async () => {
-        const bytes = await this.kindsRootFolderReader.readFile(relPath, {
-          signal: options?.signal,
-        });
-        return KindOverview.parse(JSON.parse(Buffer.from(bytes).toString()));
-      }, Retry2TimesWithDelay);
-    } catch {
-      // Absent overview (or unreadable) → treat as "no such kind projection".
-      return undefined;
+      // Only the read is retried: content that does not parse would not parse again.
+      const bytes = await retry(
+        async () => await this.kindsRootFolderReader.readFile(relPath, { signal }),
+        Retry2TimesWithDelay,
+        (e) => isRetriableRead(e, signal),
+      );
+      return KindOverview.parse(JSON.parse(Buffer.from(bytes).toString()));
+    } catch (e: unknown) {
+      if (isFileNotFound(e)) return undefined;
+      if (isAbortError(e) || signal?.aborted === true) throw e;
+      throw new RegistryReadError(
+        `Reading the overview of kind ${kindNpmName} from the registry failed: ${errorText(e)}`,
+        { cause: e },
+      );
     }
+  }
+
+  /**
+   * Reads one file of a published kind version, `kinds/{org}/{name}/{version}/{fileName}`, such
+   * as `contract.d.ts`. Returns `undefined` when the version has no such file.
+   *
+   * @param ref an exact kind reference, `{name}@{version}`
+   * @throws RegistryReadError when the file cannot be read for another reason
+   */
+  public async readKindFile(
+    ref: BlockKindReference,
+    fileName: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<Buffer | undefined> {
+    const path = kindFilePath(ref, fileName);
+    try {
+      return await retry(
+        async () => await this.kindsRootFolderReader.readFile(path, { signal: options?.signal }),
+        Retry2TimesWithDelay,
+        (e) => isRetriableRead(e, options?.signal),
+      );
+    } catch (e: unknown) {
+      if (isFileNotFound(e)) return undefined;
+      throw new RegistryReadError(`Reading ${path} from the registry failed: ${errorText(e)}`, {
+        cause: e,
+      });
+    }
+  }
+
+  /**
+   * The URL of one file of a published kind version, as {@link readKindFile} reads it, without
+   * credentials or query.
+   *
+   * @param ref an exact kind reference, `{name}@{version}`
+   */
+  public kindFileUrl(ref: BlockKindReference, fileName: string): string {
+    return util.redactUrl(new URL(kindFilePath(ref, fileName), this.kindsRootFolderReader.rootUrl));
+  }
+
+  /**
+   * The homepage a published block names in its meta (`url`), `undefined` when it names none.
+   * Reads the block's manifest on every call.
+   */
+  public async getBlockHomepage(id: BlockPackId): Promise<string | undefined> {
+    return await retry(async () => {
+      const manifestContent = await this.v2RootFolderReader.readFile(
+        packageContentPrefixInsideV2(id) + ManifestSuffix,
+      );
+      return BlockPackManifest.parse(JSON.parse(Buffer.from(manifestContent).toString()))
+        .description.meta.url;
+    }, Retry2TimesWithDelay);
   }
 
   /**

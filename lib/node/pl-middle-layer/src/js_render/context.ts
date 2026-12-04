@@ -166,10 +166,11 @@ export class JsExecutionContext {
 
   /**
    * {@link evaluateBundle}, reusing bytecode compiled for an earlier context with the same
-   * `cacheKey`. Every lambda gets its own context and needs the whole bundle in scope, so
-   * parsing per context was the dominant cost of rendering a block.
+   * code (identified by `cacheKey` when given, by its hash otherwise). Every lambda gets its own
+   * context and needs the whole bundle in scope, so parsing per context was the dominant cost of
+   * rendering a block.
    */
-  public evaluateBundleCached(cacheKey: string, code: string) {
+  public evaluateBundleCached(cacheKey: string | undefined, code: string) {
     const t0 = performance.now();
     try {
       this.deadlineSetter({

@@ -1,5 +1,33 @@
 # @milaboratories/uikit
 
+## 2.18.5
+
+### Patch Changes
+
+- Updated dependencies [64a1de9]
+- Updated dependencies [c6a4ba7]
+  - @platforma-sdk/model@1.97.0
+  - @milaboratories/helpers@1.14.7
+
+## 2.18.4
+
+### Patch Changes
+
+- @platforma-sdk/model@1.96.4
+
+## 2.18.3
+
+### Patch Changes
+
+- @platforma-sdk/model@1.96.1
+
+## 2.18.2
+
+### Patch Changes
+
+- Updated dependencies [0f8e73f]
+  - @platforma-sdk/model@1.95.0
+
 ## 2.18.1
 
 ### Patch Changes

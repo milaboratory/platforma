@@ -43,7 +43,8 @@ self.body(func(inputs) {
 		if inputs.withFileSet == true {
 			h.saveFileSet("txt", ".*\\.txt$")
 		}
-		b.fallbacks({ OOM: h })
+		// a backend that reports OOM: without it the handler would run in place of b
+		b._oomFailReason(true).fallbacks({ OOM: h })
 	}
 	res := b.run()
 

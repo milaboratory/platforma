@@ -1,5 +1,19 @@
 # @platforma-open/software-ptabler.types
 
+## 1.15.38
+
+### Patch Changes
+
+- Updated dependencies [6829a2c]
+  - @milaboratories/pl-model-common@1.60.0
+
+## 1.15.37
+
+### Patch Changes
+
+- Updated dependencies [0f8e73f]
+  - @milaboratories/pl-model-common@1.59.0
+
 ## 1.15.36
 
 ### Patch Changes

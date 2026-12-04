@@ -14,7 +14,10 @@ const cache = new Map<string, ArrayBuffer>();
 /** Sum of `cache`'s values' byte lengths, kept alongside it to avoid rescanning on evict. */
 let heldBytes = 0;
 
-function digestFor(cacheKey: string, code: string): string {
+function digestFor(cacheKey: string | undefined, code: string): string {
+  // Without a key the code is hashed every time: about half a millisecond for a 500 KB bundle,
+  // against about 30 ms to compile it.
+  if (cacheKey === undefined) return createHash("sha256").update(code).digest("hex");
   // Pack resources are immutable (mutator/project.ts creates a new one per update), so the
   // length check only guards that invariant breaking.
   const memoKey = `${cacheKey}:${code.length}`;
@@ -32,7 +35,7 @@ function digestFor(cacheKey: string, code: string): string {
 }
 
 /** Bytecode for `code`, compiled on first ask. Outlives the context that compiled it. */
-function byteCodeFor(vm: QuickJSContext, cacheKey: string, code: string): ArrayBuffer {
+function byteCodeFor(vm: QuickJSContext, cacheKey: string | undefined, code: string): ArrayBuffer {
   const digest = digestFor(cacheKey, code);
   const hit = cache.get(digest);
   if (hit !== undefined) {
@@ -59,8 +62,16 @@ function byteCodeFor(vm: QuickJSContext, cacheKey: string, code: string): ArrayB
   return compiled;
 }
 
-/** Evaluate a block's model bundle into `vm`, reusing bytecode compiled for `cacheKey`. */
-export function evaluateBundleCached(vm: QuickJSContext, cacheKey: string, code: string): void {
+/**
+ * Evaluate a block's model bundle into `vm`, reusing bytecode compiled for the same code. A
+ * `cacheKey` that identifies the code (a block pack id) saves hashing it on every call; without
+ * one the code is identified by its hash.
+ */
+export function evaluateBundleCached(
+  vm: QuickJSContext,
+  cacheKey: string | undefined,
+  code: string,
+): void {
   const byteCode = byteCodeFor(vm, cacheKey, code);
   // Not `consume`: it disposes only on a clean return, so a throwing bundle leaks the handle.
   const handle = vm.newArrayBuffer(byteCode);
