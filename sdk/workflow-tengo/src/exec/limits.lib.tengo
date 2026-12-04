@@ -49,16 +49,11 @@ getResourceTypes := func(queueName) {
  * The RunCommand v3 type for a queue, or undefined on a backend without it. v3 finishes a software
  * failure as an outcome instead of an error; its presence in the backend's resource types is the
  * capability (exec fallbacks).
- * pl 5.0.x lists v3, but its v3 schema refuses the "actionContext" link; pl 5.1.0 takes the link and is the first to
- * report oomFailReason, so v3 is used only with that flag.
  *
  * @param queueName: string - name of the queue.
  * @return {Name, Version} | undefined
  */
 getRunCommandV3Type := func(queueName) {
-	if !feats.oomFailReason {
-		return undefined
-	}
 	types := feats.getResourceTypes(queueName)
 	if is_undefined(types) {
 		return undefined
