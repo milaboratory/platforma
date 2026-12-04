@@ -121,3 +121,103 @@ describe("resolveKind", () => {
     expect(r).toEqual({ ok: false, reason: "no-matching-kind-version" });
   });
 });
+
+describe("resolveKind falls back to an older kind version with a stable block", () => {
+  // Shape of the public clonotype-enrichment kind: block 5.0.5 implements kind
+  // 2.4.0 off every channel (pre-release), block 5.0.4 implements kind 2.3.0 on
+  // stable. `^2.3.0` must resolve to 5.0.4, not fail on the pre-release 2.4.0.
+  const b504 = block("5.0.4");
+  const b505 = block("5.0.5");
+  const prereleaseOnTop: KindOverview = {
+    schema: "v1",
+    implementers: [
+      { id: b504, kindVersion: "2.3.0", channels: [StableChannel] },
+      { id: b505, kindVersion: "2.4.0", channels: [] },
+    ],
+    kindVersions: [
+      { kindVersion: "2.3.0", latestByChannel: { [StableChannel]: b504, [AnyChannel]: b504 } },
+      { kindVersion: "2.4.0", latestByChannel: { [AnyChannel]: b505 } },
+    ],
+  };
+
+  test("newest satisfying kind version is pre-release only -> older version's stable block", () => {
+    const r = resolveKind(prereleaseOnTop, "^2.3.0", { allowUnstable: false });
+    expect(r).toEqual({ ok: true, blockId: b504, channel: StableChannel });
+  });
+
+  test("the fallback also works from the derived latestByChannel projection alone", () => {
+    const r = resolveKind({ ...prereleaseOnTop, implementers: [] }, "^2.3.0", {
+      allowUnstable: false,
+    });
+    expect(r).toEqual({ ok: true, blockId: b504, channel: StableChannel });
+  });
+
+  test("allowUnstable still picks the newest satisfying kind version", () => {
+    const r = resolveKind(prereleaseOnTop, "^2.3.0", { allowUnstable: true });
+    expect(r).toEqual({ ok: true, blockId: b505, channel: AnyChannel });
+  });
+
+  test("allowUnstable skips a newest satisfying kind version with no implementer", () => {
+    const withEmptyTop: KindOverview = {
+      ...prereleaseOnTop,
+      kindVersions: [
+        ...prereleaseOnTop.kindVersions,
+        { kindVersion: "2.5.0", latestByChannel: {} },
+      ],
+    };
+    expect(resolveKind(withEmptyTop, "^2.3.0", { allowUnstable: true })).toEqual({
+      ok: true,
+      blockId: b505,
+      channel: AnyChannel,
+    });
+    expect(resolveKind(withEmptyTop, "^2.3.0", { allowUnstable: false })).toEqual({
+      ok: true,
+      blockId: b504,
+      channel: StableChannel,
+    });
+  });
+
+  test("no satisfying kind version -> no-matching-kind-version", () => {
+    const r = resolveKind(prereleaseOnTop, "^3.0.0", { allowUnstable: false });
+    expect(r).toEqual({ ok: false, reason: "no-matching-kind-version" });
+  });
+
+  test("satisfying kind versions without any implementer -> no-implementation", () => {
+    const unimplemented: KindOverview = {
+      schema: "v1",
+      implementers: [],
+      kindVersions: [
+        { kindVersion: "2.3.0", latestByChannel: {} },
+        { kindVersion: "2.4.0", latestByChannel: {} },
+      ],
+    };
+    expect(resolveKind(unimplemented, "^2.3.0", { allowUnstable: false })).toEqual({
+      ok: false,
+      reason: "no-implementation",
+    });
+    expect(resolveKind(unimplemented, "^2.3.0", { allowUnstable: true })).toEqual({
+      ok: false,
+      reason: "no-implementation",
+    });
+  });
+
+  test("implementers of satisfying versions are all pre-release -> no-stable-implementation", () => {
+    // The only stable block implements 2.3.0, which `~2.4.0` does not admit.
+    const r = resolveKind(prereleaseOnTop, "~2.4.0", { allowUnstable: false });
+    expect(r).toEqual({ ok: false, reason: "no-stable-implementation" });
+
+    // A satisfying version without implementers next to a pre-release-only one
+    // still reports the pre-release case, not "no implementation".
+    const mixed: KindOverview = {
+      ...prereleaseOnTop,
+      kindVersions: [
+        ...prereleaseOnTop.kindVersions,
+        { kindVersion: "2.4.1", latestByChannel: {} },
+      ],
+    };
+    expect(resolveKind(mixed, "~2.4.0", { allowUnstable: false })).toEqual({
+      ok: false,
+      reason: "no-stable-implementation",
+    });
+  });
+});

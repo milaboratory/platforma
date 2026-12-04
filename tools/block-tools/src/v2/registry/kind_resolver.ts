@@ -90,15 +90,18 @@ export function selectorToRange(sel: Selector): string {
 /**
  * Outcome of resolving a kind reference against its overview projection.
  *
+ * On success, the block is the newest implementer of the newest kind version
+ * that satisfies the selector AND has an implementer in the target channel — a
+ * newer satisfying kind version implemented only off that channel is skipped.
+ *
  * The three failure reasons are distinct on purpose (the caller maps each to a
  * different user-facing error):
- *   - `no-matching-kind-version` — the selector satisfies zero kind versions
- *     (`maxSatisfying` returned `null`).
- *   - `no-implementation` — a kind version matched, but it has no implementing
- *     block at all.
- *   - `no-stable-implementation` — implementing blocks exist for the matched
- *     kind version, but none is on the `stable` channel and `allowUnstable` is
- *     off.
+ *   - `no-matching-kind-version` — the selector satisfies zero kind versions.
+ *   - `no-implementation` — kind versions satisfy the selector, but none of
+ *     them has any implementing block.
+ *   - `no-stable-implementation` — some satisfying kind version has
+ *     implementing blocks, but none of them is on the `stable` channel and
+ *     `allowUnstable` is off.
  */
 export type KindResolution =
   | { ok: true; blockId: BlockPackId; channel: string }
@@ -146,13 +149,17 @@ function pickNewestImplementer(
 /**
  * Resolve a kind reference to a concrete implementing block.
  *
- * 1. Pick the newest kind version satisfying the selector via
- *    `semver.maxSatisfying` over the overview's `kindVersions`.
+ * 1. Collect the kind versions in the overview's `kindVersions` that satisfy
+ *    the selector's range, newest first.
  * 2. Select the target channel: `stable` by default, `any` when `allowUnstable`
  *    is set (the apply-time flag).
- * 3. Pick the newest implementing block in that `(version, channel)` via
- *    `semver.gt`, reading the flat `implementers` source of truth and falling
- *    back to the derived `latestByChannel` projection for older overviews.
+ * 3. Walk those versions newest first and return the newest implementing block
+ *    of the first one that has an implementer in the target channel (newest by
+ *    block version via `semver.gt`), reading the flat `implementers` source of
+ *    truth and falling back to the derived `latestByChannel` projection for
+ *    older overviews. A satisfying version with no implementer in the channel
+ *    is skipped, so a pre-release-only newest kind version falls back to an
+ *    older one with a stable block.
  *
  * @param overview parsed & normalized kind projection (reader-supplied).
  * @param selector either a raw selector string (`^1.2.3`, `~1.2.3`, `1.2.3`)
@@ -166,24 +173,29 @@ export function resolveKind(
   const sel = typeof selector === "string" ? parseSelector(selector) : selector;
   const range = selectorToRange(sel);
 
-  const versions = overview.kindVersions.map((v) => v.kindVersion);
-  const picked = semver.maxSatisfying(versions, range);
-  if (picked === null) return { ok: false, reason: "no-matching-kind-version" };
+  const satisfying = overview.kindVersions
+    .filter((v) => semver.satisfies(v.kindVersion, range))
+    .sort((a, b) => semver.rcompare(a.kindVersion, b.kindVersion));
+  if (satisfying.length === 0) return { ok: false, reason: "no-matching-kind-version" };
 
-  const entry = overview.kindVersions.find((v) => semver.eq(v.kindVersion, picked));
   const channel = opt.allowUnstable ? AnyChannel : StableChannel;
 
-  const blockId =
-    pickNewestImplementer(overview.implementers, picked, channel, opt.allowUnstable) ??
-    entry?.latestByChannel[channel];
-  if (blockId) return { ok: true, blockId, channel };
+  for (const entry of satisfying) {
+    const blockId =
+      pickNewestImplementer(overview.implementers, entry.kindVersion, channel, opt.allowUnstable) ??
+      entry.latestByChannel[channel];
+    if (blockId) return { ok: true, blockId, channel };
+  }
 
-  // Nothing in the target channel. Distinguish "no implementer at all" from
-  // "implementers exist but none stable". When `allowUnstable` is set the target
-  // channel is `any`, so an empty result here always means zero implementers.
-  const hasAnyImpl =
-    overview.implementers.some((i) => semver.eq(i.kindVersion, picked)) ||
-    (entry !== undefined && Object.keys(entry.latestByChannel).length > 0);
+  // Nothing in the target channel for any satisfying version. Distinguish "no
+  // implementer at all" from "implementers exist but none stable". When
+  // `allowUnstable` is set the target channel is `any`, so an empty result here
+  // always means zero implementers.
+  const hasAnyImpl = satisfying.some(
+    (entry) =>
+      overview.implementers.some((i) => semver.eq(i.kindVersion, entry.kindVersion)) ||
+      Object.keys(entry.latestByChannel).length > 0,
+  );
 
   if (!hasAnyImpl) return { ok: false, reason: "no-implementation" };
   return { ok: false, reason: "no-stable-implementation" };
