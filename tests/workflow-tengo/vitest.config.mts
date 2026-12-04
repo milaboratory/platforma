@@ -15,6 +15,8 @@ const NEWER_BACKEND_TESTS = [
   "src/exec/restart.test.ts", // WorkdirSave v3 restarts
   "src/exec/run-command-v3.test.ts", // RunCommand v3
   "src/exec/tmpdir_env_forbidden.test.ts", // the backend refuses TMPDIR in the command environment
+  "src/exec/exec-error.test.ts", // the backend names the failed command by the name the block gives it
+  "src/exec/error-recovery.test.ts", // the backend reports a failed exec without a CID conflict
 ];
 const LEGACY_EXCLUDE = process.env.PL_TEST_LEGACY_BACKEND === "1" ? NEWER_BACKEND_TESTS : [];
 
