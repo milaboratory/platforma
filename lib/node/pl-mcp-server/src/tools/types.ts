@@ -14,7 +14,6 @@ import type {
   ToolAnnotations,
   ToolCallback,
 } from "@modelcontextprotocol/server";
-import type { MiLogger } from "@milaboratories/helpers";
 import type { AgentTables } from "../agent-tables";
 import type { McpInstanceId, PlMcpServerCallbacks } from "../server";
 import { jsonChars, outlineValue, stripBytes } from "./value-outline";
@@ -45,8 +44,6 @@ export interface ToolContext {
   /** How many tool calls of this server are working on the project now. */
   callsInFlight: (projectId: ProjectId) => number;
   callbacks: PlMcpServerCallbacks;
-  /** The server's logger; absent when the server was given none. */
-  logger?: MiLogger;
   /**
    * Returns the marker for the next write made through MCP. All writes of one server instance carry
    * the same `authorId`, whichever client asked for them, and a `localVersion` that grows with

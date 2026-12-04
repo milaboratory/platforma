@@ -8,7 +8,6 @@ import type {
   CreateProjectFromTemplateOutcome,
   ProjectId,
   ProjectTemplateV1,
-  TemplateApplyReport,
   TemplateId,
   TemplateListEntry,
 } from "@milaboratories/pl-middle-layer";
@@ -87,41 +86,33 @@ const storedEntry: TemplateListEntry = {
 };
 
 type Calls = {
-  created: string[];
-  applied: { id: ProjectId; allowUnstable: boolean }[];
-  deleted: ProjectId[];
+  fromFile: { label: string; allowUnstable: boolean }[];
   fromStored: { id: TemplateId; label: string; allowUnstable: boolean }[];
   announced: ProjectId[];
 };
 
 function deps(options: {
-  report?: TemplateApplyReport | Error;
+  fromFile?: CreateProjectFromTemplateOutcome | Error;
   stored?: CreateProjectFromTemplateOutcome;
   files?: TemplateFileChecker;
 }) {
-  const calls: Calls = { created: [], applied: [], deleted: [], fromStored: [], announced: [] };
+  const calls: Calls = { fromFile: [], fromStored: [], announced: [] };
   const value: CreateProjectFromTemplateDeps = {
     listTemplates: async () => [storedEntry],
     templateDocument: async () => document,
     blockPackProvider: async () => provider,
-    createProject: async (label) => {
-      calls.created.push(label);
-      return projectId;
-    },
-    applyTemplateToProject: async (id, _document, _provider, { allowUnstable }) => {
-      calls.applied.push({ id, allowUnstable });
-      const report = options.report ?? {
+    createProjectFromTemplateDocument: async (_document, label, _provider, { allowUnstable }) => {
+      calls.fromFile.push({ label, allowUnstable });
+      const outcome = options.fromFile ?? {
+        ok: true,
+        projectId,
         added: [
           { templateLocalId: "numbers", blockId: "b-1" },
           { templateLocalId: "reads", blockId: "b-2" },
         ],
-        problems: [],
       };
-      if (report instanceof Error) throw report;
-      return report;
-    },
-    deleteProject: async (id) => {
-      calls.deleted.push(id);
+      if (outcome instanceof Error) throw outcome;
+      return outcome;
     },
     createProjectFromTemplate: async (id, label, _provider, { allowUnstable }) => {
       calls.fromStored.push({ id, label, allowUnstable });
@@ -161,7 +152,7 @@ async function templateFile(doc: ProjectTemplateV1, name = "study.template.yaml"
 }
 
 describe("create_project_from_template from a file", () => {
-  test("creates the project, applies the template to it and lists the new blocks", async () => {
+  test("creates the project through the middle layer and lists the new blocks", async () => {
     const { deps: d, calls } = deps({
       files: { ...foreignFiles, getLocalFileSize: async () => 1 },
     });
@@ -169,9 +160,7 @@ describe("create_project_from_template from a file", () => {
       templatePath: await templateFile(document),
     });
     expect("isError" in result).toBe(false);
-    expect(calls.created).toEqual(["Numbers study"]);
-    expect(calls.applied).toEqual([{ id: projectId, allowUnstable: false }]);
-    expect(calls.deleted).toEqual([]);
+    expect(calls.fromFile).toEqual([{ label: "Numbers study", allowUnstable: false }]);
     expect(calls.announced).toEqual([projectId]);
     const answer = JSON.parse(textOf(result));
     expect(answer).toEqual({
@@ -218,7 +207,7 @@ describe("create_project_from_template from a file", () => {
     await createProjectFromTemplate(first.deps, {
       templatePath: await templateFile(unlabelled, "My-Study.template.yaml"),
     });
-    expect(first.calls.created).toEqual(["My-Study"]);
+    expect(first.calls.fromFile.map((c) => c.label)).toEqual(["My-Study"]);
 
     const second = deps({});
     await createProjectFromTemplate(second.deps, {
@@ -226,14 +215,13 @@ describe("create_project_from_template from a file", () => {
       label: "  Mine  ",
       allowUnstable: true,
     });
-    expect(second.calls.created).toEqual(["Mine"]);
-    expect(second.calls.applied).toEqual([{ id: projectId, allowUnstable: true }]);
+    expect(second.calls.fromFile).toEqual([{ label: "Mine", allowUnstable: true }]);
   });
 
-  test("a template some blocks of which cannot be created leaves no project", async () => {
+  test("a template some blocks of which cannot be created names every entry in the way", async () => {
     const { deps: d, calls } = deps({
-      report: {
-        added: [],
+      fromFile: {
+        ok: false,
         problems: [
           {
             entryId: "reads",
@@ -251,16 +239,14 @@ describe("create_project_from_template from a file", () => {
       `- reads (${kind}): The only blocks implementing this kind are pre-release.`,
     );
     expect(textOf(result)).toContain("allowUnstable");
-    expect(calls.deleted).toEqual([projectId]);
     expect(calls.announced).toEqual([]);
   });
 
-  test("an apply that fails takes the project with it and the error goes on", async () => {
-    const { deps: d, calls } = deps({ report: new Error("registry unreachable") });
+  test("an apply that fails announces no project and the error goes on", async () => {
+    const { deps: d, calls } = deps({ fromFile: new Error("registry unreachable") });
     await expect(
       createProjectFromTemplate(d, { templatePath: await templateFile(document) }),
     ).rejects.toThrow("registry unreachable");
-    expect(calls.deleted).toEqual([projectId]);
     expect(calls.announced).toEqual([]);
   });
 
@@ -277,7 +263,7 @@ describe("create_project_from_template from a file", () => {
     const wrong = await createProjectFromTemplate(d, { templatePath: notTemplate });
     expect(wrong).toMatchObject({ isError: true });
     expect(textOf(wrong)).toContain("Not a template file");
-    expect(calls.created).toEqual([]);
+    expect(calls.fromFile).toEqual([]);
   });
 });
 
@@ -288,7 +274,7 @@ describe("create_project_from_template from the template list", () => {
     expect(calls.fromStored).toEqual([
       { id: templateId, label: "Stored numbers", allowUnstable: false },
     ]);
-    expect(calls.created).toEqual([]);
+    expect(calls.fromFile).toEqual([]);
     expect(calls.announced).toEqual([projectId]);
     expect(JSON.parse(textOf(result)).blocks).toEqual([
       { blockId: "b-1", entryId: "numbers", kind, label: "numbers" },
@@ -330,7 +316,19 @@ test("takes exactly one of templatePath and templateId", async () => {
     templatePath: await templateFile(document),
   });
   expect(both).toMatchObject({ isError: true });
-  expect(calls.created).toEqual([]);
+  expect(calls.fromFile).toEqual([]);
+  expect(calls.fromStored).toEqual([]);
+});
+
+test("without the host's registries nothing is created", async () => {
+  const { deps: d, calls } = deps({});
+  const result = await createProjectFromTemplate(
+    { ...d, blockPackProvider: undefined },
+    { templatePath: await templateFile(document) },
+  );
+  expect(result).toMatchObject({ isError: true });
+  expect(textOf(result)).toContain("not available in this environment");
+  expect(calls.fromFile).toEqual([]);
   expect(calls.fromStored).toEqual([]);
 });
 

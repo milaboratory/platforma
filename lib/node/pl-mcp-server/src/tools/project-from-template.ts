@@ -1,27 +1,17 @@
 import { readFile } from "node:fs/promises";
 import * as path from "node:path";
-import type { MiLogger } from "@milaboratories/helpers";
 import type {
   AppliedEntry,
   BlockPackProvider,
   BlockPackSpec,
   CreateProjectFromTemplateOutcome,
-  MiddleLayer,
   ProjectId,
   ProjectTemplateV1,
-  RegistryEntry,
   TemplateApplyProblem,
-  TemplateApplyReport,
   TemplateId,
   TemplateListEntry,
 } from "@milaboratories/pl-middle-layer";
-import {
-  BlockPackRegistry,
-  CentralBlockRegistry,
-  kindCapableRegistryIds,
-  parseProjectTemplateV1Yaml,
-  templateBlockPackProvider,
-} from "@milaboratories/pl-middle-layer";
+import { parseProjectTemplateV1Yaml } from "@milaboratories/pl-middle-layer";
 import {
   asBlockId,
   type BlockId,
@@ -37,34 +27,6 @@ import {
 } from "./project-template";
 import type { Readiness, ReadinessOverviewBlock } from "./readiness";
 import { errorResult, textResult } from "./types";
-
-// ---------------------------------------------------------------------------------------------
-// Where the blocks of a template come from
-// ---------------------------------------------------------------------------------------------
-
-/** The central block registry, as the application lists it when no other main registry is set. */
-const CENTRAL_REGISTRY: RegistryEntry = {
-  id: "central",
-  title: "Central Block Registry",
-  spec: CentralBlockRegistry,
-};
-
-const SILENT_LOGGER: MiLogger = { info: () => {}, warn: () => {}, error: () => {} };
-
-/**
- * The provider of a template's blocks over the central block registry alone: the application's own
- * provider with its default registries, for when the application gives none.
- */
-export function centralRegistryTemplateProvider(
-  ml: Pick<MiddleLayer, "blockRegistryProvider">,
-  logger: MiLogger | undefined,
-): BlockPackProvider {
-  return templateBlockPackProvider({
-    registry: new BlockPackRegistry(ml.blockRegistryProvider, [CENTRAL_REGISTRY]),
-    registryIds: kindCapableRegistryIds([CENTRAL_REGISTRY]),
-    logger: logger ?? SILENT_LOGGER,
-  });
-}
 
 // ---------------------------------------------------------------------------------------------
 // list_templates
@@ -165,19 +127,18 @@ export type CreateProjectFromTemplateDeps = {
   listTemplates: () => Promise<readonly TemplateListEntry[]>;
   /** The document of a stored template. */
   templateDocument: (id: TemplateId) => Promise<ProjectTemplateV1>;
-  /** Where the blocks of the template come from. */
-  blockPackProvider: () => Promise<BlockPackProvider>;
-  /** The middle layer's `createProject`. */
-  createProject: (label: string) => Promise<ProjectId>;
-  /** The middle layer's `applyTemplateToProject`. */
-  applyTemplateToProject: (
-    id: ProjectId,
+  /**
+   * Where the blocks of the template come from: the host's registries. Absent when the host gives
+   * none, and then no template can be created.
+   */
+  blockPackProvider: (() => Promise<BlockPackProvider>) | undefined;
+  /** The middle layer's `createProjectFromTemplateDocument`: a project from a template file. */
+  createProjectFromTemplateDocument: (
     document: ProjectTemplateV1,
+    label: string,
     provider: BlockPackProvider,
     options: { allowUnstable: boolean },
-  ) => Promise<TemplateApplyReport>;
-  /** The middle layer's `deleteProject`, for a project the template left empty. */
-  deleteProject: (id: ProjectId) => Promise<void>;
+  ) => Promise<CreateProjectFromTemplateOutcome>;
   /** The middle layer's `createProjectFromTemplate`: a project from a stored template. */
   createProjectFromTemplate: (
     id: TemplateId,
@@ -225,35 +186,6 @@ export function labelOfTemplateFile(filePath: string): string {
   return bare.length > 0 ? bare : "Imported Project";
 }
 
-/**
- * Creates a project from a template file, the way the application's Create Project from Template
- * does: the project is created, then the middle layer applies the template to it; an apply that
- * places nothing takes the project with it.
- */
-async function applyToNewProject(
-  deps: CreateProjectFromTemplateDeps,
-  document: ProjectTemplateV1,
-  label: string,
-  provider: BlockPackProvider,
-  allowUnstable: boolean,
-): Promise<CreateProjectFromTemplateOutcome> {
-  const projectId = await deps.createProject(label);
-  let report: TemplateApplyReport;
-  try {
-    report = await deps.applyTemplateToProject(projectId, document, provider, { allowUnstable });
-  } catch (e: unknown) {
-    // Not a statement about the template (a registry or the backend failed), and nothing landed.
-    await deps.deleteProject(projectId);
-    throw e;
-  }
-  if (report.problems.length > 0) {
-    // The blocks are placed in one transaction: a problem means the project holds nothing.
-    await deps.deleteProject(projectId);
-    return { ok: false, problems: report.problems };
-  }
-  return { ok: true, projectId, added: report.added };
-}
-
 async function fileSource(
   deps: CreateProjectFromTemplateDeps,
   templatePath: string,
@@ -285,7 +217,7 @@ async function fileSource(
     document,
     label: document.label ?? labelOfTemplateFile(templatePath),
     create: (label, provider, allowUnstable) =>
-      applyToNewProject(deps, document, label, provider, allowUnstable),
+      deps.createProjectFromTemplateDocument(document, label, provider, { allowUnstable }),
   };
 }
 
@@ -351,6 +283,15 @@ export async function createProjectFromTemplate(
   deps: CreateProjectFromTemplateDeps,
   input: CreateProjectFromTemplateInput,
 ) {
+  const { blockPackProvider } = deps;
+  if (blockPackProvider === undefined)
+    return errorResult(
+      `Creating a project from a template is not available in this environment. ${NOTHING_CREATED}`,
+      "The blocks of a template come from the registries of the desktop application, and the " +
+        "application running this server did not provide them. create_project and add_block " +
+        "build a project block by block.",
+    );
+
   const { templatePath, templateId } = input;
   const source =
     templatePath !== undefined && templateId === undefined
@@ -370,7 +311,7 @@ export async function createProjectFromTemplate(
   const label = input.label?.trim() || source.label;
   const outcome = await source.create(
     label,
-    await deps.blockPackProvider(),
+    await blockPackProvider(),
     input.allowUnstable ?? false,
   );
   if (!outcome.ok) return notCreatedResult(document, outcome.problems);

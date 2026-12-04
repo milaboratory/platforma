@@ -12,7 +12,6 @@ import {
   TEMPLATE_HANDLES_MAX,
 } from "./project-template";
 import {
-  centralRegistryTemplateProvider,
   createdBlocks,
   createProjectFromTemplate,
   LIST_TEMPLATES_DEFAULT_LIMIT,
@@ -213,13 +212,12 @@ export function registerProjectTools(server: ToolRegistrar, ctx: ToolContext): v
             return await ml.templateList.awaitStableValue();
           },
           templateDocument: async (id) => (await ml.getTemplateData(id)).document,
-          blockPackProvider: async () =>
-            (await ctx.callbacks.templateBlockPackProvider?.()) ??
-            centralRegistryTemplateProvider(ml, ctx.logger),
-          createProject: (label) => ml.createProject({ label }),
-          applyTemplateToProject: (id, document, provider, options) =>
-            ml.applyTemplateToProject(id, document, provider, { ...options, author }),
-          deleteProject: (id) => ml.deleteProject(id),
+          blockPackProvider: ctx.callbacks.templateBlockPackProvider,
+          createProjectFromTemplateDocument: (document, label, provider, options) =>
+            ml.createProjectFromTemplateDocument(document, label, provider, {
+              ...options,
+              author,
+            }),
           createProjectFromTemplate: (id, label, provider, options) =>
             ml.createProjectFromTemplate(id, label, provider, { ...options, author }),
           onProjectCreated: ctx.callbacks.onProjectCreated,

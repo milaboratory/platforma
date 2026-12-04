@@ -140,6 +140,34 @@ test("an entry nothing can resolve creates no project, and every entry is report
   });
 });
 
+test("a template document an entry of which nothing can resolve creates no project", async () => {
+  await withMl(async (ml) => {
+    const outcome = await ml.createProjectFromTemplateDocument(
+      documentOf(entry("a"), entry("b")),
+      "From a file",
+      resolvesNothing(),
+    );
+
+    if (outcome.ok) throw new Error("a document nothing can resolve must not apply");
+    expect(outcome.problems.map((p) => p.entryId)).toStrictEqual(["a", "b"]);
+    expect(await ml.projectList.awaitStableValue()).toStrictEqual([]);
+  });
+});
+
+test("a template document whose registries fail creates no project, and the error goes on", async () => {
+  await withMl(async (ml) => {
+    const unreachable: BlockPackProvider = {
+      ...resolvesNothing(),
+      byKind: () => Promise.reject(new Error("registry unreachable")),
+    };
+
+    await expect(
+      ml.createProjectFromTemplateDocument(documentOf(entry("a")), "From a file", unreachable),
+    ).rejects.toThrow("registry unreachable");
+    expect(await ml.projectList.awaitStableValue()).toStrictEqual([]);
+  });
+});
+
 test("a template holding a block from a folder on this machine is shared like any other", async () => {
   await withMl(async (ml) => {
     const document = documentOf(entry("a"), entry("b", LOCAL_FOLDER));

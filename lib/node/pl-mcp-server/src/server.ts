@@ -73,9 +73,9 @@ export interface PlMcpServerCallbacks {
   ) => Promise<unknown>;
   /**
    * Where the blocks of a template come from (create_project_from_template): the block registries
-   * the application reads, as its own Create Project from Template reads them. Asked once per
+   * the application reads, the provider its own Create Project from Template uses. Asked once per
    * call, so a change of the application's registries counts from the next call. Without it,
-   * kinds are resolved in the central block registry.
+   * create_project_from_template creates nothing and says it is not available.
    */
   templateBlockPackProvider?: () => Promise<BlockPackProvider>;
 }
@@ -199,7 +199,6 @@ export class PlMcpServer {
       projectHolder,
       callsInFlight: (projectId) => this.holds.callsInFlight(projectId),
       callbacks: this.callbacks,
-      logger: options.logger,
       getAuthorMarker: authorMarkerSource(instanceId),
     };
   }
