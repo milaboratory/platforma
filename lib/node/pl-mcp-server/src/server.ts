@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { randomUUID } from "node:crypto";
 import type { MiLogger } from "@milaboratories/helpers";
 import { asProjectHolder } from "@milaboratories/pl-middle-layer";
-import type { MiddleLayer, Project } from "@milaboratories/pl-middle-layer";
+import type { BlockPackProvider, MiddleLayer, Project } from "@milaboratories/pl-middle-layer";
 import type { BlockId, Branded, ProjectId } from "@milaboratories/pl-model-common";
 import { version } from "../package.json";
 import { AgentTables, projectHoldsWithTables } from "./agent-tables";
@@ -71,6 +71,13 @@ export interface PlMcpServerCallbacks {
     name: string,
     version: string,
   ) => Promise<unknown>;
+  /**
+   * Where the blocks of a template come from (create_project_from_template): the block registries
+   * the application reads, as its own Create Project from Template reads them. Asked once per
+   * call, so a change of the application's registries counts from the next call. Without it,
+   * kinds are resolved in the central block registry.
+   */
+  templateBlockPackProvider?: () => Promise<BlockPackProvider>;
 }
 
 export interface ServerConnection {
@@ -192,6 +199,7 @@ export class PlMcpServer {
       projectHolder,
       callsInFlight: (projectId) => this.holds.callsInFlight(projectId),
       callbacks: this.callbacks,
+      logger: options.logger,
       getAuthorMarker: authorMarkerSource(instanceId),
     };
   }

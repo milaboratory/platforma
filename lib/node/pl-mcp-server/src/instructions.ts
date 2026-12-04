@@ -12,7 +12,7 @@ export const SERVER_INSTRUCTIONS = `Platforma Desktop: build and run data analys
 
 Order of work:
 1. Connection: get_connection_status. If not connected: list_connections, then connect_to_server.
-2. Project: list_projects finds a project, create_project makes a new one. Every tool that works on a project takes its projectId.
+2. Project: list_projects finds a project, create_project makes a new one. create_project_from_template makes one with a template's blocks (a file, or list_templates). Every tool that works on a project takes its projectId.
 3. Add blocks: list_available_blocks finds a block; add_block adds it, with params to configure it at creation (get_block_contract shows the params a kind accepts), or bare, in its default state. Add blocks in the order the data flows.
 4. Configure a block: get_block_params reads its kind's params; write them whole with set_block_params. For what params do not cover (view state, plugin data, blocks with no params), or when set_block_params refuses: read the data with get_block_state and write it whole with set_block_data. Both writes wait for the outputs to settle and return the block's readiness. A block's choices for its inputs (datasets, columns of blocks above) are in its outputs: get_block_outputs; get_column_values lists a column's values.
    From scratch: add the block bare, read its option outputs, copy the references you need into its params or data. A block offers a result of a block above only once it exists, some only after a run: if an option is missing, run the block above first (run_block, await_block_done). Params and data can name things differently: read the data before writing it.
