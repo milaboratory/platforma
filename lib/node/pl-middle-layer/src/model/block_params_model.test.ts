@@ -16,6 +16,7 @@ import { blockParamsModel } from "./block_params_model";
 
 const DERIVE = BlockStorageFacadeCallbacks.InitializationParamsDerive;
 const INIT = BlockStorageFacadeCallbacks.StorageInitialFromParams;
+const APPLY = BlockStorageFacadeCallbacks.StorageApplyParams;
 
 /** `templateParams`: the threshold, nothing of the view state. */
 const deriveBody = `(storageJson) => {
@@ -34,6 +35,23 @@ const initBody = `(paramsJson) => {
       __data: { threshold: params.threshold, view: { sort: "asc" } },
       __pluginRegistry: {},
       __plugins: {},
+    }),
+  };
+}`;
+
+/**
+ * `applyParams`: the threshold onto the data, the rest kept; the kind's check as in `init`; data
+ * at another version than v3 refused.
+ */
+const applyBody = `(storageJson, paramsJson) => {
+  const storage = JSON.parse(storageJson);
+  const params = JSON.parse(paramsJson);
+  if (storage.__dataVersion !== "v3") return { error: "the data waits for a migration" };
+  if (typeof params.threshold !== "number") return { error: "threshold must be a number" };
+  return {
+    storageJson: JSON.stringify({
+      ...storage,
+      __data: { ...storage.__data, threshold: params.threshold },
     }),
   };
 }`;
@@ -123,6 +141,49 @@ describe("blockParamsModel", () => {
     expect(
       blockParamsModel(helper, blockId, configWith({ [DERIVE]: deriveBody })).givesParams,
     ).toBe(false);
+  });
+
+  test("applyParams puts the params onto the given data and keeps the rest", () => {
+    const model = blockParamsModel(
+      helper,
+      blockId,
+      configWith({ [DERIVE]: deriveBody, [INIT]: initBody, [APPLY]: applyBody }),
+    );
+    expect(model.appliesParams).toBe(true);
+    expect(
+      model.applyParams(
+        { dataVersion: "v3", data: { threshold: 5, view: { sort: "desc" } } },
+        { threshold: 2 },
+      ),
+    ).toEqual({ value: { dataVersion: "v3", data: { threshold: 2, view: { sort: "desc" } } } });
+  });
+
+  test("applyParams answers the block's refusals as errors", () => {
+    const model = blockParamsModel(
+      helper,
+      blockId,
+      configWith({ [DERIVE]: deriveBody, [INIT]: initBody, [APPLY]: applyBody }),
+    );
+    const data = { dataVersion: "v3", data: { threshold: 5 } };
+    expect(model.applyParams(data, { threshold: "high" }).error?.message).toContain(
+      "threshold must be a number",
+    );
+    expect(
+      model.applyParams({ ...data, dataVersion: "v2" }, { threshold: 1 }).error?.message,
+    ).toContain("waits for a migration");
+  });
+
+  test("a model without the applyParams callback does not apply params", () => {
+    const model = blockParamsModel(
+      helper,
+      blockId,
+      configWith({ [DERIVE]: deriveBody, [INIT]: initBody }),
+    );
+    expect(model.givesParams).toBe(true);
+    expect(model.appliesParams).toBe(false);
+    expect(
+      model.applyParams({ dataVersion: "v3", data: {} }, { threshold: 1 }).error?.message,
+    ).toContain("does not put params onto its data itself");
   });
 
   test("a block on block API 1 is refused", () => {

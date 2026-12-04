@@ -368,8 +368,19 @@ function init(p: unknown): VersionedBlockData {
   };
 }
 
+/** `ResultOrError` of a model call that may throw. */
+function attempt<T>(fn: () => T): { value: T; error?: undefined } | { error: Error } {
+  try {
+    return { value: fn() };
+  } catch (e: unknown) {
+    return { error: e instanceof Error ? e : new Error(String(e)) };
+  }
+}
+
 const testModel: BlockParamsModel = {
   givesParams: true,
+  appliesParams: false,
+  applyParams: () => ({ error: new Error("this block does not apply params") }),
   paramsOf: ({ data: d }) => {
     try {
       return { value: templateParams(d) };
@@ -439,6 +450,78 @@ function paramsOf(d: Data) {
   const p = templateParams(d);
   if (!isPlainObject(p)) throw new Error("params are an object");
   return p;
+}
+
+/**
+ * `applyParams` of the test block: the params onto live data, the rest kept. A list element keeps
+ * its colour by `id`, a file preset stays when the params name none.
+ */
+function applyParamsOf(d: Data, p: unknown): Data {
+  const fresh = dataOfTest(init(p).data);
+  if (!isPlainObject(p)) throw new Error("not the test block's params");
+  const colours = new Map(d.groups.map((g) => [g.id, g.color]));
+  return {
+    ...d,
+    threshold: fresh.threshold,
+    groups: fresh.groups.map((g) => ({ ...g, color: colours.get(g.id) ?? g.color })),
+    preset: isPlainObject(p.preset) ? fresh.preset : d.preset,
+    ...(fresh.memGB !== undefined ? { memGB: fresh.memGB } : {}),
+  };
+}
+
+/** The test block with `applyParams`; `dataOf` is `applyParams(defaults, params)`. */
+function applyingModel(apply: (d: Data, p: unknown) => Data = applyParamsOf): {
+  model: BlockParamsModel;
+  calls: { dataOf: number; applyParams: number };
+} {
+  const calls = { dataOf: 0, applyParams: 0 };
+  const model: BlockParamsModel = {
+    givesParams: true,
+    appliesParams: true,
+    paramsOf: testModel.paramsOf,
+    dataOf: (p) => {
+      calls.dataOf++;
+      return attempt(() => ({ dataVersion: "v2", data: apply(defaultData(), p) }));
+    },
+    applyParams: ({ dataVersion, data: d }, p) => {
+      calls.applyParams++;
+      if (dataVersion !== "v2") return { error: new Error("the data waits for a migration") };
+      return attempt(() => ({ dataVersion: "v2", data: apply(dataOfTest(d), p) }));
+    },
+  };
+  return { model, calls };
+}
+
+/** `init` of the test block without params, as data. */
+function defaultData(): Data {
+  return data({ groups: [], view: { sort: "none" } });
+}
+
+/** `d` as the test block's data, or a throw. */
+function dataOfTest(d: unknown): Data {
+  if (
+    !isPlainObject(d) ||
+    !Array.isArray(d.groups) ||
+    !isPlainObject(d.preset) ||
+    !isPlainObject(d.view)
+  )
+    throw new Error("not the test block's data");
+  return data({
+    threshold: d.threshold,
+    groups: d.groups.filter(
+      (g: unknown): g is Data["groups"][number] =>
+        isPlainObject(g) &&
+        typeof g.id === "string" &&
+        typeof g.label === "string" &&
+        typeof g.color === "string",
+    ),
+    preset:
+      d.preset.type === "file" && typeof d.preset.file === "string"
+        ? { type: "file", file: d.preset.file }
+        : { type: "name", name: typeof d.preset.name === "string" ? d.preset.name : "" },
+    view: { sort: typeof d.view.sort === "string" ? d.view.sort : "" },
+    ...(typeof d.memGB === "number" ? { memGB: d.memGB } : {}),
+  });
 }
 
 describe("set_block_params", () => {
@@ -625,5 +708,121 @@ describe("set_block_params", () => {
       input({ blockId: asBlockId("nope"), params: {} }),
     );
     expect(errorText(result)).toContain("Block nope not found");
+  });
+});
+
+describe("set_block_params with a block that declares applyParams", () => {
+  test("the block puts the params onto its data and keeps the rest", async () => {
+    const ours = data({ memGB: 4, view: { sort: "desc" } });
+    const { model, calls } = applyingModel();
+    const { project, writes } = stubProject(storage(ours), { model: async () => model });
+    const p1 = { ...paramsOf(ours), threshold: 2, groups: [{ id: "g2", label: "Second" }] };
+    const result = await writeBlockParams(project, author, input({ params: p1 }));
+    expect(unchanged(result)).toBe(false);
+    expect(calls.applyParams).toBe(1);
+    expect(writes).toEqual([
+      {
+        operation: "update-block-data",
+        value: { ...ours, threshold: 2, groups: [{ id: "g2", label: "Second", color: "blue" }] },
+      },
+    ]);
+  });
+
+  test("an update expression runs over the current params", async () => {
+    const { model } = applyingModel();
+    const { project, writes } = stubProject(storage(data({ threshold: 3 })), {
+      model: async () => model,
+    });
+    const result = await writeBlockParams(
+      project,
+      author,
+      input({ update: "({ ...params, threshold: params.threshold * 2 })" }),
+    );
+    expect(unchanged(result)).toBe(false);
+    expect(writes[0].value).toEqual(data({ threshold: 6 }));
+  });
+
+  test("a block's own params write nothing", async () => {
+    const { model } = applyingModel();
+    const { project, writes } = stubProject(storage(data()), { model: async () => model });
+    const result = await writeBlockParams(project, author, input({ params: paramsOf(data()) }));
+    expect(unchanged(result)).toBe(true);
+    expect(writes).toEqual([]);
+  });
+
+  test("an applyParams that does not give its params back is refused", async () => {
+    // This block keeps the old threshold when the data is sorted descending.
+    const { model } = applyingModel((d, p) => {
+      const next = applyParamsOf(d, p);
+      return d.view.sort === "desc" ? { ...next, threshold: d.threshold } : next;
+    });
+    const ours = data({ view: { sort: "desc" } });
+    const { project, writes } = stubProject(storage(ours), { model: async () => model });
+    const text = errorText(
+      await writeBlockParams(
+        project,
+        author,
+        input({ params: { ...paramsOf(ours), threshold: 9 } }),
+      ),
+    );
+    expect(text).toContain("applyParams does not give its params back");
+    expect(text).toContain("threshold");
+    expect(text).toContain("Nothing was changed");
+    expect(writes).toEqual([]);
+  });
+
+  test("params the block rejects are refused in the block's words", async () => {
+    const { model } = applyingModel();
+    const { project, writes } = stubProject(storage(data()), { model: async () => model });
+    const text = errorText(
+      await writeBlockParams(
+        project,
+        author,
+        input({ params: { ...paramsOf(data()), threshold: "high" } }),
+      ),
+    );
+    expect(text).toContain("threshold must be a number");
+    expect(writes).toEqual([]);
+  });
+
+  test("an applyParams that fails on the current data is refused", async () => {
+    const { model } = applyingModel((d, p) => {
+      if (d.view.sort === "desc") throw new Error("cannot read this view");
+      return applyParamsOf(d, p);
+    });
+    const { project, writes } = stubProject(storage(data({ view: { sort: "desc" } })), {
+      model: async () => model,
+    });
+    const text = errorText(
+      await writeBlockParams(project, author, input({ params: paramsOf(data()) })),
+    );
+    expect(text).toContain("applyParams could not put these params onto its data");
+    expect(text).toContain("cannot read this view");
+    expect(writes).toEqual([]);
+  });
+
+  test("the merge path still serves a block without applyParams", async () => {
+    // The same write conflicts in the merge and is served by a block that applies params.
+    const ours = data({ preset: { type: "file", file: "preset.json" } });
+    const { project, writes } = stubProject(storage(ours));
+    const text = errorText(
+      await writeBlockParams(
+        project,
+        author,
+        input({ params: { ...paramsOf(ours), preset: { type: "name", name: "other" } } }),
+      ),
+    );
+    expect(text).toContain("preset.name");
+    expect(writes).toEqual([]);
+
+    const { model } = applyingModel();
+    const applied = stubProject(storage(ours), { model: async () => model });
+    const result = await writeBlockParams(
+      applied.project,
+      author,
+      input({ params: { ...paramsOf(ours), preset: { type: "name", name: "other" } } }),
+    );
+    expect(unchanged(result)).toBe(false);
+    expect(applied.writes[0].value).toEqual(data({ preset: { type: "name", name: "other" } }));
   });
 });

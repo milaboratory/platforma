@@ -16,10 +16,10 @@ export type VersionedBlockData = {
 };
 
 /**
- * A block's model as two functions between its kind's initialization params and its data: the
- * data model's `init(params)` and its inverse `templateParams(data)`. Both run the block's own
- * model code in the VM, each call on its own; no block is created and nothing is read from or
- * written to the project.
+ * A block's model as functions between its kind's initialization params and its data: the data
+ * model's `init(params)`, its inverse `templateParams(data)` and, when the block declares it,
+ * `applyParams(data, params)`. Each runs the block's own model code in the VM, each call on its
+ * own; no block is created and nothing is read from or written to the project.
  */
 export interface BlockParamsModel {
   /**
@@ -40,6 +40,20 @@ export interface BlockParamsModel {
    * as they are: they name blocks of this project.
    */
   dataOf(params: unknown): ResultOrError<VersionedBlockData>;
+
+  /**
+   * Whether the block declares `applyParams`, putting its params onto live data
+   * itself. For such a block {@link dataOf} is `applyParams(defaults, params)`.
+   */
+  readonly appliesParams: boolean;
+
+  /**
+   * `applyParams(data, params)`: `data` with `params` put onto it by the block's own model, after
+   * the kind's parser has accepted them, with the version of the data model it is in. The model
+   * refuses data at another version than its current one, the version {@link dataOf} produces.
+   * A model that does not apply params ({@link appliesParams} false) answers with an error.
+   */
+  applyParams(data: VersionedBlockData, params: unknown): ResultOrError<VersionedBlockData>;
 }
 
 /** No template entries: live params already name the blocks of the project. */
@@ -76,6 +90,18 @@ export function blockParamsModel(
 
     dataOf: (params) => {
       const storage = helper.getInitialStorageFromParamsInVM(config, params, NO_BLOCK_IDS);
+      if (storage.error !== undefined) return storage;
+      return parseVersionedData(storage.value);
+    },
+
+    appliesParams: callbacks[BlockStorageFacadeCallbacks.StorageApplyParams] !== undefined,
+
+    applyParams: ({ dataVersion, data }, params) => {
+      const storage = helper.applyParamsInVM(
+        config,
+        JSON.stringify(createBlockStorage(data, dataVersion)),
+        params,
+      );
       if (storage.error !== undefined) return storage;
       return parseVersionedData(storage.value);
     },
