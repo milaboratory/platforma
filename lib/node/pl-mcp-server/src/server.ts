@@ -28,26 +28,10 @@ import { registerDataQueryTools } from "./tools/data-query";
 import { registerFileTools } from "./tools/files";
 import { registerResultPoolTools } from "./tools/result-pool";
 import { pendingUploadsOfProject } from "./tools/imports";
-import { registerScreenshotTool } from "./tools/screenshot";
-import { registerUIInteractionTools } from "./tools/ui-interaction";
 
 export interface PlMcpServerCallbacks {
   onProjectCreated?: (projectId: ProjectId) => void | Promise<void>;
   onProjectDeleted?: (projectId: ProjectId) => void | Promise<void>;
-  /** Capture the current application window as a PNG screenshot. Returns base64-encoded PNG. */
-  captureScreenshot?: () => Promise<string>;
-  /** Send an input event to the application window. */
-  sendInputEvent?: (event: unknown) => Promise<void>;
-  /**
-   * Execute JavaScript in a renderer and return the result.
-   * With no `target`, runs in the topmost webContents (usually the main app).
-   * With `target`, runs in the specified block's webview (where `window.platforma` is
-   * exposed) — the block must already be loaded (e.g. via `select_block`).
-   */
-  executeJavaScript?: (
-    code: string,
-    target?: { projectId: ProjectId; blockId: BlockId },
-  ) => Promise<unknown>;
   /** List available blocks from all configured registries. */
   listAvailableBlocks?: (query?: string) => Promise<unknown[]>;
   /** Show a block to the user: the application's window navigates to it. */
@@ -390,6 +374,4 @@ function registerAllTools(tools: ToolRegistrar, ctx: ToolContext): void {
   registerDataQueryTools(tools, ctx);
   registerFileTools(tools, ctx);
   registerResultPoolTools(tools, ctx);
-  registerScreenshotTool(tools, ctx);
-  registerUIInteractionTools(tools, ctx);
 }

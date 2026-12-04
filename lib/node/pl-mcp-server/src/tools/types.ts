@@ -120,13 +120,6 @@ export const hints = {
     idempotentHint: true,
     openWorldHint: false,
   },
-  /** Acts on the application window or runs given code: the effect depends on what it hits. */
-  unpredictable: {
-    readOnlyHint: false,
-    destructiveHint: true,
-    idempotentHint: false,
-    openWorldHint: false,
-  },
 } as const satisfies Record<string, ToolHints>;
 
 /** How long one driver read of a tool (a table, a column's values, a file) may take. */

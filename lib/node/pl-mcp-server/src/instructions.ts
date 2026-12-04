@@ -27,5 +27,4 @@ Rules:
 - Changing a block's params or data can make its results, and those of blocks that read them, stale until they run again.
 - Waits are bounded: one that runs out returns what is still pending (timedOut or settled: false), not an error; call again.
 - Only blocks on the current block API can be added or written.
-- select_block shows a block to the user in the application; use it only when the user asks.
-- capture_screenshot, click, type_text, press_key, scroll and execute_js drive the application window, for testing it; configuring and running blocks does not need them.`;
+- select_block shows a block to the user in the application; use it only when the user asks. This server does not drive the application window.`;

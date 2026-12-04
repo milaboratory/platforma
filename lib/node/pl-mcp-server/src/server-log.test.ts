@@ -135,7 +135,7 @@ describe("a call that succeeds", () => {
       ],
     };
 
-    await log.run("capture_screenshot", {}, returning(result));
+    await log.run("read_file", {}, returning(result));
     await log.run("ping", undefined, returning("not a tool result"));
 
     const [first, second] = at("info").map(parse);

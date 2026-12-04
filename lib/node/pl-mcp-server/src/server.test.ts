@@ -182,27 +182,20 @@ describe.each(eras)("to a $era client", (era) => {
 
     test("destructive tools", () => {
       expect(namesWhere((tool) => tool.annotations?.destructiveHint)).toEqual([
-        "click",
         "delete_project",
-        "execute_js",
-        "press_key",
         "remove_block",
         "reorder_blocks",
         "run_block",
         "set_block_data",
         "set_block_params",
         "stop_block",
-        "type_text",
         "update_block",
         "update_blocks",
       ]);
     });
 
     test("open-world tools", () => {
-      expect(namesWhere((tool) => tool.annotations?.openWorldHint)).toEqual([
-        "connect_to_server",
-        "execute_js",
-      ]);
+      expect(namesWhere((tool) => tool.annotations?.openWorldHint)).toEqual(["connect_to_server"]);
     });
   });
 
@@ -212,13 +205,10 @@ describe.each(eras)("to a $era client", (era) => {
     expect(tools.map((tool) => tool.name).toSorted()).toEqual([
       "add_block",
       "await_block_done",
-      "capture_screenshot",
-      "click",
       "connect_to_server",
       "create_project",
       "delete_project",
       "disconnect",
-      "execute_js",
       "export_project_template",
       "get_app_log",
       "get_block_action_context",
@@ -241,18 +231,15 @@ describe.each(eras)("to a $era client", (era) => {
       "list_pool_columns",
       "list_projects",
       "ping",
-      "press_key",
       "query_table",
       "read_file",
       "remove_block",
       "reorder_blocks",
       "run_block",
-      "scroll",
       "select_block",
       "set_block_data",
       "set_block_params",
       "stop_block",
-      "type_text",
       "update_block",
       "update_blocks",
     ]);
@@ -676,7 +663,7 @@ describe("stopping the server", () => {
     });
     const callbacks: PlMcpServerCallbacks = {
       // A tool that never answers, as a wait for a block that never finishes would.
-      captureScreenshot: () => {
+      readAppLog: () => {
         reached();
         return new Promise<string>(() => {});
       },
@@ -687,7 +674,7 @@ describe("stopping the server", () => {
       await busy.start();
       client = await connect(busy, era);
 
-      const call = client.callTool({ name: "capture_screenshot", arguments: {} });
+      const call = client.callTool({ name: "get_app_log", arguments: {} });
       const callFailed = call.then(
         () => false,
         () => true,

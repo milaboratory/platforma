@@ -1,42 +1,38 @@
 # Platforma MCP Server
 
-MCP (Model Context Protocol) server that enables AI assistants to interact with the Platforma Desktop App. It exposes tools for project management, block control, UI interaction, screenshot capture, and data queries through the standardized MCP interface.
+MCP (Model Context Protocol) server that enables AI assistants to interact with the Platforma Desktop App. It exposes tools for project management, block control and data queries through the standardized MCP interface. It does not drive the application window: no screenshots, clicks, typing or JavaScript in the renderer. `select_block` only shows a block to the user.
 
 ## Capabilities
 
-| Tool group         | What it does                                                     |
-| ------------------ | ---------------------------------------------------------------- |
-| **Connection**     | Connect/disconnect to a running Platforma backend server         |
-| **Projects**       | List, open, and manage projects                                  |
-| **Blocks**         | Add blocks, read block state, configure inputs/arguments         |
-| **UI interaction** | Click, type, scroll, and send keyboard events to the desktop app |
-| **Screenshots**    | Capture window screenshots (full composited or per-WebContents)  |
-| **Data query**     | Query PColumn data and result pool contents                      |
-| **Logs**           | Retrieve application logs                                        |
-| **Sandbox**        | Execute JavaScript in the app's renderer process                 |
+| Tool group     | What it does                                             |
+| -------------- | -------------------------------------------------------- |
+| **Connection** | Connect/disconnect to a running Platforma backend server |
+| **Projects**   | List, open, and manage projects                          |
+| **Blocks**     | Add blocks, read block state, configure inputs/arguments |
+| **Data query** | Query PColumn data and result pool contents              |
+| **Logs**       | Retrieve application logs                                |
 
 ## How It Works
 
-The MCP server runs as a worker process inside the Platforma Desktop App (Electron). It communicates with the main process via IPC and exposes tools over the MCP protocol (stdio transport by default, HTTP also supported).
+The MCP server runs in the worker process of the Platforma Desktop App (Electron), next to the middle layer, and serves MCP over Streamable HTTP on `127.0.0.1` at a secret path (protocol revision 2026-07-28; 2025-era clients are served statelessly). Projects are reached through the middle layer, shared with the app's tabs; for what the app owns (connections, block listing, the app log, showing a block) the server calls callbacks the app provides.
 
 ```
-Claude Code  ──MCP──▶  pl-mcp-server (worker)  ──IPC──▶  Desktop App (main process)
-                                                           ├── Main window
-                                                           ├── Block view
-                                                           └── Modals
+Claude Code  ──MCP over HTTP──▶  pl-mcp-server (worker)  ──▶  middle layer  ──▶  Platforma backend
+                                          │
+                                          └──callbacks──▶  Desktop App: connections, block listing, app log, select_block
 ```
 
 ## Connecting From Claude Code
 
 1. **Start the Platforma Desktop App and enable MCP** — the MCP server feature marked as Alpha for now. To enable it open Settings, scroll down to the bottom, enable checkbox "Enable MCP Server". Then copy MCP Server URL.
 
-2. **Add the MCP server to Claude Code** by creating or editing `.claude/settings.json` (don't forget to change the MCP URL):
+2. **Add the MCP server to Claude Code** with `claude mcp add --transport http pl <MCP Server URL>`, or in `.mcp.json` at the project root (keep the URL's token out of version control):
 
    ```json
    {
      "mcpServers": {
        "pl": {
-         "type": "sse",
+         "type": "http",
          "url": "http://127.0.0.1:4200/<!!CHANGE ME!!>/mcp"
        }
      }
@@ -76,12 +72,6 @@ Claude Desktop App uses stdio transport, so it cannot connect to the HTTP MCP en
 
 There is a `mcp-desktop-testing` skill for Claude in ecosystem overlay. Should be found and used automatically if overlay enabled.
 
-## Coordinate System
-
-The desktop app uses Electron with potentially multiple WebContents layers. Screenshots are captured in **device pixels** (2x on Retina displays), while input events use **CSS pixels**.
-
-To click on an element visible in a screenshot: divide the screenshot pixel coordinates by the device pixel ratio (typically 2 on macOS Retina).
-
 ## Log
 
 Give the server a logger (`PlMcpServerOptions.logger`, the `MiLogger` of the middle layer) and it writes what it does; without one it writes nothing. Every entry is one string that starts with its kind and continues with `key=value` fields; a value that is not a plain token is written as a JSON string.
@@ -105,7 +95,7 @@ mcp-call call=mcp-1a2b3c4d#57 tool=set_block_data project=NG:0x35B1EB block=0b6d
 - `call`: the id of the server instance (also the author id of the writes it makes) and the number of the call. The other lines about the same call carry the same id.
 - `project`, `block`: the `projectId` and `blockId` arguments, when the call has them.
 - `argsBytes`: the size of the arguments as JSON, in bytes.
-- `resultBytes`: the size of the content of the result: the UTF-8 bytes of its texts plus the length of its base64 data (images, binary resources). The JSON around the content is not counted. 0 when the handler threw.
+- `resultBytes`: the size of the content of the result: the UTF-8 bytes of its texts plus the length of its base64 data (binary resources). The JSON around the content is not counted. 0 when the handler threw.
 - `outcome`: `ok`, `error` (the handler returned `isError: true`) or `thrown`.
 - `inflight`: other calls that were being served when this one started.
 - `txConflictsDuring`: commit conflicts of the backend client between the start and the end of the call. The client counts them for all its work, so calls in flight at the same time report the same conflicts. Absent without a backend.
