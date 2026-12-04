@@ -173,8 +173,8 @@ async function resolveHandlesInValue(
  * Replaces every PFrame or PTable summary of `outputs` (output key → resolved value) whose handle
  * an earlier one already summed up with `{ sameAs: "<path>" }`, the path to that first summary in
  * `outputs`, written as a JavaScript accessor: `main.table`, `list[0]`, `["a key"].x`. Outputs are
- * walked in their order, values depth-first. A block often gives the same table in two outputs
- * (D-025): each summary is then given once, and every repeat names the one it repeats.
+ * walked in their order, values depth-first. A block often gives the same table in two outputs:
+ * each summary is then given once, and every repeat names the one it repeats.
  */
 export function dedupeHandleSummaries(outputs: Record<string, unknown>): Record<string, unknown> {
   const firstSeen = new Map<string, string>();

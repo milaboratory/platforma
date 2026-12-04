@@ -45,7 +45,7 @@ export interface ProjectHoldsOptions<P = unknown> {
   onEnded?: (id: ProjectId) => void;
   /**
    * Asked when the idle time of a kept hold is over: how much work the project still does that
-   * needs it loaded (Q-002: files to upload). A count over 0 keeps the hold for another idle time;
+   * needs it loaded (files to upload). A count over 0 keeps the hold for another idle time;
    * 0, or a failed check, gives it back.
    */
   pendingWork?: (id: ProjectId, project: P) => Promise<PendingWork>;
@@ -83,8 +83,8 @@ type Kept<P> = {
  * every call. A kept hold the middle layer ends (the project was deleted, the middle layer closed)
  * is forgotten.
  *
- * When the idle time is over and the project still has work that needs it loaded (Q-002: files
- * being uploaded, which stop when the project is unloaded), the hold is kept for another idle
+ * When the idle time is over and the project still has work that needs it loaded (files being
+ * uploaded, which stop when the project is unloaded), the hold is kept for another idle
  * time, as long as the work makes progress: after
  * {@link ProjectHoldsOptions.maxIdleWithoutProgress} idle times in a row without any, it is given
  * back.

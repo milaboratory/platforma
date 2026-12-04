@@ -195,7 +195,7 @@ describe("ProjectHolds", () => {
     expect(source.live.size).toBe(0);
   });
 
-  describe("while the project has pending work (Q-002)", () => {
+  describe("while the project has pending work", () => {
     let pending: Map<ProjectId, number>;
     let bytes: Map<ProjectId, number>;
     let checks: ProjectId[];

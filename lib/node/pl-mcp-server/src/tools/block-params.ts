@@ -87,7 +87,7 @@ const setBlockParamsInput = z.object({
 export type SetBlockParamsInput = z.infer<typeof setBlockParamsInput>;
 
 /**
- * Writes a block's configuration as its kind's params (D-040, Q-047, D-045). A block whose model
+ * Writes a block's configuration as its kind's params. A block whose model
  * declares `applyParams` puts the new params `p1` onto its current data itself. For any other
  * block the new data is a three-way merge ({@link mergeThreeWay}): base `init(p0)` from the current
  * params `p0 = templateParams(data)`, theirs `init(p1)` from the new params, ours the current data.
@@ -231,7 +231,7 @@ async function mergeParams(
 
 /**
  * The data a block that declares `applyParams` writes: `applyParams(current, p1)`, by the block's
- * own model (D-045), which refuses params the kind rejects and data waiting for a migration.
+ * own model, which refuses params the kind rejects and data waiting for a migration.
  * Refused too when the new data does not give back the params `init(p1)` gives.
  */
 function appliedParams(
