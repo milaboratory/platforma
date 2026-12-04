@@ -1,5 +1,5 @@
 ---
-"@milaboratories/package-builder-lib": patch
+"@platforma-sdk/package-builder-lib": patch
 ---
 
 The conda Dockerfile retries the yq download after a failed TLS handshake.
