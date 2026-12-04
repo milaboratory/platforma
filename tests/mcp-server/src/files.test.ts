@@ -170,7 +170,7 @@ function projectLines(log: LoggedLine[], kind: string, projectId: string): strin
 }
 
 test(
-  "an upload started by an agent finishes with no further calls: the hold is kept while it runs (Q-002)",
+  "an upload started by an agent finishes with no further calls: the hold is kept while it runs",
   { timeout: 300_000 },
   async () => {
     await withTempFolder(async (dir) => {
@@ -209,7 +209,7 @@ test(
           expect(ml.projectHolders(projectId)).toEqual([]);
           expect(ml.isProjectOpened(projectId)).toBe(false);
           console.info(
-            `Q-002: ${keeps.length} keep line(s) before the release:\n${keeps.join("\n")}\n${release}`,
+            `${keeps.length} keep line(s) before the release:\n${keeps.join("\n")}\n${release}`,
           );
 
           // Back again: the upload is complete and the block done.

@@ -182,8 +182,8 @@ export class PlMcpServer {
       holder: projectHolder,
       idleMs: options.projectIdleReleaseMs ?? DEFAULT_PROJECT_IDLE_RELEASE_MS,
       onRelease: (projectId, reason) => this.log?.projectReleased(projectId, reason),
-      // Q-002: an upload runs only while its project is loaded, so a project with files still
-      // uploading stays held after the agent's last call, while the uploads move.
+      // An upload runs only while its project is loaded, so a project with files still uploading
+      // stays held after the agent's last call, while the uploads move.
       pendingWork: async (_projectId, project) => {
         const uploads = await pendingUploadsOfProject(project);
         return { count: uploads.count, progress: uploads.bytesProcessed };

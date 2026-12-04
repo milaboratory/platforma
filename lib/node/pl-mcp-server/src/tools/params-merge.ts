@@ -15,7 +15,7 @@ const ABSENT: unique symbol = Symbol("absent");
 type Slot = unknown;
 
 /**
- * Three-way merge of a block's data for set_block_params (D-040, Q-047): `base` is the data the
+ * Three-way merge of a block's data for set_block_params: `base` is the data the
  * block's model builds from the current params, `theirs` the data it builds from the new params,
  * `ours` the block's current data.
  *

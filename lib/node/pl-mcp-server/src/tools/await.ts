@@ -20,7 +20,7 @@ import { errorResult, hints, textResult, timedOutResult, transformFailedResult }
 
 /**
  * The default wait of `await_block_done`, in milliseconds: under the 60 s after which common MCP
- * clients give up on a request (D-018).
+ * clients give up on a request.
  */
 export const AWAIT_DEFAULT_MS = 50_000;
 /** The shortest wait `await_block_done` takes. */

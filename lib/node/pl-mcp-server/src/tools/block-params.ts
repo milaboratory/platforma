@@ -20,6 +20,7 @@ import {
   type BlockDataProject,
   type ComputeNext,
   DEFAULT_EXPRESSION_TIMEOUT,
+  type ImportHandleChecker,
   refuse,
   settleAfterChange,
   type WriteOutcome,
@@ -86,8 +87,19 @@ const setBlockParamsInput = z.object({
 /** Input of the `set_block_params` tool. */
 export type SetBlockParamsInput = z.infer<typeof setBlockParamsInput>;
 
+/** The arguments of {@link writeBlockParams}. */
+export type WriteBlockParamsArgs = {
+  project: BlockParamsProject;
+  /** The author marker the write carries. */
+  author: AuthorMarker;
+  /** The tool's input, without the project and the wait. */
+  input: Omit<SetBlockParamsInput, "projectId" | "wait" | "timeout">;
+  /** When given, the import handles the new data adds must check out. */
+  importHandles?: ImportHandleChecker;
+};
+
 /**
- * Writes a block's configuration as its kind's params (D-040, Q-047, D-045). A block whose model
+ * Writes a block's configuration as its kind's params. A block whose model
  * declares `applyParams` puts the new params `p1` onto its current data itself. For any other
  * block the new data is a three-way merge ({@link mergeThreeWay}): base `init(p0)` from the current
  * params `p0 = templateParams(data)`, theirs `init(p1)` from the new params, ours the current data.
@@ -95,13 +107,15 @@ export type SetBlockParamsInput = z.infer<typeof setBlockParamsInput>;
  * the kind rejects `p1`, the merge conflicts, or the new data does not give back the params of
  * `init(p1)`.
  *
- * The write is {@link writeBlockData}'s: one at a time per block.
+ * The write is {@link writeBlockData}'s: one at a time per block, and with `importHandles` the
+ * import handles the new data adds must check out, as for set_block_data.
  */
-export async function writeBlockParams(
-  project: BlockParamsProject,
-  author: AuthorMarker,
-  input: Omit<SetBlockParamsInput, "projectId" | "wait" | "timeout">,
-): Promise<WriteOutcome> {
+export async function writeBlockParams({
+  project,
+  author,
+  input,
+  importHandles,
+}: WriteBlockParamsArgs): Promise<WriteOutcome> {
   const { blockId, params, update, updateTimeout } = input;
   if ((params === undefined) === (update === undefined))
     return refuse(
@@ -127,7 +141,7 @@ export async function writeBlockParams(
       updateTimeout,
     });
   };
-  return await writeBlockData(project, author, { blockId, computeNext });
+  return await writeBlockData({ project, author, input: { blockId, computeNext }, importHandles });
 }
 
 /** The data set_block_params writes over `current` (at `dataVersion`), or why it writes none. */
@@ -231,7 +245,7 @@ async function mergeParams(
 
 /**
  * The data a block that declares `applyParams` writes: `applyParams(current, p1)`, by the block's
- * own model (D-045), which refuses params the kind rejects and data waiting for a migration.
+ * own model, which refuses params the kind rejects and data waiting for a migration.
  * Refused too when the new data does not give back the params `init(p1)` gives.
  */
 function appliedParams(
@@ -611,7 +625,8 @@ export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext
         "but its params leave out are written too and do not show in get_block_params " +
         "afterwards: file handles (from get_file_handles), per-sample values, resource " +
         "settings. Give files here when the kind accepts them; set_block_data only when it " +
-        "does not.\n\n" +
+        "does not. A file handle the current data does not hold yet must check out (a local " +
+        "file that exists unchanged since the handle was made), or the write is refused.\n\n" +
         "By default the call then waits (up to `timeout`) for the block's outputs to settle on " +
         "the new data, as set_block_data does; a wait that runs out is not an error.\n\n" +
         "Result: `{ ok, unchanged?, settled, waitedMs, readiness, outputs, outputsNote?, " +
@@ -622,7 +637,12 @@ export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext
     async ({ projectId, wait, timeout, ...input }, call) => {
       return await ctx.withProject(projectId, async (project) => {
         const author = ctx.getAuthorMarker();
-        const outcome = await writeBlockParams(project, author, input);
+        const outcome = await writeBlockParams({
+          project,
+          author,
+          input,
+          importHandles: ctx.requireMl().internalDriverKit.lsDriver,
+        });
         if (outcome.kind === "refused") return outcome.result;
         return textResult({
           ok: true,
