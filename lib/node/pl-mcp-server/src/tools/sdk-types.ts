@@ -6,7 +6,7 @@
 export const SDK_TYPES: Record<string, string> = {
   PlRef:
     "/** Object form of a leaf GlobalPObjectId; copy `ref` from a block's option outputs " +
-    "(get_block_outputs). */\n" +
+    "(get_block_outputs) or from list_pool_columns. */\n" +
     "type PlRef = { __isRef: true; blockId: string; name: string; requireEnrichments?: true };",
   PlId: "/** Id made by Platforma: 24 base32 characters. */\ntype PlId = string;",
   ImportFileHandle:
@@ -18,7 +18,8 @@ export const SDK_TYPES: Record<string, string> = {
     "type PObjectId = string;",
   GlobalPObjectId:
     "/** Canonical JSON of a PlRef without requireEnrichments: the `columnId` list_columns " +
-    "and get_block_outputs give a column of another block. */\n" +
+    "and get_block_outputs give a column of another block, and list_pool_columns one with a " +
+    "`ref`. */\n" +
     "type GlobalPObjectId = string;",
   SUniversalPColumnId: "/** Same as ColumnUniversalId. */\ntype SUniversalPColumnId = string;",
   ColumnUniversalId:
@@ -27,7 +28,8 @@ export const SDK_TYPES: Record<string, string> = {
     "`columnId` or `ref`. */\n" +
     "type ColumnUniversalId = string;",
   ColumnValueId:
-    "/** One value of one column; copy from `valueIds` of get_column_values; never build it. */\n" +
+    "/** One value of one column; copy from `valueIds` of get_column_values (of a pool " +
+    "column too); never build it. */\n" +
     "type ColumnValueId = string;",
   AxisId:
     "/** Identity of an axis of a column. */\n" +

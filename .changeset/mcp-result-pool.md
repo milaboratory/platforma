@@ -1,0 +1,7 @@
+---
+"@milaboratories/pl-mcp-server": minor
+---
+
+Two read-only tools show the result pool of a project to an agent. `list_pool_columns` lists the columns blocks export, with their specs and no data, as one block sees them (its own and those of the blocks above) or for the whole project, a page at a time (`limit` 50 by default, at most 200). It filters through `selector`, `{ include?, exclude? }` as `ColumnsCollection.filter` takes it, so it also tests a block model's selector against the pool; a selector that does not parse is refused with what is wrong. With `anchors` (and `mode`, `maxHops`) it lists the columns reachable from those columns, through linkers too, with their discovered ids and the linker ids in `path`. Each entry carries the column id, the ref a block stores (on a column of a block, not a discovered one), the producing block, name, label, value type and axes; `detail: "full"` adds annotations. `get_pool_column` gives one column's whole spec, looked up by its id, so it also finds a column the listing leaves out for having the spec of another. `get_column_values` without `pFrameHandle` reads the values of a pool column by its id, with their `valueIds`. The server instructions say what the pool tools are for.
+
+The arguments of `list_pool_columns` define each selector form once, under `$defs`, and refer to it: its input schema is about 6,700 characters instead of 40,800, with the same input accepted. A server test keeps every tool's input schema under 8,000 characters.

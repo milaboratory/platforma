@@ -91,10 +91,13 @@ describe("get_block_contract", () => {
     const types = SDK_TYPES;
     expect(types.ColumnValueId).toContain("copy from `valueIds` of get_column_values");
     expect(types.ColumnValueId).toContain("never build it");
+    expect(types.ColumnValueId).toContain("of a pool column too");
     expect(types.GlobalPObjectId).toContain("list_columns and get_block_outputs");
+    expect(types.GlobalPObjectId).toContain("list_pool_columns one with a `ref`");
     expect(types.PObjectId).toContain("A leaf column id only");
     expect(types.PObjectId).toContain("never a filtered, discovered or overridden id");
     expect(types.PlRef).toContain("Object form of a leaf GlobalPObjectId");
+    expect(types.PlRef).toContain("or from list_pool_columns");
   });
 
   test("ColumnUniversalId says block workflows take leaf ids and where to copy one", () => {

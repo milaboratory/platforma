@@ -25,6 +25,7 @@ import { registerAwaitTools } from "./tools/await";
 import { registerLogTools } from "./tools/logs";
 import { registerDataQueryTools } from "./tools/data-query";
 import { registerFileTools } from "./tools/files";
+import { registerResultPoolTools } from "./tools/result-pool";
 import { pendingUploadsOfProject } from "./tools/imports";
 import { registerScreenshotTool } from "./tools/screenshot";
 import { registerUIInteractionTools } from "./tools/ui-interaction";
@@ -386,6 +387,7 @@ function registerAllTools(tools: ToolRegistrar, ctx: ToolContext): void {
   registerLogTools(tools, ctx);
   registerDataQueryTools(tools, ctx);
   registerFileTools(tools, ctx);
+  registerResultPoolTools(tools, ctx);
   registerScreenshotTool(tools, ctx);
   registerUIInteractionTools(tools, ctx);
 }
