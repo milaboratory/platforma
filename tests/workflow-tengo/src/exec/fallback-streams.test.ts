@@ -15,7 +15,7 @@ import { ConsoleLoggerAdapter } from "@milaboratories/helpers";
 import { createLogsClient } from "@milaboratories/pl-drivers";
 import { Pl } from "@milaboratories/pl-middle-layer";
 import type { PlTreeNodeAccessor } from "@milaboratories/pl-tree";
-import { tplTest } from "@platforma-sdk/test";
+import { tplTest, type TestRenderResults } from "@platforma-sdk/test";
 import { createHash, randomUUID } from "node:crypto";
 
 type Sample = { kind: "none" | "live" | "blob"; text?: string };
@@ -60,6 +60,11 @@ function streamState(a: PlTreeNodeAccessor | undefined) {
 
 const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
 
+/** Rejects with the job error as soon as the job output is an error, so a poll loop stops at once. */
+async function rethrowJobError(result: TestRenderResults<string>): Promise<void> {
+  await result.computeOutput("stdoutContent", (a) => a?.getDataAsString()).getValue();
+}
+
 /** stderr without the lines the Kubernetes job wrapper adds ("[job-script] Process exited ..."). */
 const withoutJobScript = (text: string) =>
   text
@@ -83,8 +88,8 @@ tplTest.for([{ forceSaveV1: false }, { forceSaveV1: true }])(
         })
         .getValue();
       if (handle === undefined) return undefined;
-      const resp = await driverKit.logDriver.readText(handle, 1000);
-      if (resp.shouldUpdateHandle) return undefined;
+      const resp = await driverKit.logDriver.readText(handle, 1000).catch(() => undefined);
+      if (resp === undefined || resp.shouldUpdateHandle) return undefined;
       return { handle, text: new TextDecoder().decode(resp.data) };
     };
     const result = await helper.renderTemplate(
@@ -105,7 +110,8 @@ tplTest.for([{ forceSaveV1: false }, { forceSaveV1: true }])(
         .getValue();
       if (info === undefined) return { kind: "none" };
       if (!info.type.name.startsWith("StreamWorkdir")) return { kind: "blob" };
-      const resp = await logsClient.lastLines(info, 100, 0n);
+      const resp = await logsClient.lastLines(info, 100, 0n).catch(() => undefined);
+      if (resp === undefined) return { kind: "none" };
       return { kind: "live", text: new TextDecoder().decode(resp.data) };
     };
 
@@ -114,11 +120,12 @@ tplTest.for([{ forceSaveV1: false }, { forceSaveV1: true }])(
     const errComposites: string[] = [];
     const deadline = Date.now() + 180_000;
     while (Date.now() < deadline) {
-      const s = await sample().catch((): Sample => ({ kind: "none" }));
+      await rethrowJobError(result);
+      const s = await sample();
       samples.push(s);
-      const c = await composite("stdoutStream").catch(() => undefined);
+      const c = await composite("stdoutStream");
       if (c !== undefined) composites.push(c.text);
-      const e = await composite("errStream").catch(() => undefined);
+      const e = await composite("errStream");
       if (e !== undefined) errComposites.push(withoutJobScript(e.text));
       if (s.kind === "blob") break;
       await sleep(250);
@@ -199,7 +206,7 @@ tplTest.for([{ forceSaveV1: false }, { forceSaveV1: true }])(
     // after success, the same text from the attempts' files
     let final: { handle: string; text: string } | undefined;
     while (Date.now() < deadline) {
-      final = await composite("stdoutStream").catch(() => undefined);
+      final = await composite("stdoutStream");
       if (final?.handle.startsWith("log+ready://")) break;
       await sleep(250);
     }
@@ -267,13 +274,13 @@ tplTest(
     const deadline = Date.now() + 120_000;
     let last: { handle: string; text: string } | undefined;
     while (Date.now() < deadline) {
+      await rethrowJobError(result);
       const handle = await result
         .computeOutput("errStream", (a, ctx) => {
           const entry = a?.persist();
           return entry === undefined ? undefined : driverKit.logDriver.getLogHandle(entry, ctx);
         })
-        .getValue()
-        .catch(() => undefined);
+        .getValue();
       if (handle !== undefined) {
         const resp = await driverKit.logDriver.readText(handle, 1000);
         if (!resp.shouldUpdateHandle) last = { handle, text: new TextDecoder().decode(resp.data) };

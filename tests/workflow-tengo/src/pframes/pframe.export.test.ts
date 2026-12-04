@@ -39,7 +39,8 @@ tplTest.concurrent(
 
     const exported = result.computeOutput("exported", (a, _ctx) => {
       const data = a?.traverseOrError("val1.data");
-      if (!data?.ok) return undefined;
+      if (data === undefined) return undefined;
+      if (!data.ok) throw data.error;
 
       return data.value.resourceInfo;
     });
