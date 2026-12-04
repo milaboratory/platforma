@@ -85,6 +85,11 @@ _assertValidScratchRequest := func(amount, ctx) {
 // Builder ids, one per builder and per copy(): the identity the cycle check of verify() keys on.
 _lastBuilderId := 0
 
+// _outputLabel names a saved output of the exec built by `st` for its output metrics: two execs
+// may save files of one name, and each future field of an output is a new resource, so the label
+// carries the builder id to keep one label one output.
+_outputLabel := func(st, fileName) { return "exec" + string(st.id) + "/" + fileName }
+
 /**
  * The whole state of one builder, in one map, so copy() is a clone of it.
  */
@@ -427,35 +432,33 @@ _planOf := func(st) {
 			}
 			allFiles := maps.getKeys(st.filesToAdd)
 
+			// source key -> { source, files, names }: one metric input per key, across every dimension
+			planned := execFormula.planMetrics({
+				ram: { ast: st.memFormulaAst, sources: st.formulaSources.ram },
+				cpu: { ast: st.cpuFormulaAst, sources: st.formulaSources.cpu },
+				vram: { ast: st.gpuFormulaAst, sources: st.formulaSources.vram },
+				scratch: { ast: st.scratchFormulaAst, sources: st.formulaSources.scratch }
+			}, tagMap, allFiles)
+			neededSources := planned.jobs
+			resolvedMem = planned.resolved.ram
+			resolvedCpu = planned.resolved.cpu
+			resolvedGpu = planned.resolved.vram
+			resolvedScratch = planned.resolved.scratch
+
 			neededLineCount := {}
-			// source key -> { source, files, names }: one template run per key, across every dimension
-			neededSources := {}
-			resolveDim := func(ast, dim) {
-				resolved := execFormula.resolveAst(ast, tagMap, allFiles)
+			for _, resolved in planned.resolved {
 				refs := execFormula.referencedMetricFiles(resolved)
 				if !is_undefined(refs.lineCount) { sets.add(neededLineCount, refs.lineCount...) }
-				dimSources := is_undefined(st.formulaSources[dim]) ? {} : st.formulaSources[dim]
-				for key, used in execFormula.referencedSources(resolved) {
-					src := dimSources[key]
-					ll.assert(!is_undefined(src), "exec.builder: the %s formula reads custom metrics %s, but the formula was built without their template", dim, text.join(used.names, ", "))
-					if is_undefined(neededSources[key]) {
-						neededSources[key] = { source: src, files: used.files, names: used.names }
-					} else {
-						ll.assert(neededSources[key].files == used.files,
-							"exec.builder: custom metrics %s read different files in two formulas of one exec", text.join(used.names, ", "))
-						neededSources[key].names = slices.unique(append(copy(neededSources[key].names), used.names...))
-					}
-				}
-				return resolved
 			}
-			if !is_undefined(st.memFormulaAst) { resolvedMem = resolveDim(st.memFormulaAst, "ram") }
-			if !is_undefined(st.cpuFormulaAst) { resolvedCpu = resolveDim(st.cpuFormulaAst, "cpu") }
-			if !is_undefined(st.gpuFormulaAst) { resolvedGpu = resolveDim(st.gpuFormulaAst, "vram") }
-			if !is_undefined(st.scratchFormulaAst) { resolvedScratch = resolveDim(st.scratchFormulaAst, "scratch") }
 
 			if len(neededSources) > 0 {
 				outputs := {}
 				for key, need in neededSources {
+					if !is_undefined(need.source.content) {
+						// an output metric reads the saved output of an earlier exec as it is
+						outputs[key] = need.source.content
+						continue
+					}
 					refs := {}
 					for fn in need.files {
 						ref := is_undefined(need.source.files) ? st.filesToAdd[fn] : need.source.files[fn]
@@ -2205,6 +2208,31 @@ _makeBuilder := func(st) {
 					ll.assert(sets.hasElement(fin.filesContentToSave, fileName),
 						"file '%s' content was not saved, add saveFileContent() call to the exec builder", fileName)
 					return tpl.output("filesContent", fin.cache).getFutureInputField(fileName)
+				},
+
+				/**
+				 * A metric read from a JSON file this exec saved with saveFileContent(), as an
+				 * exec.formula leaf for the resources of a later exec (exec.formula.outputMetric).
+				 * The saved content is the metric input: no template, no extra job.
+				 *
+				 *   clones := alignRun.metric("clones", "align.json", { key: "estimatedInitialClones", default: 0 })
+				 *
+				 * @param name: string - the metric
+				 * @param fileName: string - a file saved with saveFileContent()
+				 * @param opts: optional { key, default } - the JSON key (default: name) and the value
+				 *              when the key is absent or null
+				 * @return formula
+				 */
+				metric: func(name, fileName, ...opts) {
+					return execFormula.outputMetric(name, _outputLabel(st, fileName), res.getFileContent(fileName), opts...)
+				},
+
+				/**
+				 * metric() over the stdout saved with saveStdoutContent(), for a command that prints
+				 * its metrics as one JSON object.
+				 */
+				stdoutMetric: func(name, ...opts) {
+					return execFormula.outputMetric(name, _outputLabel(st, "stdout"), res.getStdoutContent(), opts...)
 				},
 
 				/**

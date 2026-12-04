@@ -18,24 +18,25 @@ DIMS := [
 	{ dim: "scratch", input: execConstants.META_INPUT_SCRATCH_FORMULA }
 ]
 
-// customResolver reads the custom metrics of `customMetricsMap` (source key -> the template's
-// output, a ready content resource holding a JSON object, or one integer). A malformed output
-// fails the run with the metric's name.
+// customResolver reads the custom and output metrics of `customMetricsMap` (source key -> a ready
+// content resource: a metric template's output, a JSON object or one integer, or the saved JSON
+// output an output metric reads). A malformed output fails the run with the metric's name.
 customResolver := func(customMetricsMap, onFail) {
 	collected := {}
 	return func(node) {
-		key := node.source + "/" + node.name
+		key := node.source + "/" + node.name + (node.output ? "/" + node.key : "")
 		if is_undefined(collected[key]) {
 			ll.assert(!is_undefined(customMetricsMap) && !is_undefined(customMetricsMap[node.source]),
-				"exec.tpl: a formula reads custom metric %q, but its template output is missing from the %s input", node.name, execConstants.META_INPUT_CUSTOM_METRICS)
-			parsed := execFormula.parseMetricOutput([node.name], customMetricsMap[node.source].getData())
+				"exec.tpl: a formula reads custom metric %q, but its output is missing from the %s input", node.name, execConstants.META_INPUT_CUSTOM_METRICS)
+			data := customMetricsMap[node.source].getData()
+			parsed := node.output ? execFormula.parseOutputMetric(node, data) : execFormula.parseMetricOutput([node.name], data)
 			if !is_undefined(parsed.err) {
 				if !is_undefined(onFail) {
 					onFail(parsed.err)
 				}
 				ll.panic("%s", parsed.err)
 			}
-			collected[key] = parsed.values[node.name]
+			collected[key] = node.output ? parsed.value : parsed.values[node.name]
 		}
 		return collected[key]
 	}
