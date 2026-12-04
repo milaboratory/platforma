@@ -146,6 +146,19 @@ export type WriteInput = Omit<SetBlockDataInput, "projectId" | "wait" | "timeout
   computeNext?: ComputeNext;
 };
 
+/** The arguments of {@link writeBlockData}. */
+export type WriteBlockDataArgs = {
+  project: BlockDataProject;
+  /** The author marker the write carries. */
+  author: AuthorMarker;
+  input: WriteInput;
+  /**
+   * When given, the import handles the new value adds must check out (see
+   * {@link invalidNewImportHandles}).
+   */
+  importHandles?: ImportHandleChecker;
+};
+
 /** What {@link writeBlockData} did. */
 export type WriteOutcome =
   | WriteRefused
@@ -167,7 +180,7 @@ export async function writeAndSettle(
   call?: WaitContext,
 ) {
   const { wait, timeout, ...write } = input;
-  const outcome = await writeBlockData(project, author, write, importHandles);
+  const outcome = await writeBlockData({ project, author, input: write, importHandles });
   if (outcome.kind === "refused") return outcome.result;
   return textResult({
     ok: true,
@@ -209,12 +222,12 @@ function writeSummary(outcome: Extract<WriteOutcome, { kind: "written" }>) {
  * Returns whether the value was written and its changed paths, or the error result of a refusal
  * (nothing is written then).
  */
-export async function writeBlockData(
-  project: BlockDataProject,
-  author: AuthorMarker,
-  input: WriteInput,
-  importHandles?: ImportHandleChecker,
-): Promise<WriteOutcome> {
+export async function writeBlockData({
+  project,
+  author,
+  input,
+  importHandles,
+}: WriteBlockDataArgs): Promise<WriteOutcome> {
   return await oneAtATime(project, input.blockId, () =>
     writeNow(project, author, input, importHandles),
   );

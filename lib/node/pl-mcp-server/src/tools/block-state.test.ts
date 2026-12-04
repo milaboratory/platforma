@@ -95,7 +95,7 @@ describe("set_block_data", () => {
         throw new ModelAPIVersionMismatchError("b1", 2, 1);
       },
     });
-    const result = await writeBlockData(project, author, input({ data: { a: 2 } }));
+    const result = await writeBlockData({ project, author, input: input({ data: { a: 2 } }) });
     expect(errorText(result)).toBe(UNSUPPORTED_BLOCK_API_TEXT);
     expect(writes).toEqual([]);
   });
@@ -113,7 +113,7 @@ describe("set_block_data", () => {
         },
       },
     );
-    const result = await writeBlockData(project, author, input({ data: { a: 2 } }));
+    const result = await writeBlockData({ project, author, input: input({ data: { a: 2 } }) });
     expect(errorText(result)).toBe(UNSUPPORTED_BLOCK_API_TEXT);
     expect(writes).toEqual([]);
     expect(mutated).toBe(false);
@@ -121,18 +121,18 @@ describe("set_block_data", () => {
 
   test("a block whose pack is not loaded yet is left to the middle layer's check", async () => {
     const { project, writes } = stubProject(storage({ a: 1 }), { featureFlags: undefined });
-    const result = await writeBlockData(project, author, input({ data: { a: 2 } }));
+    const result = await writeBlockData({ project, author, input: input({ data: { a: 2 } }) });
     expect(written(result).unchanged).toBe(false);
     expect(writes).toHaveLength(1);
   });
 
   test("writes the data whole: an `args` key is not unwrapped", async () => {
     const { project, writes } = stubProject(storage({ args: { a: 0 }, other: 1 }));
-    const result = await writeBlockData(
+    const result = await writeBlockData({
       project,
       author,
-      input({ data: { args: { a: 1 }, other: 2 } }),
-    );
+      input: input({ data: { args: { a: 1 }, other: 2 } }),
+    });
     expect(written(result)).toEqual({
       unchanged: false,
       changes: [
@@ -147,7 +147,11 @@ describe("set_block_data", () => {
 
   test("refuses a write that drops top-level keys", async () => {
     const { project, writes } = stubProject(storage({ numbers: [1], labels: [], description: "" }));
-    const result = await writeBlockData(project, author, input({ data: { numbers: [10, 20] } }));
+    const result = await writeBlockData({
+      project,
+      author,
+      input: input({ data: { numbers: [10, 20] } }),
+    });
     const text = errorText(result);
     expect(text).toContain("labels, description");
     expect(text).toContain("removeKeys");
@@ -156,35 +160,39 @@ describe("set_block_data", () => {
 
   test("removeKeys lets the named keys go", async () => {
     const { project, writes } = stubProject(storage({ a: 1, b: 2, c: 3 }));
-    const refused = await writeBlockData(
+    const refused = await writeBlockData({
       project,
       author,
-      input({ data: { a: 1 }, removeKeys: ["b"] }),
-    );
+      input: input({ data: { a: 1 }, removeKeys: ["b"] }),
+    });
     expect(errorText(refused)).toContain(": c.");
-    const result = await writeBlockData(
+    const result = await writeBlockData({
       project,
       author,
-      input({ data: { a: 1 }, removeKeys: ["b", "c"] }),
-    );
+      input: input({ data: { a: 1 }, removeKeys: ["b", "c"] }),
+    });
     expect(written(result).unchanged).toBe(false);
     expect(writes).toEqual([{ operation: "update-block-data", value: { a: 1 } }]);
   });
 
   test("an equal value is not written", async () => {
     const { project, writes } = stubProject(storage({ a: 1, b: [1, 2] }));
-    const result = await writeBlockData(project, author, input({ data: { b: [1, 2], a: 1 } }));
+    const result = await writeBlockData({
+      project,
+      author,
+      input: input({ data: { b: [1, 2], a: 1 } }),
+    });
     expect(written(result)).toEqual({ unchanged: true, changes: [] });
     expect(writes).toEqual([]);
   });
 
   test("an update expression computes the new data from the current one", async () => {
     const { project, writes } = stubProject(storage({ numbers: [1], labels: ["x"] }));
-    const result = await writeBlockData(
+    const result = await writeBlockData({
       project,
       author,
-      input({ update: "({ ...data, numbers: [...data.numbers, 2] })" }),
-    );
+      input: input({ update: "({ ...data, numbers: [...data.numbers, 2] })" }),
+    });
     expect(written(result)).toMatchObject({
       unchanged: false,
       changes: [{ path: "numbers[1]", op: "add", to: 2 }],
@@ -198,16 +206,16 @@ describe("set_block_data", () => {
     const { project, writes } = stubProject(
       storage({ a: 1, gone: true, nested: { b: 1 }, list: [1] }),
     );
-    const result = await writeBlockData(
+    const result = await writeBlockData({
       project,
       author,
-      input({
+      input: input({
         update:
           "(() => { data.a = 2; data.nested.b = 2; delete data.gone; data.added = 3; " +
           "data.list.push(2); return data; })()",
         removeKeys: ["gone"],
       }),
-    );
+    });
     expect(written(result)).toMatchObject({ unchanged: false });
     expect(writes).toEqual([
       {
@@ -219,16 +227,18 @@ describe("set_block_data", () => {
 
   test("data and update together, or neither, are refused", async () => {
     const { project, writes } = stubProject(storage({ a: 1 }));
-    errorText(await writeBlockData(project, author, input({})));
-    errorText(await writeBlockData(project, author, input({ data: { a: 1 }, update: "data" })));
+    errorText(await writeBlockData({ project, author, input: input({}) }));
+    errorText(
+      await writeBlockData({ project, author, input: input({ data: { a: 1 }, update: "data" }) }),
+    );
     expect(writes).toEqual([]);
   });
 
   test("an object is not replaced by a value of another type", async () => {
     const { project, writes } = stubProject(storage({ a: 1 }));
-    expect(errorText(await writeBlockData(project, author, input({ data: [1] })))).toContain(
-      "must be an object",
-    );
+    expect(
+      errorText(await writeBlockData({ project, author, input: input({ data: [1] }) })),
+    ).toContain("must be an object");
     expect(writes).toEqual([]);
   });
 
@@ -236,11 +246,14 @@ describe("set_block_data", () => {
     const { project, writes } = stubProject(
       storage({ a: 1 }, { counter: { count: 10, lastIncrement: "x" } }),
     );
-    const result = await writeBlockData(
+    const result = await writeBlockData({
       project,
       author,
-      input({ pluginId: asPluginHandle("counter"), data: { count: 11, lastIncrement: "x" } }),
-    );
+      input: input({
+        pluginId: asPluginHandle("counter"),
+        data: { count: 11, lastIncrement: "x" },
+      }),
+    });
     expect(written(result)).toMatchObject({
       unchanged: false,
       changes: [{ path: "count", op: "replace", from: 10, to: 11 }],
@@ -256,22 +269,22 @@ describe("set_block_data", () => {
 
   test("the plugin data is guarded too", async () => {
     const { project, writes } = stubProject(storage({}, { counter: { count: 10, last: "x" } }));
-    const result = await writeBlockData(
+    const result = await writeBlockData({
       project,
       author,
-      input({ pluginId: asPluginHandle("counter"), data: { count: 11 } }),
-    );
+      input: input({ pluginId: asPluginHandle("counter"), data: { count: 11 } }),
+    });
     expect(errorText(result)).toContain("last");
     expect(writes).toEqual([]);
   });
 
   test("an unknown plugin handle is refused and nothing is written", async () => {
     const { project, writes } = stubProject(storage({ a: 1 }, { counter: { count: 1 } }));
-    const result = await writeBlockData(
+    const result = await writeBlockData({
       project,
       author,
-      input({ pluginId: asPluginHandle("nope"), data: { count: 2 } }),
-    );
+      input: input({ pluginId: asPluginHandle("nope"), data: { count: 2 } }),
+    });
     const text = errorText(result);
     expect(text).toContain('no plugin "nope"');
     expect(text).toContain("counter");
@@ -283,11 +296,11 @@ describe("set_block_data", () => {
     async (handle) => {
       const { project, writes } = stubProject(storage({ a: 1 }, { counter: { count: 1 } }));
       for (const call of [{ data: { count: 2 } }, { update: "({ ...data, count: 2 })" }]) {
-        const result = await writeBlockData(
+        const result = await writeBlockData({
           project,
           author,
-          input({ pluginId: asPluginHandle(handle), ...call }),
-        );
+          input: input({ pluginId: asPluginHandle(handle), ...call }),
+        });
         const text = errorText(result);
         expect(text).toContain(`no plugin "${handle}"`);
         expect(text).toContain("counter");
@@ -298,11 +311,11 @@ describe("set_block_data", () => {
 
   test("a plugin whose handle is a prototype key is written as any other", async () => {
     const { project, writes } = stubProject(storage({ a: 1 }, { constructor: { count: 1 } }));
-    const result = await writeBlockData(
+    const result = await writeBlockData({
       project,
       author,
-      input({ pluginId: asPluginHandle("constructor"), data: { count: 2 } }),
-    );
+      input: input({ pluginId: asPluginHandle("constructor"), data: { count: 2 } }),
+    });
     expect(written(result).unchanged).toBe(false);
     expect(writes).toEqual([
       { operation: "update-plugin-data", pluginId: "constructor", value: { count: 2 } },
@@ -311,9 +324,13 @@ describe("set_block_data", () => {
 
   test("an unknown block is refused", async () => {
     const { project, writes } = stubProject(storage({ a: 1 }));
-    const result = await writeBlockData(project, author, {
-      ...input({ data: {} }),
-      blockId: asBlockId("zz"),
+    const result = await writeBlockData({
+      project,
+      author,
+      input: {
+        ...input({ data: {} }),
+        blockId: asBlockId("zz"),
+      },
     });
     expect(errorText(result)).toContain("not found");
     expect(writes).toEqual([]);
@@ -426,24 +443,24 @@ describe("set_block_data and import handles", () => {
 
   test("a new handle whose file changed is refused by its path; nothing is written", async () => {
     const { project, writes } = stubProject(storage({ files: [] }));
-    const result = await writeBlockData(
+    const result = await writeBlockData({
       project,
       author,
-      input({ update: `({ ...data, files: [${JSON.stringify(changed)}] })` }),
-      ls,
-    );
+      input: input({ update: `({ ...data, files: [${JSON.stringify(changed)}] })` }),
+      importHandles: ls,
+    });
     expect(errorText(result)).toMatch(/files\[0\]: File has changed.*Nothing was changed/s);
     expect(writes).toEqual([]);
   });
 
   test("a stored handle whose file changed does not block a write next to it", async () => {
     const { project, writes } = stubProject(storage({ files: [changed], label: "a" }));
-    const result = await writeBlockData(
+    const result = await writeBlockData({
       project,
       author,
-      input({ data: { files: [changed, good], label: "b" } }),
-      ls,
-    );
+      input: input({ data: { files: [changed, good], label: "b" } }),
+      importHandles: ls,
+    });
     expect(result.kind).toBe("written");
     expect(writes).toHaveLength(1);
   });

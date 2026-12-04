@@ -87,6 +87,17 @@ const setBlockParamsInput = z.object({
 /** Input of the `set_block_params` tool. */
 export type SetBlockParamsInput = z.infer<typeof setBlockParamsInput>;
 
+/** The arguments of {@link writeBlockParams}. */
+export type WriteBlockParamsArgs = {
+  project: BlockParamsProject;
+  /** The author marker the write carries. */
+  author: AuthorMarker;
+  /** The tool's input, without the project and the wait. */
+  input: Omit<SetBlockParamsInput, "projectId" | "wait" | "timeout">;
+  /** When given, the import handles the new data adds must check out. */
+  importHandles?: ImportHandleChecker;
+};
+
 /**
  * Writes a block's configuration as its kind's params (D-040, Q-047, D-045). A block whose model
  * declares `applyParams` puts the new params `p1` onto its current data itself. For any other
@@ -99,12 +110,12 @@ export type SetBlockParamsInput = z.infer<typeof setBlockParamsInput>;
  * The write is {@link writeBlockData}'s: one at a time per block, and with `importHandles` the
  * import handles the new data adds must check out, as for set_block_data.
  */
-export async function writeBlockParams(
-  project: BlockParamsProject,
-  author: AuthorMarker,
-  input: Omit<SetBlockParamsInput, "projectId" | "wait" | "timeout">,
-  importHandles?: ImportHandleChecker,
-): Promise<WriteOutcome> {
+export async function writeBlockParams({
+  project,
+  author,
+  input,
+  importHandles,
+}: WriteBlockParamsArgs): Promise<WriteOutcome> {
   const { blockId, params, update, updateTimeout } = input;
   if ((params === undefined) === (update === undefined))
     return refuse(
@@ -130,7 +141,7 @@ export async function writeBlockParams(
       updateTimeout,
     });
   };
-  return await writeBlockData(project, author, { blockId, computeNext }, importHandles);
+  return await writeBlockData({ project, author, input: { blockId, computeNext }, importHandles });
 }
 
 /** The data set_block_params writes over `current` (at `dataVersion`), or why it writes none. */
@@ -626,12 +637,12 @@ export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext
     async ({ projectId, wait, timeout, ...input }, call) => {
       return await ctx.withProject(projectId, async (project) => {
         const author = ctx.getAuthorMarker();
-        const outcome = await writeBlockParams(
+        const outcome = await writeBlockParams({
           project,
           author,
           input,
-          ctx.requireMl().internalDriverKit.lsDriver,
-        );
+          importHandles: ctx.requireMl().internalDriverKit.lsDriver,
+        });
         if (outcome.kind === "refused") return outcome.result;
         return textResult({
           ok: true,
