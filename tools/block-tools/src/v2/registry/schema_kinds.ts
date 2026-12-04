@@ -8,7 +8,7 @@ import { parsePackageName } from "../source_package";
  *
  * Layout mirrors the package tree one level down:
  *   kinds/{org}/{name}/{version}/manifest.json   — immutable kind content (publishKind)
- *   kinds/{org}/{name}/{version}/kind.d.ts        — kind artifacts
+ *   kinds/{org}/{name}/{version}/contract.d.ts    — kind artifacts (the files the manifest lists)
  *   kinds/{org}/{name}/overview.json              — projection over implementing blocks (reconciler)
  */
 export const KindsPrefix = "kinds/";
@@ -19,6 +19,7 @@ export const KindManifestFileName = "manifest.json";
  * The declaration of a kind's params written for agents to read (`get_block_contract`): one file,
  * the kind's own types written out, the SDK types they use imported by name. A kind version
  * without it was built before; its declarations are only in {@link KindDeclarationFileName}.
+ * `@milaboratories/ts-builder build --target block-kind` writes it; `build-kind-manifest` requires it.
  */
 export const KindContractFileName = "contract.d.ts";
 
