@@ -28,15 +28,27 @@ jobs:
             tag: main
             cache-key: ""
             legacy: false
+            test-args: ""
           # The pl version of the legacy local FS stand (pl helm values_local-staging-legacy.hz.yaml).
           - title: pl 1.45.3
             registry: quay.io/milaboratories/platforma
             tag: "1.45.3"
             cache-key: pl-1.45.3
             legacy: true
+            # The suites of `_test-localfs-docker.yaml`, past a failure, so one run lists every incompatibility.
+            test-args: >-
+              --continue
+              --filter=@platforma-sdk/workflow-tengo-tests
+              --filter=@platforma-sdk/workflow-tengo-ptabler-tests
+              --filter=@milaboratories/pl-client
+              --filter=@milaboratories/pl-tree
+              --filter=@milaboratories/drivers-ml-blocks-integration
+              --filter=@platforma-sdk/test
     env:
       # Gives the legacy row its own turbo test cache, so a cache hit on pl main does not skip it.
       TEST_CACHE_CRUTCH: ${{ matrix.backend.cache-key }}
+      # Tests of a feature newer than pl 1.45.3 skip themselves when this is "1".
+      PL_TEST_LEGACY_BACKEND: ${{ matrix.backend.legacy && '1' || '' }}
     steps:
       - name: Generate GitHub App token
         id: app-token
@@ -193,8 +205,7 @@ jobs:
           MI_LICENSE: ${{ secrets.MI_LICENSE }}
           NPMJS_TOKEN: ${{ secrets.NPMJS_TOKEN }}
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        # The legacy row runs every package past a failure, so one run lists every incompatibility.
-        run: pnpm run ${{ inputs.no-cache && 'ci:test:local+no-cache' || 'ci:test:local' }} ${{ matrix.backend.legacy && '--continue' || '' }}
+        run: pnpm run ${{ inputs.no-cache && 'ci:test:local+no-cache' || 'ci:test:local' }} ${{ matrix.backend.test-args }}
 
       - name: Upload coverage
         if: always() && !matrix.backend.legacy
