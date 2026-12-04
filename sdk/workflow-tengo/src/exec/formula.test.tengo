@@ -538,3 +538,94 @@ TestEvaluateWith := func() {
 	test.isEqual(10 + 3 * 4, f.evaluateWith(formula, { size: 10, lineCount: 4, reads: 3 }))
 	test.isEqual(f.astOf(f.gib(1)).value, f.evaluateWith(formula.atLeast(f.gib(1)), { size: 10, lineCount: 4, reads: 3 }))
 }
+
+// ---- output metrics ------------------------------------------------------------
+
+// A saved content field, as exec results return it.
+_content := func(resourceId, name) { return { id: { ResourceID: resourceId, Name: name } } }
+
+TestOutputMetricAst := func() {
+	m := f.outputMetric("clones", "align.json", _content(7, "align.json"), { key: "estimatedInitialClones", default: 0 })
+	test.isEqual({ op: "metric", metric: "output", source: "output:align.json", name: "clones", key: "estimatedInitialClones", "default": 0 }, f.astOf(m))
+	test.isEqual(["output:align.json"], maps.getKeys(f.sourcesOf(m)))
+	// the key defaults to the name
+	test.isEqual("aligned", f.astOf(f.outputMetric("aligned", "align.json", _content(7, "align.json"))).key)
+}
+
+TestOutputMetricsOfOneOutputShareAnInput := func() {
+	c := _content(7, "align.json")
+	clones := f.outputMetric("clones", "align.json", c, { key: "estimatedInitialClones" })
+	aligned := f.outputMetric("aligned", "align.json", c)
+	sources := f.sourcesOf(clones.plus(aligned))
+	test.isEqual(1, len(sources))
+	test.isEqual(["clones", "aligned"], sources["output:align.json"].names)
+}
+
+TestOutputMetricResolvesWithoutFiles := func() {
+	m := f.outputMetric("clones", "align.json", _content(7, "align.json"), { key: "estimatedInitialClones", default: 3 })
+	resolved := f.resolveAst(m, { input: ["a.fq"] }, ["a.fq"])
+	test.isEqual({ op: "custom", output: true, source: "output:align.json", name: "clones", key: "estimatedInitialClones", files: [], "default": 3 }, resolved)
+	test.isEqual({ "output:align.json": { files: [], names: ["clones"] } }, f.referencedSources(resolved))
+}
+
+TestParseOutputMetric := func() {
+	node := { name: "clones", key: "estimatedInitialClones" }
+	test.isEqual(2227494, f.parseOutputMetric(node, `{"type":"align","estimatedInitialClones":2227494,"ratio":0.4}`).value)
+	// a float rounds down
+	test.isEqual(12, f.parseOutputMetric(node, `{"estimatedInitialClones":12.7}`).value)
+	// absent or null takes the default
+	withDefault := { name: "clones", key: "estimatedInitialClones", "default": 0 }
+	test.isEqual(0, f.parseOutputMetric(withDefault, `{"aligned":100}`).value)
+	test.isEqual(0, f.parseOutputMetric(withDefault, `{"estimatedInitialClones":null}`).value)
+	// errors name the metric and the key
+	for data in [`{"aligned":100}`, `{"estimatedInitialClones":-1}`, `{"estimatedInitialClones":"many"}`, `not json`, `[1]`] {
+		err := f.parseOutputMetric(node, data).err
+		test.isFalse(is_undefined(err), data)
+		test.isTrue(text.contains(err, "estimatedInitialClones"), err)
+	}
+}
+
+TestPlanMetricsFollowsTheFormula := func() {
+	clones := f.outputMetric("clones", "align.json", _content(7, "align.json"))
+	ram := clones.times(16).plus(f.gib(1))
+	plan := f.planMetrics({ ram: { ast: f.astOf(ram), sources: f.sourcesOf(ram) }, cpu: { ast: undefined } }, {}, [])
+	test.isEqual(["output:align.json"], maps.getKeys(plan.jobs))
+	test.isEqual(0, len(f.planMetrics({ ram: { ast: f.astOf(f.gib(4)), sources: {} } }, {}, []).jobs))
+}
+
+TestTimesTakesADecimalMultiplier := func() {
+	eval := func(node) { return f.evaluateScratch(f.resolveAst(node, {}, []), {}) }
+	test.isEqual(8300, eval(f.const(1000).times(8.3)))
+	// rounded up: 39375951 x 0.32 = 12600304.32
+	test.isEqual(12600305, eval(f.const(39375951).times(0.32)))
+	// a whole float is a plain multiplication
+	test.isEqual({ op: "times", a: { op: "const", value: 7 }, b: { op: "const", value: 25 } }, f.astOf(f.const(7).times(25.0)))
+	test.isEqual(0, eval(f.const(7).times(0.0)))
+	// a negative operand rounds up too: -2 x 1.5 = -3, plus 4 = 1
+	test.isEqual(1, eval(f.const(0).minus(2).times(1.5).plus(4)))
+	test.isEqual(-1, f._internal.evaluate(f.resolveAst(f.const(-3).dividedBy(2), {}, []), {}))
+	test.isEqual(4, eval(f.const(7).dividedBy(2)))
+	// three places, in lowest terms
+	test.isEqual({ op: "dividedBy", a: { op: "times", a: { op: "const", value: 3 }, b: { op: "const", value: 83 } }, b: { op: "const", value: 10 } }, f.astOf(f.const(3).times(8.3)))
+}
+
+TestOutputMetricIsLeftToExecImpl := func() {
+	clones := f.outputMetric("clones", "align.json", _content(7, "align.json"), { key: "estimatedInitialClones" })
+	ram := clones.times(16).plus(f.size())
+	resolved := f.resolveAst(ram, {}, ["a.fq"])
+	// exec.tpl binds the size and hands the output metric to exec-impl
+	test.isTrue(f.hasCustomMetrics(resolved))
+	bound := f.bindBuiltinMetrics(resolved, { size: func(files) { return 100 } })
+	test.isEqual(1700, f.evaluateResource(bound, { custom: func(node) { return 100 } }, "ram"))
+	test.isEqual(1700, f.evaluateWith(ram, { clones: 100, size: 100 }))
+}
+
+TestPlanMetricsJoinsCustomAndOutputMetrics := func() {
+	clones := f.outputMetric("clones", "align.json", _content(7, "align.json"))
+	reads := f.customMetric("reads", "input", _statsTpl)
+	ram := clones.plus(reads)
+	plan := f.planMetrics({ ram: { ast: f.astOf(ram), sources: f.sourcesOf(ram) }, cpu: { ast: f.astOf(reads), sources: f.sourcesOf(reads) } }, { input: ["a.fq"] }, ["a.fq"])
+	test.isEqual(2, len(plan.jobs))
+	test.isEqual(["a.fq"], plan.jobs[maps.getKeys(f.sourcesOf(reads))[0]].files)
+	test.isEqual([], plan.jobs["output:align.json"].files)
+}

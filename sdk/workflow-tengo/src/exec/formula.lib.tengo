@@ -69,6 +69,10 @@ smart := import(":smart")
 // custom:     { op: "metric", metric: "custom", source: <key>, name: <metric>,
 //               "tag,?": <string>, "files,?": [<file name>...], "default,?": <int> }
 //             (resolved to { op: "custom", source, name, files }; see customMetric() below)
+// output:     { op: "metric", metric: "output", source: <key>, name: <metric>, key: <json key>,
+//               "default,?": <int> }
+//             (resolved to { op: "custom", output: true, source, name, key, files: [] };
+//             see outputMetric() below)
 // The op strings mirror the fluent chain method names (.plus/.dividedBy/.between/
 // .when/...), so a raw AST dump reads like the source formula.
 // Note: when.cond and not.a may be const-wrapped if given a bare int; the
@@ -168,8 +172,11 @@ evaluate = func(node, resolver) {
 		b := evaluate(node.b, resolver)
 		ll.assert(b != 0, "exec.formula.evaluate: division by zero")
 		a := evaluate(node.a, resolver)
-		// ceiling division; assumes a >= 0 (resource metrics — sizes, line counts — are non-negative)
-		return (a + b - 1) / b
+		// ceiling division, for any signs: a .minus() before it may make a negative. Integer
+		// division truncates toward zero, which is the ceiling unless the quotient is positive.
+		q := a / b
+		if a % b != 0 && (a < 0) == (b < 0) { q += 1 }
+		return q
 	}
 
 	if op == "atLeast" { a := evaluate(node.a, resolver); b := evaluate(node.b, resolver); return a > b ? a : b }
@@ -285,6 +292,12 @@ resolveAst := undefined
 resolveAst = func(node, tagMap, allFiles) {
 	node = _unwrap(node)
 	op := node.op
+	if op == "metric" && node.metric == "output" {
+		// An output metric reads a JSON output of an exec that has already run; it has no files.
+		res := { op: "custom", output: true, source: node.source, name: node.name, key: node.key, files: [] }
+		if !is_undefined(node.default) { res["default"] = node.default }
+		return res
+	}
 	if op == "metric" && node.metric == "custom" {
 		// A custom metric reads either files it was given itself or the exec's own files (all
 		// of them, or those under its tag); its template runs once over the whole set.
@@ -428,13 +441,13 @@ hasCustomMetrics := func(resolvedNode) {
 }
 
 // evaluateWith evaluates a formula with the given metric values, for tests of the formulas a
-// block builds: { size: <int>, lineCount: <int>, <custom metric name>: <int> }. Every metric
+// block builds: { size: <int>, lineCount: <int>, <custom or output metric name>: <int> }. Every metric
 // the formula reads must have a value; which files it reads does not matter.
 evaluateWith := func(formula, values) {
 	bind := undefined
 	bind = func(n) {
 		if n.op == "metric" {
-			key := n.metric == "custom" ? n.name : n.metric
+			key := n.metric == "custom" || n.metric == "output" ? n.name : n.metric
 			ll.assert(!is_undefined(values[key]), "exec.formula.evaluateWith: no value for metric %q", key)
 			return { op: "const", value: values[key] }
 		}
@@ -443,6 +456,31 @@ evaluateWith := func(formula, values) {
 		})
 	}
 	return evaluate(bind(_unwrap(formula)), {})
+}
+
+// parseOutputMetric reads the value of an output metric (outputMetric) from the JSON object the
+// exec wrote: the number under node.key, rounded down, or node.default when the key is absent
+// or null. Returns { value } or { err }.
+parseOutputMetric := func(node, data) {
+	label := fmt.sprintf("output metric %q (key %q)", node.name, node.key)
+	v := json.decode(data)
+	if is_error(v) || !is_map(v) {
+		return { err: fmt.sprintf("exec.formula: %s: the output is not a JSON object: %q", label, string(data)) }
+	}
+	x := v[node.key]
+	if is_undefined(x) {
+		if !is_undefined(node["default"]) {
+			return { value: node["default"] }
+		}
+		return { err: fmt.sprintf("exec.formula: %s: the output has no such key, and no { default: ... } was given", label) }
+	}
+	if is_float(x) && x >= 0 {
+		x = int(x)
+	}
+	if !is_int(x) || x < 0 {
+		return { err: fmt.sprintf("exec.formula: %s: the output holds %v; a metric is a non-negative number", label, x) }
+	}
+	return { value: x }
 }
 
 // applyFormulaFallback resolves the static ram/cpu/gpu/scratch to use when the backend
@@ -526,6 +564,59 @@ _mergeSources := func(...parts) {
 	return res
 }
 
+// planMetrics resolves the formulas of one exec and lists the metric jobs it needs.
+//
+//   dims:     { <dimension>: { ast, sources } } - the resource formulas and the sources they carry
+//   tagMap, allFiles: as resolveAst
+//
+// Returns { resolved: { <dimension>: <resolved ast> }, jobs: { <source key>: { source, files,
+// names } } }. Each job is one metric input of the exec, shared by every formula that reads it.
+planMetrics := func(dims, tagMap, allFiles) {
+	jobs := {}
+	add := func(ast, sources, dim) {
+		resolved := resolveAst(ast, tagMap, allFiles)
+		for key, used in referencedSources(resolved) {
+			src := sources[key]
+			ll.assert(!is_undefined(src), "exec.builder: the %s formula reads custom metrics %s, but was built without their source", dim, text.join(used.names, ", "))
+			if is_undefined(jobs[key]) {
+				jobs[key] = { source: src, files: used.files, names: used.names }
+			} else {
+				ll.assert(jobs[key].files == used.files,
+					"exec.builder: custom metrics %s read different files in two formulas of one exec", text.join(used.names, ", "))
+				jobs[key].names = slices.unique(append(copy(jobs[key].names), used.names...))
+			}
+		}
+		return resolved
+	}
+	resolved := {}
+	for dim, d in dims {
+		if !is_undefined(d.ast) {
+			resolved[dim] = add(d.ast, is_undefined(d.sources) ? {} : d.sources, dim)
+		}
+	}
+	return { resolved: resolved, jobs: jobs }
+}
+
+// _ratio turns a non-negative decimal multiplier into { num, den } in lowest terms, to 3 places.
+_ratio := func(x) {
+	ll.assert(x >= 0, "exec.formula.times: a decimal multiplier must be non-negative, got %v", x)
+	num := int(x * 1000 + 0.5)
+	ll.assert(x == 0.0 || num > 0, "exec.formula.times: %v is below the 0.001 a decimal multiplier keeps", x)
+	den := 1000
+	a := num
+	b := den
+	for b != 0 {
+		t := a % b
+		a = b
+		b = t
+	}
+	if a > 1 {
+		num = num / a
+		den = den / a
+	}
+	return { num: num, den: den }
+}
+
 // ---- fluent wrapper factory ------------------------------------------------
 // _node wraps a plain AST in a chainable object. Every chain method returns a
 // NEW wrapper (immutable), carrying the accumulated { fallback } and custom metric sources forward and
@@ -547,7 +638,14 @@ _node = func(ast, fallback, sources) {
 	bin := func(op, x) { return _node(_bin(op, ast, x), fallback, _mergeSources(self, x)) }
 	self.plus      = func(x) { return bin("plus", x) }
 	self.minus     = func(x) { return bin("minus", x) }
-	self.times     = func(x) { return bin("times", x) }
+	// A decimal multiplier keeps 3 places and rounds the product up: x.times(8.3) is
+	// ceil(x * 83 / 10).
+	self.times     = func(x) {
+		if !is_float(x) { return bin("times", x) }
+		r := _ratio(x)
+		if r.den == 1 { return bin("times", r.num) }
+		return _node({ op: "dividedBy", a: _bin("times", ast, r.num), b: { op: "const", value: r.den } }, fallback, sources)
+	}
 	self.dividedBy      = func(x) { return bin("dividedBy", x) }
 	self.dividedByFloor = func(x) { return bin("dividedByFloor", x) }
 	self.atLeast   = func(x) { return bin("atLeast", x) }
@@ -677,6 +775,49 @@ customMetric := func(name, input, tpl, ...opts) {
 	return _node(node, undefined, sources)
 }
 
+/**
+ * outputMetric reads a metric from the saved JSON output of an exec that has already run, for
+ * the resources of a later one: no template and no extra job. Blocks reach it through the exec
+ * result, `run.metric(name, fileName, opts)`, which passes the saved content.
+ *
+ *   clones := alignRun.metric("clones", "align.json", { key: "estimatedInitialClones", default: 0 })
+ *   b.resources({ onCPU: { ram: clones.times(16).dividedBy(1000000).plus(10).times(f.gib(1)) } })
+ *
+ * The value is the number under `key` in the JSON object, rounded down. An absent or null key
+ * gives `default`, or fails the sized job when no default is given; a negative number or a
+ * non-number fails it.
+ *
+ * @param name: string - the metric
+ * @param label: string - names the output: metrics under one label read one output. run.metric()
+ *        labels the outputs of each exec apart
+ * @param content: field - the saved content resource (exec result getFileContent())
+ * @param opts: optional { key: <string>, default: <non-negative int> } - key defaults to name
+ */
+outputMetric := func(name, label, content, ...opts) {
+	ll.assert(is_string(name) && text.re_match(_NAME_RE, name), "exec.formula.outputMetric: name must be an identifier, got %v", name)
+	ll.assert(is_string(label) && label != "", "exec.formula.outputMetric(%q): label must be a non-empty string", name)
+	ll.assert(!is_undefined(content), "exec.formula.outputMetric(%q): the output content is required", name)
+	key := "output:" + label
+	node := { op: "metric", metric: "output", source: key, name: name, key: name }
+	for opt in opts {
+		ll.assert(is_map(opt), "exec.formula.outputMetric(%q): expected { key?, default? }, got %v", name, opt)
+		for k, _ in opt {
+			ll.assert(k == "key" || k == "default", "exec.formula.outputMetric(%q): unknown option %q", name, k)
+		}
+		if !is_undefined(opt.key) {
+			ll.assert(is_string(opt.key) && opt.key != "", "exec.formula.outputMetric(%q): key must be a non-empty string", name)
+			node.key = opt.key
+		}
+		if !is_undefined(opt["default"]) {
+			ll.assert(is_int(opt["default"]) && opt["default"] >= 0, "exec.formula.outputMetric(%q): default must be a non-negative integer", name)
+			node["default"] = opt["default"]
+		}
+	}
+	sources := {}
+	sources[key] = { key: key, content: content, names: [name] }
+	return _node(node, undefined, sources)
+}
+
 export {
 	// size: total blob bytes of the input files the metric reads (no pre-exec).
 	//   f.size() with no tag reads every file added with addFile(). f.size("tag")
@@ -696,6 +837,7 @@ export {
 	//   Evaluated only where the backend evaluates formulas; elsewhere the dimension takes its
 	//   .staticFallback(), as any formula does.
 	customMetric: customMetric,
+	outputMetric: outputMetric,
 
 	gib: func(n) { return _const(n * units.GiB) },
 	mib: func(n) { return _const(n * units.MiB) },
@@ -734,6 +876,8 @@ export {
 	bindBuiltinMetrics:    bindBuiltinMetrics,
 	hasCustomMetrics:      hasCustomMetrics,
 	evaluateWith:          evaluateWith,
+	parseOutputMetric:     parseOutputMetric,
+	planMetrics:           planMetrics,
 	applyFormulaFallback:  applyFormulaFallback,
 
 	// _internal: SDK-internal entry points, NOT part of the block-author API.
