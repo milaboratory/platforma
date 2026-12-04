@@ -1,0 +1,42 @@
+test := import(":test")
+f := import(":exec.formula")
+quota := import(":exec.quota")
+text := import("text")
+
+_statsTpl := { id: 101 }
+
+// A template output, as exec-impl gets it: a ready content resource.
+_output := func(data) { return { getData: func() { return data } } }
+
+_metrics := func(...names) {
+	res := undefined
+	for name in names {
+		m := f.customMetric(name, "input", _statsTpl)
+		res = is_undefined(res) ? m : res.plus(m)
+	}
+	return f.resolveAst(res, { input: ["a.fq"] }, ["a.fq"])
+}
+
+TestCustomResolverReadsEachMetricOfAnObject := func() {
+	formula := _metrics("reads", "longestRead")
+	key := "101|tag:input"
+	custom := quota.customResolver({ "101|tag:input": _output(`{"reads": 10, "longestRead": 3}`) }, { ram: formula }, undefined)
+	test.isEqual(13, f.evaluateResource(formula, { custom: custom }, "ram"))
+	test.isEqual(10, custom({ source: key, name: "reads" }))
+}
+
+TestCustomResolverTakesABareIntegerForOneMetric := func() {
+	formula := _metrics("reads")
+	custom := quota.customResolver({ "101|tag:input": _output(`42`) }, { ram: formula }, undefined)
+	test.isEqual(42, f.evaluateResource(formula, { custom: custom }, "ram"))
+}
+
+TestCustomResolverRejectsABareIntegerForTwoMetrics := func() {
+	// two metrics read one output, in two dimensions: one number is not both of them
+	failed := undefined
+	custom := quota.customResolver({ "101|tag:input": _output(`42`) },
+		{ ram: _metrics("reads"), cpu: _metrics("longestRead") }, func(msg) { failed = msg })
+	custom({ source: "101|tag:input", name: "reads" })
+	test.isFalse(is_undefined(failed))
+	test.isTrue(text.contains(failed, "reads"), failed)
+}
