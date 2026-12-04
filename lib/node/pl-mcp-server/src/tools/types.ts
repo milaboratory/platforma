@@ -157,7 +157,8 @@ export type TextResultOptions = {
   /**
    * Top-level keys of `data` that the outline of a result over the limit gives whole, next to
    * the outline of the rest: the small fields an agent acts on. A kept `note` is added to the
-   * outline's own note.
+   * outline's own note, cut when long. Kept fields too long to fit together are left to the
+   * outline, and the note names them.
    */
   keep?: readonly string[];
 };
@@ -188,9 +189,21 @@ export function textResult(data: unknown, options: TextResultOptions = {}) {
 }
 
 /**
+ * The most JSON characters of the parts of an over-limit answer that come from the tool: its
+ * `hint`, its note (the outline's own words and a kept `note` together), a kept `note` alone, and
+ * the kept fields given whole. With the head's other fields (under 100 characters) they come to
+ * under {@link RESULT_CHAR_LIMIT}, so the answer without its outline always fits.
+ */
+const OVER_LIMIT_HINT_CHARS = 2_000;
+const OVER_LIMIT_NOTE_CHARS = 12_000;
+const OVER_LIMIT_KEPT_NOTE_CHARS = 8_000;
+const OVER_LIMIT_KEPT_CHARS = 40_000;
+
+/**
  * What stands for a result over the limit; the outline loses depth until it fits. The fields
- * named in `keep` go whole beside it (a kept `note` into the head's note); when even they do not
- * fit, only the head is left.
+ * named in `keep` go whole beside it (a kept `note` into the head's note, cut when long), the
+ * smallest first while they fit in {@link OVER_LIMIT_KEPT_CHARS}; the ones that do not are left to
+ * the outline, and the note names them. When not even the shallowest outline fits, it is left out.
  */
 function overLimitOutline(value: unknown, chars: number, options: TextResultOptions) {
   const head = {
@@ -198,46 +211,113 @@ function overLimitOutline(value: unknown, chars: number, options: TextResultOpti
     chars,
     limit: RESULT_CHAR_LIMIT,
     note: "The result is over the size limit; this outline shows its keys, types and sizes (chars).",
-    hint: options.hint ?? DEFAULT_OVER_LIMIT_HINT,
+    hint: cutForJson(options.hint ?? DEFAULT_OVER_LIMIT_HINT, OVER_LIMIT_HINT_CHARS),
   };
   // A kept `note` of the result joins the outline's own note: it is what the agent must read.
   const reserved = new Set(Object.keys(head).filter((key) => key !== "note"));
-  const {
-    kept: { note: ownNote, ...kept },
-    rest,
-  } = splitKept(value, options.keep ?? [], reserved);
-  const names = Object.keys(kept);
-  if (names.length > 0)
-    head.note += ` Its top-level fields ${names.join(", ")} are given whole, beside the outline.`;
-  if (ownNote !== undefined)
-    head.note += ` Its note: ${typeof ownNote === "string" ? ownNote : JSON.stringify(ownNote)}`;
+  const named = keptEntries(value, options.keep ?? [], reserved);
+  const ownNote = named.find(([key]) => key === "note")?.[1];
+  const { whole, tooLong } = fitKept(
+    named.filter(([key]) => key !== "note"),
+    OVER_LIMIT_KEPT_CHARS,
+  );
+  const rest = withoutKeys(
+    value,
+    new Set([...Object.keys(whole), ...(ownNote === undefined ? [] : ["note"])]),
+  );
+  let note = head.note;
+  if (Object.keys(whole).length > 0)
+    note += ` Its top-level fields ${Object.keys(whole).join(", ")} are given whole, beside the outline.`;
+  if (tooLong.length > 0)
+    note += ` Its top-level fields ${tooLong.join(", ")} are too long to give whole; the outline shows them.`;
+  if (ownNote !== undefined) {
+    const text = typeof ownNote === "string" ? ownNote : JSON.stringify(ownNote);
+    note += ` Its note: ${cutForJson(text, OVER_LIMIT_KEPT_NOTE_CHARS)}`;
+  }
+  const withNote = { ...head, note: cutForJson(note, OVER_LIMIT_NOTE_CHARS) };
   for (const maxDepth of [3, 2, 1, 0]) {
-    const outlined = { ...head, ...kept, outline: outlineValue(rest, { maxDepth }) };
+    const outlined = { ...withNote, ...whole, outline: outlineValue(rest, { maxDepth }) };
     if (jsonChars(outlined) <= RESULT_CHAR_LIMIT) return outlined;
   }
-  return head;
+  // Within the limit by the budgets above: each part is cut or chosen to fit its own.
+  return {
+    ...head,
+    note: cutForJson(
+      `${note} Not even its shallowest outline fits; it is left out.`,
+      OVER_LIMIT_NOTE_CHARS,
+    ),
+    ...whole,
+  };
 }
 
 /**
- * The top-level fields of `value` named in `keep` (a key of the outline's own head excepted), and
- * `value` without them.
+ * The top-level fields of `value` named in `keep` (a key of the outline's own head excepted), in
+ * their order in `value`.
  */
-function splitKept(
+function keptEntries(
   value: unknown,
   keep: readonly string[],
   reserved: ReadonlySet<string>,
-): { kept: Record<string, unknown>; rest: unknown } {
-  if (keep.length === 0 || typeof value !== "object" || value === null || Array.isArray(value))
-    return { kept: {}, rest: value };
+): [string, unknown][] {
+  if (keep.length === 0 || !isRecord(value)) return [];
   const wanted = new Set(keep);
-  const isKept = ([key, item]: [string, unknown]) =>
-    wanted.has(key) && !reserved.has(key) && item !== undefined;
-  const entries = Object.entries(value);
+  return Object.entries(value).filter(
+    ([key, item]) => wanted.has(key) && !reserved.has(key) && item !== undefined,
+  );
+}
+
+/**
+ * The kept fields given whole, the smallest first while their JSON fits in `budget` characters,
+ * and the names of the ones that do not fit.
+ */
+function fitKept(
+  entries: [string, unknown][],
+  budget: number,
+): { whole: Record<string, unknown>; tooLong: string[] } {
+  // A field takes its key, a colon, its value and a comma.
+  const sizes = new Map(entries.map(([key, item]) => [key, jsonChars(key) + jsonChars(item) + 2]));
+  const size = (key: string) => sizes.get(key) ?? 0;
+  const taken = new Set<string>();
+  let used = 0;
+  for (const [key] of [...entries].sort(([a], [b]) => size(a) - size(b))) {
+    if (used + size(key) > budget) break;
+    used += size(key);
+    taken.add(key);
+  }
   // `Object.fromEntries` defines own keys: a key such as `__proto__` stays a key.
   return {
-    kept: Object.fromEntries(entries.filter(isKept)),
-    rest: Object.fromEntries(entries.filter((e) => !isKept(e))),
+    whole: Object.fromEntries(entries.filter(([key]) => taken.has(key))),
+    tooLong: entries.filter(([key]) => !taken.has(key)).map(([key]) => key),
   };
+}
+
+/** `value` without the top-level fields named in `keys`; a value that is no object as it is. */
+function withoutKeys(value: unknown, keys: ReadonlySet<string>): unknown {
+  if (keys.size === 0 || !isRecord(value)) return value;
+  return Object.fromEntries(Object.entries(value).filter(([key]) => !keys.has(key)));
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * `text` cut so that its JSON is at most `max` characters, with a mark saying how long it was.
+ * JSON escapes each code point on its own, so the JSON of the cut text is the sum of its parts.
+ */
+function cutForJson(text: string, max: number): string {
+  if (jsonChars(text) <= max) return text;
+  const mark = `… [cut: ${text.length} chars in all]`;
+  // `jsonChars(mark)` counts the two quotes of the whole string too.
+  let budget = max - jsonChars(mark);
+  let end = 0;
+  for (const point of text) {
+    const size = jsonChars(point) - 2;
+    if (size > budget) break;
+    budget -= size;
+    end += point.length;
+  }
+  return text.slice(0, end) + mark;
 }
 
 /**
