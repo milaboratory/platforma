@@ -205,6 +205,18 @@ export class ServerLog {
   }
 
   /**
+   * The server kept its hold on a project past the idle time: the project has `pending` pieces of
+   * work that need it loaded (`reason`: `imports`, files still uploading).
+   */
+  projectKept(projectId: ProjectId, reason: string, pending: number): void {
+    this.write(
+      "info",
+      () =>
+        `mcp-project-keep ${fields({ id: this.instanceId, project: projectId, reason, pending })}`,
+    );
+  }
+
+  /**
    * An HTTP request failed outside the MCP handler. `status` is what it is answered with, absent
    * when the answer had already begun.
    */

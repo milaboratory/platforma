@@ -16,16 +16,32 @@ export interface HoldSource<P> {
 /** Why {@link ProjectHolds} gave a kept hold back. */
 export type KeptHoldRelease = "idle" | "release-all";
 
-export interface ProjectHoldsOptions {
+export interface ProjectHoldsOptions<P = unknown> {
   /** The holder every hold is taken under. */
   holder: ProjectHolder;
   /** How long a project stays held after the last call on it ended. */
   idleMs: number;
   /** Told about every kept hold given back. */
   onRelease?: (id: ProjectId, reason: KeptHoldRelease) => void;
+  /**
+   * Asked when the idle time of a kept hold is over: how much work the project still does that
+   * needs it loaded (Q-002: imports to upload). More than 0 keeps the hold for another idle time;
+   * 0, or a failed check, gives it back.
+   */
+  pendingWork?: (id: ProjectId, project: P) => Promise<number>;
+  /** Told about every kept hold the idle time did not end, with what {@link pendingWork} said. */
+  onKeep?: (id: ProjectId, reason: KeptHoldKeep, pending: number) => void;
 }
 
-type Kept<P> = { hold: Hold<P>; timer: NodeJS.Timeout };
+/** Why {@link ProjectHolds} kept a hold past its idle time. */
+export type KeptHoldKeep = "imports";
+
+type Kept<P> = {
+  hold: Hold<P>;
+  timer: NodeJS.Timeout;
+  /** Counts the calls that ended on the project: a check that started before one is stale. */
+  uses: number;
+};
 
 /**
  * The MCP server's holds on projects.
@@ -35,13 +51,17 @@ type Kept<P> = { hold: Hold<P>; timer: NodeJS.Timeout };
  * run of calls on a project does not load it again for each call; the idle time restarts with
  * every call. A kept hold the middle layer ends (the project was deleted, the middle layer closed)
  * is forgotten.
+ *
+ * When the idle time is over and the project still has work that needs it loaded (Q-002: files
+ * being uploaded, which stop when the project is unloaded), the hold is kept for another idle
+ * time, as often as that holds.
  */
 export class ProjectHolds<P> {
   private readonly kept = new Map<ProjectId, Kept<P>>();
   /** Counts {@link releaseAll}: a call that started before the last one keeps nothing. */
   private generation = 0;
 
-  constructor(private readonly options: ProjectHoldsOptions) {}
+  constructor(private readonly options: ProjectHoldsOptions<P>) {}
 
   /** Runs `fn` on the project while holding it. */
   async use<T>(source: HoldSource<P>, id: ProjectId, fn: (project: P) => Promise<T>): Promise<T> {
@@ -71,15 +91,15 @@ export class ProjectHolds<P> {
     const kept = this.kept.get(id);
     if (kept !== undefined) {
       void hold.release();
+      kept.uses++;
       kept.timer.refresh();
       return;
     }
 
     const entry: Kept<P> = {
       hold,
-      timer: setTimeout(() => {
-        if (this.kept.get(id) === entry) this.release(id, "idle");
-      }, this.options.idleMs),
+      uses: 0,
+      timer: setTimeout(() => void this.idle(id, entry), this.options.idleMs),
     };
     entry.timer.unref();
     hold.signal.addEventListener(
@@ -92,6 +112,28 @@ export class ProjectHolds<P> {
       { once: true },
     );
     this.kept.set(id, entry);
+  }
+
+  /** The idle time of a kept hold is over: keep it while the project has pending work. */
+  private async idle(id: ProjectId, entry: Kept<P>): Promise<void> {
+    if (this.kept.get(id) !== entry) return;
+    const check = this.options.pendingWork;
+    if (check === undefined) return this.release(id, "idle");
+    const uses = entry.uses;
+    let pending: number;
+    try {
+      pending = await check(id, entry.hold.project);
+    } catch {
+      pending = 0;
+    }
+    // Released, replaced, or used meanwhile: a call that ended restarted the idle time.
+    if (this.kept.get(id) !== entry || entry.uses !== uses) return;
+    if (pending > 0) {
+      entry.timer.refresh();
+      this.options.onKeep?.(id, "imports", pending);
+      return;
+    }
+    this.release(id, "idle");
   }
 
   private release(id: ProjectId, reason: KeptHoldRelease): void {

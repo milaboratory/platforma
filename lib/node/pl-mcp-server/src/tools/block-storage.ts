@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { PluginHandle, PluginName } from "@platforma-sdk/model";
 import { isBlockStorage } from "@platforma-sdk/model";
 import { isPlainObject } from "@milaboratories/helpers";
+import { importsOf, type ImportsSummary } from "./imports";
 import { outputsView, type OutputsView } from "./tokens";
 import { jsonChars } from "./value-outline";
 import { asPluginHandle, asPluginName } from "./ids";
@@ -78,21 +79,26 @@ export type BlockView = {
   dataVersion: string | undefined;
   data: unknown;
   plugins?: Record<string, { name: string; dataVersion: string | undefined; data: unknown }>;
+  /** The files the block imports, when its outputs carry import progress. */
+  imports?: ImportsSummary;
 } & OutputsView;
 
 /**
- * The shared block view: data, plugin data and the output summary. Built from
- * stored fields; nothing is run.
+ * The shared block view: data, plugin data, the output summary and, when the outputs carry import
+ * progress, the imports summary. Built from stored fields; nothing is run.
  *
  * @param state the block state: its raw storage and outputs
  */
 export function blockView(state: { blockStorage: unknown; outputs?: unknown }): BlockView {
-  const outputs = outputsView(isPlainObject(state.outputs) ? state.outputs : undefined);
+  const rawOutputs = isPlainObject(state.outputs) ? state.outputs : undefined;
+  const outputs = outputsView(rawOutputs);
+  const imports = importsOf(rawOutputs);
   const storage = readStorageView(state.blockStorage);
   const view: BlockView = {
     dataVersion: storage.dataVersion,
     data: storage.data,
     ...outputs,
+    ...(imports !== undefined ? { imports } : {}),
   };
   const plugins = Object.entries(storage.plugins);
   if (plugins.length > 0)

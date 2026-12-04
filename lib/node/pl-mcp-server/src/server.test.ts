@@ -149,14 +149,18 @@ describe.each(eras)("to a $era client", (era) => {
         "get_block_outputs",
         "get_block_params",
         "get_block_state",
+        "get_column_values",
         "get_connection_status",
+        "get_file_handles",
         "get_project_overview",
         "list_available_blocks",
         "list_columns",
         "list_connections",
+        "list_files",
         "list_projects",
         "ping",
         "query_table",
+        "read_file",
       ]);
     });
 
@@ -205,15 +209,19 @@ describe.each(eras)("to a $era client", (era) => {
       "get_block_outputs",
       "get_block_params",
       "get_block_state",
+      "get_column_values",
       "get_connection_status",
+      "get_file_handles",
       "get_project_overview",
       "list_available_blocks",
       "list_columns",
       "list_connections",
+      "list_files",
       "list_projects",
       "ping",
       "press_key",
       "query_table",
+      "read_file",
       "remove_block",
       "reorder_blocks",
       "run_block",
@@ -641,5 +649,59 @@ describe("stopping the server", () => {
       await client?.close();
       await busy.stop();
     }
+  });
+});
+
+describe("get_block_info", () => {
+  async function callWith(args: Record<string, unknown>): Promise<{
+    registries: string[];
+    isError: boolean | undefined;
+  }> {
+    const registries: string[] = [];
+    const callbacks: PlMcpServerCallbacks = {
+      getBlockInfo: async (registry) => {
+        registries.push(registry);
+        return { ok: true };
+      },
+    };
+    const withInfo = new PlMcpServer({ port: 0, secret, callbacks });
+    let client: Client | undefined;
+    try {
+      await withInfo.start();
+      client = await connect(withInfo, eras[0]);
+      const result = await client.callTool({
+        name: "get_block_info",
+        arguments: { organization: "org", name: "block", version: "1.0.0", ...args },
+      });
+      return { registries, isError: result.isError as boolean | undefined };
+    } finally {
+      await client?.close();
+      await withInfo.stop();
+    }
+  }
+
+  test("passes `registryId` to the application as it is", async () => {
+    expect(await callWith({ registryId: "central" })).toEqual({
+      registries: ["central"],
+      isError: undefined,
+    });
+  });
+
+  test("still takes the deprecated `registryUrl`", async () => {
+    expect(await callWith({ registryUrl: "https://registry.test/" })).toEqual({
+      registries: ["https://registry.test/"],
+      isError: undefined,
+    });
+  });
+
+  test("`registryId` wins when both are given", async () => {
+    expect(await callWith({ registryId: "central", registryUrl: "other" })).toEqual({
+      registries: ["central"],
+      isError: undefined,
+    });
+  });
+
+  test("without either it is an error and the application is not asked", async () => {
+    expect(await callWith({})).toEqual({ registries: [], isError: true });
   });
 });

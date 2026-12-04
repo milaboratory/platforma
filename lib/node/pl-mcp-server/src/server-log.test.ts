@@ -1,4 +1,5 @@
 import type { MiLogger } from "@milaboratories/helpers";
+import type { ProjectId } from "@milaboratories/pl-model-common";
 import { inspect } from "node:util";
 import { describe, expect, test } from "vitest";
 import type { McpInstanceId } from "./server";
@@ -15,6 +16,7 @@ import {
 } from "./tools/types";
 
 const instanceId = "mcp-1a2b3c4d" as McpInstanceId;
+const P1 = "p-1" as ProjectId;
 
 /** A log writing to a recording logger, on a clock the test moves by hand. */
 function logOnManualClock(options: Partial<ServerLogOptions> = {}) {
@@ -867,5 +869,23 @@ describe("fields", () => {
         keys: "",
       }),
     ).toBe('call=mcp-1a2b3c4d#57 project=NG:0x35B1EB ms=0 error="not \\"found\\"\\there" keys=""');
+  });
+});
+
+describe("projects the server holds", () => {
+  test("a hold kept past the idle time and a hold given back write their lines", () => {
+    const { log, at } = logOnManualClock();
+    log.projectKept(P1, "imports", 3);
+    log.projectReleased(P1, "idle");
+    const [kept, released] = at("info");
+    expect(kept.split(" ", 1)[0]).toBe("mcp-project-keep");
+    expect(parse(kept)).toEqual({
+      id: instanceId,
+      project: "p-1",
+      reason: "imports",
+      pending: "3",
+    });
+    expect(released.split(" ", 1)[0]).toBe("mcp-project-release");
+    expect(parse(released)).toEqual({ id: instanceId, project: "p-1", reason: "idle" });
   });
 });

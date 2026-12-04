@@ -5,6 +5,7 @@ import { projectIdInput, blockIdInput } from "./ids";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { blockView, readStorageView } from "./block-storage";
 import { readinessOf } from "./block-state";
+import { awaitImportsDone } from "./imports";
 import { findBlock } from "./readiness";
 import { safeEval } from "./sandbox";
 import { awaitBlockSettled, clampWait, pendingOutputKeys, progressReporter } from "./settle";
@@ -79,7 +80,8 @@ export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): voi
         "out is not an error: `{ timedOut: true, status, pendingOutputs, waitingOn?, " +
         "runningUpstreams }`, the block is not finished: call again. A block that was never run " +
         "(status NotCalculated) or is in limbo (results from before a block above changed: it " +
-        "failed, was stopped, or ran again) returns at once with a `note`; run_block starts it.",
+        "failed, was stopped, or ran again) returns at once with a `note`; run_block starts it. " +
+        "`waitForImports` also waits for the files the block imports (its `imports` summary).",
       inputSchema: z.object({
         projectId: projectIdInput.describe("Project ID"),
         blockId: blockIdInput.describe("Block ID to wait for"),
@@ -104,9 +106,16 @@ export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): voi
           .optional()
           .default(5000)
           .describe("Timeout in ms for transform evaluation (default 5000)."),
+        waitForImports: z
+          .boolean()
+          .optional()
+          .describe(
+            "Also wait until the files the block imports are uploaded or indexed (its `imports` " +
+              "summary has nothing left to finish), within the same `timeout` (default false).",
+          ),
       }),
     },
-    async ({ projectId, blockId, timeout, transform, transformTimeout }, call) => {
+    async ({ projectId, blockId, timeout, transform, transformTimeout, waitForImports }, call) => {
       return await ctx.withProject(projectId, async (project) => {
         const found = await findBlock(project, projectId, blockId);
         if (found.error) return found.error;
@@ -149,9 +158,30 @@ export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): voi
                   : "Not finished: some outputs are still computing. Call await_block_done again.",
           });
 
+        let state = settle.state;
+        let waitedMs = settle.waitedMs;
+        if (waitForImports === true) {
+          const imports = await awaitImportsDone(project.getBlockState(blockId), {
+            timeoutMs: Math.max(0, timeoutMs - settle.waitedMs),
+            signal: call?.mcpReq.signal,
+            onProgress: progressReporter(call, "Waiting for the block's imports"),
+          });
+          waitedMs += imports.waitedMs;
+          if (!imports.done)
+            return timedOutResult({
+              status: "Done",
+              settled: true,
+              waitedMs,
+              imports: imports.imports,
+              hint:
+                "The block's run is over but some of its files are still uploading or being " +
+                "indexed. Call await_block_done with waitForImports again.",
+            });
+          state = imports.state;
+        }
+
         const { block, error } = await findBlock(project, projectId, blockId);
         if (error) return error;
-        const state = settle.state;
         const info = blockInfo(block);
 
         if (transform) {
@@ -177,7 +207,7 @@ export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): voi
         return textResult({
           status: "Done",
           block: info,
-          waitedMs: settle.waitedMs,
+          waitedMs,
           readiness: await readinessOf(project, blockId),
           ...blockView(state),
         });

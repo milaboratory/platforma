@@ -6,17 +6,44 @@ import type {
 } from "@milaboratories/pl-middle-layer";
 import {
   Annotation,
+  getAxisId,
   isPFrameDriverError,
+  isValueNA,
   pTableValue,
   readAnnotation,
-  PFrameDriver,
+  type AxisSpec,
+  type PColumnIdAndSpec,
+  type PFrameDriver,
+  createColumnValueIds,
+  isGlobalPObjectId,
+  type PTableRecordFilter,
+  type PTableShape,
+  type TableRange,
+  type UniqueValuesRequest,
+  type UniqueValuesResponse,
 } from "@milaboratories/pl-model-common";
 import { z } from "zod";
-import { projectIdInput, blockIdInput, pFrameHandleInput, pTableHandleInput } from "./ids";
+import { clamp, isPlainObject } from "@milaboratories/helpers";
+import {
+  blockIdInput,
+  columnIdFromAgent,
+  frameColumnIdInput,
+  pFrameHandleInput,
+  projectIdInput,
+  pTableHandleInput,
+} from "./ids";
 import type { ToolContext, ToolRegistrar } from "./types";
 import { safeEval } from "./sandbox";
-import { errorResult, hints, textResult, transformFailedResult } from "./types";
+import {
+  errorResult,
+  hints,
+  readSignal,
+  RESULT_CHAR_LIMIT,
+  textResult,
+  transformFailedResult,
+} from "./types";
 import { findBlock } from "./readiness";
+import { clipMiddle, failedOutputsNote, outputErrorText, summarizeOutputs } from "./tokens";
 
 const HEX_HASH_RE = /^[a-f0-9]{64}$/;
 
@@ -44,24 +71,23 @@ function isUnknownHandleError(err: unknown): err is Error {
  */
 async function resolveHandle(
   handle: string,
-  driver: PFrameDriver,
+  driver: Pick<PFrameDriver, "getSpec" | "listColumns">,
   maxColumns: number,
   cache: Map<string, unknown>,
 ): Promise<unknown> {
   if (cache.has(handle)) return cache.get(handle);
 
-  // Try PTable first (has rows — more useful info)
+  // Try PTable first. Its spec only: counting rows would build the whole join.
   try {
     const spec = await driver.getSpec(handle as PTableHandle);
-    const shape = await driver.getShape(handle as PTableHandle);
     const summary: Record<string, unknown> = {
       _type: "PTable",
       handle,
-      rows: shape.rows,
       columnCount: spec.length,
       columns: spec.slice(0, maxColumns).map((s: PTableColumnSpec, idx: number) => ({
         index: idx,
         type: s.type,
+        ...(s.type === "column" ? { columnId: s.id } : {}),
         name: s.spec.name,
         valueType: s.type === "column" ? s.spec.valueType : s.spec.type,
         label: readAnnotation(s.spec, Annotation.Label),
@@ -85,6 +111,7 @@ async function resolveHandle(
       handle,
       columnCount: columns.length,
       columns: columns.slice(0, maxColumns).map((c) => ({
+        columnId: c.columnId,
         name: c.spec.name,
         valueType: c.spec.valueType,
         label: readAnnotation(c.spec, Annotation.Label),
@@ -106,7 +133,7 @@ async function resolveHandle(
 
 /**
  * Recursively walk a value tree, replacing 64-char hex handles
- * with PFrame/PTable summaries (column specs + row count).
+ * with PFrame/PTable summaries (column specs).
  */
 async function resolveHandlesInValue(
   value: unknown,
@@ -178,21 +205,460 @@ function vectorToJson(vector: PTableVector, rows: number): (string | number | nu
   return result;
 }
 
+const MIN_SAFE_BIGINT = BigInt(Number.MIN_SAFE_INTEGER);
+const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
+
+/**
+ * The value at `row` of `vector`, or null for NA. A Long outside the safe integer range is its
+ * exact decimal text: `pTableValue` rounds it to a number, and a value's id is built from its text.
+ */
+function exactValue(vector: PTableVector, row: number): string | number | null {
+  const raw = vector.data[row];
+  if (typeof raw === "bigint" && !isValueNA(vector, row))
+    return raw >= MIN_SAFE_BIGINT && raw <= MAX_SAFE_BIGINT ? Number(raw) : raw.toString();
+  return pTableValue(vector, row, { na: null });
+}
+
+/** The most rows one `query_table` call returns. */
+export const QUERY_MAX_ROWS = 10_000;
+/** Columns `list_columns` gives by default. */
+export const LIST_COLUMNS_DEFAULT = 100;
+/** The most columns one `list_columns` page has. */
+export const LIST_COLUMNS_MAX = 1000;
+/** Values `get_column_values` gives by default. */
+export const COLUMN_VALUES_DEFAULT = 100;
+/** The most values one `get_column_values` call asks the driver for. */
+export const COLUMN_VALUES_MAX = 10_000;
+
+/**
+ * What the data query tools use of the PFrame driver: the public methods, and the internal
+ * driver's `signal` on the ones that take it.
+ */
+export type DataQueryDriver = Pick<PFrameDriver, "getSpec" | "listColumns"> & {
+  getShape(handle: PTableHandle, signal?: AbortSignal): Promise<PTableShape>;
+  getUniqueValues(
+    handle: PFrameHandle,
+    request: UniqueValuesRequest,
+    signal?: AbortSignal,
+  ): Promise<UniqueValuesResponse>;
+  getData(
+    handle: PTableHandle,
+    columnIndices: number[],
+    range: TableRange | undefined,
+    signal?: AbortSignal,
+  ): Promise<PTableVector[]>;
+};
+
+function clampInt(v: number | undefined, fallback: number, min: number, max: number): number {
+  if (v === undefined || !Number.isFinite(v)) return fallback;
+  return clamp(Math.floor(v), min, max);
+}
+
+/** Options of {@link listColumnsResult}. */
+export type ListColumnsOptions = {
+  offset?: number;
+  limit?: number;
+  detail?: "brief" | "full";
+  /** Case-insensitive substring of the column's name or label. */
+  name?: string;
+  valueType?: string;
+  /** Annotation key → value every listed column must have. */
+  annotations?: Record<string, string>;
+};
+
+/** The columns of a PFrame, filtered and paged (`list_columns`). */
+export async function listColumnsResult(
+  driver: DataQueryDriver,
+  pFrameHandle: PFrameHandle,
+  options: ListColumnsOptions,
+) {
+  let columns: PColumnIdAndSpec[];
+  try {
+    columns = await driver.listColumns(pFrameHandle);
+  } catch (err) {
+    if (isUnknownHandleError(err)) return staleHandleResult("PFrame", pFrameHandle, err);
+    throw err;
+  }
+  const needle = options.name?.toLowerCase();
+  const matching = columns.filter((c) => {
+    if (options.valueType !== undefined && c.spec.valueType !== options.valueType) return false;
+    if (needle !== undefined) {
+      const label = readAnnotation(c.spec, Annotation.Label) ?? "";
+      if (!c.spec.name.toLowerCase().includes(needle) && !label.toLowerCase().includes(needle))
+        return false;
+    }
+    for (const [key, value] of Object.entries(options.annotations ?? {}))
+      if (c.spec.annotations?.[key] !== value) return false;
+    return true;
+  });
+  const offset = clampInt(options.offset, 0, 0, Number.MAX_SAFE_INTEGER);
+  const limit = clampInt(options.limit, LIST_COLUMNS_DEFAULT, 1, LIST_COLUMNS_MAX);
+  const page = matching.slice(offset, offset + limit);
+  const end = offset + page.length;
+  const full = options.detail === "full";
+  return textResult(
+    {
+      total: matching.length,
+      ...(matching.length !== columns.length ? { inFrame: columns.length } : {}),
+      offset,
+      hasMore: end < matching.length,
+      ...(end < matching.length ? { nextOffset: end } : {}),
+      columns: page.map((c) => ({
+        columnId: c.columnId,
+        name: c.spec.name,
+        valueType: c.spec.valueType,
+        label: readAnnotation(c.spec, Annotation.Label),
+        ...(full
+          ? {
+              visibility: readAnnotation(c.spec, Annotation.Table.Visibility),
+              domain: c.spec.domain,
+              annotations: c.spec.annotations,
+              axes: c.spec.axesSpec.map((a) => ({
+                name: a.name,
+                type: a.type,
+                domain: a.domain,
+                label: readAnnotation(a, Annotation.Label),
+              })),
+            }
+          : { axes: c.spec.axesSpec.map((a) => a.name) }),
+      })),
+    },
+    { hint: 'Ask for fewer columns: a smaller `limit`, `detail: "brief"`, or a `name` filter.' },
+  );
+}
+
+/** Input of {@link columnValuesResult}. */
+export type ColumnValuesInput = {
+  pFrameHandle: PFrameHandle;
+  /** The column's id as the agent wrote it: as listed, or any written form of the same id. */
+  columnId: string;
+  /** An axis of the column, by index or name: its values instead of the column's. */
+  axis?: number | string;
+  /** Case-insensitive substring the values must contain (string values only). */
+  search?: string;
+  limit?: number;
+};
+
+/**
+ * The column of a PFrame an agent's column id names: listed under exactly that id, or under the
+ * same id written another way (escaped, other spacing or key order at its top level, a PlRef for a
+ * global id). Ids of older block APIs are not `ColumnUniversalId`s: they match only as listed.
+ */
+function findFrameColumn(
+  listed: readonly PColumnIdAndSpec[],
+  written: string,
+): PColumnIdAndSpec | undefined {
+  const exact = listed.find((c) => c.columnId === written);
+  if (exact !== undefined) return exact;
+  const canonical = columnIdFromAgent(written);
+  if (canonical === undefined) return undefined;
+  return listed.find((c) => columnIdFromAgent(c.columnId) === canonical);
+}
+
+/** The distinct values of a column, or of one of its axes, in a PFrame (`get_column_values`). */
+export async function columnValuesResult(
+  driver: DataQueryDriver,
+  input: ColumnValuesInput,
+  signal?: AbortSignal,
+) {
+  const handle = input.pFrameHandle;
+  let listed: PColumnIdAndSpec[];
+  try {
+    listed = await driver.listColumns(handle);
+  } catch (err) {
+    if (isUnknownHandleError(err)) return staleHandleResult("PFrame", input.pFrameHandle, err);
+    throw err;
+  }
+  const column = findFrameColumn(listed, input.columnId);
+  if (column === undefined)
+    return errorResult(
+      `Column ${input.columnId} is not in PFrame ${input.pFrameHandle}.`,
+      "list_columns on the PFrame gives the ids of its columns; ids can change when a block " +
+        "runs again: list again.",
+    );
+  const { columnId, spec } = column;
+
+  let axisSpec: AxisSpec | undefined;
+  if (input.axis !== undefined) {
+    const axes = spec.axesSpec;
+    axisSpec =
+      typeof input.axis === "number" ? axes[input.axis] : axes.find((a) => a.name === input.axis);
+    if (axisSpec === undefined)
+      return errorResult(
+        `The column has no axis ${JSON.stringify(input.axis)}.`,
+        `Its axes: ${axes.map((a, i) => `${i}: ${a.name}`).join(", ")}.`,
+      );
+  }
+  const valueType = axisSpec !== undefined ? axisSpec.type : spec.valueType;
+  if (input.search !== undefined && valueType !== "String")
+    return errorResult(
+      `\`search\` works on string values; these are ${valueType}.`,
+      "Leave out `search`.",
+    );
+
+  const axisId = axisSpec !== undefined ? getAxisId(axisSpec) : undefined;
+  const filters: PTableRecordFilter[] =
+    input.search === undefined || input.search === ""
+      ? []
+      : [
+          {
+            type: "bySingleColumnV2",
+            column:
+              axisId !== undefined
+                ? { type: "axis", id: axisId }
+                : { type: "column", id: columnId },
+            predicate: { operator: "StringIContains", substring: input.search },
+          },
+        ];
+  const limit = clampInt(input.limit, COLUMN_VALUES_DEFAULT, 1, COLUMN_VALUES_MAX);
+  let response: UniqueValuesResponse;
+  try {
+    response = await driver.getUniqueValues(
+      handle,
+      { columnId, ...(axisId !== undefined ? { axis: axisId } : {}), filters, limit },
+      signal,
+    );
+  } catch (err) {
+    if (isUnknownHandleError(err)) return staleHandleResult("PFrame", input.pFrameHandle, err);
+    if (signal?.aborted)
+      return errorResult(
+        "Reading the values was stopped: it took too long or the request was cancelled.",
+        "Narrow it with `search`, or ask for a smaller `limit`.",
+      );
+    return errorResult(`Reading the values failed: ${errorMessage(err)}`);
+  }
+  const values: (string | number)[] = [];
+  let naDropped = 0;
+  for (let i = 0; i < response.values.data.length; i++) {
+    const v = exactValue(response.values, i);
+    if (v === null) naDropped++;
+    else values.push(v);
+  }
+  // A picked value is named by its ColumnValueId; only a column's own values have one, and only
+  // a column a block can use: a block's export itself (GlobalPObjectId). Not a column local to
+  // the block that made the frame, and not a filtered, overridden or discovered id over an
+  // export, since block workflows resolve leaf ids only.
+  const valueIds =
+    axisSpec === undefined && isGlobalPObjectId(columnId)
+      ? createColumnValueIds({ column: columnId, values: values.map(String) })
+      : undefined;
+  return textResult(
+    {
+      columnId,
+      ...(axisSpec !== undefined ? { axis: axisSpec.name } : {}),
+      valueType,
+      count: values.length,
+      overflow: response.overflow,
+      ...(naDropped > 0 ? { naDropped } : {}),
+      values,
+      ...(valueIds !== undefined ? { valueIds } : {}),
+    },
+    { hint: "Ask for fewer values: a smaller `limit`, or `search`." },
+  );
+}
+
+/** Input of {@link queryTableResult}. */
+export type QueryTableInput = {
+  pTableHandle: PTableHandle;
+  columns?: number[];
+  offset: number;
+  limit: number;
+  transform?: string;
+  transformTimeout: number;
+};
+
+/** Rows of a PTable (`query_table`). */
+export async function queryTableResult(
+  driver: DataQueryDriver,
+  input: QueryTableInput,
+  signal?: AbortSignal,
+) {
+  const { pTableHandle, columns, transform, transformTimeout } = input;
+  const handle = pTableHandle;
+
+  let spec: PTableColumnSpec[];
+  let totalRows: number;
+  try {
+    spec = await driver.getSpec(handle);
+    totalRows = (await driver.getShape(handle, signal)).rows;
+  } catch (err) {
+    if (isUnknownHandleError(err)) return staleHandleResult("PTable", pTableHandle, err);
+    if (signal?.aborted)
+      return errorResult(
+        `Reading the size of the table failed: ${errorMessage(err)}`,
+        "The read took too long or was cancelled: try again, or ask for a smaller table.",
+      );
+    throw err;
+  }
+
+  const columnIndices = columns ?? spec.map((_: PTableColumnSpec, i: number) => i);
+  const outOfRange = columnIndices.filter((i) => !Number.isInteger(i) || i < 0 || i >= spec.length);
+  if (outOfRange.length > 0)
+    return errorResult(
+      `No columns ${outOfRange.join(", ")}: the table has columns 0 to ${spec.length - 1}.`,
+      "get_block_outputs lists the table's columns with their indices.",
+    );
+
+  const offset = clampInt(input.offset, 0, 0, Number.MAX_SAFE_INTEGER);
+  const effectiveLimit = clampInt(input.limit, 50, 0, QUERY_MAX_ROWS);
+  const length = Math.max(0, Math.min(effectiveLimit, totalRows - offset));
+  const range = { offset, length };
+
+  let vectors: PTableVector[];
+  try {
+    vectors = length === 0 ? [] : await driver.getData(handle, columnIndices, range, signal);
+  } catch (err) {
+    if (isUnknownHandleError(err)) return staleHandleResult("PTable", pTableHandle, err);
+    return errorResult(
+      `Reading rows ${offset} to ${offset + length} of columns [${columnIndices.join(", ")}] ` +
+        `failed: ${errorMessage(err)}`,
+      signal?.aborted
+        ? "The read took too long or was cancelled: ask for fewer rows or columns."
+        : "Ask for fewer rows or columns; if the block ran again, get_block_outputs gives a " +
+            "fresh handle.",
+    );
+  }
+
+  const actualRows = vectors.length > 0 ? vectors[0].data.length : 0;
+  const columnVectors = vectors.map((v) => vectorToJson(v, actualRows));
+  const rows: unknown[][] = [];
+  for (let r = 0; r < actualRows; r++) rows.push(columnVectors.map((col) => col[r]));
+
+  const columnHeaders = columnIndices.map((idx: number) => {
+    const s = spec[idx];
+    return {
+      index: idx,
+      type: s.type,
+      ...(s.type === "column" ? { columnId: s.id } : {}),
+      name: s.spec.name,
+      label: readAnnotation(s.spec, Annotation.Label),
+    };
+  });
+  const hasMore = offset + actualRows < totalRows;
+
+  if (transform) {
+    try {
+      const result = await safeEval(
+        transform,
+        { rows, columns: columnHeaders, offset, rowCount: actualRows, totalRows },
+        transformTimeout,
+      );
+      return textResult(result);
+    } catch (e: unknown) {
+      return transformFailedResult(
+        e,
+        "Check your JS expression syntax. Available variables: rows, columns, offset, rowCount, " +
+          "totalRows.",
+      );
+    }
+  }
+
+  return textResult(
+    {
+      offset,
+      rowCount: actualRows,
+      totalRows,
+      hasMore,
+      ...(hasMore ? { nextOffset: offset + actualRows } : {}),
+      columns: columnHeaders,
+      rows,
+    },
+    { hint: "Ask for fewer rows (`limit`) or columns (`columns`), or use `transform`." },
+  );
+}
+
+/** Options of {@link blockOutputsResult}. */
+export type BlockOutputsOptions = {
+  keys?: string[];
+  maxColumns: number;
+};
+
+/** The most characters of the error text of one output named in `keys`; it is cut in the middle. */
+export const NAMED_OUTPUT_ERROR_CHARS = RESULT_CHAR_LIMIT / 2;
+
+/**
+ * The outputs of a block for `get_block_outputs`: output key → value, PFrame and PTable handles
+ * summed up (once per handle). An output that failed, or has no value, gives its `status`
+ * instead; a failed output named in `keys` also its error text, one not named a note saying how
+ * to read it.
+ */
+export async function blockOutputsResult(
+  outputs: Record<string, unknown>,
+  driver: Pick<PFrameDriver, "getSpec" | "listColumns">,
+  options: BlockOutputsOptions,
+) {
+  const all = Object.keys(outputs);
+  if (options.keys !== undefined) {
+    const unknown = options.keys.filter((k) => !Object.hasOwn(outputs, k));
+    if (unknown.length > 0)
+      return errorResult(
+        `The block has no outputs ${unknown.join(", ")}.`,
+        `Its outputs: ${all.join(", ") || "none"}.`,
+      );
+  }
+  const keys = options.keys ?? all;
+  const selected = Object.fromEntries(keys.map((k) => [k, outputs[k]]));
+  const summaries = new Map(summarizeOutputs(selected).map((s) => [s.key, s]));
+  const cache = new Map<string, unknown>();
+
+  const result: Record<string, unknown> = {};
+  for (const key of keys) {
+    const output = selected[key];
+    const summary = summaries.get(key);
+    if (summary === undefined || !summary.hasValue) {
+      const status = summary?.status ?? "error";
+      const error = status === "error" ? outputErrorText(output) : undefined;
+      result[key] =
+        error === undefined
+          ? { status }
+          : options.keys !== undefined
+            ? { status, error: clipMiddle(error, NAMED_OUTPUT_ERROR_CHARS) }
+            : { status, note: failedOutputsNote(1, key) };
+      continue;
+    }
+    const value = isPlainObject(output) ? output.value : undefined;
+    result[key] = await resolveHandlesInValue(value, driver, options.maxColumns, cache);
+  }
+
+  return textResult(dedupeHandleSummaries(result), {
+    hint:
+      "Ask for fewer outputs (`keys`), a smaller `maxColumns`, or read one output with " +
+      "get_block_state `transform`, e.g. `outputs.<key>?.value`.",
+  });
+}
+
+function errorMessage(err: unknown): string {
+  if (err instanceof Error) {
+    const cause = err.cause instanceof Error ? `: ${err.cause.message}` : "";
+    return `${err.message}${cause}`;
+  }
+  return String(err);
+}
+
 export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext): void {
+  const driver = (): DataQueryDriver => ctx.requireMl().internalDriverKit.pFrameDriver;
+
   server.registerTool(
     "get_block_outputs",
     {
       title: "Get Block Outputs",
       annotations: hints.read,
       description:
-        "Get block output values as a JSON map. " +
-        "PFrame/PTable handles are resolved inline to summaries with column specs and row counts; " +
+        "Get block output values as a JSON map, output key → value. " +
+        "PFrame/PTable handles are resolved inline to summaries with column specs (with " +
+        "`columnId`, for get_column_values); query_table counts rows; " +
         'a handle already summed up earlier appears as `{ sameAs: "<path>" }`, the path to its summary ' +
         "in this result written as a JS accessor (`main.table`, `list[0]`). " +
+        "An output that failed or has no value gives `{ status }` instead (error or pending); a " +
+        "failed one named in `keys` adds its `error` text. " +
         "Use this to discover block results and available data before querying tables.",
       inputSchema: z.object({
         projectId: projectIdInput.describe("Project ID"),
         blockId: blockIdInput.describe("Block ID"),
+        keys: z
+          .array(z.string())
+          .optional()
+          .describe("Only these outputs (default: all). get_block_state lists the output keys."),
         maxColumns: z
           .number()
           .optional()
@@ -200,7 +666,7 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
           .describe("Max columns to show per PFrame/PTable summary (default 30)."),
       }),
     },
-    async ({ projectId, blockId, maxColumns }) => {
+    async ({ projectId, blockId, keys, maxColumns }) => {
       return await ctx.withProject(projectId, async (project) => {
         const { error } = await findBlock(project, projectId, blockId);
         if (error) return error;
@@ -210,24 +676,7 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
             "Block has no outputs yet.",
             "The block may not have been run. Use get_project_overview to check its calculationStatus, then run_block if needed.",
           );
-        const outputs = state.outputs as Record<string, { ok?: boolean; value?: unknown }>;
-        const driver = ctx.requireMl().internalDriverKit.pFrameDriver;
-        const cache = new Map<string, unknown>();
-
-        const result: Record<string, unknown> = {};
-        for (const [key, output] of Object.entries(outputs)) {
-          if (!output?.ok || output.value == null) {
-            result[key] = { ok: output?.ok ?? false };
-            continue;
-          }
-          result[key] = await resolveHandlesInValue(output.value, driver, maxColumns, cache);
-        }
-
-        return textResult(dedupeHandleSummaries(result), {
-          hint:
-            "Read one output at a time: get_block_state with `transform`, e.g. " +
-            "`outputs.<key>?.value`; or a smaller `maxColumns`.",
-        });
+        return await blockOutputsResult(state.outputs, driver(), { keys, maxColumns });
       });
     },
   );
@@ -238,40 +687,95 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
       title: "List Columns",
       annotations: hints.read,
       description:
-        "List all columns in a PFrame with their specs. Use get_block_outputs first to find the PFrame handle.",
+        "List the columns of a PFrame, a page at a time: `{ total, offset, hasMore, " +
+        "nextOffset?, columns: [{ columnId, name, valueType, label, axes }] }`. Filter by " +
+        '`name` (part of the name or label), `valueType` or `annotations`; `detail: "full"` ' +
+        "adds domains, annotations and axis specs. `columnId` is the column's id as a block or " +
+        "table refers to it. Use get_block_outputs first to find the PFrame handle; " +
+        "get_column_values reads a column's values and their `valueIds` by its `columnId`.",
       inputSchema: z.object({
         projectId: projectIdInput.describe("Project the handle came from"),
         pFrameHandle: pFrameHandleInput.describe(
           "PFrame handle (64-char hex hash from get_block_outputs)",
         ),
+        name: z
+          .string()
+          .optional()
+          .describe("Only columns whose name or label contains this (case-insensitive)."),
+        valueType: z
+          .string()
+          .optional()
+          .describe("Only columns of this value type: Int, Long, Float, Double, String…"),
+        annotations: z
+          .record(z.string(), z.string())
+          .optional()
+          .describe(
+            'Only columns with these annotation values, e.g. `{"pl7.app/isAnchor": "true"}`.',
+          ),
+        detail: z
+          .enum(["brief", "full"])
+          .optional()
+          .describe("`brief` (default): ids, names, labels, axis names; `full`: whole specs."),
+        offset: z.number().optional().describe("Columns to skip (default 0)."),
+        limit: z
+          .number()
+          .optional()
+          .describe(
+            `Columns per page (default ${LIST_COLUMNS_DEFAULT}, at most ${LIST_COLUMNS_MAX}).`,
+          ),
       }),
     },
-    async ({ projectId, pFrameHandle }) => {
+    async ({ projectId, pFrameHandle, ...options }) => {
       // The handle lives as long as its project stays loaded: the read holds it.
-      return await ctx.withProject(projectId, async () => {
-        const pFrameDriver = ctx.requireMl().internalDriverKit.pFrameDriver;
-        let columns;
-        try {
-          columns = await pFrameDriver.listColumns(pFrameHandle);
-        } catch (err) {
-          if (isUnknownHandleError(err)) return staleHandleResult("PFrame", pFrameHandle, err);
-          throw err;
-        }
-        return textResult(
-          columns.map((c) => ({
-            columnId: c.columnId,
-            name: c.spec.name,
-            valueType: c.spec.valueType,
-            label: readAnnotation(c.spec, Annotation.Label),
-            visibility: readAnnotation(c.spec, Annotation.Table.Visibility),
-            axes: c.spec.axesSpec.map((a) => ({
-              name: a.name,
-              type: a.type,
-              label: readAnnotation(a, Annotation.Label),
-            })),
-          })),
-        );
-      });
+      return await ctx.withProject(projectId, () =>
+        listColumnsResult(driver(), pFrameHandle, options),
+      );
+    },
+  );
+
+  server.registerTool(
+    "get_column_values",
+    {
+      title: "Get Column Values",
+      annotations: hints.read,
+      description:
+        "Get the distinct values of a column of a PFrame, or of one of its axes: the choices a " +
+        "block offers for a value of its data (a sample, a chain, a gene…). Result: `{ " +
+        "columnId, axis?, valueType, count, overflow, naDropped?, values, valueIds? }`; " +
+        "`valueIds` holds the ColumnValueId of each value, in the same order: copy it into a " +
+        "block that picks values. `valueIds` come only for a block's export itself, the " +
+        "columns a block can use; a column local to one block, a filtered, overridden or " +
+        "discovered column, or an axis, gives none. `overflow: true` means there are more " +
+        "than `limit` values. " +
+        "Missing values (NA) are left out. Column ids come from list_columns or the PFrame " +
+        "summaries of get_block_outputs.",
+      inputSchema: z.object({
+        projectId: projectIdInput.describe("Project the handle came from"),
+        pFrameHandle: pFrameHandleInput.describe(
+          "PFrame handle (64-char hex hash from get_block_outputs)",
+        ),
+        columnId: frameColumnIdInput.describe("Column id, from list_columns."),
+        axis: z
+          .union([z.number(), z.string()])
+          .optional()
+          .describe("An axis of the column, by index or name: its values instead of the column's."),
+        search: z
+          .string()
+          .optional()
+          .describe("Only values that contain this text (case-insensitive; string values only)."),
+        limit: z
+          .number()
+          .optional()
+          .describe(
+            `The most values to return (default ${COLUMN_VALUES_DEFAULT}, at most ` +
+              `${COLUMN_VALUES_MAX}).`,
+          ),
+      }),
+    },
+    async (input, call) => {
+      return await ctx.withProject(input.projectId, () =>
+        columnValuesResult(driver(), input, readSignal(call?.mcpReq.signal)),
+      );
     },
   );
 
@@ -281,7 +785,10 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
       title: "Query Table",
       annotations: hints.read,
       description:
-        "Query data from a PTable. Returns rows as arrays of values. Use get_block_outputs first to find the PTable handle. " +
+        "Query data from a PTable. Returns rows as arrays of values, with `columns: [{ index, " +
+        "type, columnId?, name, label }]` (`columnId` on columns, not axes), `totalRows`, " +
+        "`hasMore` and `nextOffset` for the next page. At most " +
+        `${QUERY_MAX_ROWS} rows per call. Use get_block_outputs first to find the PTable handle. ` +
         "Use `transform` to process results server-side and return only what you need.",
       inputSchema: z.object({
         projectId: projectIdInput.describe("Project the handle came from"),
@@ -295,18 +802,18 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
             "Column indices to retrieve (default: all). Use get_block_outputs to see column indices.",
           ),
         offset: z.number().optional().default(0).describe("Row offset (default 0)"),
-        limit: z.number().optional().default(50).describe("Number of rows to return (default 50)."),
-        maxLimit: z
+        limit: z
           .number()
           .optional()
-          .default(1000)
-          .describe("Upper bound for limit (default 1000). Increase for large exports."),
+          .default(50)
+          .describe(`Number of rows to return (default 50, at most ${QUERY_MAX_ROWS}).`),
         transform: z
           .string()
           .optional()
           .describe(
             "JS expression evaluated server-side against query results. " +
-              "Available variables: `rows` (array of row arrays), `columns` (column headers), `offset`, `rowCount`. " +
+              "Available variables: `rows` (array of row arrays), `columns` (column headers), " +
+              "`offset`, `rowCount`, `totalRows`. " +
               "Example: `rows.map(r => r[0])` — extract first column only.",
           ),
         transformTimeout: z
@@ -316,92 +823,11 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
           .describe("Timeout in ms for transform evaluation (default 5000)."),
       }),
     },
-    async ({
-      projectId,
-      pTableHandle,
-      columns,
-      offset,
-      limit,
-      maxLimit,
-      transform,
-      transformTimeout,
-    }) => {
+    async (input, call) => {
       // The handle lives as long as its project stays loaded: the read holds it.
-      return await ctx.withProject(projectId, async () => {
-        const pFrameDriver = ctx.requireMl().internalDriverKit.pFrameDriver;
-        const handle = pTableHandle;
-
-        let spec;
-        try {
-          spec = await pFrameDriver.getSpec(handle);
-        } catch (err) {
-          if (isUnknownHandleError(err)) return staleHandleResult("PTable", pTableHandle, err);
-          throw err;
-        }
-
-        const effectiveLimit = Math.min(limit, maxLimit);
-        const range = { offset, length: effectiveLimit };
-
-        // If no columns specified, get all
-        const columnIndices = columns ?? spec.map((_: PTableColumnSpec, i: number) => i);
-
-        let vectors: PTableVector[];
-        try {
-          vectors = await pFrameDriver.getData(handle, columnIndices, range);
-        } catch (err) {
-          if (isUnknownHandleError(err)) return staleHandleResult("PTable", pTableHandle, err);
-          return textResult({
-            error: `getData failed: ${err}`,
-            columnIndices,
-            range,
-          });
-        }
-
-        const actualRows = vectors.length > 0 ? vectors[0].data.length : 0;
-        const columnVectors = vectors.map((v) => vectorToJson(v, actualRows));
-        const rows: unknown[][] = [];
-        for (let r = 0; r < actualRows; r++) {
-          rows.push(columnVectors.map((col) => col[r]));
-        }
-
-        const columnHeaders = columnIndices.map((idx: number) => {
-          const s = spec[idx];
-          return {
-            index: idx,
-            type: s.type,
-            name: s.type === "column" ? s.spec.name : s.spec.name,
-            label: readAnnotation(s.spec, Annotation.Label),
-          };
-        });
-
-        if (transform) {
-          try {
-            const result = await safeEval(
-              transform,
-              {
-                rows,
-                columns: columnHeaders,
-                offset,
-                rowCount: actualRows,
-              },
-              transformTimeout,
-            );
-            return textResult(result);
-          } catch (e: unknown) {
-            return transformFailedResult(
-              e,
-              "Check your JS expression syntax. Available variables: rows, columns, offset, rowCount.",
-            );
-          }
-        }
-
-        return textResult({
-          offset,
-          rowCount: actualRows,
-          columns: columnHeaders,
-          rows,
-        });
-      });
+      return await ctx.withProject(input.projectId, () =>
+        queryTableResult(driver(), input, readSignal(call?.mcpReq.signal)),
+      );
     },
   );
 }

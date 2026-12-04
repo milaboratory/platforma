@@ -87,6 +87,26 @@ export function clip(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
 }
 
+/** Cuts `text` to `max` characters in the middle, keeping its start and its end. */
+export function clipMiddle(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const head = Math.ceil((max - 1) / 2);
+  return `${text.slice(0, head)}…${text.slice(text.length - (max - 1 - head))}`;
+}
+
+/** The error text of a failed output: the messages of its errors, one per line. */
+export function outputErrorText(output: unknown): string | undefined {
+  const errors =
+    typeof output === "object" && output !== null && "errors" in output ? output.errors : undefined;
+  if (!Array.isArray(errors) || errors.length === 0) return undefined;
+  const messages = errors.map((e: unknown) =>
+    typeof e === "object" && e !== null && "message" in e && typeof e.message === "string"
+      ? e.message
+      : String(e),
+  );
+  return messages.join("\n");
+}
+
 /**
  * Sums up block outputs: per output its status, whether it has a value and the estimated tokens of
  * that value. Error texts are left out: one failed run fails every output with the same text.
@@ -123,7 +143,7 @@ export function outputsView(outputs: Record<string, unknown> | undefined): Outpu
 /** Says how many outputs failed and how to read the error of one of them, `key`. */
 export function failedOutputsNote(failed: number, key: string): string {
   return (
-    `${failed} ${failed === 1 ? "output" : "outputs"} failed; get_block_state with ` +
-    `\`transform\` \`outputs[${JSON.stringify(key)}].errors\` gives the error of one.`
+    `${failed} ${failed === 1 ? "output" : "outputs"} failed; get_block_outputs with ` +
+    `\`keys: [${JSON.stringify(key)}]\` gives its error.`
   );
 }

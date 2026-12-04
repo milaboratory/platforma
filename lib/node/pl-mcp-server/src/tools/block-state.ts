@@ -21,7 +21,9 @@ import {
   progressReporter,
   type WaitContext,
 } from "./settle";
+import { importsOf } from "./imports";
 import { safeEval } from "./sandbox";
+import { invalidHandlesResult, invalidNewImportHandles, type FileLsDriver } from "./files";
 import { page, pagingArgs } from "./paging";
 import { blockApiGuardResult, unsupportedBlockApiResult } from "./block-api";
 import { errorResult, hints, textResult, transformFailedResult } from "./types";
@@ -115,6 +117,9 @@ const setBlockDataInput = z.object({
     ),
 });
 
+/** What checks the import handles a write adds: the middle layer's ls driver. */
+export type ImportHandleChecker = Pick<FileLsDriver, "getLocalFileSize">;
+
 /** Input of the `set_block_data` tool. */
 export type SetBlockDataInput = z.infer<typeof setBlockDataInput>;
 
@@ -155,12 +160,14 @@ function writeSummary(outcome: Extract<WriteOutcome, { kind: "written" }>) {
  * 4. guards: a plain-object value stays a plain object; no top-level key of the current value is
  *    dropped unless it is named in `removeKeys` (not asked of `computeNext`, which decides what
  *    its value keeps);
- * 5. a value equal to the current one is not written: `unchanged: true`;
- * 6. one `mutateBlockStorage`: `update-block-data`, or `update-plugin-data` with `pluginId`.
+ * 5. with `importHandles`, the import handles of the new value that the current one does not have
+ *    must check out (see {@link invalidNewImportHandles});
+ * 6. a value equal to the current one is not written: `unchanged: true`;
+ * 7. one `mutateBlockStorage`: `update-block-data`, or `update-plugin-data` with `pluginId`.
  *
  * Writes of this server to one block run one at a time, so each reads what the one before it
  * wrote. A write from elsewhere (the application, another server) between the read of step 2 and
- * the write of step 6 is overwritten: the last writer wins.
+ * the write of step 7 is overwritten: the last writer wins.
  *
  * Returns whether the value was written and its changed paths, or the error result of a refusal
  * (nothing is written then).
@@ -169,8 +176,11 @@ export async function writeBlockData(
   project: BlockDataProject,
   author: AuthorMarker,
   input: WriteInput,
+  importHandles?: ImportHandleChecker,
 ): Promise<WriteOutcome> {
-  return await oneAtATime(project, input.blockId, () => writeNow(project, author, input));
+  return await oneAtATime(project, input.blockId, () =>
+    writeNow(project, author, input, importHandles),
+  );
 }
 
 /**
@@ -202,6 +212,7 @@ async function writeNow(
   project: BlockDataProject,
   author: AuthorMarker,
   input: WriteInput,
+  importHandles: ImportHandleChecker | undefined,
 ): Promise<WriteOutcome> {
   const { blockId, pluginId, data, update, computeNext } = input;
   const ways = [data, update, computeNext].filter((way) => way !== undefined).length;
@@ -231,7 +242,7 @@ async function writeNow(
   if (otherApi) return refuse(otherApi);
 
   const state = await project.getBlockState(blockId).getValue();
-  const planned = await planWrite(state.blockStorage, input);
+  const planned = await planWrite(state.blockStorage, input, importHandles);
   if (planned.kind !== "write") return planned;
   const { current, next } = planned;
   if (isDeepStrictEqual(current, next))
@@ -257,12 +268,13 @@ export function refuse(result: ReturnType<typeof errorResult>): WriteRefused {
 }
 
 /**
- * Steps 2–4 of {@link writeBlockData} on the block's storage: the current value, the new one and
- * the guards between them.
+ * Steps 2–5 of {@link writeBlockData} on the block's storage: the current value, the new one and
+ * the guards between them, the check of new import handles included.
  */
 async function planWrite(
   rawStorage: unknown,
   input: WriteInput,
+  importHandles: ImportHandleChecker | undefined,
 ): Promise<WriteRefused | { kind: "write"; current: unknown; next: unknown }> {
   const { blockId, pluginId, data, update, computeNext, removeKeys, updateTimeout } = input;
   const storage = readStorageView(rawStorage);
@@ -336,6 +348,12 @@ async function planWrite(
       ),
     );
 
+  // A value equal to the current one has no new handles: nothing is checked.
+  if (importHandles !== undefined) {
+    const invalid = await invalidNewImportHandles(importHandles, current, next);
+    if (invalid.length > 0) return refuse(invalidHandlesResult(invalid));
+  }
+
   return { kind: "write", current, next };
 }
 
@@ -390,6 +408,7 @@ export async function settleAfterChange(
       : undefined,
   });
   const readiness = await readinessOf(project, blockId);
+  const imports = importsOf(settle.state.outputs);
   const notes: string[] = [];
   if (options.notePrerun && readiness?.prerun !== undefined && readiness.prerun !== "staged")
     notes.push(
@@ -415,6 +434,7 @@ export async function settleAfterChange(
         }),
     readiness,
     ...outputsView(settle.state.outputs),
+    ...(imports !== undefined ? { imports } : {}),
     ...(notes.length > 0 ? { note: notes.join(" ") } : {}),
   };
 }
@@ -588,7 +608,9 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
         "back as `data`; or send `update`, an expression the server evaluates against the " +
         "current data. Not a patch: a write that leaves out a top-level key of the current data " +
         "is refused unless the key is named in `removeKeys`. A write equal to the current data " +
-        "is skipped (`unchanged: true`). The write re-derives the block's args; the block's " +
+        "is skipped (`unchanged: true`). Binary data reads as `{bytes: N}`, and a write stores " +
+        "that stub as it is: change such data with `update`, which runs on the stored value. " +
+        "The write re-derives the block's args; the block's " +
         "results, and those of blocks below it, become stale until they run again.\n\n" +
         "By default the call then waits (up to `timeout`) for the block's outputs to settle on " +
         "the new data: the pre-run outputs (option lists, previews) recompute without run_block.\n\n" +
@@ -597,13 +619,22 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
         "`settled` false comes with `pendingOutputs`, `waitingOn` (a running block above) and " +
         "`runningUpstreams`; `readiness` as get_block_state gives it, the block's own messages " +
         "on what keeps it from running; `note` says when the pre-run outputs still show the " +
-        "previous configuration.",
+        "previous configuration.\n\n" +
+        "Files are given to a block as import handles from get_file_handles, written where the " +
+        "block's data takes a file. A handle the current data does not hold yet must check out " +
+        "(a local file that exists unchanged since the handle was made), or the write is " +
+        "refused; `imports` in the result and in get_block_state shows the upload progress.",
       inputSchema: setBlockDataInput,
     },
     async ({ projectId, wait, timeout, ...input }, call) => {
       return await ctx.withProject(projectId, async (project) => {
         const author = ctx.getAuthorMarker();
-        const outcome = await writeBlockData(project, author, input);
+        const outcome = await writeBlockData(
+          project,
+          author,
+          input,
+          ctx.requireMl().internalDriverKit.lsDriver,
+        );
         if (outcome.kind === "refused") return outcome.result;
         return textResult({
           ok: true,

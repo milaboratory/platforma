@@ -92,8 +92,7 @@ describe("blockView", () => {
     ]);
     expect(JSON.stringify(view)).not.toContain("out of memory");
     expect(view.outputsNote).toBe(
-      '2 outputs failed; get_block_state with `transform` `outputs["main"].errors` gives the ' +
-        "error of one.",
+      '2 outputs failed; get_block_outputs with `keys: ["main"]` gives its error.',
     );
   });
 

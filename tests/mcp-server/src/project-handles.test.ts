@@ -111,14 +111,14 @@ async function withTabClosedAfterCommit<T>(
 }
 
 /** A PTable as `get_block_outputs` summarizes it. */
-type TableSummary = { handle: string; rows: number };
+type TableSummary = { handle: string };
 
 /** Finds the first PTable that `get_block_outputs` resolved. */
 function firstTable(value: unknown): TableSummary | undefined {
   if (typeof value !== "object" || value === null) return undefined;
-  if ("_type" in value && value._type === "PTable" && "handle" in value && "rows" in value) {
-    const { handle, rows } = value;
-    return typeof handle === "string" && typeof rows === "number" ? { handle, rows } : undefined;
+  if ("_type" in value && value._type === "PTable" && "handle" in value) {
+    const { handle } = value;
+    return typeof handle === "string" ? { handle } : undefined;
   }
   for (const nested of Object.values(value)) {
     const found = firstTable(nested);
@@ -127,17 +127,17 @@ function firstTable(value: unknown): TableSummary | undefined {
   return undefined;
 }
 
-/** Reads the first rows of a table through `query_table`; the table must be smaller than a page. */
+/** The number of rows of a table, read through `query_table`. */
 async function rowCountOf(
   client: Client,
   projectId: ProjectId,
   table: TableSummary,
 ): Promise<number> {
-  const { rowCount } = (await call(client, "query_table", {
+  const { totalRows } = (await call(client, "query_table", {
     projectId,
     pTableHandle: table.handle,
-  })) as { rowCount: number };
-  return rowCount;
+  })) as { totalRows: number };
+  return totalRows;
 }
 
 describe("project handles", () => {
@@ -316,8 +316,7 @@ describe("project handles", () => {
 
         const table = firstTable(await call(client, "get_block_outputs", { projectId, blockId }));
         if (table === undefined) throw new Error("get_block_outputs resolved no table");
-        expect(table.rows).toBeGreaterThan(0);
-        expect(await rowCountOf(client, projectId, table)).toBe(table.rows);
+        expect(await rowCountOf(client, projectId, table)).toBeGreaterThan(0);
       });
     },
   );
@@ -381,9 +380,11 @@ describe("project handles", () => {
           const table = firstTable(await call(client, "get_block_outputs", { projectId, blockId }));
           if (table === undefined) throw new Error("get_block_outputs resolved no table");
 
+          const rows = await rowCountOf(client, projectId, table);
+
           // A table read counts as a call on the project: it restarts the idle time.
           await sleep(IDLE_MS * 0.6);
-          expect(await rowCountOf(client, projectId, table)).toBe(table.rows);
+          expect(await rowCountOf(client, projectId, table)).toBe(rows);
           await sleep(IDLE_MS * 0.6);
           expect(ml.isProjectOpened(projectId)).toBe(true);
 
@@ -419,7 +420,7 @@ describe("project handles", () => {
           expect(ml.isProjectOpened(projectId)).toBe(true);
           const fresh = firstTable(await call(client, "get_block_outputs", { projectId, blockId }));
           if (fresh === undefined) throw new Error("get_block_outputs resolved no table");
-          expect(await rowCountOf(client, projectId, fresh)).toBe(table.rows);
+          expect(await rowCountOf(client, projectId, fresh)).toBe(rows);
         },
         { projectIdleReleaseMs: IDLE_MS },
       );

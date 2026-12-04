@@ -415,20 +415,37 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
       description:
         "Get detailed info about a specific block package from the registry. Use list_available_blocks first to find the block.",
       inputSchema: z.object({
-        registryUrl: z.string().describe("Registry URL (from list_available_blocks)"),
+        registryId: z
+          .string()
+          .optional()
+          .describe("The registry id of the block, `registryId` from list_available_blocks"),
+        registryUrl: z
+          .string()
+          .optional()
+          .describe(
+            "Deprecated, accepted for one release: the old name of `registryId`. " +
+              "When both are given, `registryId` is used.",
+          ),
         organization: z.string().describe("Organization name"),
         name: z.string().describe("Block package name"),
         version: z.string().describe("Block version"),
       }),
     },
-    async ({ registryUrl, organization, name, version }) => {
+    async ({ registryId, registryUrl, organization, name, version }) => {
       if (!ctx.callbacks.getBlockInfo) {
         return errorResult(
           "Block info is not available in this environment.",
           'Maybe the name of the block was written incerrectly. Use list_available_blocks to browse blocks instead. Or ask user to check "Additional Registries" in Settings panel',
         );
       }
-      const info = await ctx.callbacks.getBlockInfo(registryUrl, organization, name, version);
+      const registry = registryId ?? registryUrl;
+      if (registry === undefined) {
+        return errorResult(
+          "Give `registryId`: the registry of the block.",
+          "list_available_blocks gives each block's `registryId`.",
+        );
+      }
+      const info = await ctx.callbacks.getBlockInfo(registry, organization, name, version);
       return textResult(info);
     },
   );

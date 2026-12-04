@@ -180,4 +180,110 @@ describe("ProjectHolds", () => {
     });
     expect(source.live.size).toBe(0);
   });
+
+  describe("while the project has pending work (Q-002)", () => {
+    let pending: Map<ProjectId, number>;
+    let checks: ProjectId[];
+    let kept: [ProjectId, string, number][];
+
+    beforeEach(() => {
+      pending = new Map();
+      checks = [];
+      kept = [];
+      holds = new ProjectHolds<FakeProject>({
+        holder: HOLDER,
+        idleMs: IDLE_MS,
+        onRelease: (id, reason) => released.push([id, reason]),
+        pendingWork: async (id, project) => {
+          expect(project.id).toBe(id);
+          checks.push(id);
+          const n = pending.get(id) ?? 0;
+          if (n < 0) throw new Error("cannot tell");
+          return n;
+        },
+        onKeep: (id, reason, n) => kept.push([id, reason, n]),
+      });
+    });
+
+    test("the hold is kept, idle time after idle time, until the work is done", async () => {
+      pending.set(P1, 2);
+      await holds.use(source, P1, async () => {});
+
+      await vi.advanceTimersByTimeAsync(IDLE_MS);
+      expect(source.holds(P1)).toBe(1);
+      expect(kept).toEqual([[P1, "imports", 2]]);
+
+      pending.set(P1, 1);
+      await vi.advanceTimersByTimeAsync(IDLE_MS);
+      expect(source.holds(P1)).toBe(1);
+      expect(kept).toEqual([
+        [P1, "imports", 2],
+        [P1, "imports", 1],
+      ]);
+
+      pending.set(P1, 0);
+      await vi.advanceTimersByTimeAsync(IDLE_MS);
+      expect(source.holds(P1)).toBe(0);
+      expect(released).toEqual([[P1, "idle"]]);
+      expect(checks).toEqual([P1, P1, P1]);
+    });
+
+    test("a project with no pending work is released as before", async () => {
+      await holds.use(source, P1, async () => {});
+      await vi.advanceTimersByTimeAsync(IDLE_MS);
+      expect(source.holds(P1)).toBe(0);
+      expect(kept).toEqual([]);
+      expect(released).toEqual([[P1, "idle"]]);
+    });
+
+    test("a check that fails releases the hold", async () => {
+      pending.set(P1, -1);
+      await holds.use(source, P1, async () => {});
+      await vi.advanceTimersByTimeAsync(IDLE_MS);
+      expect(source.holds(P1)).toBe(0);
+      expect(released).toEqual([[P1, "idle"]]);
+    });
+
+    test("a call that ends during the check restarts the idle time; the check's answer is dropped", async () => {
+      const gate = deferred();
+      holds = new ProjectHolds<FakeProject>({
+        holder: HOLDER,
+        idleMs: IDLE_MS,
+        onRelease: (id, reason) => released.push([id, reason]),
+        pendingWork: async () => {
+          await gate.promise;
+          return 0;
+        },
+      });
+      await holds.use(source, P1, async () => {});
+      await vi.advanceTimersByTimeAsync(IDLE_MS);
+      await holds.use(source, P1, async () => {});
+      gate.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(source.holds(P1)).toBe(1);
+      expect(released).toEqual([]);
+    });
+
+    test("releaseAll during the check wins", async () => {
+      const gate = deferred();
+      holds = new ProjectHolds<FakeProject>({
+        holder: HOLDER,
+        idleMs: IDLE_MS,
+        onRelease: (id, reason) => released.push([id, reason]),
+        pendingWork: async () => {
+          await gate.promise;
+          return 3;
+        },
+        onKeep: (id, reason, n) => kept.push([id, reason, n]),
+      });
+      await holds.use(source, P1, async () => {});
+      await vi.advanceTimersByTimeAsync(IDLE_MS);
+      holds.releaseAll();
+      gate.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(source.holds(P1)).toBe(0);
+      expect(kept).toEqual([]);
+      expect(released).toEqual([[P1, "release-all"]]);
+    });
+  });
 });
