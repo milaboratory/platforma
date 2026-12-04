@@ -7,10 +7,16 @@ RUN apt-get update && \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
 
-RUN wget \
-        --tries=5 --timeout=30 --waitretry=5 --retry-connrefused \
-        -O /usr/bin/yq \
-        'https://github.com/mikefarah/yq/releases/download/v4.48.1/yq_linux_amd64' \
+# wget --tries does not retry a failed TLS handshake ("Unable to establish SSL connection"), so the loop does.
+RUN for attempt in 1 2 3 4 5; do \
+        wget \
+            --tries=5 --timeout=30 --waitretry=5 --retry-connrefused \
+            -O /usr/bin/yq \
+            'https://github.com/mikefarah/yq/releases/download/v4.48.1/yq_linux_amd64' \
+        && break; \
+        if [ "${attempt}" = 5 ]; then exit 1; fi; \
+        sleep 10; \
+    done \
     && chmod a+x /usr/bin/yq
 
 ENV MAMBA_ROOT_PREFIX=${MAMBA_ROOT_PREFIX}
