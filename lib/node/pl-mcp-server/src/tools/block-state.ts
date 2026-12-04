@@ -1,6 +1,10 @@
 import { isDeepStrictEqual } from "node:util";
-import type { BlockCodeFeatureFlags, BlockId } from "@milaboratories/pl-model-common";
-import type { BlockReadiness } from "@milaboratories/pl-middle-layer";
+import {
+  asBlockId,
+  type BlockCodeFeatureFlags,
+  type BlockId,
+} from "@milaboratories/pl-model-common";
+import type { BlockReadiness, BlockStateOverview } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
 import { isPlainObject } from "@milaboratories/helpers";
 import { projectIdInput, blockIdInput, pluginHandleInput } from "./ids";
@@ -34,7 +38,8 @@ import { expressionTimeoutText, safeEval } from "./sandbox";
 import { invalidHandlesResult, invalidNewImportHandles, type FileLsDriver } from "./files";
 import { page, pagingArgs } from "./paging";
 import { blockApiGuardResult, unsupportedBlockApiResult } from "./block-api";
-import { errorResult, hints, textResult, transformFailedResult } from "./types";
+import { errorResult, hints, RESULT_CHAR_LIMIT, textResult, transformFailedResult } from "./types";
+import { jsonChars } from "./value-outline";
 
 export { blockStatus, type BlockStatus } from "./readiness";
 
@@ -418,13 +423,22 @@ export async function readinessOf(
   const overview = await project.overview.getValue();
   const block = overview?.blocks.find((b) => b.id === blockId);
   if (overview === undefined || block === undefined) return undefined;
-  let model;
+  return buildReadiness(block, overview.blocks, await modelReadinessOf(project, blockId));
+}
+
+/**
+ * What the block's model makes of its current data; `undefined` when the model cannot be run. The
+ * model runs on the first ask and again only after the project changed.
+ */
+async function modelReadinessOf(
+  project: Pick<ReadinessProject, "getBlockReadiness">,
+  blockId: BlockId,
+): Promise<BlockReadiness | undefined> {
   try {
-    model = await project.getBlockReadiness(blockId).getValue();
+    return await project.getBlockReadiness(blockId).getValue();
   } catch {
-    model = undefined;
+    return undefined;
   }
-  return buildReadiness(block, overview.blocks, model);
 }
 
 /** Options of {@link settleAfterChange}. */
@@ -522,6 +536,100 @@ async function settleNow(
   };
 }
 
+/** What {@link projectOverview} reads of a block of the project overview. */
+export type OverviewBlock = ReadinessOverviewBlock &
+  Pick<
+    BlockStateOverview,
+    "subtitle" | "inputsValid" | "outputsError" | "exportsError" | "downstreams"
+  >;
+
+/** What {@link projectOverview} reads of a project; a middle-layer `Project` has it. */
+export type OverviewProject = {
+  overview: {
+    getValue(): Promise<{ meta: { label: string }; blocks: OverviewBlock[] } | undefined>;
+  };
+  getBlockReadiness: ReadinessProject["getBlockReadiness"];
+};
+
+/** The note of an overview whose readiness messages were cut to fit the result. */
+const READINESS_CLIPPED_NOTE =
+  `Readiness messages are cut at ${OVERVIEW_ERROR_CHARS} characters to fit the result; ` +
+  "get_block_state on a block gives them whole.";
+
+/**
+ * The result of get_project_overview: the project's blocks in order, or those of `blockIds`, one
+ * page of them, each with its status, its readiness (as {@link readinessOf} gives it) and the
+ * blocks it depends on. When the page is over {@link RESULT_CHAR_LIMIT} characters, the readiness
+ * messages are cut at {@link OVERVIEW_ERROR_CHARS} characters, so every block keeps its fields.
+ */
+export async function projectOverview(
+  project: OverviewProject,
+  input: { blockIds?: readonly BlockId[]; limit?: number; offset?: number },
+) {
+  const overview = await project.overview.getValue();
+  if (!overview) return errorResult("Project overview not available yet.");
+  const { blockIds } = input;
+  const wanted = blockIds === undefined ? undefined : new Set<string>(blockIds);
+  const selected =
+    wanted === undefined ? overview.blocks : overview.blocks.filter((b) => wanted.has(b.id));
+  const known = new Set(overview.blocks.map((b) => b.id));
+  const notFound = (blockIds ?? []).filter((id) => !known.has(id));
+  const { items, total, ...paging } = page(
+    selected,
+    input.offset,
+    input.limit ?? OVERVIEW_DEFAULT_LIMIT,
+  );
+  const readiness = await Promise.all(
+    items.map(async (b) =>
+      buildReadiness(b, overview.blocks, await modelReadinessOf(project, asBlockId(b.id))),
+    ),
+  );
+  const result = (clipAt?: number) => ({
+    label: overview.meta.label,
+    totalBlocks: total,
+    ...paging,
+    ...(notFound.length > 0 ? { notFound } : {}),
+    ...(clipAt !== undefined ? { readinessClipped: true, note: READINESS_CLIPPED_NOTE } : {}),
+    blocks: items.map((b, i) => ({
+      id: b.id,
+      title: b.title ?? b.label,
+      subtitle: b.subtitle,
+      status: blockStatus(b),
+      calculationStatus: b.calculationStatus,
+      canRun: b.canRun,
+      stale: b.stale,
+      inputsValid: b.inputsValid,
+      missingReference: b.missingReference,
+      outputErrors: b.outputErrors,
+      outputsError:
+        b.outputsError === undefined ? undefined : clip(b.outputsError, OVERVIEW_ERROR_CHARS),
+      exportsError:
+        b.exportsError === undefined ? undefined : clip(b.exportsError, OVERVIEW_ERROR_CHARS),
+      readiness: clipAt === undefined ? readiness[i] : clipReadiness(readiness[i], clipAt),
+      upstreams: b.upstreams,
+      downstreams: b.downstreams,
+    })),
+  });
+  const whole = result();
+  return textResult(jsonChars(whole) <= RESULT_CHAR_LIMIT ? whole : result(OVERVIEW_ERROR_CHARS), {
+    hint:
+      "Ask for fewer blocks: a smaller `limit` with `offset` to page, or `blockIds` for " +
+      "the blocks you need.",
+  });
+}
+
+/** `readiness` with each of its messages cut at `max` characters. */
+function clipReadiness(readiness: Readiness, max: number): Readiness {
+  return {
+    ...readiness,
+    blockers: readiness.blockers.map((b) => ({ ...b, message: clip(b.message, max) })),
+    warnings: readiness.warnings.map((w) => clip(w, max)),
+    ...(readiness.prerunReason !== undefined
+      ? { prerunReason: clip(readiness.prerunReason, max) }
+      : {}),
+  };
+}
+
 export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext): void {
   server.registerTool(
     "get_project_overview",
@@ -529,16 +637,21 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
       title: "Get Project Overview",
       annotations: hints.read,
       description:
-        "Get the project's blocks in order, each with its status and what it depends on. " +
+        "Get the project's blocks in order, each with its status, its readiness and what it " +
+        "depends on. " +
         "`status`: running, limbo (results from before an upstream changed: it failed, was " +
         "stopped or ran again), failed (the last run ended with errors in its outputs; " +
         "`outputsError` holds the error, get_block_state reads each output's), up-to-date, " +
         "ready (can run), blocked (cannot run: invalid inputs, an invalid upstream or a " +
-        "missing reference; get_block_state says why). " +
-        "Built from stored state; no block model is run.\n\n" +
-        `Result: \`{ label, blocks, totalBlocks, offset, hasMore, notFound? }\`: at most ` +
-        `${OVERVIEW_DEFAULT_LIMIT} blocks unless \`limit\` says otherwise; page with \`offset\`, ` +
-        "or ask for some blocks by id with `blockIds`.",
+        "missing reference; `readiness.blockers` says why). " +
+        "`readiness`: `{ status, blockers: [{ kind, message, blockId? }], warnings, prerun, " +
+        "prerunReason? }`, the same as get_block_state gives: why the block can or cannot run, " +
+        "in the words of its own model, and whether its pre-run follows the current data.\n\n" +
+        `Result: \`{ label, blocks, totalBlocks, offset, hasMore, notFound?, readinessClipped?, ` +
+        `note? }\`: at most ${OVERVIEW_DEFAULT_LIMIT} blocks unless \`limit\` says otherwise; ` +
+        "page with `offset`, or ask for some blocks by id with `blockIds`. When the blocks with " +
+        `their whole readiness are too large for one result, readiness messages are cut at ` +
+        `${OVERVIEW_ERROR_CHARS} characters and \`readinessClipped\` is true.`,
       inputSchema: z.object({
         projectId: projectIdInput.describe("Project ID"),
         blockIds: z
@@ -550,53 +663,10 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
         ...pagingArgs("blocks", OVERVIEW_DEFAULT_LIMIT, OVERVIEW_MAX_LIMIT),
       }),
     },
-    async ({ projectId, blockIds, limit, offset }) => {
-      return await ctx.withProject(projectId, async (project) => {
-        const overview = await project.overview.getValue();
-        if (!overview) return errorResult("Project overview not available yet.");
-        const wanted = blockIds === undefined ? undefined : new Set<string>(blockIds);
-        const selected =
-          wanted === undefined ? overview.blocks : overview.blocks.filter((b) => wanted.has(b.id));
-        const known = new Set(overview.blocks.map((b) => b.id));
-        const notFound = (blockIds ?? []).filter((id) => !known.has(id));
-        const { items, total, ...paging } = page(selected, offset, limit ?? OVERVIEW_DEFAULT_LIMIT);
-        return textResult(
-          {
-            label: overview.meta.label,
-            totalBlocks: total,
-            ...paging,
-            ...(notFound.length > 0 ? { notFound } : {}),
-            blocks: items.map((b) => ({
-              id: b.id,
-              title: b.title ?? b.label,
-              subtitle: b.subtitle,
-              status: blockStatus(b),
-              calculationStatus: b.calculationStatus,
-              canRun: b.canRun,
-              stale: b.stale,
-              inputsValid: b.inputsValid,
-              missingReference: b.missingReference,
-              outputErrors: b.outputErrors,
-              outputsError:
-                b.outputsError === undefined
-                  ? undefined
-                  : clip(b.outputsError, OVERVIEW_ERROR_CHARS),
-              exportsError:
-                b.exportsError === undefined
-                  ? undefined
-                  : clip(b.exportsError, OVERVIEW_ERROR_CHARS),
-              upstreams: b.upstreams,
-              downstreams: b.downstreams,
-            })),
-          },
-          {
-            hint:
-              "Ask for fewer blocks: a smaller `limit` with `offset` to page, or `blockIds` for " +
-              "the blocks you need.",
-          },
-        );
-      });
-    },
+    async ({ projectId, blockIds, limit, offset }) =>
+      await ctx.withProject(projectId, (project) =>
+        projectOverview(project, { blockIds, limit, offset }),
+      ),
   );
 
   server.registerTool(

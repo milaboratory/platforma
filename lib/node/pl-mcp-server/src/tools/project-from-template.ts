@@ -348,8 +348,8 @@ export async function createProjectFromTemplate(
     },
     {
       hint:
-        "get_project_overview pages through the blocks; get_block_state gives one block's " +
-        "readiness.",
+        "get_project_overview pages through the blocks with their readiness; `blockIds` asks " +
+        "for some of them.",
     },
   );
 }
