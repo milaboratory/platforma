@@ -13,7 +13,7 @@ import { extractConfig } from "./bconfig/normalization";
 
 /**
  * `BlockModelV3.applyParams(data, params)`: the block puts its kind's params onto live data
- * itself (D-045), declared next to `templateParams`, its inverse.
+ * itself, declared next to `templateParams`, its inverse.
  *
  * The block here holds a list of samples matched by `id`. Each sample also carries what the
  * params do not describe — a file and view state — and the data holds view state of its own;

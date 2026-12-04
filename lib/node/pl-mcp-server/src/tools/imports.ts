@@ -228,7 +228,7 @@ export type PendingUploads = {
 };
 
 /**
- * The uploads still to go of every block of a project (Q-002): a block's pre-run starts uploads
+ * The uploads still to go of every block of a project: a block's pre-run starts uploads
  * as well as its run, so no block is skipped. Reading a block's outputs computes them, so this is
  * meant for the moment a kept hold's idle time is over, not for every call; a block whose state
  * cannot be read counts as having none.

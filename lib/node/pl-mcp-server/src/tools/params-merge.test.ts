@@ -7,9 +7,9 @@ import { describe, expect, test } from "vitest";
 import { mergeThreeWay } from "./params-merge";
 
 /**
- * The merge of set_block_params over the shapes of real blocks seen in the D-040 round-trip check
- * (research/d040-params-roundtrip.md): `base = init(p0)`, `theirs = init(p1)`, `ours` = the
- * block's data. Each block's `init` and `templateParams` are modelled here after the block's own.
+ * The merge of set_block_params over the shapes of real blocks: `base = init(p0)`,
+ * `theirs = init(p1)`, `ours` = the block's data. Each block's `init` and `templateParams` are
+ * modelled here after the block's own.
  */
 
 /** Merges and expects no conflicts. */
@@ -250,7 +250,7 @@ describe("what stays as it is", () => {
   });
 });
 
-describe("column ids pass through as written (D-042)", () => {
+describe("column ids pass through as written", () => {
   const leaf = createGlobalPObjectId("block1", "clones");
   const discovered = createColumnDiscoveredId({
     column: leaf,
