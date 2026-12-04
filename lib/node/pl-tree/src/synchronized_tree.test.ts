@@ -15,6 +15,9 @@ import { ConsoleLoggerAdapter } from "@milaboratories/ts-helpers";
 import tp from "timers/promises";
 import { randomUUID } from "node:crypto";
 
+// The backend is pl 1.45.3, older than the features some tests check.
+const ON_LEGACY_BACKEND = process.env.PL_TEST_LEGACY_BACKEND === "1";
+
 test("simple synchronized tree test", async () => {
   await TestHelpers.withTempRoot(async (pl) => {
     const r1 = await pl.withWriteTx(
@@ -789,7 +792,8 @@ test("bursts of concurrent refreshes read once each, at least the floor apart, a
   });
 }, 60_000);
 
-test("a tree of shared roots survives a re-login: it rediscovers the roots under the new session", async () => {
+// pl 1.45.3 has no shared roots.
+test.skipIf(ON_LEGACY_BACKEND)("a tree of shared roots survives a re-login: it rediscovers the roots under the new session", async () => {
   const { conf, auth } = await TestHelpers.getTestClientConf();
   const { test_user: user, test_password: password } = TestHelpers.getTestConfig();
   if (user === undefined || password === undefined)
