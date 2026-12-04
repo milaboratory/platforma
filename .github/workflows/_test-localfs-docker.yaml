@@ -19,7 +19,6 @@ jobs:
       id-token: write
       contents: read
     env:
-      PL_IMAGE: 511903394050.dkr.ecr.eu-central-1.amazonaws.com/pl:main
       PL_ADDRESS: http://127.0.0.1:6345
       PL_ROOT: ${{ github.workspace }}/../pl-localfs-docker
     steps:
@@ -50,11 +49,14 @@ jobs:
           quay-robot-token: ${{ secrets.QUAY_ROBOT_TOKEN }}
 
       - name: Login to ECR
+        id: ecr-login
         uses: aws-actions/amazon-ecr-login@v2
         with:
           mask-password: "true"
 
       - name: Extract backend binaries from the image
+        env:
+          PL_IMAGE: ${{ steps.ecr-login.outputs.registry }}/pl:main
         run: |
           mkdir -p "${PL_ROOT}/binaries"
           docker pull --quiet "${PL_IMAGE}"

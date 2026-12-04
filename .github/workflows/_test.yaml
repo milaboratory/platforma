@@ -24,7 +24,8 @@ jobs:
       matrix:
         backend:
           - title: pl main
-            registry: 511903394050.dkr.ecr.eu-central-1.amazonaws.com/pl
+            # Empty: the pl repository of the ECR registry that the "Login to ECR" step returns.
+            registry: ""
             tag: main
             cache-key: ""
             legacy: false
@@ -186,7 +187,7 @@ jobs:
           # without this the backend advertises no scratch and those tests skip themselves.
           PL_HAS_SCRATCH_SPACE: "true"
         with:
-          pl-docker-registry: ${{ matrix.backend.registry }}
+          pl-docker-registry: ${{ matrix.backend.registry || format('{0}/pl', steps.ecr-login.outputs.registry) }}
           pl-docker-tag: ${{ matrix.backend.tag }}
           pl-test-assets-dir: assets
           pl-log-level: info
