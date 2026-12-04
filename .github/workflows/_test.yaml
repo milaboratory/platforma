@@ -101,8 +101,65 @@ jobs:
         with:
           mask-password: "true"
 
+      # pl-compose passes --master-secret, which pl 1.45.3 does not know, so the legacy row
+      # starts the container itself with the same arguments less that flag.
+      - name: Start Platforma Docker (legacy)
+        if: matrix.backend.legacy && (inputs.no-cache || steps.dry-run.outputs.skip != 'true')
+        id: pl-legacy
+        env:
+          PL_IMAGE: ${{ format('{0}:{1}', matrix.backend.registry, matrix.backend.tag) }}
+          PL_LICENSE: ${{ secrets.MI_LICENSE }}
+          MI_LICENSE: ${{ secrets.MI_LICENSE }}
+          PL_HAS_SCRATCH_SPACE: "true"
+          PL_TEST_USER: ${{ secrets.PL_CI_TEST_USER }}
+          PL_TEST_PASSWORD: ${{ secrets.PL_CI_TEST_PASSWORD }}
+        run: |
+          ROOT="$(mktemp -d -p "${RUNNER_TEMP}")"
+          mkdir -p "${ROOT}/main/log" "${ROOT}/packages" "${ROOT}/home"
+          echo "${PL_TEST_USER}:$(openssl passwd -apr1 "${PL_TEST_PASSWORD}")" > "${ROOT}/htpasswd"
+          echo "main-root=${ROOT}/main" >> "$GITHUB_OUTPUT"
+          docker pull --quiet "${PL_IMAGE}"
+          docker run --detach --name platforma-backend \
+            --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp \
+            --publish 6345:6345 --publish 6347:6347 \
+            --env HOME=/pl-home --env MI_LICENSE --env PL_LICENSE --env PL_HAS_SCRATCH_SPACE \
+            --volume "${ROOT}/home:/pl-home" \
+            --volume "${ROOT}/main:/storage" \
+            --volume "${ROOT}/packages:/packages" \
+            --volume "${GITHUB_WORKSPACE}/assets:/library" \
+            --volume "${GITHUB_WORKSPACE}:${GITHUB_WORKSPACE}" \
+            --volume "${ROOT}/htpasswd:/etc/htpasswd:ro" \
+            --volume /etc/passwd:/etc/passwd:ro \
+            --volume /etc/group:/etc/group:ro \
+            "${PL_IMAGE}" \
+            --auth-htpasswd=/etc/htpasswd \
+            --listen-address=0.0.0.0 \
+            --listen-port=6345 \
+            --listen-http-port=6347 \
+            --log-dst=file:///storage/log/platforma.log \
+            --log-level=info \
+            --main-root=/storage \
+            --packages-dir=/packages \
+            --primary-storage-fs-url=http://localhost:6347 \
+            --data-library-fs=library=/library
+          # The docker port proxy accepts TCP before pl does: wait for pl's LISTEN sockets (hex 18C9, 18CB).
+          listens() {
+            docker exec platforma-backend sh -c "grep -qE ':$1 [0-9A-F]+:0000 0A' /proc/net/tcp /proc/net/tcp6" 2>/dev/null
+          }
+          for i in $(seq 1 90); do
+            if listens 18C9 && listens 18CB; then
+              echo "Platforma listens after ${i}s"; exit 0
+            fi
+            sleep 1
+          done
+          docker logs --tail 200 platforma-backend || true
+          tail -n 200 "${ROOT}/main/log/platforma.log" || true
+          echo "::error::Platforma did not listen on 6345 and 6347 within 90 s"
+          exit 1
+
       - name: Start Platforma Docker
-        if: inputs.no-cache || steps.dry-run.outputs.skip != 'true'
+        if: ${{ !matrix.backend.legacy && (inputs.no-cache || steps.dry-run.outputs.skip != 'true') }}
         id: pl-compose
         uses: milaboratory/github-ci/actions/docker/pl-compose@v4
         env:
@@ -125,7 +182,7 @@ jobs:
           # The backend's work storage, bind-mounted from the runner and written as the runner's
           # user: the exec restart tests delete a working directory there (workflow-tengo-tests
           # src/exec/restart.test.ts). They skip themselves on a backend without WorkdirSave v3.
-          PL_TEST_WORK_STORAGE_ROOT: ${{ steps.pl-compose.outputs.main-root }}/work
+          PL_TEST_WORK_STORAGE_ROOT: ${{ steps.pl-compose.outputs.main-root || steps.pl-legacy.outputs.main-root }}/work
           PL_TEST_USER: ${{ secrets.PL_CI_TEST_USER }}
           PL_TEST_PASSWORD: ${{ secrets.PL_CI_TEST_PASSWORD }}
           PL_LICENSE: ${{ secrets.MI_LICENSE }}
