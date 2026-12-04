@@ -1,6 +1,5 @@
 ---
 "@platforma-sdk/workflow-tengo": minor
-"@platforma-sdk/workflow-tengo-tests": patch
 ---
 
 Custom metrics for resource formulas. `exec.formula.customMetric(name, tag | files, tpl, { default }?)` is a
