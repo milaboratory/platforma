@@ -1,5 +1,11 @@
 # @platforma-sdk/workflow-tengo
 
+## 7.2.1
+
+### Patch Changes
+
+- 05edf8c: Fix every exec on backends 5.0.0–5.0.6 failing with `PermissionDenied: writing "Service" field in "RunCommand/executor:3" is restricted`. An exec runs on RunCommand v3 only on backends that report `oomFailReason` (5.1.0 and later), whose v3 schema takes the action context link. On 5.0.x it runs on RunCommand v2.
+
 ## 7.2.0
 
 ### Minor Changes
