@@ -156,7 +156,8 @@ export type TextResultOptions = {
   hint?: string;
   /**
    * Top-level keys of `data` that the outline of a result over the limit gives whole, next to
-   * the outline of the rest: the small fields an agent acts on.
+   * the outline of the rest: the small fields an agent acts on. A kept `note` is added to the
+   * outline's own note.
    */
   keep?: readonly string[];
 };
@@ -188,7 +189,8 @@ export function textResult(data: unknown, options: TextResultOptions = {}) {
 
 /**
  * What stands for a result over the limit; the outline loses depth until it fits. The fields
- * named in `keep` go whole beside it; when even they do not fit, only the head is left.
+ * named in `keep` go whole beside it (a kept `note` into the head's note); when even they do not
+ * fit, only the head is left.
  */
 function overLimitOutline(value: unknown, chars: number, options: TextResultOptions) {
   const head = {
@@ -198,10 +200,17 @@ function overLimitOutline(value: unknown, chars: number, options: TextResultOpti
     note: "The result is over the size limit; this outline shows its keys, types and sizes (chars).",
     hint: options.hint ?? DEFAULT_OVER_LIMIT_HINT,
   };
-  const { kept, rest } = splitKept(value, options.keep ?? [], new Set(Object.keys(head)));
+  // A kept `note` of the result joins the outline's own note: it is what the agent must read.
+  const reserved = new Set(Object.keys(head).filter((key) => key !== "note"));
+  const {
+    kept: { note: ownNote, ...kept },
+    rest,
+  } = splitKept(value, options.keep ?? [], reserved);
   const names = Object.keys(kept);
   if (names.length > 0)
     head.note += ` Its top-level fields ${names.join(", ")} are given whole, beside the outline.`;
+  if (ownNote !== undefined)
+    head.note += ` Its note: ${typeof ownNote === "string" ? ownNote : JSON.stringify(ownNote)}`;
   for (const maxDepth of [3, 2, 1, 0]) {
     const outlined = { ...head, ...kept, outline: outlineValue(rest, { maxDepth }) };
     if (jsonChars(outlined) <= RESULT_CHAR_LIMIT) return outlined;

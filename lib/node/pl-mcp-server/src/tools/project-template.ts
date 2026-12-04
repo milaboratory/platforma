@@ -162,10 +162,19 @@ export async function exportProjectTemplate(
     input.offset,
     input.limit ?? TEMPLATE_HANDLES_DEFAULT,
   );
-  return textResult({
-    ...(savePath !== undefined ? { path: savePath, bytes: Buffer.byteLength(yaml, "utf8") } : {}),
-    fileHandlesTotal: total,
-    ...paging,
-    fileHandles: items,
-  });
+  return textResult(
+    {
+      ...(savePath !== undefined ? { path: savePath, bytes: Buffer.byteLength(yaml, "utf8") } : {}),
+      fileHandlesTotal: total,
+      ...paging,
+      fileHandles: items,
+    },
+    {
+      // The file is written: a call again with the same path is refused, the file being there.
+      keep: ["path", "bytes", "fileHandlesTotal", "offset", "hasMore"],
+      hint:
+        "The file is written (`path`). Ask for fewer file handles: a smaller `limit` with " +
+        "`offset` to page, without `savePath`, which would export again.",
+    },
+  );
 }

@@ -375,12 +375,28 @@ export async function createProjectFromTemplate(
       ...(notes.length > 0 ? { note: notes.join(" ") } : {}),
     },
     {
+      keep: CREATED_PROJECT_KEPT_FIELDS,
       hint:
-        "get_project_overview pages through the blocks with their readiness; `blockIds` asks " +
-        "for some of them.",
+        "The project was created, `projectId` names it: do not create it again. Read its " +
+        "blocks with get_project_overview, which pages through them with their readiness; " +
+        "`blockIds` asks for some of them.",
     },
   );
 }
+
+/**
+ * The fields of a create_project_from_template result an outline over the limit gives whole: the
+ * new project's id, so that the agent reaches it rather than creating it again, and what failed.
+ */
+const CREATED_PROJECT_KEPT_FIELDS = [
+  "projectId",
+  "label",
+  "announceError",
+  "blocksError",
+  "unresolvedFileHandlesError",
+  "unresolvedFileHandlesTotal",
+  "note",
+] as const;
 
 /** What `run` returns, or the message of the error it throws. */
 async function attempt<T>(

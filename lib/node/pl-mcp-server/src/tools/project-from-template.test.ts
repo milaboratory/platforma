@@ -29,6 +29,7 @@ import {
 import type { TemplateFileChecker } from "./project-template";
 import { templateFileHandles, unresolvedTemplateFileHandles } from "./project-template";
 import type { ReadinessOverviewBlock } from "./readiness";
+import { RESULT_CHAR_LIMIT } from "./types";
 
 const kind = "@platforma-open/org.numbers.kind@^1.0.0" as BlockKindSelectorReference;
 const projectId = asProjectId("project-new");
@@ -313,6 +314,39 @@ describe("create_project_from_template from a file", () => {
     const answer = JSON.parse(textOf(result));
     expect(answer).toMatchObject({ projectId, announceError: "window closed" });
     expect(answer.note).toContain("telling the application of it failed");
+  });
+
+  test("a result over the size limit still gives the project id, the errors and the note", async () => {
+    const { deps: d } = deps({ announce: new Error("window closed") });
+    // A block's readiness can carry long messages; two of these are over the limit.
+    const warning = "x".repeat(RESULT_CHAR_LIMIT);
+    const big: CreateProjectFromTemplateDeps = {
+      ...d,
+      createdBlocks: async (_projectId, entries) =>
+        entries.map((e) => ({
+          ...e,
+          label: e.entryId,
+          readiness: { status: "ready", blockers: [], warnings: [warning] },
+        })),
+    };
+    const result = await createProjectFromTemplate(big, {
+      templatePath: await templateFile(document),
+    });
+    expect("isError" in result).toBe(false);
+    const text = textOf(result);
+    expect(text.length).toBeLessThanOrEqual(RESULT_CHAR_LIMIT);
+    const answer = JSON.parse(text);
+    expect(answer).toMatchObject({
+      resultTooLarge: true,
+      projectId,
+      label: "Numbers study",
+      announceError: "window closed",
+      unresolvedFileHandlesTotal: 2,
+      outline: { type: "object", fields: { blocks: { type: "array", length: 2 } } },
+    });
+    expect(answer.note).toContain("telling the application of it failed");
+    expect(answer.hint).toContain("do not create it again");
+    expect(answer.hint).toContain("get_project_overview");
   });
 
   test("a path that is not absolute, a missing file or one that is no template creates nothing", async () => {

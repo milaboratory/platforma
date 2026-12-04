@@ -444,28 +444,47 @@ export async function createTableResult(
       : `Counting the rows failed: ${errorMessage(err)}`;
   }
 
-  return textResult({
-    pTableHandle: handle,
-    rows,
-    ...(rowsNote !== undefined ? { note: rowsNote } : {}),
-    expiresInSec: deps.tables.expiresInSec,
-    ...(evicted.length > 0
-      ? {
-          evicted,
-          evictedNote:
-            `At most ${MAX_AGENT_TABLES} tables stay open: the least recently used, listed in ` +
-            "`evicted`, were dropped.",
-        }
-      : {}),
-    columns: spec.map((s, index) => ({
-      index,
-      type: s.type,
-      name: s.spec.name,
-      label: readAnnotation(s.spec, Annotation.Label),
-      ...(s.type === "column" ? { columnId: s.id } : {}),
-    })),
-  });
+  return textResult(
+    {
+      pTableHandle: handle,
+      rows,
+      ...(rowsNote !== undefined ? { note: rowsNote } : {}),
+      expiresInSec: deps.tables.expiresInSec,
+      ...(evicted.length > 0
+        ? {
+            evicted,
+            evictedNote:
+              `At most ${MAX_AGENT_TABLES} tables stay open: the least recently used, listed in ` +
+              "`evicted`, were dropped.",
+          }
+        : {}),
+      columns: spec.map((s, index) => ({
+        index,
+        type: s.type,
+        name: s.spec.name,
+        label: readAnnotation(s.spec, Annotation.Label),
+        ...(s.type === "column" ? { columnId: s.id } : {}),
+      })),
+    },
+    {
+      keep: CREATED_TABLE_KEPT_FIELDS,
+      hint: "The table was built, `pTableHandle` names it: do not build it again. query_table reads it.",
+    },
+  );
 }
+
+/**
+ * The fields of a create_table result an outline over the limit gives whole: the new table's
+ * handle, so that the agent reads it rather than building it again, and what it dropped.
+ */
+const CREATED_TABLE_KEPT_FIELDS = [
+  "pTableHandle",
+  "rows",
+  "note",
+  "expiresInSec",
+  "evicted",
+  "evictedNote",
+] as const;
 
 /** What {@link buildTable} gives: the table and its handle, or the error to answer. */
 type BuiltTable =
