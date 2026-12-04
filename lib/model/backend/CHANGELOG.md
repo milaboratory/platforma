@@ -1,5 +1,12 @@
 # @milaboratories/pl-model-backend
 
+## 1.4.59
+
+### Patch Changes
+
+- Updated dependencies [337792c]
+  - @milaboratories/pl-client@3.28.3
+
 ## 1.4.58
 
 ### Patch Changes

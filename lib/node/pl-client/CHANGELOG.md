@@ -1,5 +1,14 @@
 # @milaboratories/pl-client
 
+## 3.28.3
+
+### Patch Changes
+
+- 337792c: A streamed transaction response cut off mid-way, by a cancel or a broken stream, now fails its reader instead of leaving it waiting for good, which hung a project close that landed while its tree was being read.
+  - @milaboratories/pl-model-common@1.60.0
+  - @milaboratories/pl-http@1.2.7
+  - @milaboratories/ts-helpers@1.9.1
+
 ## 3.28.2
 
 ### Patch Changes

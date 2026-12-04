@@ -1,5 +1,13 @@
 # @milaboratories/pl-errors
 
+## 1.5.1
+
+### Patch Changes
+
+- Updated dependencies [337792c]
+  - @milaboratories/pl-client@3.28.3
+  - @milaboratories/ts-helpers@1.9.1
+
 ## 1.5.0
 
 ### Minor Changes
