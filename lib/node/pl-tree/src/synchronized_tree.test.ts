@@ -793,61 +793,66 @@ test("bursts of concurrent refreshes read once each, at least the floor apart, a
 }, 60_000);
 
 // pl 1.45.3 has no shared roots.
-test.skipIf(ON_LEGACY_BACKEND)("a tree of shared roots survives a re-login: it rediscovers the roots under the new session", async () => {
-  const { conf, auth } = await TestHelpers.getTestClientConf();
-  const { test_user: user, test_password: password } = TestHelpers.getTestConfig();
-  if (user === undefined || password === undefined)
-    throw new Error("a re-login needs the test user's credentials");
-  const login = async () => await (await UnauthenticatedPlClient.build(conf)).login(user, password);
-  // The client reads its token from this object on every call until it refreshes the token, which
-  // a fresh one does not need within the test. Replacing the token here is what a re-login does to
-  // a running client: a new session, under which no signature the old one received verifies.
-  const authInformation = await login();
-  const alternativeRoot = `test_${Date.now()}_${randomUUID()}`;
-  const pl = await PlClient.init({ ...conf, alternativeRoot }, { ...auth, authInformation });
-  const sharedType = { name: `SharedRootAcrossRelogin_${randomUUID()}`, version: "1" };
-  try {
-    await pl.withWriteTx("ShareRoot", async (tx) => {
-      const r = tx.createStruct(sharedType);
-      tx.createField(field(tx.clientRoot, "shared"), "Dynamic", r);
-      tx.lock(r);
-      const gid = await r.globalId;
-      tx.grantAccess(gid, "", { writable: false }, GrantType.ANY_AUTHORISED);
-      await tx.commit();
-    });
-
-    const tree = await SynchronizedTreeState.init(
-      pl,
-      { kind: "shared", resourceType: sharedType },
-      { stopPollingDelay: 60_000, pollingInterval: 10 },
-    );
-    // The tree holds the root under the color of the grant it was discovered through, not
-    // under the color it was created with, so it is recognized by its type.
-    const holdsSharedRoot = () => tree.dumpState().some((r) => r.type.name === sharedType.name);
+test.skipIf(ON_LEGACY_BACKEND)(
+  "a tree of shared roots survives a re-login: it rediscovers the roots under the new session",
+  async () => {
+    const { conf, auth } = await TestHelpers.getTestClientConf();
+    const { test_user: user, test_password: password } = TestHelpers.getTestConfig();
+    if (user === undefined || password === undefined)
+      throw new Error("a re-login needs the test user's credentials");
+    const login = async () =>
+      await (await UnauthenticatedPlClient.build(conf)).login(user, password);
+    // The client reads its token from this object on every call until it refreshes the token, which
+    // a fresh one does not need within the test. Replacing the token here is what a re-login does to
+    // a running client: a new session, under which no signature the old one received verifies.
+    const authInformation = await login();
+    const alternativeRoot = `test_${Date.now()}_${randomUUID()}`;
+    const pl = await PlClient.init({ ...conf, alternativeRoot }, { ...auth, authInformation });
+    const sharedType = { name: `SharedRootAcrossRelogin_${randomUUID()}`, version: "1" };
     try {
-      // The new session's token is obtained first, so the re-login below takes no time: the poll
-      // after it falls inside the discovery interval, and reads the roots the tree already holds
-      // under signatures the new session refuses.
-      const relogin = await login();
+      await pl.withWriteTx("ShareRoot", async (tx) => {
+        const r = tx.createStruct(sharedType);
+        tx.createField(field(tx.clientRoot, "shared"), "Dynamic", r);
+        tx.lock(r);
+        const gid = await r.globalId;
+        tx.grantAccess(gid, "", { writable: false }, GrantType.ANY_AUTHORISED);
+        await tx.commit();
+      });
 
-      // Starts the polling loop, whose first pass rediscovers the roots.
-      await tree.refreshState();
-      expect(holdsSharedRoot()).toBe(true);
+      const tree = await SynchronizedTreeState.init(
+        pl,
+        { kind: "shared", resourceType: sharedType },
+        { stopPollingDelay: 60_000, pollingInterval: 10 },
+      );
+      // The tree holds the root under the color of the grant it was discovered through, not
+      // under the color it was created with, so it is recognized by its type.
+      const holdsSharedRoot = () => tree.dumpState().some((r) => r.type.name === sharedType.name);
+      try {
+        // The new session's token is obtained first, so the re-login below takes no time: the poll
+        // after it falls inside the discovery interval, and reads the roots the tree already holds
+        // under signatures the new session refuses.
+        const relogin = await login();
 
-      authInformation.jwtToken = relogin.jwtToken;
+        // Starts the polling loop, whose first pass rediscovers the roots.
+        await tree.refreshState();
+        expect(holdsSharedRoot()).toBe(true);
 
-      await tree.refreshState();
-      expect(holdsSharedRoot()).toBe(true);
+        authInformation.jwtToken = relogin.jwtToken;
+
+        await tree.refreshState();
+        expect(holdsSharedRoot()).toBe(true);
+      } finally {
+        await tree.terminate();
+      }
     } finally {
-      await tree.terminate();
+      await pl.close();
+      const cleanup = await TestHelpers.getTestClient();
+      try {
+        await cleanup.deleteAlternativeRoot(alternativeRoot);
+      } finally {
+        await cleanup.close();
+      }
     }
-  } finally {
-    await pl.close();
-    const cleanup = await TestHelpers.getTestClient();
-    try {
-      await cleanup.deleteAlternativeRoot(alternativeRoot);
-    } finally {
-      await cleanup.close();
-    }
-  }
-}, 60_000);
+  },
+  60_000,
+);
