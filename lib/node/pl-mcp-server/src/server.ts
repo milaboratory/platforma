@@ -7,8 +7,9 @@ import { asProjectHolder } from "@milaboratories/pl-middle-layer";
 import type { MiddleLayer, Project } from "@milaboratories/pl-middle-layer";
 import type { BlockId, Branded, ProjectId } from "@milaboratories/pl-model-common";
 import { version } from "../package.json";
+import { AgentTables, projectHoldsWithTables } from "./agent-tables";
 import { SERVER_INSTRUCTIONS } from "./instructions";
-import { ProjectHolds } from "./project-holds";
+import type { ProjectHolds } from "./project-holds";
 import { findListedProject } from "./project-list";
 import type { TxCounters } from "./server-log";
 import { ServerLog } from "./server-log";
@@ -27,6 +28,11 @@ import { registerLogTools } from "./tools/logs";
 import { registerDataQueryTools } from "./tools/data-query";
 import { registerFileTools } from "./tools/files";
 import { registerResultPoolTools } from "./tools/result-pool";
+import {
+  AGENT_TABLE_IDLE_MS,
+  MAX_AGENT_TABLES,
+  registerAgentTableTools,
+} from "./tools/agent-tables";
 import { pendingUploadsOfProject } from "./tools/imports";
 
 export interface PlMcpServerCallbacks {
@@ -135,6 +141,14 @@ export class PlMcpServer {
   private readonly log: ServerLog | undefined;
   /** The server's holds on the projects its tools work on. */
   private readonly holds: ProjectHolds<Project>;
+  /**
+   * The tables agents built with create_table. A table goes with the server's hold on its
+   * project, at the latest.
+   */
+  private readonly agentTables = new AgentTables({
+    idleMs: AGENT_TABLE_IDLE_MS,
+    maxTables: MAX_AGENT_TABLES,
+  });
 
   constructor(options: PlMcpServerOptions) {
     this.ml = options.middleLayer ?? null;
@@ -155,7 +169,9 @@ export class PlMcpServer {
     // Every hold the server takes carries this label, so the middle layer can tell them from the
     // holds of the application and of other servers.
     const projectHolder = asProjectHolder(`mcp:${instanceId}`);
-    this.holds = new ProjectHolds<Project>({
+    // The agent tables of a project go with the server's hold on it, but not under a call still
+    // running on the project.
+    this.holds = projectHoldsWithTables<Project>(this.agentTables, {
       holder: projectHolder,
       idleMs: options.projectIdleReleaseMs ?? DEFAULT_PROJECT_IDLE_RELEASE_MS,
       onRelease: (projectId, reason) => this.log?.projectReleased(projectId, reason),
@@ -172,6 +188,7 @@ export class PlMcpServer {
       requireMl: () => this.requireMl(),
       resolveProject: (id) => this.resolveProject(id),
       withProject: (id, fn) => this.withProject(id, fn),
+      agentTables: this.agentTables,
       projectHolder,
       callsInFlight: (projectId) => this.holds.callsInFlight(projectId),
       callbacks: this.callbacks,
@@ -185,7 +202,10 @@ export class PlMcpServer {
    */
   setMiddleLayer(ml: MiddleLayer | null | undefined) {
     const next = ml ?? null;
-    if (next !== this.ml) this.holds.releaseAll();
+    if (next !== this.ml) {
+      this.holds.releaseAll();
+      this.agentTables.releaseAll();
+    }
     this.ml = next;
   }
 
@@ -289,6 +309,7 @@ export class PlMcpServer {
 
   async stop(): Promise<void> {
     this.holds.releaseAll();
+    this.agentTables.releaseAll();
     const handler = this.handler;
     this.handler = undefined;
     await handler?.close();
@@ -339,23 +360,25 @@ export class PlMcpServer {
    * Resolves a project from the list by its projectId: the list as the middle layer last read it,
    * read again from the backend only when the project is not in it (see {@link findListedProject}).
    */
-  private async resolveProject(projectId: ProjectId) {
-    const entry = await findListedProject(this.requireMl().projectList, projectId);
+  private async resolveProject(projectId: ProjectId, ml: MiddleLayer = this.requireMl()) {
+    const entry = await findListedProject(ml.projectList, projectId);
     if (!entry) throw new Error(`Project ${projectId} not found`);
     return entry;
   }
 
   /**
    * Runs `fn` on the project, loading it when nobody holds it. The project is held while `fn`
-   * runs, so nothing else can destroy it under the call, and for the idle time after.
+   * runs, so nothing else can destroy it under the call, and for the idle time after. `fn` is
+   * also given the middle layer the project is of.
    */
   private async withProject<T>(
     projectId: ProjectId,
-    fn: (project: Project) => Promise<T>,
+    fn: (project: Project, ml: MiddleLayer) => Promise<T>,
   ): Promise<T> {
+    // The project and what `fn` is given of the middle layer come from the same one.
     const ml = this.requireMl();
-    const entry = await this.resolveProject(projectId);
-    return await this.holds.use(ml, entry.id, fn);
+    const entry = await this.resolveProject(projectId, ml);
+    return await this.holds.use(ml, entry.id, (project) => fn(project, ml));
   }
 }
 
@@ -374,4 +397,5 @@ function registerAllTools(tools: ToolRegistrar, ctx: ToolContext): void {
   registerDataQueryTools(tools, ctx);
   registerFileTools(tools, ctx);
   registerResultPoolTools(tools, ctx);
+  registerAgentTableTools(tools, ctx);
 }

@@ -39,6 +39,11 @@ export interface ProjectHoldsOptions<P = unknown> {
   /** Told about every kept hold given back. */
   onRelease?: (id: ProjectId, reason: KeptHoldRelease) => void;
   /**
+   * Told about every kept hold the middle layer ended (the project was deleted, the middle layer
+   * closed), when it is forgotten.
+   */
+  onEnded?: (id: ProjectId) => void;
+  /**
    * Asked when the idle time of a kept hold is over: how much work the project still does that
    * needs it loaded (Q-002: files to upload). A count over 0 keeps the hold for another idle time;
    * 0, or a failed check, gives it back.
@@ -156,6 +161,7 @@ export class ProjectHolds<P> {
         if (this.kept.get(id) !== entry) return;
         clearTimeout(entry.timer);
         this.kept.delete(id);
+        this.options.onEnded?.(id);
       },
       { once: true },
     );

@@ -107,7 +107,6 @@ export function poolColumns(
   return Computable.make((ctx) => {
     const upstream = poolView(ctx, prjEntry, query.viewAs);
     if (upstream === undefined) return { columns: [], isComplete: true };
-
     const registry = buildColumnRegistry({ upstreamBlockCtxes: upstream });
     const host: ColumnsCollectionDriverHost<PlTreeNodeAccessor> = {
       resolveAccessor: () => {

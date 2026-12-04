@@ -6,6 +6,7 @@ import type { Server as Listener } from "node:net";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { version } from "../package.json";
 import type { McpSecret, PlMcpServerCallbacks } from "./server";
+import { SERVER_INSTRUCTIONS } from "./instructions";
 import { PlMcpServer } from "./server";
 
 const secret = "0".repeat(32) as McpSecret;
@@ -73,11 +74,29 @@ describe.each(eras)("to a $era client", (era) => {
       expect(client.getServerVersion()).toMatchObject({ name: "pl", version });
     });
 
+    // Claude Code cuts instructions at 4096 characters. The text is kept under 3600 so that new
+    // tools fit; the test guards the cut and that headroom.
     test("sends instructions that fit the length clients keep", () => {
       const instructions = client.getInstructions() ?? "";
       expect(instructions).toContain("list_projects");
       expect(instructions.length).toBeGreaterThan(0);
       expect(instructions.length).toBeLessThanOrEqual(4096);
+      expect(SERVER_INSTRUCTIONS.length).toBeLessThan(3600);
+    });
+
+    test("say a block param takes its declared form and column tools take a columnId", () => {
+      expect(SERVER_INSTRUCTIONS).toContain(
+        "A block param takes the form get_block_contract declares: a column's `ref` for a PlRef " +
+          "object, its `columnId` for an id string, `valueIds` for picked values.",
+      );
+      expect(SERVER_INSTRUCTIONS).toContain(
+        "Tools that take a column (create_table, get_pool_column, get_column_values) take its " +
+          "`columnId`.",
+      );
+      expect(SERVER_INSTRUCTIONS).not.toMatch(/wherever a column is taken/);
+      expect(SERVER_INSTRUCTIONS).toMatch(
+        /\{__isRef: true, blockId, name\}, may be written by hand/,
+      );
     });
 
     test("names in the instructions are tools the server has", () => {
@@ -114,6 +133,14 @@ describe.each(eras)("to a $era client", (era) => {
   });
 
   describe("every tool", () => {
+    // Claude Code cuts tool descriptions it shows upfront at 4096 characters.
+    test("has a description that fits the length clients keep", () => {
+      const tooLong = tools
+        .filter((tool) => (tool.description ?? "").length > 4096)
+        .map((tool) => tool.name);
+      expect(tooLong).toEqual([]);
+    });
+
     test("has a title and a description that says what it is for", () => {
       const lacking = tools
         .filter((tool) => !tool.title || (tool.description ?? "").length < 40)
@@ -207,8 +234,10 @@ describe.each(eras)("to a $era client", (era) => {
       "await_block_done",
       "connect_to_server",
       "create_project",
+      "create_table",
       "delete_project",
       "disconnect",
+      "drop_table",
       "export_project_template",
       "get_app_log",
       "get_block_action_context",
@@ -278,9 +307,9 @@ describe.each(eras)("to a $era client", (era) => {
 
     // Every schema is sent to the agent at the start of each session. A sub-schema used at several
     // places is inlined at each of them unless it has an id, which once made list_pool_columns
-    // 40,817 characters. The largest schema is list_pool_columns at about 4,500 characters; 8,000
-    // leaves it room to grow by a few arguments, while an inlined selector or filter tree (several
-    // times larger) does not fit.
+    // 40,817 characters and create_table 12,757. The largest schemas are create_table at about
+    // 6,300 characters and list_pool_columns at about 4,500; 8,000 leaves them room to grow by a few
+    // arguments, while an inlined selector or filter tree (several times larger) does not fit.
     test("no argument schema is larger than 8,000 characters", () => {
       const large = tools
         .map((tool) => ({ name: tool.name, size: JSON.stringify(tool.inputSchema).length }))
@@ -292,6 +321,9 @@ describe.each(eras)("to a $era client", (era) => {
       const defs = inputSchemaOf("list_pool_columns").$defs;
       expect(Object.keys(defs ?? {})).toEqual(
         expect.arrayContaining(["ColumnSelector", "RelaxedColumnSelector"]),
+      );
+      expect(Object.keys(inputSchemaOf("create_table").$defs ?? {})).toEqual(
+        expect.arrayContaining(["TableFilter", "TableColumnRef", "ColumnId"]),
       );
       for (const tool of tools) {
         const json = JSON.stringify(tool.inputSchema);

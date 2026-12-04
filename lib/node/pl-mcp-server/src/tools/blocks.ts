@@ -326,7 +326,8 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
         "Result: `{ blockId, readiness, settled, waitedMs, outputs, ... }`; `readiness` as " +
         "get_block_state gives it: whether the block can run and, if not, the block's own " +
         "messages on why. With `wait: true` the call waits for the outputs to settle; the first " +
-        "settle of a new block can take one refresh cycle (about 2 s).",
+        "settle of a new block can take one refresh cycle (about 2 s). A wait that runs out is " +
+        "not an error: the block was added, and `settled: false` says what is still pending.",
       inputSchema: addBlockInput,
     },
     async ({ wait, timeout, ...input }, call) => {

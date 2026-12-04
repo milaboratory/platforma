@@ -174,6 +174,20 @@ describe("ProjectHolds", () => {
     expect(released).toEqual([]);
   });
 
+  test("a kept hold the middle layer ends is told about once; one the server gives back is not", async () => {
+    const ended: ProjectId[] = [];
+    holds = new ProjectHolds<FakeProject>({
+      holder: HOLDER,
+      idleMs: IDLE_MS,
+      onEnded: (id) => ended.push(id),
+    });
+    await holds.use(source, P1, async () => {});
+    await holds.use(source, P2, async () => {});
+    for (const hold of source.live) if (hold.project.id === P1) hold.end("deleted");
+    holds.releaseAll();
+    expect(ended).toEqual([P1]);
+  });
+
   test("a call whose hold ended during it keeps nothing", async () => {
     await holds.use(source, P1, async () => {
       for (const hold of source.live) hold.end("deleted");

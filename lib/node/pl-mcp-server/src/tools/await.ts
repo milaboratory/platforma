@@ -366,8 +366,9 @@ export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): voi
       annotations: hints.read,
       description:
         "Wait for a block's run to finish and its outputs to settle. Returns the block status " +
-        "and the block view of get_block_state (data, plugins, output summary, readiness). Use " +
-        "`transform` to extract specific data server-side on completion.\n\n" +
+        "and the block view of get_block_state (data, plugins, output summary, readiness); large " +
+        "data comes as an outline, as there. Use `transform` to extract specific data " +
+        "server-side on completion.\n\n" +
         `Waits up to \`timeout\` (default ${AWAIT_DEFAULT_MS} ms, under the 60 s after which ` +
         "most clients give up; raise it only when your client waits longer). A wait that runs " +
         "out is not an error: `{ timedOut: true, status, pendingOutputs, waitingOn?, " +

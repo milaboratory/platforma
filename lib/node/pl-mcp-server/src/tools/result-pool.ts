@@ -42,7 +42,7 @@ export const POOL_COLUMNS_MAX = 200;
 // list_pool_columns otherwise). The id is the name of the SDK type the schema stands for.
 
 /** A regular expression the pattern of a selector must compile to. */
-function regexText(what: string) {
+export function regexText(what: string) {
   return z.string().superRefine((value, ctx) => {
     try {
       new RegExp(value);
@@ -368,7 +368,7 @@ export async function poolColumnResult(
 
 // Tools
 
-const WHAT_THE_POOL_IS =
+export const WHAT_THE_POOL_IS =
   "The result pool is the set of columns that blocks export for blocks below them: a block sees " +
   "the columns of the blocks above it and its own.";
 
