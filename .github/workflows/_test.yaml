@@ -13,7 +13,8 @@ env:
 
 jobs:
   test:
-    name: test (${{ matrix.backend.title }})
+    # The pl main row keeps the job name "test": the ruleset of main requires the check "test / test".
+    name: ${{ matrix.backend.job-name }}
     # hz self-hosted DinD runner — this job runs pl-compose (docker compose up a
     # Platforma backend), so it needs a real Docker daemon.
     runs-on: hz-ubuntu-dind
@@ -23,7 +24,7 @@ jobs:
       fail-fast: false
       matrix:
         backend:
-          - title: pl main
+          - job-name: test
             # Empty: the pl repository of the ECR registry that the "Login to ECR" step returns.
             registry: ""
             tag: main
@@ -31,7 +32,7 @@ jobs:
             legacy: false
             test-args: ""
           # The pl version of the legacy local FS stand (pl helm values_local-staging-legacy.hz.yaml).
-          - title: pl 1.45.3
+          - job-name: test (pl 1.45.3)
             registry: quay.io/milaboratories/platforma
             tag: "1.45.3"
             cache-key: pl-1.45.3
