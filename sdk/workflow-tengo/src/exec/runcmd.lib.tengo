@@ -818,11 +818,8 @@ builder := func(workdir, ...initialState) {
 			runRes.getField(_FIELD_ARGS).set(argsRes)
 
 			// the runner reports the run of the command into the context of this template, and reads the
-			// block of its run records there; linked before the lock.
-			// The RunCommand v3 schema of pl 5.0.x refuses the link; pl 5.1.0 takes it and is the first to report oomFailReason.
-			if !useV3 || feats.oomFailReason {
-				actionContext.inherit(runRes.id)
-			}
+			// block of its run records there; linked before the lock
+			actionContext.inherit(runRes.id)
 
 			built := runRes.lockAndBuild()
 			outputs := runRes.outputs()
