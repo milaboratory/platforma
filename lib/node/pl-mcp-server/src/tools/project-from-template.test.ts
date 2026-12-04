@@ -95,6 +95,8 @@ function deps(options: {
   fromFile?: CreateProjectFromTemplateOutcome | Error;
   stored?: CreateProjectFromTemplateOutcome;
   files?: TemplateFileChecker;
+  createdBlocks?: Error;
+  announce?: Error;
 }) {
   const calls: Calls = { fromFile: [], fromStored: [], announced: [] };
   const value: CreateProjectFromTemplateDeps = {
@@ -126,8 +128,12 @@ function deps(options: {
     },
     onProjectCreated: (id) => {
       calls.announced.push(id);
+      if (options.announce !== undefined) throw options.announce;
     },
-    createdBlocks: async (_projectId, entries) => entries.map((e) => ({ ...e, label: e.entryId })),
+    createdBlocks: async (_projectId, entries) => {
+      if (options.createdBlocks !== undefined) throw options.createdBlocks;
+      return entries.map((e) => ({ ...e, label: e.entryId }));
+    },
     files: options.files ?? foreignFiles,
   };
   return { deps: value, calls };
@@ -248,6 +254,65 @@ describe("create_project_from_template from a file", () => {
       createProjectFromTemplate(d, { templatePath: await templateFile(document) }),
     ).rejects.toThrow("registry unreachable");
     expect(calls.announced).toEqual([]);
+  });
+
+  test("a block read that fails after the create keeps the project id and the block ids", async () => {
+    const { deps: d } = deps({ createdBlocks: new Error("connection lost") });
+    const result = await createProjectFromTemplate(d, {
+      templatePath: await templateFile(document),
+    });
+    expect("isError" in result).toBe(false);
+    const answer = JSON.parse(textOf(result));
+    expect(answer).toMatchObject({
+      projectId,
+      blocks: [
+        { blockId: "b-1", entryId: "numbers", kind },
+        { blockId: "b-2", entryId: "reads", kind },
+      ],
+      blocksError: "connection lost",
+      unresolvedFileHandlesTotal: 2,
+    });
+    expect(answer.note).toContain("reading its blocks failed (`blocksError`)");
+    expect(answer.note).toContain("Do not create the project again");
+  });
+
+  test("a storage list that fails after the create keeps the project id and says so", async () => {
+    const { deps: d } = deps({
+      files: {
+        getLocalFileSize: async () => 1,
+        getStorageList: async () => {
+          throw new Error("server unreachable");
+        },
+      },
+    });
+    const result = await createProjectFromTemplate(d, {
+      templatePath: await templateFile(document),
+    });
+    expect("isError" in result).toBe(false);
+    const answer = JSON.parse(textOf(result));
+    expect(answer).toMatchObject({
+      projectId,
+      blocks: [
+        { blockId: "b-1", entryId: "numbers", kind, label: "numbers" },
+        { blockId: "b-2", entryId: "reads", kind, label: "reads" },
+      ],
+      unresolvedFileHandlesError: "server unreachable",
+    });
+    expect(answer).not.toHaveProperty("unresolvedFileHandles");
+    expect(answer.note).toContain(
+      "checking the file handles of its params failed (`unresolvedFileHandlesError`)",
+    );
+  });
+
+  test("an announcement that fails after the create keeps the project id", async () => {
+    const { deps: d, calls } = deps({ announce: new Error("window closed") });
+    const result = await createProjectFromTemplate(d, {
+      templatePath: await templateFile(document),
+    });
+    expect(calls.announced).toEqual([projectId]);
+    const answer = JSON.parse(textOf(result));
+    expect(answer).toMatchObject({ projectId, announceError: "window closed" });
+    expect(answer.note).toContain("telling the application of it failed");
   });
 
   test("a path that is not absolute, a missing file or one that is no template creates nothing", async () => {

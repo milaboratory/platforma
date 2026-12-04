@@ -278,6 +278,9 @@ function createdEntries(
  * created together or not at all: when any cannot be, no project is left and the refusal names
  * every such entry and why. The result names the new project, its blocks with the readiness of
  * each, and the file handles of the template that do not resolve on this computer.
+ *
+ * Once the project is created it does not throw: the result always has the new `projectId`, and
+ * a step after the create that fails comes back as an error field with a note.
  */
 export async function createProjectFromTemplate(
   deps: CreateProjectFromTemplateDeps,
@@ -317,34 +320,59 @@ export async function createProjectFromTemplate(
   if (!outcome.ok) return notCreatedResult(document, outcome.problems);
 
   const { projectId } = outcome;
-  await deps.onProjectCreated?.(projectId);
+  // From here on the project exists: a failed step is reported next to its id, never thrown, as
+  // an error result would have the agent create the project again.
+  const notes: string[] = [];
+  const announced = await attempt(async () => await deps.onProjectCreated?.(projectId));
+  if (!announced.ok)
+    notes.push(
+      "The project was created, but telling the application of it failed (`announceError`).",
+    );
 
   const entries = createdEntries(document, outcome.added);
   const blockIdOf = new Map(entries.map((e) => [e.entryId, e.blockId]));
-  const blocks = await deps.createdBlocks(projectId, entries);
-  const unresolved = (
-    await unresolvedTemplateFileHandles(deps.files, templateFileHandles(document.blocks))
-  ).map(({ handle, error }) => {
+  const read = await attempt(() => deps.createdBlocks(projectId, entries));
+  if (!read.ok)
+    notes.push(
+      "The project was created, but reading its blocks failed (`blocksError`): `blocks` gives " +
+        "only their ids. Do not create the project again: get_project_overview shows the blocks.",
+    );
+
+  const checked = await attempt(() =>
+    unresolvedTemplateFileHandles(deps.files, templateFileHandles(document.blocks)),
+  );
+  if (!checked.ok)
+    notes.push(
+      "The project was created, but checking the file handles of its params failed " +
+        "(`unresolvedFileHandlesError`), so whether they resolve here is unknown. Do not " +
+        "create the project again: get_block_params shows the params.",
+    );
+  const unresolved = (checked.ok ? checked.value : []).map(({ handle, error }) => {
     const { blockId: entryId, handle: _handle, ...file } = handle;
     return { blockId: blockIdOf.get(entryId), entryId, ...file, error };
   });
-  const listed = unresolved.slice(0, TEMPLATE_HANDLES_DEFAULT);
+  if (unresolved.length > 0)
+    notes.push(
+      "The params of these blocks name files that are not here: of another computer, " +
+        "or of a storage this connection does not have. Make handles of the files here " +
+        "(list_files, get_file_handles) and write them into the params (set_block_params).",
+    );
 
   return textResult(
     {
       projectId,
       label,
-      blocks,
+      blocks: read.ok ? read.value : entries,
+      ...(!announced.ok ? { announceError: announced.error } : {}),
+      ...(!read.ok ? { blocksError: read.error } : {}),
+      ...(!checked.ok ? { unresolvedFileHandlesError: checked.error } : {}),
       ...(unresolved.length > 0
         ? {
             unresolvedFileHandlesTotal: unresolved.length,
-            unresolvedFileHandles: listed,
-            note:
-              "The params of these blocks name files that are not here: of another computer, " +
-              "or of a storage this connection does not have. Make handles of the files here " +
-              "(list_files, get_file_handles) and write them into the params (set_block_params).",
+            unresolvedFileHandles: unresolved.slice(0, TEMPLATE_HANDLES_DEFAULT),
           }
         : {}),
+      ...(notes.length > 0 ? { note: notes.join(" ") } : {}),
     },
     {
       hint:
@@ -352,4 +380,15 @@ export async function createProjectFromTemplate(
         "for some of them.",
     },
   );
+}
+
+/** What `run` returns, or the message of the error it throws. */
+async function attempt<T>(
+  run: () => Promise<T>,
+): Promise<{ ok: true; value: T } | { ok: false; error: string }> {
+  try {
+    return { ok: true, value: await run() };
+  } catch (e: unknown) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
 }

@@ -174,12 +174,16 @@ export function registerProjectTools(server: ToolRegistrar, ctx: ToolContext): v
         "version or names a folder. All or nothing: when any block cannot be created, no " +
         "project is left and the error names every such entry (id, kind, reason).\n\n" +
         "Result: `{ projectId, label, blocks: [{ blockId, entryId, kind, label, blockPack, " +
-        "readiness }], unresolvedFileHandlesTotal?, unresolvedFileHandles?, note? }`. `entryId` " +
+        "readiness }], unresolvedFileHandlesTotal?, unresolvedFileHandles?, blocksError?, " +
+        "unresolvedFileHandlesError?, announceError?, note? }`. `entryId` " +
         "is the block's id in the template; `readiness` as get_block_state gives it. " +
         "`unresolvedFileHandles` lists the import file handles of the params that do not " +
         "resolve here (`blockId`, `paramsPath`, the file they name, `error`): files of the " +
         "computer that made the template, or of a storage this connection lacks; replace them " +
-        "with handles of files here (get_file_handles, set_block_params).",
+        "with handles of files here (get_file_handles, set_block_params). Once the project is " +
+        "created the result has its `projectId`: a read after the create that fails comes back " +
+        "as `blocksError` (and `blocks` with their ids only) or `unresolvedFileHandlesError`, " +
+        "with a `note`; the project exists, do not create it again.",
       inputSchema: z.object({
         templatePath: z
           .string()
