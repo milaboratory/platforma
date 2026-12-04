@@ -18,6 +18,7 @@ import { registerPingTool } from "./tools/ping";
 import { registerConnectionTools } from "./tools/connection";
 import { registerProjectTools } from "./tools/projects";
 import { registerBlockTools } from "./tools/blocks";
+import { registerBlockUpdateTools } from "./tools/block-updates";
 import { registerBlockParamsTools } from "./tools/block-params";
 import { registerBlockStateTools } from "./tools/block-state";
 import { registerBlockActionContextTools } from "./tools/block-action-context";
@@ -380,6 +381,7 @@ function registerAllTools(tools: ToolRegistrar, ctx: ToolContext): void {
   registerConnectionTools(tools, ctx);
   registerProjectTools(tools, ctx);
   registerBlockTools(tools, ctx);
+  registerBlockUpdateTools(tools, ctx);
   registerBlockParamsTools(tools, ctx);
   registerBlockStateTools(tools, ctx);
   registerBlockActionContextTools(tools, ctx);
