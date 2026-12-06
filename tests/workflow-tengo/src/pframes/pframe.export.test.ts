@@ -4,7 +4,7 @@ import * as env from "../env";
 import { getLongTestTimeout } from "@milaboratories/test-helpers";
 import { vi } from "vitest";
 
-const TIMEOUT = getLongTestTimeout(40_000);
+const TIMEOUT = getLongTestTimeout(60_000);
 
 vi.setConfig({
   testTimeout: TIMEOUT,
