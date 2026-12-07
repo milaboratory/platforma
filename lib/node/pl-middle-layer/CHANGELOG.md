@@ -1,5 +1,11 @@
 # @milaboratories/pl-middle-layer
 
+## 2.13.2
+
+### Patch Changes
+
+- @platforma-sdk/block-tools@2.24.2
+
 ## 2.13.1
 
 ### Patch Changes
