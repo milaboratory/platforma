@@ -21,8 +21,6 @@ jobs:
     env:
       PL_ADDRESS: http://127.0.0.1:6345
       PL_ROOT: ${{ github.workspace }}/../pl-localfs-docker
-      # Turbo replays the test result that the PR run of this job saved; the local runner job in `_test.yaml` has another key.
-      TEST_CACHE_CRUTCH: localfs-docker
     steps:
       - name: Generate GitHub App token
         id: app-token
@@ -49,6 +47,23 @@ jobs:
           cache-s3-secret-key: ${{ secrets.HZ_CI_CACHE_S3_SECRET_KEY }}
           quay-username: ${{ secrets.QUAY_USERNAME }}
           quay-robot-token: ${{ secrets.QUAY_ROBOT_TOKEN }}
+
+      # A PR keeps its own test results: a new run reuses the previous run, and the merge queue reuses the PR runs.
+      # The local runner job in `_test.yaml` has another key, so its results never replace a docker runner run.
+      - name: Pick the test cache key
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          QUEUE_REF: ${{ github.ref_name }}
+        run: |
+          case "${EVENT_NAME}" in
+            pull_request) pr="${PR_NUMBER}" ;;
+            merge_group) pr=$(sed -n 's|.*/pr-\([0-9]*\)-.*|\1|p' <<<"${QUEUE_REF}") ;;
+            *) pr="" ;;
+          esac
+          key="localfs-docker${pr:+-pr-${pr}}"
+          echo "test cache key: ${key}"
+          echo "TEST_CACHE_CRUTCH=${key}" >> "$GITHUB_ENV"
 
       - name: Login to ECR
         id: ecr-login
