@@ -1,83 +1,78 @@
 import { z } from "zod";
-import type { ToolContext, ToolRegistrar } from "./types";
-import { errorResult, hints, textResult } from "./types";
+import type { Tool } from "./define";
+import { defineTool, noInput } from "./define";
+import type { ToolContext } from "./types";
+import { requireCallback } from "./errors";
+import { hints, textResult } from "./types";
 
-export function registerConnectionTools(server: ToolRegistrar, ctx: ToolContext): void {
-  server.registerTool(
-    "get_connection_status",
-    {
+export function connectionTools(ctx: ToolContext): Tool[] {
+  return [
+    defineTool({
+      name: "get_connection_status",
       title: "Get Connection Status",
-      annotations: hints.read,
+      hints: hints.read,
       description:
         "Get the connection status of the application: whether it is connected to a backend server, and to which address and user.",
-    },
-    async () => {
-      if (!ctx.callbacks.getConnectionStatus) {
-        return textResult({ connected: !!ctx.getMl() });
-      }
-      return textResult(await ctx.callbacks.getConnectionStatus());
-    },
-  );
-
-  server.registerTool(
-    "list_connections",
-    {
+      input: noInput,
+      handler: async () => {
+        if (ctx.callbacks.getConnectionStatus === undefined)
+          return textResult({
+            connected: ctx.getMl() !== null,
+            note:
+              "The application running this MCP server does not report its connection: " +
+              "`connected` says only whether the server has a backend to work with, and the " +
+              "address and user are not known.",
+          });
+        return textResult(await ctx.callbacks.getConnectionStatus());
+      },
+    }),
+    defineTool({
+      name: "list_connections",
       title: "List Saved Connections",
-      annotations: hints.read,
+      hints: hints.read,
       description:
         "List the server connections saved in the application. Use one of them with connect_to_server.",
-    },
-    async () => {
-      if (!ctx.callbacks.listConnections) {
-        return errorResult(
-          "Connection management is not available.",
-          "The desktop app integration may not support this feature.",
+      input: noInput,
+      handler: async () => {
+        const listConnections = requireCallback(
+          ctx.callbacks,
+          "listConnections",
+          "Listing saved connections",
         );
-      }
-      return textResult(await ctx.callbacks.listConnections());
-    },
-  );
-
-  server.registerTool(
-    "connect_to_server",
-    {
+        return textResult(await listConnections());
+      },
+    }),
+    defineTool({
+      name: "connect_to_server",
       title: "Connect to Server",
-      annotations: { ...hints.idempotent, openWorldHint: true },
+      hints: { ...hints.idempotent, openWorldHint: true },
       description: "Connect to a Platforma server. Use list_connections to see saved servers.",
-      inputSchema: z.object({
+      input: z.object({
         addr: z.string().describe("Server address (e.g. https://platforma.example.com:6346)"),
         login: z.string().describe("Username"),
         password: z.string().optional().describe("Password (uses saved token if omitted)"),
       }),
-    },
-    async ({ addr, login, password }) => {
-      if (!ctx.callbacks.connectToServer) {
-        return errorResult(
-          "Failed to connect to Platforma Server.",
-          "Check that provided URL is available and accepts connecitons.",
+      handler: async ({ addr, login, password }) => {
+        const connectToServer = requireCallback(
+          ctx.callbacks,
+          "connectToServer",
+          "Connecting to a server",
         );
-      }
-      return textResult(await ctx.callbacks.connectToServer(addr, login, password));
-    },
-  );
-
-  server.registerTool(
-    "disconnect",
-    {
+        return textResult(await connectToServer(addr, login, password));
+      },
+    }),
+    defineTool({
+      name: "disconnect",
       title: "Disconnect",
-      annotations: hints.idempotent,
+      hints: hints.idempotent,
       description:
         "Disconnect the application from the current backend server. Nothing on the server is deleted.",
-    },
-    async () => {
-      if (!ctx.callbacks.disconnect) {
-        return errorResult(
-          "Failed to disconnect.",
-          "More likely it's because connection is already closed. Could check it with 'get_connection_status' tool.",
-        );
-      }
-      await ctx.callbacks.disconnect();
-      return textResult({ ok: true });
-    },
-  );
+      input: noInput,
+      handler: async () => {
+        const disconnect = requireCallback(ctx.callbacks, "disconnect", "Disconnecting");
+        await disconnect();
+        return textResult({ ok: true });
+      },
+    }),
+  ];
 }

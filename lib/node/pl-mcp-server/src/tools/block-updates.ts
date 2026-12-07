@@ -6,6 +6,9 @@ import type {
   VersionLock,
 } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
+import type { Tool } from "./define";
+import { errorMessage } from "./errors";
+import { defineTool } from "./define";
 import { AWAIT_DEFAULT_MS, AWAIT_MAX_MS, AWAIT_MIN_MS } from "./await";
 import { readinessOf, type ReadinessProject } from "./block-state";
 import { applyBlockPack, type BlockPackProject, updateBlockSpecInput } from "./blocks";
@@ -19,7 +22,7 @@ import {
 } from "./readiness";
 import { clampWait, progressReporter, withDeadline } from "./settle";
 import { clip } from "./tokens";
-import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
+import type { AuthorMarker, ToolContext } from "./types";
 import { errorResult, hints, textResult } from "./types";
 
 /** How many blocks list_block_updates returns when the caller does not say. */
@@ -471,7 +474,7 @@ export async function updateBlocks(
               "not updated. Call update_blocks again for it.";
       } else {
         outcome.status = "failed";
-        outcome.reason = `The block was not updated: ${e instanceof Error ? e.message : String(e)}`;
+        outcome.reason = `The block was not updated: ${errorMessage(e)}`;
       }
     }
     if (outcome.status === "done") {
@@ -635,12 +638,12 @@ export const updateTargetInput = z.union([
   updateBlockSpecInput,
 ]);
 
-export function registerBlockUpdateTools(server: ToolRegistrar, ctx: ToolContext): void {
-  server.registerTool(
-    "list_block_updates",
-    {
+export function blockUpdateTools(ctx: ToolContext): Tool[] {
+  return [
+    defineTool({
+      name: "list_block_updates",
       title: "List Block Updates",
-      annotations: hints.read,
+      hints: hints.read,
       description:
         "List the updates of a project's blocks, to upgrade a project. Per block: `current` " +
         "(where its pack comes from: registry and version, or a local folder), `available` " +
@@ -658,7 +661,7 @@ export function registerBlockUpdateTools(server: ToolRegistrar, ctx: ToolContext
         "some updates may not be shown yet, call again.\n\n" +
         "Result: `{ blocks, total, offset, hasMore, notFound?, updateCheck?, note? }`, blocks " +
         "in project order.",
-      inputSchema: z.object({
+      input: z.object({
         projectId: projectIdInput.describe("Project ID"),
         blockIds: z
           .array(blockIdInput)
@@ -670,19 +673,18 @@ export function registerBlockUpdateTools(server: ToolRegistrar, ctx: ToolContext
           .describe("Also list blocks with nothing to update (default false)."),
         ...pagingArgs("blocks", BLOCK_UPDATES_DEFAULT_LIMIT, BLOCK_UPDATES_MAX_LIMIT),
       }),
-    },
-    async (input, call) => {
-      return await ctx.withProject(input.projectId, (project) =>
-        listBlockUpdates(project, input, { signal: call.mcpReq.signal }),
-      );
-    },
-  );
-
-  server.registerTool(
-    "update_blocks",
-    {
+      // Waits for the check of the registries, up to UPDATE_CHECK_WAIT_MS.
+      traits: { waits: true },
+      handler: async (input, call) => {
+        return await ctx.withProject(input.projectId, (project) =>
+          listBlockUpdates(project, input, { signal: call.mcpReq.signal }),
+        );
+      },
+    }),
+    defineTool({
+      name: "update_blocks",
       title: "Update Blocks",
-      annotations: { ...hints.destructive, idempotentHint: false },
+      hints: { ...hints.destructive, idempotentHint: false },
       description:
         "Upgrade blocks of a project to newer versions. `updates` names the blocks and what " +
         "to move each to: `recommended`, the newest `patch`, `minor` or `major` version " +
@@ -708,7 +710,7 @@ export function registerBlockUpdateTools(server: ToolRegistrar, ctx: ToolContext
         "skipped or unchanged (already on that version, or nothing recommended). Labels and " +
         "reasons are cut short; `readiness` is the status and at most " +
         `${UPDATE_READINESS_BLOCKERS} blockers (get_block_state gives it in full).`,
-      inputSchema: z.object({
+      input: z.object({
         projectId: projectIdInput.describe("Project ID"),
         updates: z
           .array(
@@ -736,16 +738,18 @@ export function registerBlockUpdateTools(server: ToolRegistrar, ctx: ToolContext
               `${AWAIT_MAX_MS}).`,
           ),
       }),
-    },
-    async ({ timeout, ...input }, call) => {
-      return await ctx.withProject(input.projectId, (project) =>
-        updateBlocks(project, input, {
-          author: ctx.getAuthorMarker,
-          timeoutMs: clampWait(timeout, AWAIT_DEFAULT_MS, AWAIT_MIN_MS, AWAIT_MAX_MS),
-          signal: call.mcpReq.signal,
-          onProgress: progressReporter(call, "Updating blocks", 1),
-        }),
-      );
-    },
-  );
+      // Waits for the check of the registries, then updates blocks until `timeout`.
+      traits: { waits: true },
+      handler: async ({ timeout, ...input }, call) => {
+        return await ctx.withProject(input.projectId, (project) =>
+          updateBlocks(project, input, {
+            author: ctx.getAuthorMarker,
+            timeoutMs: clampWait(timeout, AWAIT_DEFAULT_MS, AWAIT_MIN_MS, AWAIT_MAX_MS),
+            signal: call.mcpReq.signal,
+            onProgress: progressReporter(call, "Updating blocks", 1),
+          }),
+        );
+      },
+    }),
+  ];
 }

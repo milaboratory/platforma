@@ -30,6 +30,9 @@ import {
 import { z } from "zod";
 import { clamp, isPlainObject } from "@milaboratories/helpers";
 import { childPath, elementPath, ownValue } from "@milaboratories/pl-middle-layer";
+import type { Tool } from "./define";
+import { defineTool } from "./define";
+import { errorMessage } from "./errors";
 import {
   blockIdInput,
   columnIdFromAgent,
@@ -38,7 +41,7 @@ import {
   projectIdInput,
   pTableHandleInput,
 } from "./ids";
-import type { ToolContext, ToolRegistrar } from "./types";
+import type { ToolContext } from "./types";
 import { expressionTimeoutText, safeEval } from "./sandbox";
 import {
   errorResult,
@@ -769,22 +772,14 @@ export async function blockOutputsResult(
   );
 }
 
-function errorMessage(err: unknown): string {
-  if (err instanceof Error) {
-    const cause = err.cause instanceof Error ? `: ${err.cause.message}` : "";
-    return `${err.message}${cause}`;
-  }
-  return String(err);
-}
-
-export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext): void {
+export function dataQueryTools(ctx: ToolContext): Tool[] {
   const driver = (): DataQueryDriver => ctx.requireMl().internalDriverKit.pFrameDriver;
 
-  server.registerTool(
-    "get_block_outputs",
-    {
+  return [
+    defineTool({
+      name: "get_block_outputs",
       title: "Get Block Outputs",
-      annotations: hints.read,
+      hints: hints.read,
       description:
         "Get block output values: `{ calculationStatus, stale, note?, outputs }`, `outputs` a " +
         "JSON map, output key → value. `stale: true` with `calculationStatus` Done means the " +
@@ -796,7 +791,7 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
         "An output that failed or has no value gives `{ status }` instead (error or pending); a " +
         "failed one named in `keys` adds its `error` text. " +
         "Use this to discover block results and available data before querying tables.",
-      inputSchema: z.object({
+      input: z.object({
         projectId: projectIdInput.describe("Project ID"),
         blockId: blockIdInput.describe("Block ID"),
         keys: z
@@ -809,27 +804,24 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
           .default(30)
           .describe("Max columns to show per PFrame/PTable summary (default 30)."),
       }),
-    },
-    async ({ projectId, blockId, keys, maxColumns }) => {
-      return await ctx.withProject(projectId, async (project) => {
-        const { block, error } = await findBlock(project, projectId, blockId);
-        if (error) return error;
-        const state = await project.getBlockState(blockId).getValue();
-        if (!state.outputs)
-          return errorResult(
-            "Block has no outputs yet.",
-            "The block may not have been run. Use get_project_overview to check its calculationStatus, then run_block if needed.",
-          );
-        return await blockOutputsResult(state.outputs, driver(), { block, keys, maxColumns });
-      });
-    },
-  );
-
-  server.registerTool(
-    "list_columns",
-    {
+      handler: async ({ projectId, blockId, keys, maxColumns }) => {
+        return await ctx.withProject(projectId, async (project) => {
+          const { block, error } = await findBlock(project, projectId, blockId);
+          if (error) return error;
+          const state = await project.getBlockState(blockId).getValue();
+          if (!state.outputs)
+            return errorResult(
+              "Block has no outputs yet.",
+              "The block may not have been run. Use get_project_overview to check its calculationStatus, then run_block if needed.",
+            );
+          return await blockOutputsResult(state.outputs, driver(), { block, keys, maxColumns });
+        });
+      },
+    }),
+    defineTool({
+      name: "list_columns",
       title: "List Columns",
-      annotations: hints.read,
+      hints: hints.read,
       description:
         "List the columns of a PFrame, a page at a time: `{ total, offset, hasMore, " +
         "nextOffset?, columns: [{ columnId, name, valueType, label, axes }] }`. Filter by " +
@@ -837,7 +829,7 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
         "adds domains, annotations and axis specs. `columnId` is the column's id as a block or " +
         "table refers to it. Use get_block_outputs first to find the PFrame handle; " +
         "get_column_values reads a column's values and their `valueIds` by its `columnId`.",
-      inputSchema: z.object({
+      input: z.object({
         projectId: projectIdInput.describe("Project the handle came from"),
         pFrameHandle: pFrameHandleInput.describe(
           "PFrame handle (64-char hex hash from get_block_outputs)",
@@ -868,20 +860,17 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
             `Columns per page (default ${LIST_COLUMNS_DEFAULT}, at most ${LIST_COLUMNS_MAX}).`,
           ),
       }),
-    },
-    async ({ projectId, pFrameHandle, ...options }) => {
-      // The handle lives as long as its project stays loaded: the read holds it.
-      return await ctx.withProject(projectId, () =>
-        listColumnsResult(driver(), pFrameHandle, options),
-      );
-    },
-  );
-
-  server.registerTool(
-    "get_column_values",
-    {
+      handler: async ({ projectId, pFrameHandle, ...options }) => {
+        // The handle lives as long as its project stays loaded: the read holds it.
+        return await ctx.withProject(projectId, () =>
+          listColumnsResult(driver(), pFrameHandle, options),
+        );
+      },
+    }),
+    defineTool({
+      name: "get_column_values",
       title: "Get Column Values",
-      annotations: hints.read,
+      hints: hints.read,
       description:
         "Get the distinct values of a column of a PFrame, or of one of its axes: the choices a " +
         "block offers for a value of its data (a sample, a chain, a gene…). Result: `{ " +
@@ -894,7 +883,7 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
         "Missing values (NA) are left out. Column ids come from list_columns or the PFrame " +
         "summaries of get_block_outputs; values of a pool column come by its `columnId` from " +
         "list_pool_columns, without `pFrameHandle`.",
-      inputSchema: z.object({
+      input: z.object({
         projectId: projectIdInput.describe(
           "Project the handle came from, or of the result-pool column.",
         ),
@@ -922,22 +911,19 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
               `${COLUMN_VALUES_MAX}).`,
           ),
       }),
-    },
-    async ({ pFrameHandle, projectId, ...input }, call) => {
-      const signal = readSignal(call?.mcpReq.signal);
-      return await ctx.withProject(projectId, (project) =>
-        pFrameHandle === undefined
-          ? poolColumnValuesResult(project, projectId, driver(), input, signal)
-          : columnValuesResult(driver(), { ...input, pFrameHandle }, signal),
-      );
-    },
-  );
-
-  server.registerTool(
-    "query_table",
-    {
+      handler: async ({ pFrameHandle, projectId, ...input }, call) => {
+        const signal = readSignal(call?.mcpReq.signal);
+        return await ctx.withProject(projectId, (project) =>
+          pFrameHandle === undefined
+            ? poolColumnValuesResult(project, projectId, driver(), input, signal)
+            : columnValuesResult(driver(), { ...input, pFrameHandle }, signal),
+        );
+      },
+    }),
+    defineTool({
+      name: "query_table",
       title: "Query Table",
-      annotations: hints.read,
+      hints: hints.read,
       description:
         "Query data from a PTable. Returns rows as arrays of values, with `columns: [{ index, " +
         "type, columnId?, name, label }]` (`columnId` on columns, not axes), `totalRows`, " +
@@ -946,7 +932,7 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
         "create_table for a table of your own; for such a table `stale: true` says its source " +
         "columns changed since it was built (not given with `transform`). " +
         "Use `transform` to process results server-side and return only what you need.",
-      inputSchema: z.object({
+      input: z.object({
         projectId: projectIdInput.describe("Project the handle came from"),
         pTableHandle: pTableHandleInput.describe(
           "PTable handle (64-char hex hash from get_block_outputs or create_table)",
@@ -980,18 +966,18 @@ export function registerDataQueryTools(server: ToolRegistrar, ctx: ToolContext):
           .default(5000)
           .describe(expressionTimeoutText("transform evaluation", 5000)),
       }),
-    },
-    async (input, call) =>
-      // The handle lives as long as its project stays loaded: the read holds it. A table of the
-      // agent's own counts as used, so its idle time starts again.
-      await ctx.withProject(input.projectId, async (_project, ml) => {
-        const table = ctx.agentTables.use(input.pTableHandle);
-        return await queryTableResult(
-          ml.internalDriverKit.pFrameDriver,
-          input,
-          readSignal(call?.mcpReq.signal),
-          table === undefined ? undefined : { stale: table.stale },
-        );
-      }),
-  );
+      handler: async (input, call) =>
+        // The handle lives as long as its project stays loaded: the read holds it. A table of the
+        // agent's own counts as used, so its idle time starts again.
+        await ctx.withProject(input.projectId, async (_project, ml) => {
+          const table = ctx.agentTables.use(input.pTableHandle);
+          return await queryTableResult(
+            ml.internalDriverKit.pFrameDriver,
+            input,
+            readSignal(call?.mcpReq.signal),
+            table === undefined ? undefined : { stale: table.stale },
+          );
+        }),
+    }),
+  ];
 }

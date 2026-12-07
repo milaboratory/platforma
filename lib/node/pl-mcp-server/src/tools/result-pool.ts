@@ -22,11 +22,14 @@ import {
   type StringMatcher,
 } from "@milaboratories/pl-model-common";
 import { z } from "zod";
+import type { Tool } from "./define";
+import { errorMessage } from "./errors";
+import { defineTool } from "./define";
 import { blockIdInput, columnIdFromAgent, columnIdInput, plRefObject, projectIdInput } from "./ids";
 import { pagingArgs } from "./paging";
 import { findBlock, type BlockLookupProject } from "./readiness";
 import { expressionTimeoutText, safeEval } from "./sandbox";
-import type { ToolContext, ToolRegistrar } from "./types";
+import type { ToolContext } from "./types";
 import { errorResult, hints, textResult, transformFailedResult } from "./types";
 
 /** Default page of {@link listPoolColumnsResult}. */
@@ -49,7 +52,7 @@ export function regexText(what: string) {
     } catch (err) {
       ctx.addIssue({
         code: "custom",
-        message: `${what} is not a valid regular expression: ${err instanceof Error ? err.message : String(err)}`,
+        message: `${what} is not a valid regular expression: ${errorMessage(err)}`,
       });
     }
   });
@@ -200,7 +203,7 @@ async function readPool(
       .getValue();
     return { pool, titles };
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    const message = errorMessage(err);
     return {
       error:
         input.anchors !== undefined
@@ -372,12 +375,12 @@ export const WHAT_THE_POOL_IS =
   "The result pool is the set of columns that blocks export for blocks below them: a block sees " +
   "the columns of the blocks above it and its own.";
 
-export function registerResultPoolTools(server: ToolRegistrar, ctx: ToolContext): void {
-  server.registerTool(
-    "list_pool_columns",
-    {
+export function resultPoolTools(ctx: ToolContext): Tool[] {
+  return [
+    defineTool({
+      name: "list_pool_columns",
       title: "List Result Pool Columns",
-      annotations: hints.read,
+      hints: hints.read,
       description:
         `${WHAT_THE_POOL_IS} List those columns with their specs, a page at a time: \`{ total, ` +
         "offset, hasMore, nextOffset?, isComplete?, columns: [{ columnId, ref?, path?, " +
@@ -394,7 +397,7 @@ export function registerResultPoolTools(server: ToolRegistrar, ctx: ToolContext)
         "column under. Specs only, no values. A block's choices are in its own option outputs " +
         "(get_block_outputs); a column's `ref`, or its `columnId` when it has a `ref`, fits a " +
         "block field of that form (get_block_contract).",
-      inputSchema: z.object({
+      input: z.object({
         projectId: projectIdInput.describe("Project ID"),
         blockId: blockIdInput
           .optional()
@@ -438,25 +441,22 @@ export function registerResultPoolTools(server: ToolRegistrar, ctx: ToolContext)
           .describe("`summary` (default): no annotations; `full`: column and axis annotations."),
         ...pagingArgs("columns", POOL_COLUMNS_DEFAULT, POOL_COLUMNS_MAX),
       }),
-    },
-    async ({ projectId, ...input }) =>
-      await ctx.withProject(projectId, (project) =>
-        listPoolColumnsResult(project, projectId, input),
-      ),
-  );
-
-  server.registerTool(
-    "get_pool_column",
-    {
+      handler: async ({ projectId, ...input }) =>
+        await ctx.withProject(projectId, (project) =>
+          listPoolColumnsResult(project, projectId, input),
+        ),
+    }),
+    defineTool({
+      name: "get_pool_column",
       title: "Get Result Pool Column",
-      annotations: hints.read,
+      hints: hints.read,
       description:
         "Get one column of the result pool with its whole spec: `{ columnId, ref?, path?, " +
         "exportName, producedBy: { blockId, label? }, spec }`, the spec with every " +
         "domain and annotation of the column and its axes. Column ids come from " +
         "list_pool_columns. Specs only, no values: get_column_values reads them. " +
         "Read part of a large spec with `transform`, e.g. `spec.annotations`.",
-      inputSchema: z.object({
+      input: z.object({
         projectId: projectIdInput.describe("Project ID"),
         columnId: columnIdInput.describe("Column id from list_pool_columns, or a PlRef object."),
         blockId: blockIdInput
@@ -476,8 +476,8 @@ export function registerResultPoolTools(server: ToolRegistrar, ctx: ToolContext)
           .default(DEFAULT_TRANSFORM_TIMEOUT)
           .describe(expressionTimeoutText("transform evaluation", DEFAULT_TRANSFORM_TIMEOUT)),
       }),
-    },
-    async ({ projectId, ...input }) =>
-      await ctx.withProject(projectId, (project) => poolColumnResult(project, projectId, input)),
-  );
+      handler: async ({ projectId, ...input }) =>
+        await ctx.withProject(projectId, (project) => poolColumnResult(project, projectId, input)),
+    }),
+  ];
 }

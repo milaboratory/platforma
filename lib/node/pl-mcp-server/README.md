@@ -80,8 +80,9 @@ Give the server a logger (`PlMcpServerOptions.logger`, the `MiLogger` of the mid
 | --------------------- | ----- | ---------------------------------------------------------------------- |
 | `mcp-call`            | info  | A tool call ended. One line per call that reached its handler.         |
 | `mcp-call-failed`     | error | The call threw or returned an error; follows its `mcp-call` line.      |
+| `mcp-call-refused`    | warn  | The arguments of a call did not fit the tool's schema; no handler ran. |
 | `mcp-call-timeout`    | warn  | A wait (`await_block_done`) answered that it ran out of time.          |
-| `mcp-call-slow`       | warn  | The call took over 5 s. Not written for `await_block_done`.            |
+| `mcp-call-slow`       | warn  | The call took over 5 s. Not written for a call that waits by design.   |
 | `mcp-sdk-error`       | error | The MCP handler refused a request or failed outside a tool handler.    |
 | `mcp-request-failed`  | error | An HTTP request failed outside the MCP handler (answered 500).         |
 | `mcp-server-start`    | info  | The server listens. The secret in the URL is replaced with `<secret>`. |
@@ -102,9 +103,15 @@ mcp-call call=mcp-1a2b3c4d#57 tool=set_block_data project=NG:0x35B1EB block=0b6d
 
 `mcp-project-release` carries `id` (the server instance), `project` and `reason`: `idle` (no call on the project for `projectIdleReleaseMs`), `release-all` (the server stopped or was given another middle layer) or `dropped` (the hold was kept on a middle layer the server no longer uses). A hold the middle layer ends itself, because the project was deleted or the middle layer closed, writes no line.
 
-`mcp-call-failed` adds `argKeys` (the names of the top-level arguments) and `error` (the first line of the error); the lines after the first hold the whole error as it is: for a thrown one what Node writes of it (`util.inspect`: the stack, other properties and every error of the `cause` chain with its stack, six levels deep), for an error result its text, the error of a failed `transform` included.
+A call waits by design when its tool says so (the `waits` trait of `defineTool`): `await_block_done`, `update_blocks`, `list_block_updates` and `create_table` always; `set_block_data` and `set_block_params` unless `wait: false`; `add_block` with `wait: true`.
 
-The log is written like the rest of the application's log: the line of a call holds of its arguments only the `projectId` and `blockId`, their size and their top-level names, but the text of an error is not cut, and it can quote argument values, paths and block data. Secrets are kept out of every line and replaced with `<secret>`: the secret of the URL, and the values of the secret arguments, found by name (`password`, `token`, `secret`, `apiKey`). They are replaced before anything is cut, so no part of one is left. A call refused before its handler (arguments that do not fit the schema, an unknown tool) writes no line.
+`mcp-call-failed` adds `argKeys` (the names of the top-level arguments) and `error` (the first line of the error, with the messages of its causes); the lines after the first hold the whole error as it is: for a thrown one what Node writes of it (`util.inspect`: the stack, other properties and every error of the `cause` chain with its stack, six levels deep), for an error result its text, the error of a failed `transform` included.
+
+The log is written like the rest of the application's log: the line of a call holds of its arguments only the `projectId` and `blockId`, their size and their top-level names, but the text of an error is not cut, and it can quote argument values, paths and block data. Secrets are kept out of every line and replaced with `<secret>`: the secret of the URL, and the values of the secret arguments, found by name (`password`, `token`, `secret`, `apiKey`). They are replaced before anything is cut, so no part of one is left. A call refused because its arguments do not fit the schema writes one `mcp-call-refused` line: `id` (the server instance), `tool`, `project` and `block` when they are strings, `argKeys` and `error`, what did not fit as the agent is told; it has no call number and is not counted in `calls`. A call of an unknown tool writes no line.
+
+## Adding a Tool
+
+Every tool is made with `defineTool` (`src/tools/define.ts`): its name, title, description, the four behaviour `hints`, its `input` schema (`noInput` for none), its `traits` (`waits`: whether a call waits by design, so the log does not report it as slow) and its handler. A module returns its tools from a `*Tools(ctx)` function, and `server.ts` lists them all. The registration puts the log and one error boundary around every call: whatever a handler throws ends the call with an error result, the message with its causes, cut to the result limit, with the hint of a `ToolError`. A tool that needs a callback of the application takes it with `requireCallback`, which ends the call with the same "not available in this host" error for every tool.
 
 ## Development
 

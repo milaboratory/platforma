@@ -1,8 +1,10 @@
 import type { BlockId, ProjectId } from "@milaboratories/pl-model-common";
 import type { BlockReadiness, BlockStateOverview } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
+import type { Tool } from "./define";
+import { defineTool } from "./define";
 import { blockIdInput, projectIdInput } from "./ids";
-import type { ToolContext, ToolRegistrar } from "./types";
+import type { ToolContext } from "./types";
 import { blockView, readStorageView } from "./block-storage";
 import { readinessOf } from "./block-state";
 import { awaitImportsDone } from "./imports";
@@ -358,12 +360,12 @@ export async function awaitBlockDone(
   return await awaitRun();
 }
 
-export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): void {
-  server.registerTool(
-    "await_block_done",
-    {
+export function awaitTools(ctx: ToolContext): Tool[] {
+  return [
+    defineTool({
+      name: "await_block_done",
       title: "Wait for Block",
-      annotations: hints.read,
+      hints: hints.read,
       description:
         "Wait for a block's run to finish and its outputs to settle. Returns the block status " +
         "and the block view of get_block_state (data, plugins, output summary, readiness); large " +
@@ -380,7 +382,7 @@ export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): voi
         "`waitForImports` also waits for the files the block imports (its `imports` summary), " +
         "for a block that has not run too, once its pre-run outputs settle: its pre-run " +
         "uploads the files its data names.",
-      inputSchema: z.object({
+      input: z.object({
         projectId: projectIdInput.describe("Project ID"),
         blockId: blockIdInput.describe("Block ID to wait for"),
         timeout: z
@@ -412,11 +414,13 @@ export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): voi
               "summary has nothing left to finish), within the same `timeout` (default false).",
           ),
       }),
-    },
-    async (input, call) => {
-      return await ctx.withProject(input.projectId, (project) =>
-        awaitBlockDone(project, input, { call }),
-      );
-    },
-  );
+      // A wait for the block's run is the whole call.
+      traits: { waits: true },
+      handler: async (input, call) => {
+        return await ctx.withProject(input.projectId, (project) =>
+          awaitBlockDone(project, input, { call }),
+        );
+      },
+    }),
+  ];
 }

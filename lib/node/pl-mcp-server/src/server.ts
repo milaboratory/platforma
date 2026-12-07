@@ -13,26 +13,24 @@ import type { ProjectHolds } from "./project-holds";
 import { findListedProject } from "./project-list";
 import type { TxCounters } from "./server-log";
 import { ServerLog } from "./server-log";
-import type { ToolContext, ToolRegistrar } from "./tools/types";
+import type { ToolContext } from "./tools/types";
+import type { Tool } from "./tools/define";
+import { registerTools } from "./tools/define";
 import { authorMarkerSource } from "./tools/types";
-import { registerPingTool } from "./tools/ping";
-import { registerConnectionTools } from "./tools/connection";
-import { registerProjectTools } from "./tools/projects";
-import { registerBlockTools } from "./tools/blocks";
-import { registerBlockUpdateTools } from "./tools/block-updates";
-import { registerBlockParamsTools } from "./tools/block-params";
-import { registerBlockStateTools } from "./tools/block-state";
-import { registerBlockActionContextTools } from "./tools/block-action-context";
-import { registerAwaitTools } from "./tools/await";
-import { registerLogTools } from "./tools/logs";
-import { registerDataQueryTools } from "./tools/data-query";
-import { registerFileTools } from "./tools/files";
-import { registerResultPoolTools } from "./tools/result-pool";
-import {
-  AGENT_TABLE_IDLE_MS,
-  MAX_AGENT_TABLES,
-  registerAgentTableTools,
-} from "./tools/agent-tables";
+import { pingTools } from "./tools/ping";
+import { connectionTools } from "./tools/connection";
+import { projectTools } from "./tools/projects";
+import { blockTools } from "./tools/blocks";
+import { blockUpdateTools } from "./tools/block-updates";
+import { blockParamsTools } from "./tools/block-params";
+import { blockStateTools } from "./tools/block-state";
+import { blockActionContextTools } from "./tools/block-action-context";
+import { awaitTools } from "./tools/await";
+import { logTools } from "./tools/logs";
+import { dataQueryTools } from "./tools/data-query";
+import { fileTools } from "./tools/files";
+import { resultPoolTools } from "./tools/result-pool";
+import { AGENT_TABLE_IDLE_MS, MAX_AGENT_TABLES, agentTableTools } from "./tools/agent-tables";
 import { pendingUploadsOfProject } from "./tools/imports";
 
 export interface PlMcpServerCallbacks {
@@ -340,14 +338,10 @@ export class PlMcpServer {
       // The set of tools never changes while the server runs.
       { capabilities: { tools: { listChanged: false } }, instructions: SERVER_INSTRUCTIONS },
     );
-    this.registerTools(server);
+    // Every tool goes through the same registration, which puts the log, when there is one, and
+    // the error boundary around every call.
+    registerTools(server, allTools(this.toolContext), this.log);
     return server;
-  }
-
-  private registerTools(server: McpServer): void {
-    // The tools are registered through the log, which puts itself around every call. Nothing below
-    // sees the server itself, so a tool added here cannot be left out of the log.
-    registerAllTools(this.log ? this.log.registrar(server) : server, this.toolContext);
   }
 
   /** The counters of the backend client in use, for the log; `undefined` when not connected. */
@@ -389,20 +383,22 @@ export class PlMcpServer {
   }
 }
 
-/** Registers every tool of the server with `tools`. */
-function registerAllTools(tools: ToolRegistrar, ctx: ToolContext): void {
-  registerPingTool(tools, ctx);
-  registerConnectionTools(tools, ctx);
-  registerProjectTools(tools, ctx);
-  registerBlockTools(tools, ctx);
-  registerBlockUpdateTools(tools, ctx);
-  registerBlockParamsTools(tools, ctx);
-  registerBlockStateTools(tools, ctx);
-  registerBlockActionContextTools(tools, ctx);
-  registerAwaitTools(tools, ctx);
-  registerLogTools(tools, ctx);
-  registerDataQueryTools(tools, ctx);
-  registerFileTools(tools, ctx);
-  registerResultPoolTools(tools, ctx);
-  registerAgentTableTools(tools, ctx);
+/** Every tool of the server. */
+function allTools(ctx: ToolContext): Tool[] {
+  return [
+    ...pingTools(ctx),
+    ...connectionTools(ctx),
+    ...projectTools(ctx),
+    ...blockTools(ctx),
+    ...blockUpdateTools(ctx),
+    ...blockParamsTools(ctx),
+    ...blockStateTools(ctx),
+    ...blockActionContextTools(ctx),
+    ...awaitTools(ctx),
+    ...logTools(ctx),
+    ...dataQueryTools(ctx),
+    ...fileTools(ctx),
+    ...resultPoolTools(ctx),
+    ...agentTableTools(ctx),
+  ];
 }

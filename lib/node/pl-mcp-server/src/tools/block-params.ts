@@ -10,11 +10,14 @@ import type {
 import { BlockKindRef, KindContractFileName } from "@milaboratories/pl-middle-layer";
 import type { BlockKindReference } from "@platforma-sdk/model";
 import { z } from "zod";
+import type { Tool } from "./define";
+import { defineTool } from "./define";
+import { errorMessage } from "./errors";
 import { blockSpecInput, centralBlockRegistryUrl } from "./blocks";
 import { SDK_TYPES } from "./sdk-types";
 import { projectIdInput, blockIdInput } from "./ids";
 import { expressionTimeoutText, safeEval } from "./sandbox";
-import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
+import type { AuthorMarker, ToolContext } from "./types";
 import { errorResult, hints, textResult, transformFailedResult } from "./types";
 import { findBlock } from "./readiness";
 import {
@@ -236,10 +239,6 @@ export type GetBlockContractDeps = {
   describeBlockPack: (spec: BlockPackSpecAny) => Promise<DescribedBlockPack>;
 };
 
-function errorMessage(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
-
 /** Thrown by the block registry reader when the registry answered, but not with the file. */
 function isRegistryReadError(e: unknown): boolean {
   return e instanceof Error && e.name === "RegistryReadError";
@@ -379,12 +378,12 @@ export async function blockParamsResult(
   }
 }
 
-export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext): void {
-  server.registerTool(
-    "get_block_params",
-    {
+export function blockParamsTools(ctx: ToolContext): Tool[] {
+  return [
+    defineTool({
+      name: "get_block_params",
       title: "Get Block Params",
-      annotations: hints.read,
+      hints: hints.read,
       description:
         "Get a block's configuration as the initialization params of its kind: what a project " +
         "template stores for this block. The block's own model derives them from its current data. " +
@@ -395,7 +394,7 @@ export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext
         "set_block_params writes them, get_block_state shows them.\n\n" +
         "Returns `{ kind, params }`. `kind` is absent for a block that declares none. Read " +
         "part of large params with `transform`, e.g. `params.settings`.",
-      inputSchema: z.object({
+      input: z.object({
         projectId: projectIdInput.describe("Project ID"),
         blockId: blockIdInput.describe("Block ID"),
         transform: z
@@ -411,25 +410,22 @@ export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext
           .default(DEFAULT_TRANSFORM_TIMEOUT)
           .describe(expressionTimeoutText("transform evaluation", DEFAULT_TRANSFORM_TIMEOUT)),
       }),
-    },
-    async ({ projectId, blockId, transform, transformTimeout }) => {
-      return await ctx.withProject(projectId, async (project) => {
-        const { error } = await findBlock(project, projectId, blockId);
-        if (error) return error;
-        return await blockParamsResult(
-          await project.getBlockInitializationParams(blockId),
-          transform,
-          transformTimeout,
-        );
-      });
-    },
-  );
-
-  server.registerTool(
-    "get_block_contract",
-    {
+      handler: async ({ projectId, blockId, transform, transformTimeout }) => {
+        return await ctx.withProject(projectId, async (project) => {
+          const { error } = await findBlock(project, projectId, blockId);
+          if (error) return error;
+          return await blockParamsResult(
+            await project.getBlockInitializationParams(blockId),
+            transform,
+            transformTimeout,
+          );
+        });
+      },
+    }),
+    defineTool({
+      name: "get_block_contract",
       title: "Get Block Contract",
-      annotations: hints.read,
+      hints: hints.read,
       description:
         "Get the params a block kind accepts at creation: the kind's TypeScript declaration " +
         `(\`${KindContractFileName}\`), ` +
@@ -445,28 +441,25 @@ export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext
         "A kind published before kinds carried this declaration returns no `declaration`: a " +
         "note says so, with `declarationUrl` of its published file and the block's `homepage` " +
         "when it names one.",
-      inputSchema: getBlockContractInput,
-    },
-    async (input) => {
-      const ml = ctx.requireMl();
-      return await getBlockContract(
-        {
-          resolveKind: (kind, registryUrl, allowUnstable) =>
-            ml.blockRegistryProvider
-              .getRegistry(registryUrl ?? centralBlockRegistryUrl())
-              .resolveKind(kind, { allowUnstable }),
-          describeBlockPack: (spec) => ml.describeBlockPack(spec),
-        },
-        input,
-      );
-    },
-  );
-
-  server.registerTool(
-    "set_block_params",
-    {
+      input: getBlockContractInput,
+      handler: async (input) => {
+        const ml = ctx.requireMl();
+        return await getBlockContract(
+          {
+            resolveKind: (kind, registryUrl, allowUnstable) =>
+              ml.blockRegistryProvider
+                .getRegistry(registryUrl ?? centralBlockRegistryUrl())
+                .resolveKind(kind, { allowUnstable }),
+            describeBlockPack: (spec) => ml.describeBlockPack(spec),
+          },
+          input,
+        );
+      },
+    }),
+    defineTool({
+      name: "set_block_params",
       title: "Set Block Params",
-      annotations: hints.destructive,
+      hints: hints.destructive,
       description:
         "Configure a block through its kind's params, the values get_block_params returns. " +
         "Send the whole new `params`, or `update`, an expression the server evaluates against " +
@@ -495,34 +488,36 @@ export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext
         "Result: `{ ok, unchanged?, settled, waitedMs, readiness, outputs, outputsNote?, " +
         "note? }`, " +
         "as set_block_data gives them, without the changed paths.",
-      inputSchema: setBlockParamsInput,
-    },
-    async ({ projectId, wait, timeout, ...input }, call) => {
-      return await ctx.withProject(projectId, async (project) => {
-        const author = ctx.getAuthorMarker();
-        const outcome = await writeBlockParams({
-          project,
-          author,
-          input,
-          importHandles: ctx.requireMl().internalDriverKit.lsDriver,
+      input: setBlockParamsInput,
+      // Waits for the outputs to settle, unless asked not to.
+      traits: { waits: ({ wait }) => wait !== false },
+      handler: async ({ projectId, wait, timeout, ...input }, call) => {
+        return await ctx.withProject(projectId, async (project) => {
+          const author = ctx.getAuthorMarker();
+          const outcome = await writeBlockParams({
+            project,
+            author,
+            input,
+            importHandles: ctx.requireMl().internalDriverKit.lsDriver,
+          });
+          if (outcome.kind === "refused") return outcome.result;
+          return textResult({
+            ok: true,
+            ...(outcome.unchanged ? { unchanged: true } : {}),
+            ...(await settleAfterChange(project, input.blockId, {
+              wait: wait ?? true,
+              timeoutMs: clampWait(
+                timeout,
+                WRITE_WAIT_DEFAULT_MS,
+                WRITE_WAIT_MIN_MS,
+                WRITE_WAIT_MAX_MS,
+              ),
+              call,
+              notePrerun: true,
+            })),
+          });
         });
-        if (outcome.kind === "refused") return outcome.result;
-        return textResult({
-          ok: true,
-          ...(outcome.unchanged ? { unchanged: true } : {}),
-          ...(await settleAfterChange(project, input.blockId, {
-            wait: wait ?? true,
-            timeoutMs: clampWait(
-              timeout,
-              WRITE_WAIT_DEFAULT_MS,
-              WRITE_WAIT_MIN_MS,
-              WRITE_WAIT_MAX_MS,
-            ),
-            call,
-            notePrerun: true,
-          })),
-        });
-      });
-    },
-  );
+      },
+    }),
+  ];
 }

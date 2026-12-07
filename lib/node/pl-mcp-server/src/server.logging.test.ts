@@ -56,6 +56,16 @@ function callLines(recorded: Pick<RecordingLogger, "lines">) {
 
 const port = (server: PlMcpServer): string => new URL(server.url).port;
 
+/** The content of a result, as JSON. */
+const text = (result: CallToolResult): string => JSON.stringify(result.content);
+
+/** The text of the one text item of a result. */
+function onlyText(result: CallToolResult): string {
+  const [item, ...rest] = result.content;
+  if (item?.type !== "text" || rest.length > 0) throw new Error(`Not one text: ${text(result)}`);
+  return item.text;
+}
+
 /** Headers of a request the MCP handler refuses and reports: its body is not JSON. */
 const notJson = { "Content-Type": "text/plain" };
 
@@ -75,7 +85,7 @@ describe.each(eras)("a tool call of a $era client", (era) => {
       {
         level: "info",
         text: expect.stringMatching(
-          /^mcp-call call=mcp-[0-9a-f]{8}#1 tool=ping argsBytes=0 ms=\d+ outcome=ok resultBytes=\d+ inflight=0$/,
+          /^mcp-call call=mcp-[0-9a-f]{8}#1 tool=ping argsBytes=2 ms=\d+ outcome=ok resultBytes=\d+ inflight=0$/,
         ),
       },
     ]);
@@ -110,19 +120,23 @@ describe.each(eras)("a tool call of a $era client", (era) => {
   });
 
   test("that returns an error is written with the text of the error", async () => {
-    const { connect, lines } = await startLogged();
+    const { connect, lines } = await startLogged({ getBlockInfo: async () => ({}) });
     const client = await connect(era);
 
-    const result = await client.callTool({ name: "get_app_log", arguments: {} });
+    // Without `registryId` the tool answers with an error of its own.
+    const result = await client.callTool({
+      name: "get_block_info",
+      arguments: { organization: "o", name: "n", version: "1.0.0" },
+    });
 
     expect(result.isError).toBe(true);
     const text = JSON.stringify(result.content);
     const [info, error, ...rest] = callLines({ lines });
     expect(rest).toEqual([]);
-    expect(info?.text).toMatch(/ tool=get_app_log argsBytes=\d+ ms=\d+ outcome=error /);
+    expect(info?.text).toMatch(/ tool=get_block_info argsBytes=\d+ ms=\d+ outcome=error /);
     expect(error?.level).toBe("error");
     const [head, ...details] = (error?.text ?? "").split("\n");
-    expect(head).toMatch(/^mcp-call-failed call=\S+ tool=get_app_log outcome=error argKeys=/);
+    expect(head).toMatch(/^mcp-call-failed call=\S+ tool=get_block_info outcome=error argKeys=/);
     expect(text).toContain(JSON.stringify(details.join("\n")).slice(1, -1));
   });
 });
@@ -187,8 +201,6 @@ describe("the tools of the server", () => {
     return args;
   }
 
-  const text = (result: CallToolResult): string => JSON.stringify(result.content);
-
   test("are all logged: every call that reaches a handler writes its line", async () => {
     const { connect, lines } = await startLogged();
     const client = await connect();
@@ -223,17 +235,92 @@ describe("the tools of the server", () => {
     expect(reached).toHaveLength(tools.length - 7);
   });
 
-  test("a call refused before its handler writes no line", async () => {
+  test("a call refused before its handler writes what did not fit, without the values", async () => {
     const { connect, lines } = await startLogged();
     const client = await connect();
 
     const result = await client.callTool({
       name: "get_project_overview",
-      arguments: { projectId: 5 },
+      arguments: { projectId: 5, offset: "secret-offset" },
     });
 
     expect(text(result)).toContain("Input validation error");
-    expect(callLines({ lines })).toEqual([]);
+    expect(callLines({ lines })).toEqual([
+      {
+        level: "warn",
+        text: expect.stringMatching(
+          /^mcp-call-refused id=mcp-[0-9a-f]{8} tool=get_project_overview argKeys=projectId,offset error="projectId: Invalid input: expected string, received number, offset: [^"]+"$/,
+        ),
+      },
+    ]);
+    expect(callLines({ lines })[0]?.text).not.toContain("secret-offset");
+  });
+});
+
+describe("a call whose handler throws", () => {
+  test("ends with an error result that carries the causes of the error", async () => {
+    const { connect } = await startLogged({
+      connectToServer: async () => {
+        throw new Error("login refused", { cause: new Error("certificate expired") });
+      },
+    });
+    const client = await connect();
+
+    const result = await client.callTool({
+      name: "connect_to_server",
+      arguments: { addr: "https://pl.example.org:6345", login: "someone" },
+    });
+
+    expect(result.isError).toBe(true);
+    expect(onlyText(result)).toBe("login refused: certificate expired");
+  });
+});
+
+describe("a tool that needs what the application did not give", () => {
+  test.each([
+    { name: "list_connections", arguments: {}, feature: "Listing saved connections" },
+    {
+      name: "connect_to_server",
+      arguments: { addr: "https://pl.example.org:6345", login: "someone" },
+      feature: "Connecting to a server",
+    },
+    { name: "disconnect", arguments: {}, feature: "Disconnecting" },
+    { name: "get_app_log", arguments: {}, feature: "Reading the application log" },
+    { name: "list_available_blocks", arguments: {}, feature: "Block listing" },
+    {
+      name: "get_block_info",
+      arguments: { registryId: "r", organization: "o", name: "n", version: "1.0.0" },
+      feature: "Block info",
+    },
+    {
+      name: "select_block",
+      arguments: { projectId: "p-1", blockId: "b-1" },
+      feature: "Showing a block",
+    },
+  ])("$name says it is not available in this host", async (call) => {
+    const { connect } = await start();
+    const client = await connect();
+
+    const result = await client.callTool(call);
+
+    expect(result.isError).toBe(true);
+    expect(onlyText(result)).toContain(
+      `${call.feature} is not available in this host: the application running this MCP ` +
+        "server does not provide it.",
+    );
+  });
+
+  test("get_connection_status says what the server itself knows", async () => {
+    const { connect } = await start();
+    const client = await connect();
+
+    const result = await client.callTool({ name: "get_connection_status", arguments: {} });
+
+    expect(result.isError).not.toBe(true);
+    expect(JSON.parse(onlyText(result))).toEqual({
+      connected: false,
+      note: expect.stringContaining("the address and user are not known"),
+    });
   });
 });
 

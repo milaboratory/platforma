@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { errorMessage } from "./errors";
 import * as path from "node:path";
 import type {
   AppliedEntry,
@@ -198,8 +199,7 @@ async function fileSource(
   } catch (e: unknown) {
     return {
       result: errorResult(
-        `Could not read the template file: ${e instanceof Error ? e.message : String(e)}. ` +
-          NOTHING_CREATED,
+        `Could not read the template file: ${errorMessage(e)}. ` + NOTHING_CREATED,
       ),
     };
   }
@@ -405,6 +405,6 @@ async function attempt<T>(
   try {
     return { ok: true, value: await run() };
   } catch (e: unknown) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    return { ok: false, error: errorMessage(e) };
   }
 }

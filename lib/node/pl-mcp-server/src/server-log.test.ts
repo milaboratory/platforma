@@ -7,13 +7,7 @@ import type { ServerLogOptions, TxCounters } from "./server-log";
 import { fields, ServerLog } from "./server-log";
 import { recordingLogger } from "./test/recording-logger";
 import { safeEval } from "./tools/sandbox";
-import {
-  errorResult,
-  isTimedOutResult,
-  textResult,
-  timedOutResult,
-  transformFailedResult,
-} from "./tools/types";
+import { errorResult, textResult, timedOutResult, transformFailedResult } from "./tools/types";
 
 const instanceId = "mcp-1a2b3c4d" as McpInstanceId;
 const P1 = "p-1" as ProjectId;
@@ -194,7 +188,7 @@ describe("a call that throws", () => {
     const [head, ...rest] = (at("error")[0] ?? "").split("\n");
     expect(head).toBe(
       "mcp-call-failed call=mcp-1a2b3c4d#1 tool=add_block project=p-1 outcome=thrown " +
-        'argKeys=projectId error="Failed to add block"',
+        'argKeys=projectId error="Failed to add block: transaction failed: socket hang up"',
     );
     const details = rest.join("\n");
     expect(details).toMatch(/^Error: Failed to add block\n\s+at /);
@@ -279,50 +273,44 @@ describe("a slow call", () => {
     ]);
   });
 
-  test("of the tool that waits for a block is not reported", async () => {
+  test("of a call that waits by design is not reported; one that does not is", async () => {
     const { log, lines, returning } = logOnManualClock();
+    const waiting = { waits: () => true };
+    const notWaiting = { waits: () => false };
 
-    await log.run("await_block_done", { projectId: "p-1" }, returning(textResult(1), 120_000));
-
+    await log.run(
+      "await_block_done",
+      { projectId: "p-1" },
+      returning(textResult(1), 120_000),
+      waiting,
+    );
     expect(lines.map((line) => line.level)).toEqual(["info"]);
-  });
-
-  test("of a write asked to wait for the block is not reported; one that was not is", async () => {
-    const { log, lines, returning } = logOnManualClock();
-
-    // set_block_data and set_block_params wait by default; add_block only with `wait: true`.
-    await log.run("set_block_data", { projectId: "p-1" }, returning(textResult(1), 30_000));
-    await log.run("set_block_params", { projectId: "p-1" }, returning(textResult(1), 30_000));
-    await log.run("add_block", { projectId: "p-1", wait: true }, returning(textResult(1), 30_000));
-    expect(lines.map((line) => line.level)).toEqual(["info", "info", "info"]);
 
     await log.run(
       "set_block_data",
-      { projectId: "p-1", wait: false },
+      { projectId: "p-1" },
       returning(textResult(1), 30_000),
+      notWaiting,
     );
-    await log.run(
-      "set_block_params",
-      { projectId: "p-1", wait: false },
-      returning(textResult(1), 30_000),
-    );
-    await log.run("add_block", { projectId: "p-1" }, returning(textResult(1), 30_000));
-    expect(lines.map((line) => line.level)).toEqual([
-      "info",
-      "info",
-      "info",
-      "info",
-      "warn",
-      "info",
-      "warn",
-      "info",
-      "warn",
-    ]);
+    await log.run("run_block", { projectId: "p-1" }, returning(textResult(1), 30_000));
+    expect(lines.map((line) => line.level)).toEqual(["info", "info", "warn", "info", "warn"]);
+  });
+
+  test("is reported when telling whether it waits fails", async () => {
+    const { log, lines, returning } = logOnManualClock();
+
+    await log.run("await_block_done", {}, returning(textResult(1), 30_000), {
+      waits: () => {
+        throw new Error("no traits");
+      },
+    });
+
+    expect(lines.map((line) => line.level)).toEqual(["info", "warn"]);
   });
 });
 
 describe("a wait that ran out of time", () => {
-  test("is reported with a warning, and its result is the plain JSON", async () => {
+  test("is reported with a warning, and its text is the plain JSON", async () => {
     const { log, lines, returning } = logOnManualClock();
     const result = timedOutResult({ status: "Running", hint: "Call again." });
 
@@ -330,12 +318,14 @@ describe("a wait that ran out of time", () => {
       "await_block_done",
       { projectId: "p-1", blockId: "b-1" },
       returning(result, 120_004),
+      { waits: () => true },
     );
 
     expect(result).toEqual({
       content: [
         { type: "text", text: '{"timedOut":true,"status":"Running","hint":"Call again."}' },
       ],
+      timedOut: true,
     });
     expect(lines.map((line) => line.level)).toEqual(["info", "warn"]);
     expect(lines[0]?.text).toContain("outcome=ok");
@@ -344,10 +334,13 @@ describe("a wait that ran out of time", () => {
     );
   });
 
-  test("is recognised by how the result was made, not by what it says", () => {
-    expect(isTimedOutResult(timedOutResult({ status: "Done" }))).toBe(true);
-    expect(isTimedOutResult(textResult({ timedOut: true, status: "Done" }))).toBe(false);
-    expect(isTimedOutResult(undefined)).toBe(false);
+  test("is recognised by the mark of the result, not by what it says", async () => {
+    const { log, at, returning } = logOnManualClock();
+
+    await log.run("await_block_done", {}, returning(textResult({ timedOut: true })));
+    await log.run("await_block_done", {}, returning(timedOutResult({ status: "Running" })));
+
+    expect(at("warn")).toEqual([expect.stringMatching(/^mcp-call-timeout call=mcp-1a2b3c4d#2 /)]);
   });
 });
 
@@ -573,7 +566,9 @@ describe("a secret argument", () => {
         ),
       ),
     ).rejects.toThrow();
-    await log.run("await_block_done", args, returning(timedOutResult({ status: password }), 5));
+    await log.run("await_block_done", args, returning(timedOutResult({ status: password }), 5), {
+      waits: () => true,
+    });
 
     // Every kind of line was written: one per call, two failures, three slow calls, one timeout.
     expect(lines.map((line) => line.level).toSorted()).toEqual([
@@ -612,6 +607,28 @@ describe("a secret argument", () => {
     );
 
     expect(everything()).toContain("\n<secret> nested-value 17");
+  });
+});
+
+describe("a call refused before its handler", () => {
+  test("is written with the names of the arguments and what did not fit, without secrets", () => {
+    const password = "correct-horse-battery-staple";
+    const { log, lines } = logOnManualClock();
+
+    log.refused(
+      "connect_to_server",
+      { addr: 5, password },
+      `addr: expected string near ${password}`,
+    );
+
+    expect(lines).toEqual([
+      {
+        level: "warn",
+        text:
+          "mcp-call-refused id=mcp-1a2b3c4d tool=connect_to_server argKeys=addr,password " +
+          'error="addr: expected string near <secret>"',
+      },
+    ]);
   });
 });
 
@@ -879,13 +896,13 @@ describe("the server's own lines", () => {
 
     expect(lines.map((line) => line.level)).toEqual(["error", "error", "error"]);
     expect(lines[0]?.text).toMatch(
-      /^mcp-request-failed id=mcp-1a2b3c4d method=POST status=500 error="Cannot serve"\nError: Cannot serve\n\s+at [^]*\n\s+\[cause\]: Error: stream closed\n\s+at /,
+      /^mcp-request-failed id=mcp-1a2b3c4d method=POST status=500 error="Cannot serve: stream closed"\nError: Cannot serve\n\s+at [^]*\n\s+\[cause\]: Error: stream closed\n\s+at /,
     );
     expect(lines[1]?.text).toBe(
       'mcp-request-failed id=mcp-1a2b3c4d method=POST error="torn down"\ntorn down',
     );
     expect(lines[2]?.text).toMatch(
-      /^mcp-sdk-error id=mcp-1a2b3c4d error="Cannot serve"\nError: Cannot serve\n[^]*\n\s+\[cause\]: Error: stream closed\n/,
+      /^mcp-sdk-error id=mcp-1a2b3c4d error="Cannot serve: stream closed"\nError: Cannot serve\n[^]*\n\s+\[cause\]: Error: stream closed\n/,
     );
   });
 });

@@ -16,10 +16,13 @@ import {
 } from "@milaboratories/pl-model-common";
 import { filterSpecToSpecQueryExpr, type QueryColumnId } from "@platforma-sdk/model";
 import { z } from "zod";
+import type { Tool } from "./define";
+import { defineTool } from "./define";
+import { errorMessage } from "./errors";
 import type { AgentTables, HeldTable } from "../agent-tables";
 import { columnIdInput, projectIdInput, pTableHandleInput } from "./ids";
 import { regexText } from "./result-pool";
-import type { ToolContext, ToolRegistrar } from "./types";
+import type { ToolContext } from "./types";
 import { errorResult, hints, textResult } from "./types";
 
 /** How long a table an agent built is kept after it was built or last read: three minutes. */
@@ -576,25 +579,18 @@ function refusedResult(
   );
 }
 
-function errorMessage(err: unknown): string {
-  // A computable wraps what its body threw, taking the thrown value's message; the engine throws
-  // plain strings (a join it refuses, say), which have none: the string is the message then.
-  if (err instanceof Error && typeof err.cause === "string") return err.cause;
-  return err instanceof Error ? err.message : String(err);
-}
-
 const REF_TEXT =
   'A reference is `{ column: "<columnId>" }` (a column of the table, by the id given in ' +
   '`columns` or `secondary`) or `{ axis: "<axis name>", domain?: {…}, contextDomain?: {…} }`, ' +
   "an axis the table's rows are over (a discovered column's rows are over the axes its linkers " +
   "lead to); domain or contextDomain only when axes share the name.";
 
-export function registerAgentTableTools(server: ToolRegistrar, ctx: ToolContext): void {
-  server.registerTool(
-    "create_table",
-    {
+export function agentTableTools(ctx: ToolContext): Tool[] {
+  return [
+    defineTool({
+      name: "create_table",
       title: "Create Table",
-      annotations: hints.additive,
+      hints: hints.additive,
       description:
         "Build a temporary table from result-pool columns of a project (ids from " +
         "list_pool_columns), to answer a question over large results: join columns of several " +
@@ -610,7 +606,7 @@ export function registerAgentTableTools(server: ToolRegistrar, ctx: ToolContext)
         `lets go of the project, or when more than ${MAX_AGENT_TABLES} are open (the least ` +
         "recently used goes). query_table says `stale: true` when its source columns changed. " +
         "A large table can slow the user's open tables while it builds.",
-      inputSchema: z.object({
+      input: z.object({
         projectId: projectIdInput.describe("Project ID"),
         columns: z
           .array(tableColumnIdInput)
@@ -653,40 +649,40 @@ export function registerAgentTableTools(server: ToolRegistrar, ctx: ToolContext)
               `\`nullsFirst?\` (default false). ${REF_TEXT}`,
           ),
       }),
-    },
-    async ({ projectId, ...request }, call) => {
-      return await ctx.withProject(projectId, async (project, ml) => {
-        const overview = await project.overview.getValue();
-        const titles = new Map<string, string>();
-        for (const b of overview?.blocks ?? []) titles.set(b.id, b.title ?? b.id);
-        return await createTableResult(
-          project,
-          projectId,
-          request,
-          // The driver of the middle layer the project is of, not the one the server has now.
-          { driver: ml.internalDriverKit.pFrameDriver, tables: ctx.agentTables },
-          call?.mcpReq.signal,
-          (id) => titles.get(id) ?? id,
-        );
-      });
-    },
-  );
-
-  server.registerTool(
-    "drop_table",
-    {
+      // Counts the rows of the new table, up to CREATE_TABLE_ROWS_TIMEOUT_MS.
+      traits: { waits: true },
+      handler: async ({ projectId, ...request }, call) => {
+        return await ctx.withProject(projectId, async (project, ml) => {
+          const overview = await project.overview.getValue();
+          const titles = new Map<string, string>();
+          for (const b of overview?.blocks ?? []) titles.set(b.id, b.title ?? b.id);
+          return await createTableResult(
+            project,
+            projectId,
+            request,
+            // The driver of the middle layer the project is of, not the one the server has now.
+            { driver: ml.internalDriverKit.pFrameDriver, tables: ctx.agentTables },
+            call?.mcpReq.signal,
+            (id) => titles.get(id) ?? id,
+          );
+        });
+      },
+    }),
+    defineTool({
+      name: "drop_table",
       title: "Drop Table",
       // Idempotent, not destructive: it discards only a temporary table of the agent's own, which
       // create_table builds again from the same arguments; nothing of the project changes.
-      annotations: hints.idempotent,
+      hints: hints.idempotent,
       description:
         "Drop a table made by create_table, freeing what it holds: `{ dropped }`. `dropped: " +
         "false` for a handle that is not an open table (dropped or expired already); that is " +
         "not an error. Tables also go on their own after a while without a read.",
-      inputSchema: z.object({
+      input: z.object({
         pTableHandle: pTableHandleInput.describe("Table handle from create_table."),
       }),
-    },
-    async ({ pTableHandle }) => textResult({ dropped: ctx.agentTables.drop(pTableHandle) }),
-  );
+      handler: async ({ pTableHandle }) =>
+        textResult({ dropped: ctx.agentTables.drop(pTableHandle) }),
+    }),
+  ];
 }

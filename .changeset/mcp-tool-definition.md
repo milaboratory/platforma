@@ -1,0 +1,5 @@
+---
+"@milaboratories/pl-mcp-server": patch
+---
+
+Every MCP tool is made one way, with `defineTool`: name, title, description, hints, input schema, traits and handler. A tool declares whether its calls wait by design (`waits`), and the log reads that instead of a list of tool names, so `update_blocks`, `list_block_updates` and `create_table` are no longer logged as slow. The log wraps the handler at registration instead of replacing the SDK's executor, and a call refused for arguments that do not fit the schema now writes an `mcp-call-refused` line. Whatever a handler throws ends the call with an error result built like the tools' own: the message with its causes, cut to the result limit. Error texts carry the messages of their causes everywhere, from one `errorMessage`. A tool that needs a callback the application did not provide answers with one error, "<feature> is not available in this host"; `connect_to_server` and `disconnect` no longer give a misleading reason, and `get_connection_status` says when it cannot know the address and user.

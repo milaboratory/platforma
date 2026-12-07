@@ -1,4 +1,5 @@
 import { writeFile } from "node:fs/promises";
+import { errorMessage } from "./errors";
 import * as path from "node:path";
 import type {
   ProjectId,
@@ -150,7 +151,7 @@ export async function exportProjectTemplate(
       await writeFile(savePath, yaml, { flag: "wx" });
     } catch (e: unknown) {
       return errorResult(
-        `Could not write the template: ${e instanceof Error ? e.message : String(e)}`,
+        `Could not write the template: ${errorMessage(e)}`,
         "Check that the folder exists and is writable and that no file exists at the path; a " +
           "file is never overwritten.",
       );

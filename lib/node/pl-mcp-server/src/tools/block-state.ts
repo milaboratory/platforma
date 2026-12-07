@@ -7,8 +7,11 @@ import {
 import type { BlockReadiness, BlockStateOverview } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
 import { isPlainObject } from "@milaboratories/helpers";
+import type { Tool } from "./define";
+import { errorMessage } from "./errors";
+import { defineTool } from "./define";
 import { projectIdInput, blockIdInput, pluginHandleInput } from "./ids";
-import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
+import type { AuthorMarker, ToolContext } from "./types";
 import {
   blockView,
   diffValues,
@@ -508,7 +511,7 @@ export async function settleAfterChange(
   } catch (e: unknown) {
     return {
       settled: false,
-      settleError: e instanceof Error ? e.message : String(e),
+      settleError: errorMessage(e),
       note:
         "The change was made; reading the block afterwards failed. Do not repeat the change: " +
         "get_block_state shows the block.",
@@ -662,12 +665,12 @@ function clipReadiness(readiness: Readiness, max: number): Readiness {
   };
 }
 
-export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext): void {
-  server.registerTool(
-    "get_project_overview",
-    {
+export function blockStateTools(ctx: ToolContext): Tool[] {
+  return [
+    defineTool({
+      name: "get_project_overview",
       title: "Get Project Overview",
-      annotations: hints.read,
+      hints: hints.read,
       description:
         "Get the project's blocks in order, each with its status, its readiness and what it " +
         "depends on. " +
@@ -684,7 +687,7 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
         "page with `offset`, or ask for some blocks by id with `blockIds`. When the blocks with " +
         `their whole readiness are too large for one result, readiness messages are cut at ` +
         `${OVERVIEW_ERROR_CHARS} characters and \`readinessClipped\` is true.`,
-      inputSchema: z.object({
+      input: z.object({
         projectId: projectIdInput.describe("Project ID"),
         blockIds: z
           .array(blockIdInput)
@@ -694,18 +697,15 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
           ),
         ...pagingArgs("blocks", OVERVIEW_DEFAULT_LIMIT, OVERVIEW_MAX_LIMIT),
       }),
-    },
-    async ({ projectId, blockIds, limit, offset }) =>
-      await ctx.withProject(projectId, (project) =>
-        projectOverview(project, { blockIds, limit, offset }),
-      ),
-  );
-
-  server.registerTool(
-    "get_block_state",
-    {
+      handler: async ({ projectId, blockIds, limit, offset }) =>
+        await ctx.withProject(projectId, (project) =>
+          projectOverview(project, { blockIds, limit, offset }),
+        ),
+    }),
+    defineTool({
+      name: "get_block_state",
       title: "Get Block State",
-      annotations: hints.read,
+      hints: hints.read,
       description:
         "Get one block: its data (the configuration set_block_data writes), the data of its " +
         "plugins, and a summary of its outputs.\n\n" +
@@ -728,7 +728,7 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
         "- `data.settings` — one part of the data\n" +
         '- `plugins["counter"]` — one plugin\'s data\n' +
         "- `({ preset: outputs.preset?.value, qc: outputs.qc?.value })` — several outputs",
-      inputSchema: z.object({
+      input: z.object({
         projectId: projectIdInput.describe("Project ID"),
         blockId: blockIdInput.describe("Block ID"),
         transform: z
@@ -745,44 +745,41 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
           .default(DEFAULT_EXPRESSION_TIMEOUT)
           .describe(expressionTimeoutText("transform evaluation", DEFAULT_EXPRESSION_TIMEOUT)),
       }),
-    },
-    async ({ projectId, blockId, transform, transformTimeout }) => {
-      return await ctx.withProject(projectId, async (project) => {
-        const { error } = await findBlock(project, projectId, blockId);
-        if (error) return error;
-        const state = await project.getBlockState(blockId).getValue();
-        if (transform) {
-          const storage = readStorageView(state.blockStorage);
-          try {
-            const result = await safeEval(
-              transform,
-              {
-                data: storage.data,
-                plugins: Object.fromEntries(
-                  Object.entries(storage.plugins).map(([handle, p]) => [handle, p.data]),
-                ),
-                outputs: state.outputs,
-              },
-              transformTimeout,
-            );
-            return textResult(result);
-          } catch (e: unknown) {
-            return transformFailedResult(
-              e,
-              "Check your JS expression syntax. Available variables: data, plugins, outputs.",
-            );
+      handler: async ({ projectId, blockId, transform, transformTimeout }) => {
+        return await ctx.withProject(projectId, async (project) => {
+          const { error } = await findBlock(project, projectId, blockId);
+          if (error) return error;
+          const state = await project.getBlockState(blockId).getValue();
+          if (transform) {
+            const storage = readStorageView(state.blockStorage);
+            try {
+              const result = await safeEval(
+                transform,
+                {
+                  data: storage.data,
+                  plugins: Object.fromEntries(
+                    Object.entries(storage.plugins).map(([handle, p]) => [handle, p.data]),
+                  ),
+                  outputs: state.outputs,
+                },
+                transformTimeout,
+              );
+              return textResult(result);
+            } catch (e: unknown) {
+              return transformFailedResult(
+                e,
+                "Check your JS expression syntax. Available variables: data, plugins, outputs.",
+              );
+            }
           }
-        }
-        return blockStateResult(state, await readinessOf(project, blockId));
-      });
-    },
-  );
-
-  server.registerTool(
-    "set_block_data",
-    {
+          return blockStateResult(state, await readinessOf(project, blockId));
+        });
+      },
+    }),
+    defineTool({
+      name: "set_block_data",
       title: "Set Block Data",
-      annotations: hints.destructive,
+      hints: hints.destructive,
       description:
         "Write the whole data of a block (its configuration), or of one of its plugins with " +
         "`pluginId`. For what a block's kind params describe, set_block_params is the way; " +
@@ -815,18 +812,20 @@ export function registerBlockStateTools(server: ToolRegistrar, ctx: ToolContext)
         "where the block's data takes a file. A handle the current data does not hold yet must " +
         "check out (a local file that exists unchanged since the handle was made), or the write " +
         "is refused; `imports` in the result and in get_block_state shows the upload progress.",
-      inputSchema: setBlockDataInput,
-    },
-    async ({ projectId, ...input }, call) => {
-      return await ctx.withProject(projectId, (project) =>
-        writeAndSettle(
-          project,
-          ctx.getAuthorMarker(),
-          input,
-          ctx.requireMl().internalDriverKit.lsDriver,
-          call,
-        ),
-      );
-    },
-  );
+      input: setBlockDataInput,
+      // Waits for the outputs to settle, unless asked not to.
+      traits: { waits: ({ wait }) => wait !== false },
+      handler: async ({ projectId, ...input }, call) => {
+        return await ctx.withProject(projectId, (project) =>
+          writeAndSettle(
+            project,
+            ctx.getAuthorMarker(),
+            input,
+            ctx.requireMl().internalDriverKit.lsDriver,
+            call,
+          ),
+        );
+      },
+    }),
+  ];
 }

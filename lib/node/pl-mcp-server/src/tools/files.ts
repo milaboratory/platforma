@@ -18,10 +18,13 @@ import * as path from "node:path";
 import { z } from "zod";
 import { clamp, isPlainObject, trimChars } from "@milaboratories/helpers";
 import { childPath, elementPath, namedPath } from "@milaboratories/pl-middle-layer";
+import type { Tool } from "./define";
+import { defineTool } from "./define";
+import { errorMessage } from "./errors";
 import { projectIdInput } from "./ids";
 import { isImportHandle } from "./imports";
 import { expressionTimeoutText, safeEval, SandboxError, TIMEOUT } from "./sandbox";
-import type { ToolContext, ToolRegistrar } from "./types";
+import type { ToolContext } from "./types";
 import {
   errorResult,
   hints,
@@ -313,7 +316,7 @@ export async function localFileHandle(ls: FileLsDriver, p: string): Promise<Hand
     if (!st.isFile()) return { path: p, error: "Not a file." };
     return { path: p, handle: await ls.getLocalFileHandle(p), size: st.size };
   } catch (e: unknown) {
-    return { path: p, error: errorText(e) };
+    return { path: p, error: errorMessage(e) };
   }
 }
 
@@ -353,7 +356,7 @@ export async function remoteFileHandles(
         if (entry.type !== "file") return { path: p, error: "Not a file." };
         return { path: p, handle: entry.handle, size: entry.size };
       } catch (e: unknown) {
-        return { path: p, error: errorText(e) };
+        return { path: p, error: errorMessage(e) };
       }
     }),
   );
@@ -602,7 +605,7 @@ export async function handleProblem(
       await ls.getLocalFileSize(handle as LocalImportFileHandle);
       return undefined;
     } catch (e: unknown) {
-      return errorText(e);
+      return errorMessage(e);
     }
   }
   try {
@@ -630,10 +633,6 @@ export function invalidHandlesResult(invalid: InvalidHandle[]) {
     "Make the handles with get_file_handles and copy them as they are. A handle of a local file " +
       "stops checking out when the file is changed, moved or deleted: make a new one.",
   );
-}
-
-function errorText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -691,7 +690,7 @@ export async function listFilesResult(ls: FileLsDriver, input: ListFilesInput) {
   } catch (e: unknown) {
     if (e instanceof PatternError) return errorResult(e.message, e.hint);
     return errorResult(
-      `Cannot list ${dir ?? "the folder"}: ${errorText(e)}`,
+      `Cannot list ${dir ?? "the folder"}: ${errorMessage(e)}`,
       "Check the path with list_files on its parent folder.",
     );
   }
@@ -770,7 +769,7 @@ export async function readFileResult(
     source = await resolveSource(ls, blob, input, signal);
   } catch (e: unknown) {
     return errorResult(
-      `Cannot read ${input.path ?? "the handle"}: ${errorText(e)}`,
+      `Cannot read ${input.path ?? "the handle"}: ${errorMessage(e)}`,
       input.path === undefined
         ? "A handle of a local file stops working when the file changes; make a new one " +
             "with get_file_handles. A blob handle comes from get_block_state outputs."
@@ -789,7 +788,7 @@ export async function readFileResult(
     bytes = range.to > range.from ? await source.read(range) : new Uint8Array(0);
   } catch (e: unknown) {
     return errorResult(
-      `Read failed: ${errorText(e)}`,
+      `Read failed: ${errorMessage(e)}`,
       signal.aborted
         ? "The read took too long or was cancelled: try again, or read a smaller range."
         : undefined,
@@ -844,7 +843,7 @@ export async function readFileResult(
   return textResult(input.base64 === true ? { ...meta, base64 } : meta);
 }
 
-export function registerFileTools(server: ToolRegistrar, ctx: ToolContext): void {
+export function fileTools(ctx: ToolContext): Tool[] {
   const drivers = () => {
     const kit = ctx.requireMl().internalDriverKit;
     const ls: FileLsDriver = kit.lsDriver;
@@ -852,11 +851,11 @@ export function registerFileTools(server: ToolRegistrar, ctx: ToolContext): void
     return { ls, blob };
   };
 
-  server.registerTool(
-    "list_files",
-    {
+  return [
+    defineTool({
+      name: "list_files",
       title: "List Files",
-      annotations: hints.read,
+      hints: hints.read,
       description:
         "List the storages files can be taken from, or the entries of a folder in one. With no " +
         "arguments: the storages, `[{ id, name, kind: local|remote, initialPath }]` (local: " +
@@ -865,7 +864,7 @@ export function registerFileTools(server: ToolRegistrar, ctx: ToolContext): void
         "a page at a time (`total`, `hasMore`, `nextOffset`). `path` alone lists a folder of " +
         "this computer. Listing gives no handles: get_file_handles makes them for the files " +
         "you pick, and that is how files are given to a block.",
-      inputSchema: z.object({
+      input: z.object({
         storage: z
           .string()
           .optional()
@@ -892,15 +891,12 @@ export function registerFileTools(server: ToolRegistrar, ctx: ToolContext): void
           .optional()
           .describe(`Entries per page (default ${LIST_DEFAULT_LIMIT}, at most ${LIST_MAX_LIMIT}).`),
       }),
-    },
-    async (input) => listFilesResult(drivers().ls, input),
-  );
-
-  server.registerTool(
-    "get_file_handles",
-    {
+      handler: async (input) => listFilesResult(drivers().ls, input),
+    }),
+    defineTool({
+      name: "get_file_handles",
       title: "Get File Handles",
-      annotations: hints.read,
+      hints: hints.read,
       description:
         "Make import handles for files: this is how files are given to a block. Put a handle " +
         "where the block takes a file: into its params with set_block_params when its kind " +
@@ -914,22 +910,19 @@ export function registerFileTools(server: ToolRegistrar, ctx: ToolContext): void
         `errors?: [{ path, error }] }\`, in the order asked. At most ${MAX_HANDLES} files per ` +
         "call. Copy handles as they are; a local file's handle stops working when the file " +
         "changes.",
-      inputSchema: z.object({
+      input: z.object({
         paths: z.array(z.string()).describe("File paths."),
         storage: z
           .string()
           .optional()
           .describe("Storage id (or name) the paths are in. Omit for this computer."),
       }),
-    },
-    async (input) => fileHandlesResult(drivers().ls, input),
-  );
-
-  server.registerTool(
-    "read_file",
-    {
+      handler: async (input) => fileHandlesResult(drivers().ls, input),
+    }),
+    defineTool({
+      name: "read_file",
       title: "Read File",
-      annotations: hints.read,
+      hints: hints.read,
       description:
         "Read a part of a file: a local file (`path`), an upload:// import handle, or a blob " +
         "handle from a block's outputs (blob+local://, blob+remote://). Reads " +
@@ -943,7 +936,7 @@ export function registerFileTools(server: ToolRegistrar, ctx: ToolContext): void
         "`transform` the server reads up to 4 MiB and returns only the expression's value. " +
         "index:// handles (files of a data library) cannot be read here: read the block's " +
         "output blob instead.",
-      inputSchema: z.object({
+      input: z.object({
         path: z.string().optional().describe("Absolute path of a local file."),
         handle: z
           .string()
@@ -977,14 +970,14 @@ export function registerFileTools(server: ToolRegistrar, ctx: ToolContext): void
           .optional()
           .describe(expressionTimeoutText("the transform", DEFAULT_TRANSFORM_TIMEOUT)),
       }),
-    },
-    async (input, call) =>
-      readFileResult(
-        drivers().ls,
-        drivers().blob,
-        input,
-        readSignal(call?.mcpReq.signal),
-        (projectId, read) => ctx.withProject(projectId, () => read()),
-      ),
-  );
+      handler: async (input, call) =>
+        readFileResult(
+          drivers().ls,
+          drivers().blob,
+          input,
+          readSignal(call?.mcpReq.signal),
+          (projectId, read) => ctx.withProject(projectId, () => read()),
+        ),
+    }),
+  ];
 }

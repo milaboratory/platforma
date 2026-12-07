@@ -3,8 +3,10 @@ import type { BlockPackSpecAny, Project } from "@milaboratories/pl-middle-layer"
 import { BlockKindRef, CentralBlockRegistry } from "@milaboratories/pl-middle-layer";
 import type { BlockKindReference } from "@platforma-sdk/model";
 import { z } from "zod";
+import type { Tool } from "./define";
+import { defineTool } from "./define";
 import { projectIdInput, blockIdInput } from "./ids";
-import type { AuthorMarker, ToolContext, ToolRegistrar } from "./types";
+import type { AuthorMarker, ToolContext } from "./types";
 import { errorResult, hints, textResult } from "./types";
 import {
   oneAtATime,
@@ -18,7 +20,7 @@ import {
 import { blockStatus, type BlockLookupProject, findBlock, unknownBlockResult } from "./readiness";
 import { clampWait } from "./settle";
 import { page, pagingArgs } from "./paging";
-import { isBlockInitParamsRejectedError } from "./errors";
+import { errorMessage, isBlockInitParamsRejectedError, requireCallback } from "./errors";
 import { SUPPORTED_BLOCK_API, unsupportedBlockApiResult } from "./block-api";
 
 /** How many blocks list_available_blocks returns when the caller does not say. */
@@ -33,9 +35,10 @@ export function centralBlockRegistryUrl(): string {
   return CentralBlockRegistry.url;
 }
 
-function errorMessage(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
+/** Where an agent turns when the application gives no block listing or block info. */
+const REGISTRY_FREE_HINT =
+  "The block list and block info come from the registries of the desktop application. " +
+  "add_block with a `kind` spec, and get_block_contract, resolve blocks without them.";
 
 /** The ways a tool input names a block: by kind, as an exact registry block, or a dev folder. */
 export const blockSpecInput = z.union([
@@ -303,12 +306,12 @@ export async function updateBlockResult(
  */
 const ADDED_BLOCK_KEPT_FIELDS = ["blockId", "settled", "settleError", "waitingOn", "note"] as const;
 
-export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): void {
-  server.registerTool(
-    "add_block",
-    {
+export function blockTools(ctx: ToolContext): Tool[] {
+  return [
+    defineTool({
+      name: "add_block",
       title: "Add Block",
-      annotations: hints.additive,
+      hints: hints.additive,
       description:
         "Add a block to a project, optionally configured from initialization params.\n\n" +
         "`spec` names the block: `kind` (a block kind reference, resolved to the newest block " +
@@ -334,67 +337,66 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
         "messages on why. With `wait: true` the call waits for the outputs to settle; the first " +
         "settle of a new block can take one refresh cycle (about 2 s). A wait that runs out is " +
         "not an error: the block was added, and `settled: false` says what is still pending.",
-      inputSchema: addBlockInput,
-    },
-    async ({ wait, timeout, ...input }, call) => {
-      const ml = ctx.requireMl();
-      return await ctx.withProject(input.projectId, async (project) => {
-        if (input.before !== undefined) {
-          const { error } = await findBlock(project, input.projectId, input.before, {
-            nothingChanged: true,
-          });
-          if (error) return error;
-        }
-        const added = await addNewBlock(
-          {
-            project,
-            resolveKind: (kind, registryUrl, allowUnstable) =>
-              ml.blockRegistryProvider
-                .getRegistry(registryUrl ?? centralBlockRegistryUrl())
-                .resolveKind(kind, { allowUnstable }),
-            author: ctx.getAuthorMarker(),
-          },
-          input,
-        );
-        if ("result" in added) return added.result;
-        return textResult(
-          {
-            blockId: added.blockId,
-            // No marker to wait for: the block's storage was created, not written by a call.
-            ...(await settleAfterChange(project, added.blockId, {
-              wait: wait ?? false,
-              timeoutMs: clampWait(
-                timeout,
-                WRITE_WAIT_DEFAULT_MS,
-                WRITE_WAIT_MIN_MS,
-                WRITE_WAIT_MAX_MS,
-              ),
-              call,
-              notePrerun: false,
-            })),
-          },
-          {
-            keep: ADDED_BLOCK_KEPT_FIELDS,
-            hint:
-              "The block was added, `blockId` names it: do not add it again. get_block_state " +
-              "reads it; its `transform` asks for a part.",
-          },
-        );
-      });
-    },
-  );
-
-  server.registerTool(
-    "update_block",
-    {
+      input: addBlockInput,
+      // Waits for the outputs to settle only when asked to.
+      traits: { waits: ({ wait }) => wait === true },
+      handler: async ({ wait, timeout, ...input }, call) => {
+        const ml = ctx.requireMl();
+        return await ctx.withProject(input.projectId, async (project) => {
+          if (input.before !== undefined) {
+            const { error } = await findBlock(project, input.projectId, input.before, {
+              nothingChanged: true,
+            });
+            if (error) return error;
+          }
+          const added = await addNewBlock(
+            {
+              project,
+              resolveKind: (kind, registryUrl, allowUnstable) =>
+                ml.blockRegistryProvider
+                  .getRegistry(registryUrl ?? centralBlockRegistryUrl())
+                  .resolveKind(kind, { allowUnstable }),
+              author: ctx.getAuthorMarker(),
+            },
+            input,
+          );
+          if ("result" in added) return added.result;
+          return textResult(
+            {
+              blockId: added.blockId,
+              // No marker to wait for: the block's storage was created, not written by a call.
+              ...(await settleAfterChange(project, added.blockId, {
+                wait: wait ?? false,
+                timeoutMs: clampWait(
+                  timeout,
+                  WRITE_WAIT_DEFAULT_MS,
+                  WRITE_WAIT_MIN_MS,
+                  WRITE_WAIT_MAX_MS,
+                ),
+                call,
+                notePrerun: false,
+              })),
+            },
+            {
+              keep: ADDED_BLOCK_KEPT_FIELDS,
+              hint:
+                "The block was added, `blockId` names it: do not add it again. get_block_state " +
+                "reads it; its `transform` asks for a part.",
+            },
+          );
+        });
+      },
+    }),
+    defineTool({
+      name: "update_block",
       title: "Update Block",
-      annotations: hints.destructive,
+      hints: hints.destructive,
       description:
         "Update an existing block's pack (reload from registry or dev folder). Use after " +
         "rebuilding a dev block to pick up changes without removing/re-adding it. Only block " +
         "packs on the current block API are taken; on any error nothing is changed. To upgrade " +
         "the blocks of a project to newer versions, use list_block_updates and update_blocks.",
-      inputSchema: z.object({
+      input: z.object({
         projectId: projectIdInput.describe("Project ID"),
         blockId: blockIdInput.describe("Block ID to update"),
         spec: updateBlockSpecInput.describe("Block pack specification"),
@@ -406,48 +408,42 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
               "are discarded (default: false, the data is kept and migrated).",
           ),
       }),
-    },
-    async ({ projectId, blockId, spec, resetArgs }) => {
-      return await ctx.withProject(projectId, (project) =>
-        updateBlockResult(
-          project,
-          { projectId, blockId, spec: spec as BlockPackSpecAny, resetArgs },
-          ctx.getAuthorMarker(),
-        ),
-      );
-    },
-  );
-
-  server.registerTool(
-    "remove_block",
-    {
+      handler: async ({ projectId, blockId, spec, resetArgs }) => {
+        return await ctx.withProject(projectId, (project) =>
+          updateBlockResult(
+            project,
+            { projectId, blockId, spec: spec as BlockPackSpecAny, resetArgs },
+            ctx.getAuthorMarker(),
+          ),
+        );
+      },
+    }),
+    defineTool({
+      name: "remove_block",
       title: "Remove Block",
-      annotations: hints.destructive,
+      hints: hints.destructive,
       description:
         "Remove a block from a project, with its configuration and results. Blocks below that refer to it are left with a missing reference.",
-      inputSchema: z.object({
+      input: z.object({
         projectId: projectIdInput.describe("Project ID"),
         blockId: blockIdInput.describe("Block ID to remove"),
       }),
-    },
-    async ({ projectId, blockId }) => {
-      return await ctx.withProject(projectId, async (project) => {
-        const { error } = await findBlock(project, projectId, blockId, { nothingChanged: true });
-        if (error) return error;
-        await oneAtATime(project, blockId, () =>
-          project.deleteBlock(blockId, ctx.getAuthorMarker()),
-        );
-        return textResult({ ok: true });
-      });
-    },
-  );
-
-  server.registerTool(
-    "run_block",
-    {
+      handler: async ({ projectId, blockId }) => {
+        return await ctx.withProject(projectId, async (project) => {
+          const { error } = await findBlock(project, projectId, blockId, { nothingChanged: true });
+          if (error) return error;
+          await oneAtATime(project, blockId, () =>
+            project.deleteBlock(blockId, ctx.getAuthorMarker()),
+          );
+          return textResult({ ok: true });
+        });
+      },
+    }),
+    defineTool({
+      name: "run_block",
       title: "Run Block",
       // Starts work like an additive tool, but replaces results and stops blocks computing below.
-      annotations: { ...hints.additive, destructiveHint: true },
+      hints: { ...hints.additive, destructiveHint: true },
       description:
         "Run a block. Stale upstream blocks are started automatically. A run replaces the " +
         "previous results of each block it starts; downstream blocks that are still computing " +
@@ -456,109 +452,95 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
         "nothing is started. Result: `{ ok, started }`, the ids of the blocks started (or " +
         "`true` when the application does not say which), or `{ ok, nothingToRun: true }` when " +
         "the block and the blocks above it are up to date. await_block_done waits for the run.",
-      inputSchema: z.object({
+      input: z.object({
         projectId: projectIdInput.describe("Project ID"),
         blockId: blockIdInput.describe("Block ID to run"),
       }),
-    },
-    async ({ projectId, blockId }) => {
-      return await ctx.withProject(projectId, (project) =>
-        runBlockResult(project, projectId, blockId),
-      );
-    },
-  );
-
-  server.registerTool(
-    "stop_block",
-    {
+      handler: async ({ projectId, blockId }) => {
+        return await ctx.withProject(projectId, (project) =>
+          runBlockResult(project, projectId, blockId),
+        );
+      },
+    }),
+    defineTool({
+      name: "stop_block",
       title: "Stop Block",
-      annotations: hints.destructive,
+      hints: hints.destructive,
       description: "Stop the computation of a running block. Use run_block to start it again.",
-      inputSchema: z.object({
+      input: z.object({
         projectId: projectIdInput.describe("Project ID"),
         blockId: blockIdInput.describe("Block ID to stop"),
       }),
-    },
-    async ({ projectId, blockId }) => {
-      return await ctx.withProject(projectId, async (project) => {
-        const { error } = await findBlock(project, projectId, blockId, { nothingChanged: true });
-        if (error) return error;
-        await project.stopBlock(blockId);
-        return textResult({ ok: true });
-      });
-    },
-  );
-
-  server.registerTool(
-    "reorder_blocks",
-    {
+      handler: async ({ projectId, blockId }) => {
+        return await ctx.withProject(projectId, async (project) => {
+          const { error } = await findBlock(project, projectId, blockId, { nothingChanged: true });
+          if (error) return error;
+          await project.stopBlock(blockId);
+          return textResult({ ok: true });
+        });
+      },
+    }),
+    defineTool({
+      name: "reorder_blocks",
       title: "Reorder Blocks",
-      annotations: hints.destructive,
+      hints: hints.destructive,
       description: "Reorder blocks in a project. Must provide ALL block IDs in the desired order.",
-      inputSchema: z.object({
+      input: z.object({
         projectId: projectIdInput.describe("Project ID"),
         blockIds: z.array(blockIdInput).describe("All block IDs in the desired order"),
       }),
-    },
-    async ({ projectId, blockIds }) => {
-      return await ctx.withProject(projectId, async (project) => {
-        const overview = await project.overview.getValue();
-        const known = new Set(overview?.blocks.map((b) => b.id));
-        const unknown = blockIds.find((id) => !known.has(id));
-        if (unknown !== undefined) return unknownBlockResult(projectId, unknown, true);
-        await project.reorderBlocks(blockIds, ctx.getAuthorMarker());
-        return textResult({ ok: true });
-      });
-    },
-  );
-
-  server.registerTool(
-    "list_available_blocks",
-    {
+      handler: async ({ projectId, blockIds }) => {
+        return await ctx.withProject(projectId, async (project) => {
+          const overview = await project.overview.getValue();
+          const known = new Set(overview?.blocks.map((b) => b.id));
+          const unknown = blockIds.find((id) => !known.has(id));
+          if (unknown !== undefined) return unknownBlockResult(projectId, unknown, true);
+          await project.reorderBlocks(blockIds, ctx.getAuthorMarker());
+          return textResult({ ok: true });
+        });
+      },
+    }),
+    defineTool({
+      name: "list_available_blocks",
       title: "List Available Blocks",
-      annotations: hints.read,
+      hints: hints.read,
       description:
         "List available blocks from configured registries, " +
         `${AVAILABLE_BLOCKS_DEFAULT_LIMIT} at a time. Optional query to filter by name. ` +
         "Result: `{ blocks, total, offset, hasMore }`; page with `offset` and `limit`.",
-      inputSchema: z.object({
+      input: z.object({
         query: z
           .string()
           .optional()
           .describe("Filter blocks by name (case-insensitive substring match)"),
         ...pagingArgs("blocks", AVAILABLE_BLOCKS_DEFAULT_LIMIT, AVAILABLE_BLOCKS_MAX_LIMIT),
       }),
-    },
-    async ({ query, limit, offset }) => {
-      if (!ctx.callbacks.listAvailableBlocks) {
-        return errorResult(
-          "Block listing is not available in this environment.",
-          "The block list comes from the registries of the desktop application, and the " +
-            "application running this server did not provide block listing. add_block with a " +
-            "`kind` spec, and get_block_contract, resolve blocks without it.",
+      handler: async ({ query, limit, offset }) => {
+        const listAvailableBlocks = requireCallback(
+          ctx.callbacks,
+          "listAvailableBlocks",
+          "Block listing",
+          REGISTRY_FREE_HINT,
         );
-      }
-      const blocks = await ctx.callbacks.listAvailableBlocks(query);
-      const { items, ...paging } = page(blocks, offset, limit ?? AVAILABLE_BLOCKS_DEFAULT_LIMIT);
-      return textResult(
-        { blocks: items, ...paging },
-        {
-          hint:
-            "Ask for fewer blocks: a smaller `limit` with `offset` to page, or `query` to narrow " +
-            "by name.",
-        },
-      );
-    },
-  );
-
-  server.registerTool(
-    "get_block_info",
-    {
+        const blocks = await listAvailableBlocks(query);
+        const { items, ...paging } = page(blocks, offset, limit ?? AVAILABLE_BLOCKS_DEFAULT_LIMIT);
+        return textResult(
+          { blocks: items, ...paging },
+          {
+            hint:
+              "Ask for fewer blocks: a smaller `limit` with `offset` to page, or `query` to narrow " +
+              "by name.",
+          },
+        );
+      },
+    }),
+    defineTool({
+      name: "get_block_info",
       title: "Get Block Info",
-      annotations: hints.read,
+      hints: hints.read,
       description:
         "Get detailed info about a specific block package from the registry. Use list_available_blocks first to find the block.",
-      inputSchema: z.object({
+      input: z.object({
         registryId: z
           .string()
           .optional()
@@ -574,54 +556,45 @@ export function registerBlockTools(server: ToolRegistrar, ctx: ToolContext): voi
         name: z.string().describe("Block package name"),
         version: z.string().describe("Block version"),
       }),
-    },
-    async ({ registryId, registryUrl, organization, name, version }) => {
-      if (!ctx.callbacks.getBlockInfo) {
-        return errorResult(
-          "Block info is not available in this environment.",
-          "Block info comes from the registries of the desktop application, and this server " +
-            "is not running inside it. add_block with a `kind` spec, and get_block_contract, " +
-            "resolve blocks without it.",
+      handler: async ({ registryId, registryUrl, organization, name, version }) => {
+        const getBlockInfo = requireCallback(
+          ctx.callbacks,
+          "getBlockInfo",
+          "Block info",
+          REGISTRY_FREE_HINT,
         );
-      }
-      const registry = registryId ?? registryUrl;
-      if (registry === undefined) {
-        return errorResult(
-          "Give `registryId`: the registry of the block.",
-          "list_available_blocks gives each block's `registryId`.",
-        );
-      }
-      const info = await ctx.callbacks.getBlockInfo(registry, organization, name, version);
-      return textResult(info);
-    },
-  );
-
-  server.registerTool(
-    "select_block",
-    {
+        const registry = registryId ?? registryUrl;
+        if (registry === undefined) {
+          return errorResult(
+            "Give `registryId`: the registry of the block.",
+            "list_available_blocks gives each block's `registryId`.",
+          );
+        }
+        const info = await getBlockInfo(registry, organization, name, version);
+        return textResult(info);
+      },
+    }),
+    defineTool({
+      name: "select_block",
       title: "Show Block in the Application",
-      annotations: hints.idempotent,
+      hints: hints.idempotent,
       description:
         "Show a block to the user in the application: the application's window opens the block. " +
         "Use it only when the user asks to be shown something; working with blocks does not need it.",
-      inputSchema: z.object({
+      input: z.object({
         projectId: projectIdInput.describe("Project ID"),
         blockId: blockIdInput.describe("Block ID to display"),
       }),
-    },
-    async ({ projectId, blockId }) => {
-      if (!ctx.callbacks.selectBlock) {
-        return errorResult(
-          "Failed to show the block: this server is not running inside the desktop application.",
+      handler: async ({ projectId, blockId }) => {
+        const selectBlock = requireCallback(ctx.callbacks, "selectBlock", "Showing a block");
+        const found = await ctx.withProject(
+          projectId,
+          async (project) => await findBlock(project, projectId, blockId),
         );
-      }
-      const found = await ctx.withProject(
-        projectId,
-        async (project) => await findBlock(project, projectId, blockId),
-      );
-      if (found.error) return found.error;
-      await ctx.callbacks.selectBlock(projectId, blockId);
-      return textResult({ ok: true });
-    },
-  );
+        if (found.error) return found.error;
+        await selectBlock(projectId, blockId);
+        return textResult({ ok: true });
+      },
+    }),
+  ];
 }
