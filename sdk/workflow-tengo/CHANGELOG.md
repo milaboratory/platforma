@@ -1,5 +1,45 @@
 # @platforma-sdk/workflow-tengo
 
+## 7.2.1
+
+### Patch Changes
+
+- 05edf8c: Fix every exec on backends 5.0.0–5.0.6 failing with `PermissionDenied: writing "Service" field in "RunCommand/executor:3" is restricted`. An exec runs on RunCommand v3 only on backends that report `oomFailReason` (5.1.0 and later), whose v3 schema takes the action context link. On 5.0.x it runs on RunCommand v2.
+
+## 7.2.0
+
+### Minor Changes
+
+- 1b914cb: Exec fallbacks on a backend that does not report OOM (no `oomFailReason` feature: Kubernetes backends before it, or one whose job watch reads no pods): the OOM plan with the most RAM runs in place of the root, since an OOM there reads as `UnknownError` and no OOM handler would fire. Handlers of the other reasons stay. New feature flag `feats.oomFailReason`.
+
+## 7.1.0
+
+### Minor Changes
+
+- 0f8e73f: Experiment designs as result-pool objects
+
+  A block can publish an experiment design as its own object, and an analysis block can pick
+  one the way it picks a dataset. The design carries the tensors derived from its graph
+  (trajectories, partitions, panels, recurrence) and the names meant for a reader; it carries
+  no edges, so nothing downstream has to learn the graph vocabulary.
+
+  - `pl-model-common`: the spec and data types; `DesignTensorLocalKey`, a tensor inside one
+    design, which every reader of the data takes (`designTensorKeys`, `designTensor`,
+    `designTensorLabel`, `designSamples`, `designTensorSamples`); `designAnalyses`, which groups
+    the tensors an analysis block runs in one pass, with `designFactors` for the columns that tell
+    one group's members apart; and `DesignTensorId` (a design's pool address plus a local key)
+    with its create, parse and guard functions, for a choice that leaves the design.
+  - `@platforma-sdk/model`: `ExperimentDesign` with the `ref` a block stores and the `id` a
+    `DesignTensorId` carries, `experimentDesign(ref)`, `listExperimentDesigns()` and
+    `deriveExperimentDesignOptions()` for a block model.
+  - `workflow-tengo`: `experiment-design.publish({ label, sampleAxis, data })`, and
+    `ID_DOMAIN` for the publisher's own design id.
+
+### Patch Changes
+
+- @platforma-open/milaboratories.software-ptabler@2.3.2
+- @platforma-open/milaboratories.software-ptexter@1.2.8
+
 ## 7.0.0
 
 ### Major Changes

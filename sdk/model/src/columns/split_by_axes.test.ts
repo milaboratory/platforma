@@ -15,6 +15,7 @@ import { describe, expect, test } from "vitest";
 import type { PColumnDataUniversal } from "../render/internal";
 import type { DataColumnRecipe } from "./data_column";
 import { DataColumnImpl } from "./data_column";
+import { stubLeafEntry } from "./__test_helpers__/stub_registry";
 import type { SplitByAxesOpts } from "./split_by_axes";
 import { splitByAxes } from "./split_by_axes";
 
@@ -329,5 +330,18 @@ describe("splitByAxes", () => {
     );
 
     expect(() => splitByAxes([s], [{ idx: 1 }], NO_LABELS)).toThrow(/Not enough partition keys/);
+  });
+
+  test("gives no split when the data of an input failed, and that input tells why", () => {
+    const spec = createSpec("c", [createAxis("sample"), createAxis("gene")]);
+    const ready = createReadyLazy("col1", spec, 1, [{ key: ["s1"], value: {} }]);
+    const failed = DataColumnImpl.fromAccessor(
+      stubLeafEntry("col2" as PObjectId, { spec, data: "errored" }),
+    );
+    if (failed === undefined) throw new Error("no leaf for the failed column");
+
+    expect(splitByAxes([ready, failed], [{ idx: 0 }], NO_LABELS)).toBeUndefined();
+    expect(ready.hasDataError()).toBe(false);
+    expect(failed.hasDataError()).toBe(true);
   });
 });

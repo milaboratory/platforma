@@ -9,9 +9,12 @@ import {
   BlockPackManifest,
   StableChannel,
 } from "@milaboratories/pl-model-middle-layer";
-import { inferUpdateSuggestions } from "./registry_reader";
+import { inferUpdateSuggestions, RegistryReadError, RegistryV2Reader } from "./registry_reader";
+import { folderReaderByUrl } from "../../io";
+import { calculateSha256 } from "../../util";
+import type { BlockKindReference } from "@milaboratories/pl-model-common";
 import { OverviewSnapshotsPrefix } from "./schema_internal";
-import { KindOverview, kindOverviewPath, npmNameToKindPath } from "./schema_kinds";
+import { KindManifest, KindOverview, kindOverviewPath, npmNameToKindPath } from "./schema_kinds";
 import { resolveKind } from "./kind_resolver";
 
 type TestStorageInstance = {
@@ -505,6 +508,86 @@ test.each(testStorages)(
     }
   },
 );
+
+test("readKindFile reads the files of a published kind version", async () => {
+  const storagePath = path.resolve("tmp", randomUUID().toString());
+  const registry = new BlockRegistryV2(storageByUrl("file://" + storagePath));
+  const reader = new RegistryV2Reader(folderReaderByUrl("file://" + storagePath));
+  const kindDts = Buffer.from("export declare const kind: CompiledBlockKind<{ a: number }>;\n");
+  const ref = `${kindTestKindNpmName}@1.0.0` as BlockKindReference;
+
+  try {
+    await registry.publishKind(
+      KindManifest.parse({
+        schema: "v1",
+        kind: { name: kindTestKindNpmName, version: "1.0.0" },
+        sourceHash: "0".repeat(64),
+        files: [
+          { name: "kind.d.ts", size: kindDts.length, sha256: await calculateSha256(kindDts) },
+        ],
+      }),
+      async (fileName) => {
+        if (fileName === "kind.d.ts") return kindDts;
+        throw new Error(`Unknown file: ${fileName}`);
+      },
+    );
+
+    expect(await reader.readKindFile(ref, "kind.d.ts")).toEqual(kindDts);
+    // A file the version does not have, and a version that is not published, read as absent.
+    expect(await reader.readKindFile(ref, "kind.js")).toBeUndefined();
+    expect(
+      await reader.readKindFile(`${kindTestKindNpmName}@2.0.0` as BlockKindReference, "kind.d.ts"),
+    ).toBeUndefined();
+    // The URL names the same file.
+    expect(reader.kindFileUrl(ref, "kind.d.ts")).toBe(
+      `file://${storagePath}/kinds/kindorg/kindpkg/1.0.0/kind.d.ts`,
+    );
+  } finally {
+    await fsp.rm(storagePath, { recursive: true, force: true });
+  }
+});
+
+test("getBlockHomepage reads the url a block names in its meta", async () => {
+  const storagePath = path.resolve("tmp", randomUUID().toString());
+  const registry = new BlockRegistryV2(storageByUrl("file://" + storagePath));
+  const reader = new RegistryV2Reader(folderReaderByUrl("file://" + storagePath));
+  const plain = kindImplementingManifest("1.0.0", "1.0.0");
+  const named = BlockPackManifest.parse({
+    ...kindImplementingManifest("1.1.0", "1.0.0"),
+    description: {
+      ...kindImplementingManifest("1.1.0", "1.0.0").description,
+      meta: { ...plain.description.meta, url: "https://example.com/kindblk" },
+    },
+  });
+
+  try {
+    await registry.publishPackage(plain, kindTestFileReader);
+    await registry.publishPackage(named, kindTestFileReader);
+
+    expect(await reader.getBlockHomepage(named.description.id)).toBe("https://example.com/kindblk");
+    expect(await reader.getBlockHomepage(plain.description.id)).toBeUndefined();
+  } finally {
+    await fsp.rm(storagePath, { recursive: true, force: true });
+  }
+});
+
+test("readKindFile reports an unreadable registry as a read error", async () => {
+  // A registry root that is a file: every read under it fails with ENOTDIR, not ENOENT.
+  const filePath = path.resolve("tmp", randomUUID().toString());
+  await fsp.mkdir(path.dirname(filePath), { recursive: true });
+  await fsp.writeFile(filePath, "not a folder");
+  const reader = new RegistryV2Reader(folderReaderByUrl("file://" + filePath));
+  try {
+    const read = reader.readKindFile(
+      `${kindTestKindNpmName}@1.0.0` as BlockKindReference,
+      "kind.d.ts",
+    );
+    await expect(read).rejects.toBeInstanceOf(RegistryReadError);
+    await expect(read).rejects.toThrow(/kindorg\/kindpkg\/1\.0\.0\/kind\.d\.ts.*ENOTDIR/);
+  } finally {
+    await fsp.rm(filePath, { force: true });
+  }
+});
 
 test.each([
   {

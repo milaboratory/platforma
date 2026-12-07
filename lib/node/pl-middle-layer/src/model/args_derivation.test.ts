@@ -8,6 +8,7 @@ import {
   argsFingerprint,
   derivedArgsValue,
   parseArgsDeriveResult,
+  parsePrerunArgsDeriveResult,
   readArgsErrorsField,
   argsErrorsFieldChange,
   argsErrorsOfBlock,
@@ -30,6 +31,7 @@ describe("parseArgsDeriveResult", () => {
     expect(parseArgsDeriveResult({ value: { n: 1 } })).toEqual({
       type: "runnable",
       args: { n: 1 },
+      issues: [],
     });
     expect(parseArgsDeriveResult({ error: "args() threw: no input" })).toEqual({
       type: "absent",
@@ -45,21 +47,32 @@ describe("parseArgsDeriveResult", () => {
     ).toMatchObject({ type: "absent" });
   });
 
-  test("warnings leave the args runnable", () => {
+  test("warnings leave the args runnable, and are kept as issues", () => {
     expect(parseArgsDeriveResult({ value: { n: 1 }, issues: [fewSamples] })).toEqual({
       type: "runnable",
       args: { n: 1 },
+      issues: [fewSamples],
+    });
+    expect(parseArgsDeriveResult({ value: { n: 1 }, issues: "not a list" })).toEqual({
+      type: "runnable",
+      args: { n: 1 },
+      issues: [],
     });
   });
 
-  test("errors of argsIssues block the args, warnings are left out", () => {
+  test("errors of argsIssues block the args; warnings are left out of the errors, not the issues", () => {
     expect(
       parseArgsDeriveResult({
         error: "Set a threshold",
         args: { n: 1 },
         issues: [fewSamples, missingThreshold],
       }),
-    ).toEqual({ type: "blocked", args: { n: 1 }, errors: [missingThreshold] });
+    ).toEqual({
+      type: "blocked",
+      args: { n: 1 },
+      errors: [missingThreshold],
+      issues: [fewSamples, missingThreshold],
+    });
   });
 
   test("a severity other than warning is an error", () => {
@@ -69,22 +82,28 @@ describe("parseArgsDeriveResult", () => {
         args: {},
         issues: [{ severity: "fatal", message: "Set a threshold" }],
       }),
-    ).toEqual({ type: "blocked", args: {}, errors: [missingThreshold] });
+    ).toEqual({
+      type: "blocked",
+      args: {},
+      errors: [missingThreshold],
+      issues: [missingThreshold],
+    });
   });
 
   test("issues that cannot be read, or hold no error, give way to the reported error", () => {
     const reported: ArgsIssue = { severity: "error", message: "Set a threshold; Pick a column" };
     expect(
       parseArgsDeriveResult({ error: reported.message, args: {}, issues: "not a list" }),
-    ).toEqual({ type: "blocked", args: {}, errors: [reported] });
+    ).toEqual({ type: "blocked", args: {}, errors: [reported], issues: [reported] });
     expect(parseArgsDeriveResult({ error: reported.message, args: {} })).toEqual({
       type: "blocked",
       args: {},
       errors: [reported],
+      issues: [reported],
     });
     expect(
       parseArgsDeriveResult({ error: reported.message, args: {}, issues: [fewSamples] }),
-    ).toEqual({ type: "blocked", args: {}, errors: [reported] });
+    ).toEqual({ type: "blocked", args: {}, errors: [reported], issues: [reported, fewSamples] });
   });
 
   test("refuses a result that is not an object, or whose error is not a string", () => {
@@ -255,7 +274,7 @@ describe("ProjectHelper.deriveArgsFromStorage", () => {
   test("a model without args issues whose args() succeeds has runnable args", () => {
     const derived = helper.deriveArgsFromStorage(configWith("() => ({ value: { n: 1 } })"), "{}");
 
-    expect(derived).toEqual({ type: "runnable", args: { n: 1 } });
+    expect(derived).toEqual({ type: "runnable", args: { n: 1 }, issues: [] });
     expect(argsErrorsFieldChange(undefined, derived)).toEqual({
       type: "write",
       data: recordBytes({ n: 1 }, []),
@@ -272,7 +291,12 @@ describe("ProjectHelper.deriveArgsFromStorage", () => {
       JSON.stringify({ n: 5 }),
     );
 
-    expect(derived).toEqual({ type: "blocked", args: { n: 5 }, errors: [missingThreshold] });
+    expect(derived).toEqual({
+      type: "blocked",
+      args: { n: 5 },
+      errors: [missingThreshold],
+      issues: [fewSamples, missingThreshold],
+    });
   });
 
   test("a model that fails, or returns something unreadable, gives no args", () => {
@@ -285,14 +309,105 @@ describe("ProjectHelper.deriveArgsFromStorage", () => {
   });
 });
 
+describe("parsePrerunArgsDeriveResult", () => {
+  test("reads the results of a model without args issues as before", () => {
+    expect(parsePrerunArgsDeriveResult({ value: { n: 1 } })).toEqual({
+      type: "staged",
+      args: { n: 1 },
+      issues: [],
+    });
+    expect(parsePrerunArgsDeriveResult({ error: "prerunArgs() threw: no input" })).toEqual({
+      type: "failed",
+      error: "prerunArgs() threw: no input",
+    });
+  });
+
+  test("prerun args that are undefined skip staging", () => {
+    expect(parsePrerunArgsDeriveResult({ value: undefined, issues: [] })).toEqual({
+      type: "skipped",
+      issues: [],
+    });
+    expect(parsePrerunArgsDeriveResult({})).toEqual({ type: "skipped", issues: [] });
+  });
+
+  test("errors among the issues block staging; warnings stage with the args", () => {
+    expect(
+      parsePrerunArgsDeriveResult({
+        error: "argsIssues() found errors (fallback): Set a threshold",
+        issues: [fewSamples, missingThreshold],
+      }),
+    ).toEqual({
+      type: "blocked",
+      error: "argsIssues() found errors (fallback): Set a threshold",
+      issues: [fewSamples, missingThreshold],
+    });
+    expect(parsePrerunArgsDeriveResult({ value: { n: 1 }, issues: [fewSamples] })).toEqual({
+      type: "staged",
+      args: { n: 1 },
+      issues: [fewSamples],
+    });
+  });
+
+  test("refuses a result that is not an object, or whose error is not a string", () => {
+    expect(() => parsePrerunArgsDeriveResult(null)).toThrow();
+    expect(() => parsePrerunArgsDeriveResult({ error: 1 })).toThrow();
+  });
+});
+
+describe("ProjectHelper.derivePrerunArgsDetailedFromStorage", () => {
+  const prerun = (body: string) => configWith(body, BlockStorageFacadeCallbacks.PrerunArgsDerive);
+
+  test("gives the prerun args to stage, and the plain helper gives the same args", () => {
+    const config = prerun("(storageJson) => ({ value: JSON.parse(storageJson), issues: [] })");
+    expect(helper.derivePrerunArgsDetailedFromStorage(config, '{"n":2}')).toEqual({
+      type: "staged",
+      args: { n: 2 },
+      issues: [],
+    });
+    expect(helper.derivePrerunArgsFromStorage(config, '{"n":2}')).toEqual({ n: 2 });
+  });
+
+  test("says why there is nothing to stage; the plain helper gives undefined", () => {
+    const cases = [
+      [
+        prerun("() => ({ error: 'prerunArgs() threw: Select a dataset' })"),
+        { type: "failed", error: "prerunArgs() threw: Select a dataset" },
+      ],
+      [
+        prerun(
+          "() => ({ error: 'Set a threshold', issues: [{ severity: 'error', message: 'Set a threshold' }] })",
+        ),
+        { type: "blocked", error: "Set a threshold", issues: [missingThreshold] },
+      ],
+      [prerun("() => ({ value: undefined, issues: [] })"), { type: "skipped", issues: [] }],
+    ] as const;
+    for (const [config, expected] of cases) {
+      expect(helper.derivePrerunArgsDetailedFromStorage(config, "{}")).toEqual(expected);
+      expect(helper.derivePrerunArgsFromStorage(config, "{}")).toBeUndefined();
+    }
+  });
+
+  test("a model that fails, or returns something unreadable, is a failed derivation", () => {
+    expect(
+      helper.derivePrerunArgsDetailedFromStorage(
+        prerun("() => { throw new Error('boom'); }"),
+        "{}",
+      ),
+    ).toMatchObject({ type: "failed", error: expect.stringContaining("boom") });
+    expect(helper.derivePrerunArgsDetailedFromStorage(prerun("() => 42"), "{}")).toMatchObject({
+      type: "failed",
+    });
+  });
+});
+
 // Internals
 
 function runnable(args: unknown): DerivedArgs {
-  return { type: "runnable", args };
+  return { type: "runnable", args, issues: [] };
 }
 
 function blocked(args: unknown, errors: ArgsIssue[]): DerivedArgs {
-  return { type: "blocked", args, errors };
+  return { type: "blocked", args, errors, issues: errors };
 }
 
 function recordBytes(args: unknown, errors: ArgsIssue[]): Uint8Array {
@@ -308,8 +423,10 @@ function absent(): DerivedArgs {
  * A block config whose model code registers `body` as its __pl_args_derive callback, the way the
  * SDK registers callbacks inside a real bundle.
  */
-function configWith(body: string): BlockConfig {
-  const handle = BlockStorageFacadeCallbacks.ArgsDerive;
+function configWith(
+  body: string,
+  handle: string = BlockStorageFacadeCallbacks.ArgsDerive,
+): BlockConfig {
   return {
     configVersion: 4,
     modelAPIVersion: 2,

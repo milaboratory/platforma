@@ -1,5 +1,59 @@
 # @milaboratories/pl-tree
 
+## 1.18.16
+
+### Patch Changes
+
+- @milaboratories/pl-client@3.28.5
+- @milaboratories/pl-errors@1.5.3
+
+## 1.18.15
+
+### Patch Changes
+
+- Updated dependencies [6ed24dc]
+  - @milaboratories/pl-client@3.28.4
+  - @milaboratories/pl-errors@1.5.2
+
+## 1.18.14
+
+### Patch Changes
+
+- Updated dependencies [337792c]
+  - @milaboratories/pl-client@3.28.3
+  - @milaboratories/computable@2.9.10
+  - @milaboratories/pl-errors@1.5.1
+  - @milaboratories/ts-helpers@1.9.1
+
+## 1.18.13
+
+### Patch Changes
+
+- Updated dependencies [d71bf58]
+  - @milaboratories/pl-errors@1.5.0
+
+## 1.18.12
+
+### Patch Changes
+
+- @milaboratories/pl-client@3.28.2
+- @milaboratories/pl-errors@1.4.73
+
+## 1.18.11
+
+### Patch Changes
+
+- @milaboratories/pl-client@3.28.1
+- @milaboratories/pl-errors@1.4.72
+
+## 1.18.10
+
+### Patch Changes
+
+- Updated dependencies [2bcfded]
+  - @milaboratories/pl-client@3.28.0
+  - @milaboratories/pl-errors@1.4.71
+
 ## 1.18.9
 
 ### Patch Changes

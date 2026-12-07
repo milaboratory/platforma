@@ -1,6 +1,6 @@
 {
   "name": "@milaboratories/pl-mcp-server",
-  "version": "51.0.0",
+  "version": "58.0.0",
   "description": "MCP server for Platforma Desktop",
   "keywords": [],
   "license": "UNLICENSED",
@@ -30,17 +30,21 @@
     "fmt": "ts-builder format"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "catalog:",
+    "@milaboratories/helpers": "workspace:*",
+    "@milaboratories/pl-model-common": "workspace:*",
+    "@modelcontextprotocol/node": "catalog:",
+    "@modelcontextprotocol/server": "catalog:",
+    "es-toolkit": "catalog:",
     "quickjs-emscripten": "catalog:",
-    "zod": "catalog:"
+    "zod": "catalog:zod4"
   },
   "devDependencies": {
     "@milaboratories/build-configs": "workspace:*",
     "@milaboratories/pl-errors": "workspace:*",
     "@milaboratories/pl-middle-layer": "workspace:*",
-    "@milaboratories/pl-model-common": "workspace:*",
     "@milaboratories/ts-builder": "workspace:*",
     "@milaboratories/ts-configs": "workspace:*",
+    "@modelcontextprotocol/client": "catalog:",
     "@platforma-sdk/model": "workspace:*",
     "@types/node": "catalog:",
     "@vitest/coverage-istanbul": "catalog:",
@@ -49,8 +53,8 @@
     "vitest": "catalog:"
   },
   "peerDependencies": {
-    "@milaboratories/pl-middle-layer": ">=2.8.7",
-    "@platforma-sdk/model": ">=1.94.0"
+    "@milaboratories/pl-middle-layer": ">=2.14.0",
+    "@platforma-sdk/model": ">=1.98.0"
   },
   "engines": {
     "node": ">=24"
