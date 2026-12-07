@@ -21,6 +21,8 @@ jobs:
     env:
       PL_ADDRESS: http://127.0.0.1:6345
       PL_ROOT: ${{ github.workspace }}/../pl-localfs-docker
+      # Turbo replays the test result that the PR run of this job saved; the local runner job in `_test.yaml` has another key.
+      TEST_CACHE_CRUTCH: localfs-docker
     steps:
       - name: Generate GitHub App token
         id: app-token
@@ -124,7 +126,7 @@ jobs:
           PL_DOCKER_REGISTRY: containers.pl-open.science/milaboratories/pl-containers
           PL_DOCKER_REGISTRY_PUSH_TO: quay.io/milaboratories/pl-containers
         run: |
-          pnpm run pl_team:test --force \
+          pnpm run pl_team:test \
             --filter=@platforma-sdk/workflow-tengo-tests \
             --filter=@platforma-sdk/workflow-tengo-exec-tests \
             --filter=@platforma-sdk/workflow-tengo-ptabler-tests \
