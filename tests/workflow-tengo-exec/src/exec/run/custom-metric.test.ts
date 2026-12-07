@@ -1,7 +1,10 @@
 import { Pl } from "@milaboratories/pl-middle-layer";
 import { tplTest } from "@platforma-sdk/test";
 import { randomUUID } from "node:crypto";
-import * as env from "../env";
+import * as env from "../../env";
+
+// pl 1.45.3 has no RunCommand v3 fallback plans.
+const ON_LEGACY_BACKEND = process.env.PL_TEST_LEGACY_BACKEND === "1";
 
 /**
  * Custom metrics (exec.formula.customMetric, MILAB-6912) against a live backend: a template
@@ -62,11 +65,12 @@ const cases = [
     ram: 512 * MIB + FIXTURE_NEWLINES * MIB,
     cpu: 1,
     plans: ["root", "sized"],
+    needsFallbackPlans: true,
   },
 ] as const;
 
 for (const tc of cases) {
-  tplTest.concurrent(
+  tplTest.concurrent.skipIf(ON_LEGACY_BACKEND && "needsFallbackPlans" in tc)(
     `custom metric (${tc.mode}): ${tc.desc}`,
     async ({ helper, expect, driverKit }) => {
       const handle = await fixtureHandle(driverKit);
