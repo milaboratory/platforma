@@ -37,10 +37,14 @@ jobs:
     uses: ./.github/workflows/_test.yaml
     secrets: inherit
 
+  test-localfs-docker:
+    uses: ./.github/workflows/_test-localfs-docker.yaml
+    secrets: inherit
+
   # The one required check of the branch protection. Every check job MUST be in `needs`.
   quality-gate:
     if: ${{ always() }}
-    needs: [init, check-changesets, check-pnpm-consistency, test]
+    needs: [init, check-changesets, check-pnpm-consistency, test, test-localfs-docker]
     runs-on: hz-ubuntu-dind
     steps:
       - name: Require every check to pass
