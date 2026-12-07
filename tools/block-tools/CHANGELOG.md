@@ -1,5 +1,12 @@
 # @platforma-sdk/block-tools
 
+## 2.24.2
+
+### Patch Changes
+
+- Updated dependencies [8cc883f]
+  - @platforma-sdk/package-builder-lib@1.7.2
+
 ## 2.24.1
 
 ### Patch Changes
