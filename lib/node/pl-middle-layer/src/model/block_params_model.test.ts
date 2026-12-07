@@ -5,7 +5,12 @@ import { ModelAPIVersionMismatchError } from "@milaboratories/pl-errors";
 import type { BlockConfig } from "@platforma-sdk/model";
 import { BlockStorageFacadeCallbacks } from "@platforma-sdk/model";
 import { ProjectHelper } from "./project_helper";
-import { blockParamsCapabilities, blockParamsModel } from "./block_params_model";
+import {
+  blockParamsCapabilities,
+  blockParamsModel,
+  blockParamsModelOf,
+  storedBlockData,
+} from "./block_params_model";
 
 /**
  * `blockParamsModel` — `init(params)` and `templateParams(data)` of a block's model, run in the
@@ -190,6 +195,7 @@ describe("blockParamsModel", () => {
     expect(() => blockParamsModel(helper, blockId, V1_CONFIG)).toThrow(
       ModelAPIVersionMismatchError,
     );
+    expect(blockParamsModelOf(helper, V1_CONFIG)).toBeUndefined();
   });
 });
 
@@ -214,5 +220,32 @@ describe("blockParamsCapabilities", () => {
 
   test("a model on block API 1 has none", () => {
     expect(blockParamsCapabilities(V1_CONFIG)).toBeUndefined();
+  });
+});
+
+describe("storedBlockData", () => {
+  const DATA = { threshold: 1, view: { sort: "asc" } };
+
+  test("reads the data and its version out of a block storage", () => {
+    const storage = {
+      __pl_a7f3e2b9__: "v1",
+      __dataVersion: "v2",
+      __data: DATA,
+      __pluginRegistry: {},
+      __plugins: {},
+    };
+    expect(storedBlockData(JSON.stringify(storage))).toEqual({ dataVersion: "v2", data: DATA });
+    expect(storedBlockData(JSON.stringify({ ...storage, __dataVersion: 1 }))).toEqual({
+      dataVersion: 1,
+      data: DATA,
+    });
+  });
+
+  test("storage in another format is the data itself, with no version", () => {
+    expect(storedBlockData(JSON.stringify({ args: {} }))).toEqual({
+      dataVersion: undefined,
+      data: { args: {} },
+    });
+    expect(storedBlockData(undefined)).toEqual({ dataVersion: undefined, data: undefined });
   });
 });

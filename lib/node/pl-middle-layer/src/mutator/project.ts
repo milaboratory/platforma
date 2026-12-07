@@ -100,7 +100,7 @@ import { exportProjectAsTemplateV1 } from "../model/template_serializer";
 import type { TemplateParamsResult } from "../model/template_export";
 import { getDebugFlags } from "../debug";
 import type { BlockPackInfo } from "../model/block_pack";
-import { storedBlockData, type StoredDataVersion } from "../model/block_params_put";
+import { storedBlockData, type StoredDataVersion } from "../model/block_params_model";
 
 type FieldStatus = "NotReady" | "Ready" | "Error";
 

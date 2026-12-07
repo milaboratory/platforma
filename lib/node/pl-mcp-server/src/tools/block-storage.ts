@@ -1,7 +1,7 @@
-import { isDeepStrictEqual } from "node:util";
 import type { PluginHandle, PluginName } from "@platforma-sdk/model";
 import { isBlockStorage, normalizeBlockStorage } from "@platforma-sdk/model";
 import { isPlainObject } from "@milaboratories/helpers";
+import { forEachDifference, ownValue } from "@milaboratories/pl-middle-layer";
 import { importsOf, type ImportsSummary } from "./imports";
 import { outputsView, type OutputsView } from "./tokens";
 import { jsonChars } from "./value-outline";
@@ -66,14 +66,6 @@ export function readStorageView(rawStorage: unknown): StorageView {
     }),
   );
   return { dataVersion: dataVersionOf(rawStorage), data: storage.__data, plugins };
-}
-
-/**
- * `obj[key]` when `key` is a key of `obj` itself; `undefined` for a key it only inherits
- * (`toString`, `constructor`, `__proto__`), so a name an agent gives never finds one of those.
- */
-export function ownValue(obj: Record<string, unknown>, key: string): unknown {
-  return Object.hasOwn(obj, key) ? obj[key] : undefined;
 }
 
 /** The plugin `handle` of a block's storage; `undefined` when the block registers no such plugin. */
@@ -148,14 +140,6 @@ export type ValueDiff = {
   moreChanges?: number;
 };
 
-const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
-
-/** The path of `key` under `path`, in the form of {@link ValueChange.path}. */
-export function childPath(path: string, key: string): string {
-  if (IDENTIFIER.test(key)) return path === "" ? key : `${path}.${key}`;
-  return `${path}[${JSON.stringify(key)}]`;
-}
-
 function small(value: unknown): unknown {
   const chars = jsonChars(value);
   return chars <= CHANGE_VALUE_CHARS ? value : { chars };
@@ -168,28 +152,11 @@ function small(value: unknown): unknown {
 export function diffValues(before: unknown, after: unknown, limit = MAX_CHANGES): ValueDiff {
   const changes: ValueChange[] = [];
   let more = 0;
-  const push = (change: ValueChange) => {
-    if (changes.length < limit) changes.push({ ...change, path: change.path || "(root)" });
-    else more++;
-  };
-
-  function walk(path: string, a: unknown, b: unknown): void {
-    if (isDeepStrictEqual(a, b)) return;
-    if (a === undefined) return push({ path, op: "add", to: small(b) });
-    if (b === undefined) return push({ path, op: "remove", from: small(a) });
-    if (Array.isArray(a) && Array.isArray(b)) {
-      for (let i = 0; i < Math.max(a.length, b.length); i++)
-        walk(`${path}[${i}]`, i < a.length ? a[i] : undefined, i < b.length ? b[i] : undefined);
-      return;
-    }
-    if (isPlainObject(a) && isPlainObject(b)) {
-      const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
-      for (const key of keys) walk(childPath(path, key), ownValue(a, key), ownValue(b, key));
-      return;
-    }
-    push({ path, op: "replace", from: small(a), to: small(b) });
-  }
-
-  walk("", before, after);
+  forEachDifference(before, after, (path, a, b) => {
+    if (changes.length >= limit) more++;
+    else if (a === undefined) changes.push({ path, op: "add", to: small(b) });
+    else if (b === undefined) changes.push({ path, op: "remove", from: small(a) });
+    else changes.push({ path, op: "replace", from: small(a), to: small(b) });
+  });
   return more > 0 ? { changes, moreChanges: more } : { changes };
 }

@@ -481,8 +481,9 @@ export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext
         "params, its data waits for a " +
         "migration, the block rejects the params, the new params change a part of the data that " +
         "also holds other changes, or the new data would not give the params back; the error " +
-        "names the paths. set_block_data writes the data directly then. Keys the kind accepts " +
-        "but its params leave out are written too and do not show in get_block_params " +
+        "names the paths. set_block_data writes the data directly then. Refused too when the " +
+        "block's data was migrated meanwhile: read the params again and send them again. " +
+        "Keys the kind accepts but its params leave out are written too and do not show in get_block_params " +
         "afterwards: file handles (from get_file_handles), per-sample values, resource " +
         "settings. Give files here when the kind accepts them; set_block_data only when it " +
         "does not. A file handle the current data does not hold yet must check out (a local " +

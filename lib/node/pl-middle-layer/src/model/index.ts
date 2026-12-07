@@ -6,17 +6,13 @@ export type {
 } from "./args_derivation";
 export { type ProjectId, type ProjectListEntry, type ProjectField } from "./project_model";
 export type {
-  BlockParamsCapabilities,
-  BlockParamsModel,
-  VersionedBlockData,
-} from "./block_params_model";
-export type {
   BlockParamsRefusal,
   BlockParamsRefusalCode,
   NewBlockParams,
   SetBlockParamsResult,
-  StoredDataVersion,
-} from "./block_params_put";
+} from "./set_block_params";
+// The paths the params write names, in the one form the tools that report changed paths use too.
+export { childPath, forEachDifference, ownValue } from "./value_paths";
 
 export {
   ProjectMetaKey,

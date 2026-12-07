@@ -464,7 +464,6 @@ describe("set_block_params", () => {
       kind: "refused",
       code: "merge-conflict",
       message: "The new params change parts of the block's data …: preset.name.",
-      paths: ["preset.name"],
     });
     expect(conflict).toContain("preset.name. Nothing was changed.");
     expect(conflict).toContain("set_block_data");
@@ -484,6 +483,15 @@ describe("set_block_params", () => {
     });
     expect(moved).toContain("from version v2 to v3");
     expect(moved).toContain("read the params again with get_block_params");
+
+    const notObject = await refusedWith({
+      kind: "refused",
+      code: "data-not-object",
+      message: "The current data is an object; the new data must be an object too.",
+    });
+    expect(notObject).toContain(
+      "The current data is an object; the new data must be an object too. Nothing was changed.",
+    );
   });
 
   test("a block on block API 1 gets the shared error before the middle layer is asked", async () => {

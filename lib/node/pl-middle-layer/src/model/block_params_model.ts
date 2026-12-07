@@ -15,6 +15,34 @@ export type VersionedBlockData = {
 };
 
 /**
+ * The version of a block's data as stored: a string; a number in storage written by early SDK
+ * releases; none for storage not in the block storage format (a block that has written none yet).
+ */
+export type StoredDataVersion = string | number | undefined;
+
+/** A block's data and its version as stored. */
+export type StoredBlockData = {
+  dataVersion: StoredDataVersion;
+  data: unknown;
+};
+
+/**
+ * The data and data version of a block's storage given as JSON text, read without running the
+ * block's model. Storage in another format is read as the data itself, with no version, as the
+ * SDK reads it.
+ */
+export function storedBlockData(storageJson: string | undefined): StoredBlockData {
+  if (storageJson === undefined) return { dataVersion: undefined, data: undefined };
+  const storage: unknown = JSON.parse(storageJson);
+  if (!isBlockStorage(storage)) return { dataVersion: undefined, data: storage };
+  const version: unknown = storage.__dataVersion;
+  return {
+    dataVersion: typeof version === "string" || typeof version === "number" ? version : undefined,
+    data: storage.__data,
+  };
+}
+
+/**
  * What a block's model can do with its kind's params: which of the params callbacks it has. Only a
  * model on the storage facade (BlockModelV3) has any.
  */
@@ -100,13 +128,26 @@ export function blockParamsModel(
   blockId: string,
   config: BlockConfig,
 ): BlockParamsModel {
-  const capabilities = blockParamsCapabilities(config);
-  if (capabilities === undefined)
+  const model = blockParamsModelOf(helper, config);
+  if (model === undefined)
     throw new ModelAPIVersionMismatchError(
       blockId,
       BLOCK_STORAGE_FACADE_VERSION,
       config.modelAPIVersion,
     );
+  return model;
+}
+
+/**
+ * The {@link BlockParamsModel} of model `config`, or `undefined` for a model not on the storage
+ * facade (BlockModelV3), which has no params at all.
+ */
+export function blockParamsModelOf(
+  helper: ProjectHelper,
+  config: BlockConfig,
+): BlockParamsModel | undefined {
+  const capabilities = blockParamsCapabilities(config);
+  if (capabilities === undefined) return undefined;
   const initialStorage = (params: unknown, blockIds: ReadonlyMap<string, string>) =>
     helper.getInitialStorageFromParamsInVM(config, params, blockIds);
   return {

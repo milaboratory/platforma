@@ -1,17 +1,15 @@
 import { describe, expect, test } from "vitest";
 import { isPlainObject } from "@milaboratories/helpers";
-import type { BlockParamsModel, VersionedBlockData } from "./block_params_model";
+import type { BlockParamsModel, StoredDataVersion, VersionedBlockData } from "./block_params_model";
 import {
-  putParamsOntoBlock,
-  storedBlockData,
+  setBlockParams,
   type BlockParamsRefusal,
   type NewBlockParams,
   type SetBlockParamsResult,
-  type StoredDataVersion,
-} from "./block_params_put";
+} from "./set_block_params";
 
 /**
- * `putParamsOntoBlock` over a hand-written model of a test block: the choice between the block's
+ * `setBlockParams` over a hand-written model of a test block: the choice between the block's
  * `applyParams` and the merge, the check that the new data gives the params back, and the write at
  * the data version the new data was computed for. The merge itself is `params_merge.test.ts`.
  */
@@ -171,7 +169,7 @@ async function put(
   const writes: unknown[] = [];
   let transactions = 0;
   const dataVersion = "dataVersion" in options ? options.dataVersion : "v2";
-  const result = await putParamsOntoBlock({
+  const result = await setBlockParams({
     blockId: "b1",
     model: options.model ?? mergingModel,
     stored: { dataVersion, data: current },
@@ -193,7 +191,7 @@ function refusal(result: SetBlockParamsResult): BlockParamsRefusal {
   return result;
 }
 
-describe("putParamsOntoBlock without applyParams", () => {
+describe("setBlockParams without applyParams", () => {
   test("writes what the params changed and keeps the rest", async () => {
     const p1 = {
       ...templateParams(data()),
@@ -268,7 +266,6 @@ describe("putParamsOntoBlock without applyParams", () => {
       params: { ...templateParams(ours), preset: { type: "name", name: "other" } },
     });
     expect(refusal(result)).toMatchObject({ code: "merge-conflict" });
-    expect(refusal(result).paths).toContain("preset.name");
     expect(refusal(result).message).toContain("preset.name");
     expect(writes).toEqual([]);
   });
@@ -280,8 +277,10 @@ describe("putParamsOntoBlock without applyParams", () => {
     const { result, writes } = await put(ours, {
       params: { ...templateParams(ours), preset: { type: "name", name: "default" } },
     });
-    expect(refusal(result)).toMatchObject({ code: "merge-not-given-back", paths: ["preset"] });
-    expect(refusal(result).message).toContain("would not give these params back");
+    expect(refusal(result)).toMatchObject({ code: "merge-not-given-back" });
+    expect(refusal(result).message).toContain(
+      "would not give these params back; they differ at preset.",
+    );
     expect(writes).toEqual([]);
   });
 
@@ -317,7 +316,7 @@ describe("putParamsOntoBlock without applyParams", () => {
   });
 });
 
-describe("putParamsOntoBlock with applyParams", () => {
+describe("setBlockParams with applyParams", () => {
   test("the block puts the params onto its data and keeps the rest", async () => {
     const ours = data({ memGB: 4, view: { sort: "desc" } });
     const { model, calls } = applyingModel();
@@ -349,8 +348,9 @@ describe("putParamsOntoBlock with applyParams", () => {
       { params: { ...templateParams(ours), threshold: 9 } },
       { model },
     );
-    expect(refusal(result)).toMatchObject({ code: "apply-not-given-back", paths: ["threshold"] });
+    expect(refusal(result)).toMatchObject({ code: "apply-not-given-back" });
     expect(refusal(result).message).toContain("applyParams does not give its params back");
+    expect(refusal(result).message).toContain("at threshold.");
     expect(writes).toEqual([]);
   });
 
@@ -381,6 +381,27 @@ describe("putParamsOntoBlock with applyParams", () => {
     expect(writes).toEqual([]);
   });
 
+  test("new data that is no object where the current data is one is refused", async () => {
+    const { model } = applyingModel();
+    const scalar: BlockParamsModel = {
+      ...model,
+      applyParams: () => ({ value: { dataVersion: "v2", data: 1 } }),
+    };
+    const { result, writes } = await put(
+      data(),
+      { params: templateParams(data()) },
+      {
+        model: scalar,
+      },
+    );
+    expect(refusal(result)).toEqual({
+      kind: "refused",
+      code: "data-not-object",
+      message: "The current data is an object; the new data must be an object too.",
+    });
+    expect(writes).toEqual([]);
+  });
+
   test("the write the merge refuses is served by a block that applies params", async () => {
     const ours = data({ preset: { type: "file", file: "preset.json" } });
     const params = { ...templateParams(ours), preset: { type: "name", name: "other" } };
@@ -393,7 +414,7 @@ describe("putParamsOntoBlock with applyParams", () => {
   });
 });
 
-describe("putParamsOntoBlock writes", () => {
+describe("setBlockParams writes", () => {
   test("data whose version changed since it was read is refused; nothing is written", async () => {
     const { result, writes, transactions } = await put(
       data(),
@@ -408,7 +429,7 @@ describe("putParamsOntoBlock writes", () => {
 
   test("the check sees the current and the new data before the write", async () => {
     const events: unknown[] = [];
-    const result = await putParamsOntoBlock({
+    const result = await setBlockParams({
       blockId: "b1",
       model: mergingModel,
       stored: { dataVersion: "v2", data: data() },
@@ -427,7 +448,7 @@ describe("putParamsOntoBlock writes", () => {
 
   test("an error the check throws propagates; nothing is written", async () => {
     let transactions = 0;
-    const outcome = putParamsOntoBlock({
+    const outcome = setBlockParams({
       blockId: "b1",
       model: mergingModel,
       stored: { dataVersion: "v2", data: data() },
@@ -442,30 +463,5 @@ describe("putParamsOntoBlock writes", () => {
     });
     await expect(outcome).rejects.toThrow("a handle does not check out");
     expect(transactions).toBe(0);
-  });
-});
-
-describe("storedBlockData", () => {
-  test("reads the data and its version out of a block storage", () => {
-    const storage = {
-      __pl_a7f3e2b9__: "v1",
-      __dataVersion: "v2",
-      __data: data(),
-      __pluginRegistry: {},
-      __plugins: {},
-    };
-    expect(storedBlockData(JSON.stringify(storage))).toEqual({ dataVersion: "v2", data: data() });
-    expect(storedBlockData(JSON.stringify({ ...storage, __dataVersion: 1 }))).toEqual({
-      dataVersion: 1,
-      data: data(),
-    });
-  });
-
-  test("storage in another format is the data itself, with no version", () => {
-    expect(storedBlockData(JSON.stringify({ args: {} }))).toEqual({
-      dataVersion: undefined,
-      data: { args: {} },
-    });
-    expect(storedBlockData(undefined)).toEqual({ dataVersion: undefined, data: undefined });
   });
 });

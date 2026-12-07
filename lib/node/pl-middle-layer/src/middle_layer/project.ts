@@ -104,13 +104,12 @@ import canonicalize from "canonicalize";
 import type { ProjectOverviewLight } from "./project_overview_light";
 import { projectOverviewLight } from "./project_overview_light";
 import { applyProjectMigrations } from "../mutator/migration";
-import { blockParamsModel } from "../model/block_params_model";
+import { blockParamsModel, storedBlockData } from "../model/block_params_model";
 import {
-  putParamsOntoBlock,
-  storedBlockData,
+  setBlockParams,
   type NewBlockParams,
   type SetBlockParamsResult,
-} from "../model/block_params_put";
+} from "../model/set_block_params";
 import { constructBlockContextArgsOnly } from "./block_ctx";
 import { cacheBlockPackTemplate } from "../mutator/template/template_cache";
 import { throwIfMissingServerCapabilities } from "../mutator/block-pack/required_capabilities";
@@ -890,11 +889,14 @@ export class Project {
    * itself; for any other block the data its model builds from the new params is merged into the
    * current data, so what the params do not drive (view state) stays. The new data must give the
    * new params back; the stored data must still be at the version the new data was computed for
-   * when it is written. See {@link putParamsOntoBlock}.
+   * when it is written. See `setBlockParams` of `model/set_block_params.ts`.
    *
    * The block's model runs outside the write transaction, on the block as the project tree holds
    * it. A change of the block's data written in between, at the same data version, is
-   * overwritten: the last writer wins.
+   * overwritten: the last writer wins. The block pack needs no comparison in the transaction: a
+   * pack change that changes the data model migrates the data, so its version changes, and the
+   * transaction re-derives the args with the config of the pack it holds. After a
+   * `data-version-changed` refusal the project tree is refreshed, so a retry reads the new data.
    *
    * @returns written, or unchanged when the new data equals the current data (nothing is written
    *   then); or refused with a code and a message, nothing written
@@ -907,7 +909,7 @@ export class Project {
     ops: SetBlockParamsOps = {},
   ): Promise<SetBlockParamsResult> {
     const { config, storageJson } = await this.readBlock(blockId);
-    const result = await putParamsOntoBlock({
+    const result = await setBlockParams({
       blockId,
       model: blockParamsModel(this.env.projectHelper, blockId, config),
       stored: storedBlockData(storageJson),
@@ -934,7 +936,9 @@ export class Project {
           { name: "setBlockParams", lockId: this.projectLockId },
         ),
     });
-    if (result.kind === "written" && !result.unchanged) await this.refreshAfterWrite();
+    const wrote = result.kind === "written" && !result.unchanged;
+    const stale = result.kind === "refused" && result.code === "data-version-changed";
+    if (wrote || stale) await this.refreshAfterWrite();
     return result;
   }
 

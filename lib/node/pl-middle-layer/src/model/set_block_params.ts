@@ -1,35 +1,13 @@
 import { isDeepStrictEqual } from "node:util";
-import { isBlockStorage } from "@platforma-sdk/model";
-import type { BlockParamsModel, VersionedBlockData } from "./block_params_model";
-import { differingPaths, mergeThreeWay } from "./params_merge";
-
-/**
- * The version of a block's data as stored: a string; a number in storage written by early SDK
- * releases; none for storage not in the block storage format (a block that has written none yet).
- */
-export type StoredDataVersion = string | number | undefined;
-
-/** A block's data and its version as stored. */
-export type StoredBlockData = {
-  dataVersion: StoredDataVersion;
-  data: unknown;
-};
-
-/**
- * The data and data version of a block's storage given as JSON text, read without running the
- * block's model. Storage in another format is read as the data itself, with no version, as the
- * SDK reads it.
- */
-export function storedBlockData(storageJson: string | undefined): StoredBlockData {
-  if (storageJson === undefined) return { dataVersion: undefined, data: undefined };
-  const storage: unknown = JSON.parse(storageJson);
-  if (!isBlockStorage(storage)) return { dataVersion: undefined, data: storage };
-  const version: unknown = storage.__dataVersion;
-  return {
-    dataVersion: typeof version === "string" || typeof version === "number" ? version : undefined,
-    data: storage.__data,
-  };
-}
+import { isPlainObject } from "@milaboratories/helpers";
+import type {
+  BlockParamsModel,
+  StoredBlockData,
+  StoredDataVersion,
+  VersionedBlockData,
+} from "./block_params_model";
+import { mergeThreeWay } from "./params_merge";
+import { forEachDifference } from "./value_paths";
 
 /** The new params of a block: given whole, or computed from its current params. */
 export type NewBlockParams =
@@ -58,6 +36,8 @@ export type BlockParamsRefusalCode =
   | "data-awaits-migration"
   /** The kind rejects the new params (block without `applyParams`). */
   | "params-rejected"
+  /** The current data is an object and the new data is not. */
+  | "data-not-object"
   /** The new params change parts of the data that also hold changes the params do not describe. */
   | "merge-conflict"
   /** The merged data would not give the new params back. */
@@ -77,10 +57,8 @@ export type BlockParamsRefusalCode =
 export type BlockParamsRefusal = {
   kind: "refused";
   code: BlockParamsRefusalCode;
-  /** What was refused and why, naming the paths. */
+  /** What was refused and why, naming the paths it is about. */
   message: string;
-  /** The paths in the data or the params the refusal is about, all of them. */
-  paths?: string[];
 };
 
 /** What putting params onto a block did. */
@@ -100,8 +78,8 @@ export type BlockDataInTransaction = {
   write(data: unknown): void;
 };
 
-/** The arguments of {@link putParamsOntoBlock}. */
-export type PutParamsArgs = {
+/** The arguments of {@link setBlockParams}. */
+export type SetBlockParamsArgs = {
   blockId: string;
   /** The model of the block's current pack. */
   model: BlockParamsModel;
@@ -126,15 +104,19 @@ export type PutParamsArgs = {
  * the version the new data was computed for: a block pack migration landing in between is refused
  * with `data-version-changed`. A change of the data at the same version in between is overwritten:
  * the last writer wins.
+ *
+ * The block pack needs no comparison in the transaction: a pack change that changes the data
+ * model migrates the data, so its version changes, and the transaction re-derives the args from
+ * the written data with the config of the pack it holds.
  */
-export async function putParamsOntoBlock({
+export async function setBlockParams({
   blockId,
   model,
   stored,
   params,
   check,
   transact,
-}: PutParamsArgs): Promise<SetBlockParamsResult> {
+}: SetBlockParamsArgs): Promise<SetBlockParamsResult> {
   const computed = await paramsOntoData(model, blockId, stored, params);
   if (computed.kind === "refused") return computed;
   const next = computed.data;
@@ -153,7 +135,7 @@ export async function putParamsOntoBlock({
   });
 }
 
-/** The most paths a refusal message names; the refusal's `paths` has all of them. */
+/** The most paths a refusal message names. */
 const MAX_NAMED_PATHS = 20;
 
 /**
@@ -162,7 +144,8 @@ const MAX_NAMED_PATHS = 20;
  * itself. For any other block the new data is a three-way merge ({@link mergeThreeWay}): base
  * `init(p0)` from the current params `p0 = templateParams(data)`, theirs `init(p1)` from the new
  * params, ours the current data. Either way the new data must give back the params `init(p1)`
- * gives: params put onto any data project back as they do onto the defaults. Nothing is written.
+ * gives: params put onto any data project back as they do onto the defaults; and data that is an
+ * object must stay one. Nothing is written.
  */
 export async function paramsOntoData(
   model: BlockParamsModel,
@@ -227,20 +210,20 @@ export async function paramsOntoData(
       "merge-conflict",
       "The new params change parts of the block's data that also hold changes the params do " +
         `not describe: ${named(conflicts)}.`,
-      conflicts,
     );
 
   // The merged data must give back what the new params alone give: otherwise the merge kept
   // something of the current data that overrides the new params.
   const next = { dataVersion, data: merged };
-  const refused = givesParamsBack(model, theirs.value, next, (paths) =>
-    refuse(
-      "merge-not-given-back",
-      "The block's data merged with the new params would not give these params back; they " +
-        `differ at ${named(paths)}.`,
-      paths,
-    ),
-  );
+  const refused =
+    staysObject(current, next) ??
+    givesParamsBack(model, theirs.value, next, (paths) =>
+      refuse(
+        "merge-not-given-back",
+        "The block's data merged with the new params would not give these params back; they " +
+          `differ at ${named(paths)}.`,
+      ),
+    );
   if (refused !== undefined) return refused;
 
   return { kind: "data", data: next };
@@ -271,17 +254,27 @@ function appliedParams(
       "params-not-built",
       `The block's model cannot build its data from these params: ${theirs.error.message}.`,
     );
-  const refused = givesParamsBack(model, theirs.value, next.value, (paths) =>
-    refuse(
-      "apply-not-given-back",
-      "The block's applyParams does not give its params back: the data it builds from the " +
-        `current data and these params gives other params than these, at ${named(paths)}.`,
-      paths,
-    ),
-  );
+  const refused =
+    staysObject(current, next.value) ??
+    givesParamsBack(model, theirs.value, next.value, (paths) =>
+      refuse(
+        "apply-not-given-back",
+        "The block's applyParams does not give its params back: the data it builds from the " +
+          `current data and these params gives other params than these, at ${named(paths)}.`,
+      ),
+    );
   if (refused !== undefined) return refused;
 
   return { kind: "data", data: next.value };
+}
+
+/** Nothing when `current` is no object or `next` is one too; otherwise the refusal. */
+function staysObject(current: unknown, next: VersionedBlockData): BlockParamsRefusal | undefined {
+  if (!isPlainObject(current) || isPlainObject(next.data)) return undefined;
+  return refuse(
+    "data-not-object",
+    "The current data is an object; the new data must be an object too.",
+  );
 }
 
 /**
@@ -303,17 +296,14 @@ function givesParamsBack(
       "The block's model could not derive params from the new data: " +
         `${(wanted.error ?? got.error)?.message}.`,
     );
-  if (!isDeepStrictEqual(wanted.value, got.value))
-    return differ(differingPaths(wanted.value, got.value));
-  return undefined;
+  if (isDeepStrictEqual(wanted.value, got.value)) return undefined;
+  const paths: string[] = [];
+  forEachDifference(wanted.value, got.value, (path) => paths.push(path));
+  return differ(paths);
 }
 
-function refuse(
-  code: BlockParamsRefusalCode,
-  message: string,
-  paths?: string[],
-): BlockParamsRefusal {
-  return { kind: "refused", code, message, ...(paths !== undefined ? { paths } : {}) };
+function refuse(code: BlockParamsRefusalCode, message: string): BlockParamsRefusal {
+  return { kind: "refused", code, message };
 }
 
 /** The first {@link MAX_NAMED_PATHS} of `paths`, and how many more there are. */

@@ -17,6 +17,7 @@ import * as fsp from "node:fs/promises";
 import * as path from "node:path";
 import { z } from "zod";
 import { clamp, isPlainObject, trimChars } from "@milaboratories/helpers";
+import { childPath } from "@milaboratories/pl-middle-layer";
 import { projectIdInput } from "./ids";
 import { isImportHandle } from "./imports";
 import { expressionTimeoutText, safeEval, SandboxError, TIMEOUT } from "./sandbox";
@@ -549,8 +550,6 @@ async function resolveSource(
 /** One import handle in a value, with its JSON path. */
 export type FoundHandle = { path: string; handle: ImportFileHandle };
 
-const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
-
 /** Every import handle in `value`, with its path (`a.b[2]`, `(root)` for the value itself). */
 export function importHandlesIn(value: unknown): FoundHandle[] {
   const found: FoundHandle[] = [];
@@ -558,11 +557,7 @@ export function importHandlesIn(value: unknown): FoundHandle[] {
     if (isImportHandle(v)) found.push({ path: p || "(root)", handle: v });
     else if (Array.isArray(v)) v.forEach((item, i) => walk(item, `${p}[${i}]`));
     else if (isPlainObject(v))
-      for (const [k, item] of Object.entries(v))
-        walk(
-          item,
-          IDENTIFIER.test(k) ? (p === "" ? k : `${p}.${k}`) : `${p}[${JSON.stringify(k)}]`,
-        );
+      for (const [k, item] of Object.entries(v)) walk(item, childPath(p, k));
   };
   walk(value, "");
   return found;

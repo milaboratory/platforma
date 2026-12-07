@@ -29,7 +29,7 @@ import {
 } from "@milaboratories/pl-model-common";
 import { z } from "zod";
 import { clamp, isPlainObject } from "@milaboratories/helpers";
-import { ownValue } from "./block-storage";
+import { ownValue } from "@milaboratories/pl-middle-layer";
 import {
   blockIdInput,
   columnIdFromAgent,
