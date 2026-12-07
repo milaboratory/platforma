@@ -1,7 +1,8 @@
-import { BLOCK_STORAGE_FACADE_VERSION, extractConfig } from "@platforma-sdk/model";
+import { extractConfig } from "@platforma-sdk/model";
 import type { ProjectTemplateV1 } from "@milaboratories/pl-model-common";
 import type { BlockPackSpecPrepared } from "../model";
 import type { ProjectHelper } from "../model/project_helper";
+import { blockParamsCapabilities } from "../model/block_params_model";
 import type { AppliedEntry } from "../model/template_apply";
 import { TemplateEntryRejected } from "../model/template_apply";
 import { randomUUID } from "node:crypto";
@@ -102,7 +103,7 @@ export function applyTemplateEntries(deps: {
     // Kind resolution never picks such a block, since declaring a kind requires a
     // recent SDK. An entry pinning an exact version can name anything ever published,
     // which is the way this is reached.
-    if (blockConfig.modelAPIVersion !== BLOCK_STORAGE_FACADE_VERSION) {
+    if (blockParamsCapabilities(blockConfig) === undefined) {
       throw new TemplateEntryRejected(
         entry.id,
         "This version of the block is too old to be created from a template. Use a " +

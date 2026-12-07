@@ -5,7 +5,7 @@ import { ModelAPIVersionMismatchError } from "@milaboratories/pl-errors";
 import type { BlockConfig } from "@platforma-sdk/model";
 import { BlockStorageFacadeCallbacks } from "@platforma-sdk/model";
 import { ProjectHelper } from "./project_helper";
-import { blockParamsModel } from "./block_params_model";
+import { blockParamsCapabilities, blockParamsModel } from "./block_params_model";
 
 /**
  * `blockParamsModel` — `init(params)` and `templateParams(data)` of a block's model, run in the
@@ -190,5 +190,29 @@ describe("blockParamsModel", () => {
     expect(() => blockParamsModel(helper, blockId, V1_CONFIG)).toThrow(
       ModelAPIVersionMismatchError,
     );
+  });
+});
+
+describe("blockParamsCapabilities", () => {
+  test("name the params callbacks the model has", () => {
+    expect(
+      blockParamsCapabilities(
+        configWith({ [DERIVE]: deriveBody, [INIT]: initBody, [APPLY]: applyBody }),
+      ),
+    ).toEqual({ givesParams: true, createsFromParams: true, appliesParams: true });
+    expect(blockParamsCapabilities(configWith({ [INIT]: initBody }))).toEqual({
+      givesParams: false,
+      createsFromParams: true,
+      appliesParams: false,
+    });
+    expect(blockParamsCapabilities(configWith({}))).toEqual({
+      givesParams: false,
+      createsFromParams: false,
+      appliesParams: false,
+    });
+  });
+
+  test("a model on block API 1 has none", () => {
+    expect(blockParamsCapabilities(V1_CONFIG)).toBeUndefined();
   });
 });

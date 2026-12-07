@@ -5,7 +5,18 @@ export type {
   MissingBlockReference,
 } from "./args_derivation";
 export { type ProjectId, type ProjectListEntry, type ProjectField } from "./project_model";
-export type { BlockParamsModel, VersionedBlockData } from "./block_params_model";
+export type {
+  BlockParamsCapabilities,
+  BlockParamsModel,
+  VersionedBlockData,
+} from "./block_params_model";
+export type {
+  BlockParamsRefusal,
+  BlockParamsRefusalCode,
+  NewBlockParams,
+  SetBlockParamsResult,
+  StoredDataVersion,
+} from "./block_params_put";
 
 export {
   ProjectMetaKey,

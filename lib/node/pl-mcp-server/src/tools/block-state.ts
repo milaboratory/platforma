@@ -137,19 +137,8 @@ export type ImportHandleChecker = Pick<FileLsDriver, "getLocalFileSize">;
 /** Input of the `set_block_data` tool. */
 export type SetBlockDataInput = z.infer<typeof setBlockDataInput>;
 
-/**
- * The third way to give the new value of a write, next to `data` and `update`: a function of the
- * current value and the raw storage it was read from. It refuses, or gives the new value.
- */
-export type ComputeNext = (
-  current: unknown,
-  rawStorage: unknown,
-) => Promise<WriteRefused | { kind: "next"; next: unknown }>;
-
-/** What {@link writeBlockData} writes: the tool's input, or a {@link ComputeNext} in place of `data`. */
-export type WriteInput = Omit<SetBlockDataInput, "projectId" | "wait" | "timeout"> & {
-  computeNext?: ComputeNext;
-};
+/** What {@link writeBlockData} writes: the tool's input without the project and the wait. */
+export type WriteInput = Omit<SetBlockDataInput, "projectId" | "wait" | "timeout">;
 
 /** The arguments of {@link writeBlockData}. */
 export type WriteBlockDataArgs = {
@@ -209,11 +198,9 @@ function writeSummary(outcome: Extract<WriteOutcome, { kind: "written" }>) {
  *
  * 1. the block must be in the project;
  * 2. the current value is read from the block's storage; a plugin must be one the block registers;
- * 3. the new value is `data`, the value of `update` evaluated against the current one, or the
- *    value `computeNext` gives;
+ * 3. the new value is `data`, or the value of `update` evaluated against the current one;
  * 4. guards: a plain-object value stays a plain object; no top-level key of the current value is
- *    dropped unless it is named in `removeKeys` (not asked of `computeNext`, which decides what
- *    its value keeps);
+ *    dropped unless it is named in `removeKeys`;
  * 5. with `importHandles`, the import handles of the new value that the current one does not have
  *    must check out (see {@link invalidNewImportHandles});
  * 6. a value equal to the current one is not written: `unchanged: true`;
@@ -275,9 +262,8 @@ async function writeNow(
   input: WriteInput,
   importHandles: ImportHandleChecker | undefined,
 ): Promise<WriteOutcome> {
-  const { blockId, pluginId, data, update, computeNext } = input;
-  const ways = [data, update, computeNext].filter((way) => way !== undefined).length;
-  if (ways !== 1)
+  const { blockId, pluginId, data, update } = input;
+  if ((data === undefined) === (update === undefined))
     return refuse(
       errorResult(
         "Give either `data` or `update`. Nothing was changed.",
@@ -286,21 +272,10 @@ async function writeNow(
       ),
     );
 
-  const overview = await project.overview.getValue();
-  if (!overview)
-    return refuse(errorResult("Project overview not available yet. Nothing was changed."));
-  const block = overview.blocks.find((b) => b.id === blockId);
-  if (!block)
-    return refuse(
-      errorResult(
-        `Block ${blockId} not found. Nothing was changed.`,
-        "Use get_project_overview to list the block IDs of the project.",
-      ),
-    );
   // Before the write is planned: a block on block API 1 keeps its data in another shape, and a
   // guard of the plan would refuse it for that first.
-  const otherApi = blockApiGuardResult(block);
-  if (otherApi) return refuse(otherApi);
+  const notWritable = await unwritableBlock(project, blockId);
+  if (notWritable) return notWritable;
 
   const state = await project.getBlockState(blockId).getValue();
   const planned = await planWrite(state.blockStorage, input, importHandles);
@@ -323,6 +298,29 @@ async function writeNow(
   return { kind: "written", unchanged: false, changes: diffValues(current, next) };
 }
 
+/**
+ * Why block `blockId` of the project cannot be written, or nothing: the block must be in the
+ * project's overview and on the current block API.
+ */
+export async function unwritableBlock(
+  project: Pick<BlockDataProject, "overview">,
+  blockId: BlockId,
+): Promise<WriteRefused | undefined> {
+  const overview = await project.overview.getValue();
+  if (!overview)
+    return refuse(errorResult("Project overview not available yet. Nothing was changed."));
+  const block = overview.blocks.find((b) => b.id === blockId);
+  if (!block)
+    return refuse(
+      errorResult(
+        `Block ${blockId} not found. Nothing was changed.`,
+        "Use get_project_overview to list the block IDs of the project.",
+      ),
+    );
+  const otherApi = blockApiGuardResult(block);
+  return otherApi ? refuse(otherApi) : undefined;
+}
+
 /** A refused write with `result` as the tool's error result. */
 export function refuse(result: ReturnType<typeof errorResult>): WriteRefused {
   return { kind: "refused", result };
@@ -337,7 +335,7 @@ async function planWrite(
   input: WriteInput,
   importHandles: ImportHandleChecker | undefined,
 ): Promise<WriteRefused | { kind: "write"; current: unknown; next: unknown }> {
-  const { blockId, pluginId, data, update, computeNext, removeKeys, updateTimeout } = input;
+  const { blockId, pluginId, data, update, removeKeys, updateTimeout } = input;
   const storage = readStorageView(rawStorage);
   let current: unknown;
   if (pluginId !== undefined) {
@@ -359,11 +357,7 @@ async function planWrite(
   }
 
   let next: unknown;
-  if (computeNext !== undefined) {
-    const computed = await computeNext(current, rawStorage);
-    if (computed.kind === "refused") return computed;
-    next = computed.next;
-  } else if (update !== undefined) {
+  if (update !== undefined) {
     try {
       next = await safeEval(update, { data: current }, updateTimeout ?? DEFAULT_EXPRESSION_TIMEOUT);
     } catch (e: unknown) {
@@ -395,10 +389,7 @@ async function planWrite(
     );
 
   const allowed = new Set(removeKeys ?? []);
-  const dropped =
-    computeNext !== undefined
-      ? []
-      : missingTopLevelKeys(current, next).filter((k) => !allowed.has(k));
+  const dropped = missingTopLevelKeys(current, next).filter((k) => !allowed.has(k));
   if (dropped.length > 0)
     return refuse(
       errorResult(

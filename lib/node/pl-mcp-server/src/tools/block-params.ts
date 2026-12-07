@@ -1,10 +1,11 @@
-import { isDeepStrictEqual } from "node:util";
 import type { BlockId } from "@milaboratories/pl-model-common";
 import type {
   BlockPackSpecAny,
-  BlockParamsModel,
+  BlockParamsRefusal,
   DescribedBlockPack,
-  VersionedBlockData,
+  NewBlockParams,
+  SetBlockParamsOps,
+  SetBlockParamsResult,
 } from "@milaboratories/pl-middle-layer";
 import { BlockKindRef, KindContractFileName } from "@milaboratories/pl-middle-layer";
 import type { BlockKindReference } from "@platforma-sdk/model";
@@ -18,25 +19,20 @@ import { errorResult, hints, textResult, transformFailedResult } from "./types";
 import { findBlock } from "./readiness";
 import {
   type BlockDataProject,
-  type ComputeNext,
   DEFAULT_EXPRESSION_TIMEOUT,
   type ImportHandleChecker,
+  oneAtATime,
   refuse,
   settleAfterChange,
-  type WriteOutcome,
+  unwritableBlock,
   type WriteRefused,
   WRITE_WAIT_DEFAULT_MS,
   WRITE_WAIT_MAX_MS,
   WRITE_WAIT_MIN_MS,
-  writeBlockData,
 } from "./block-state";
-import { type DataVersion, diffValues, readStorageView } from "./block-storage";
+import { invalidHandlesResult, invalidNewImportHandles } from "./files";
 import { clampWait } from "./settle";
 import { unsupportedBlockApiResult } from "./block-api";
-import { mergeThreeWay } from "./params-merge";
-
-/** The most conflicting or differing paths a refusal of set_block_params names. */
-const MAX_NAMED_PATHS = 20;
 
 /** Where a refusal of set_block_params sends the agent. */
 const USE_SET_BLOCK_DATA =
@@ -44,8 +40,12 @@ const USE_SET_BLOCK_DATA =
   "and write it back.";
 
 /** What {@link writeBlockParams} needs of a project; a `Project` of the middle layer has it. */
-export type BlockParamsProject = BlockDataProject & {
-  getBlockParamsModel(blockId: BlockId): Promise<BlockParamsModel>;
+export type BlockParamsProject = Pick<BlockDataProject, "overview"> & {
+  setBlockParams(
+    blockId: BlockId,
+    params: NewBlockParams,
+    ops?: SetBlockParamsOps,
+  ): Promise<SetBlockParamsResult>;
 };
 
 const setBlockParamsInput = z.object({
@@ -98,24 +98,31 @@ export type WriteBlockParamsArgs = {
   importHandles?: ImportHandleChecker;
 };
 
+/** What {@link writeBlockParams} did. */
+export type ParamsWriteOutcome = WriteRefused | { kind: "written"; unchanged: boolean };
+
+/** A refusal of the tool's own, thrown out of the middle layer's write to stop it. */
+class ToolRefusal extends Error {
+  constructor(readonly refused: WriteRefused) {
+    super("Refused by set_block_params");
+  }
+}
+
 /**
- * Writes a block's configuration as its kind's params. A block whose model
- * declares `applyParams` puts the new params `p1` onto its current data itself. For any other
- * block the new data is a three-way merge ({@link mergeThreeWay}): base `init(p0)` from the current
- * params `p0 = templateParams(data)`, theirs `init(p1)` from the new params, ours the current data.
- * Refused, with nothing written, when the block gives no params, its data waits for a migration,
- * the kind rejects `p1`, the merge conflicts, or the new data does not give back the params of
- * `init(p1)`.
+ * Writes a block's configuration as its kind's params, with the middle layer's
+ * `Project.setBlockParams`: it puts the new params onto the block's data (by the block's
+ * `applyParams`, or a merge), checks that the new data gives them back and writes it. This adds
+ * what is the tool's own: the input, the `update` expression, the check of the import handles
+ * the new data adds (as for set_block_data), and the wording of refusals.
  *
- * The write is {@link writeBlockData}'s: one at a time per block, and with `importHandles` the
- * import handles the new data adds must check out, as for set_block_data.
+ * Writes of this server to one block run one at a time ({@link oneAtATime}).
  */
 export async function writeBlockParams({
   project,
   author,
   input,
   importHandles,
-}: WriteBlockParamsArgs): Promise<WriteOutcome> {
+}: WriteBlockParamsArgs): Promise<ParamsWriteOutcome> {
   const { blockId, params, update, updateTimeout } = input;
   if ((params === undefined) === (update === undefined))
     return refuse(
@@ -126,236 +133,89 @@ export async function writeBlockParams({
       ),
     );
 
-  const computeNext: ComputeNext = async (current, rawStorage) => {
-    let found: BlockParamsModel;
+  const newParams: NewBlockParams =
+    update === undefined
+      ? { params }
+      : { update: async (current) => await evaluateUpdate(update, current, updateTimeout) };
+  const check =
+    importHandles === undefined
+      ? undefined
+      : async (current: unknown, next: unknown) => {
+          const invalid = await invalidNewImportHandles(importHandles, current, next);
+          if (invalid.length > 0) throw new ToolRefusal(refuse(invalidHandlesResult(invalid)));
+        };
+
+  return await oneAtATime(project, blockId, async () => {
+    const notWritable = await unwritableBlock(project, blockId);
+    if (notWritable) return notWritable;
+    let result: SetBlockParamsResult;
     try {
-      found = await project.getBlockParamsModel(blockId);
+      result = await project.setBlockParams(blockId, newParams, { author, check });
     } catch (e: unknown) {
+      if (e instanceof ToolRefusal) return e.refused;
       const unsupported = unsupportedBlockApiResult(e);
       if (unsupported) return refuse(unsupported);
       throw e;
     }
-    return await mergeParams(found, blockId, current, readStorageView(rawStorage).dataVersion, {
-      params,
-      update,
-      updateTimeout,
-    });
-  };
-  return await writeBlockData({ project, author, input: { blockId, computeNext }, importHandles });
+    if (result.kind === "refused") return refuse(refusalResult(result));
+    return { kind: "written", unchanged: result.unchanged };
+  });
 }
 
-/** The data set_block_params writes over `current` (at `dataVersion`), or why it writes none. */
-async function mergeParams(
-  model: BlockParamsModel,
-  blockId: BlockId,
-  current: unknown,
-  dataVersion: DataVersion,
-  input: Pick<SetBlockParamsInput, "params" | "update" | "updateTimeout">,
-): Promise<WriteRefused | { kind: "next"; next: unknown }> {
-  if (!model.givesParams)
-    return refuse(
-      errorResult(
-        `Block ${blockId} gives no params: this version of the block was built before blocks ` +
-          "had them. Nothing was changed.",
-        USE_SET_BLOCK_DATA,
-      ),
-    );
-  if (dataVersion === undefined)
-    return refuse(
-      errorResult(
-        `Block ${blockId} keeps no versioned data yet, so its params cannot be merged into it. ` +
-          "Nothing was changed.",
-        USE_SET_BLOCK_DATA,
-      ),
-    );
-  if (typeof dataVersion !== "string")
-    return refuse(
-      errorResult(
-        `Block ${blockId} keeps its data in the format of an early SDK release, so its params ` +
-          "cannot be merged into it. Nothing was changed.",
-        USE_SET_BLOCK_DATA,
-      ),
-    );
-
-  const p0 = model.paramsOf({ dataVersion, data: current });
-  if (p0.error !== undefined)
-    return refuse(
-      errorResult(
-        `The block's model could not derive its params from its data: ${p0.error.message}. ` +
-          "Nothing was changed.",
-        USE_SET_BLOCK_DATA,
-      ),
-    );
-
-  const p1 = await newParams(p0.value, input);
-  if (p1.kind === "refused") return p1;
-
-  if (model.appliesParams) return appliedParams(model, current, dataVersion, p1.params);
-
-  const base = model.dataOf(p0.value);
-  if (base.error !== undefined)
-    return refuse(
-      errorResult(
-        "The block's model cannot build its data from its own current params: " +
-          `${base.error.message}. Nothing was changed.`,
-        USE_SET_BLOCK_DATA,
-      ),
-    );
-  if (base.value.dataVersion !== dataVersion)
-    return refuse(
-      errorResult(
-        `The block's data is at version ${dataVersion}; its model builds version ` +
-          `${base.value.dataVersion}, so the data waits for a migration. Nothing was changed.`,
-        USE_SET_BLOCK_DATA,
-      ),
-    );
-
-  const theirs = model.dataOf(p1.params);
-  if (theirs.error !== undefined)
-    return refuse(
-      errorResult(
-        `The block does not accept these params: ${theirs.error.message}. Nothing was changed.`,
+/** The tool's error result for a refusal of the middle layer. */
+function refusalResult(refusal: BlockParamsRefusal): ReturnType<typeof errorResult> {
+  const text = `${refusal.message} Nothing was changed.`;
+  switch (refusal.code) {
+    case "params-rejected":
+      return errorResult(
+        text,
         "get_block_params gives the current params; change them and send them whole.",
-      ),
-    );
-
-  const { merged, conflicts } = mergeThreeWay(base.value.data, theirs.value.data, current);
-  if (conflicts.length > 0)
-    return refuse(
-      errorResult(
-        "The new params change parts of the block's data that also hold changes the params do " +
-          `not describe: ${named(conflicts)}. Nothing was changed.`,
-        USE_SET_BLOCK_DATA,
-      ),
-    );
-
-  // The merged data must give back what the new params alone give: otherwise the merge kept
-  // something of the current data that overrides the new params.
-  const refused = givesParamsBack(model, theirs.value, { dataVersion, data: merged }, (paths) =>
-    errorResult(
-      "The block's data merged with the new params would not give these params back; they " +
-        `differ at ${paths}. Nothing was changed.`,
-      USE_SET_BLOCK_DATA,
-    ),
-  );
-  if (refused !== undefined) return refused;
-
-  return { kind: "next", next: merged };
+      );
+    case "data-version-changed":
+      return errorResult(
+        text,
+        "The block's data was migrated meanwhile: read the params again with get_block_params " +
+          "and send them again.",
+      );
+    default:
+      return errorResult(text, USE_SET_BLOCK_DATA);
+  }
 }
 
-/**
- * The data a block that declares `applyParams` writes: `applyParams(current, p1)`, by the block's
- * own model, which refuses params the kind rejects and data waiting for a migration.
- * Refused too when the new data does not give back the params `init(p1)` gives.
- */
-function appliedParams(
-  model: BlockParamsModel,
+/** The value of the `update` expression over the current params; a refusal is thrown. */
+async function evaluateUpdate(
+  update: string,
   current: unknown,
-  dataVersion: string,
-  p1: unknown,
-): WriteRefused | { kind: "next"; next: unknown } {
-  const next = model.applyParams({ dataVersion, data: current }, p1);
-  if (next.error !== undefined)
-    return refuse(
-      errorResult(
-        `The block's applyParams could not put these params onto its data: ${next.error.message}. ` +
-          "Nothing was changed.",
-        USE_SET_BLOCK_DATA,
-      ),
-    );
-
-  // The law the server keeps checking: params put onto any data project back as they do onto
-  // the defaults. A block that breaks it would write data that does not say what was asked.
-  const theirs = model.dataOf(p1);
-  if (theirs.error !== undefined)
-    return refuse(
-      errorResult(
-        `The block's model cannot build its data from these params: ${theirs.error.message}. ` +
-          "Nothing was changed.",
-        USE_SET_BLOCK_DATA,
-      ),
-    );
-  const refused = givesParamsBack(model, theirs.value, next.value, (paths) =>
-    errorResult(
-      "The block's applyParams does not give its params back: the data it builds from the " +
-        `current data and these params gives other params than these, at ${paths}. Nothing was ` +
-        "changed.",
-      USE_SET_BLOCK_DATA,
-    ),
-  );
-  if (refused !== undefined) return refused;
-
-  return { kind: "next", next: next.value.data };
-}
-
-/**
- * Nothing when `next` gives back the params `theirs` (the data of the new params alone) gives;
- * otherwise the refusal `differ` makes of the named paths where they differ, or one naming why
- * params could not be derived.
- */
-function givesParamsBack(
-  model: BlockParamsModel,
-  theirs: VersionedBlockData,
-  next: VersionedBlockData,
-  differ: (paths: string) => ReturnType<typeof errorResult>,
-): WriteRefused | undefined {
-  const wanted = model.paramsOf(theirs);
-  const got = model.paramsOf(next);
-  if (wanted.error !== undefined || got.error !== undefined)
-    return refuse(
-      errorResult(
-        "The block's model could not derive params from the new data: " +
-          `${(wanted.error ?? got.error)?.message}. Nothing was changed.`,
-        USE_SET_BLOCK_DATA,
-      ),
-    );
-  if (!isDeepStrictEqual(wanted.value, got.value))
-    return refuse(
-      differ(
-        named(diffValues(wanted.value, got.value, MAX_NAMED_PATHS).changes.map((c) => c.path)),
-      ),
-    );
-  return undefined;
-}
-
-/** The new params: `params`, or the value of `update` over the current params `p0`. */
-async function newParams(
-  p0: unknown,
-  input: Pick<SetBlockParamsInput, "params" | "update" | "updateTimeout">,
-): Promise<WriteRefused | { kind: "params"; params: unknown }> {
-  if (input.update === undefined) return { kind: "params", params: input.params };
+  updateTimeout: number | undefined,
+): Promise<unknown> {
   let value: unknown;
   try {
     value = await safeEval(
-      input.update,
-      { params: p0 },
-      input.updateTimeout ?? DEFAULT_EXPRESSION_TIMEOUT,
+      update,
+      { params: current },
+      updateTimeout ?? DEFAULT_EXPRESSION_TIMEOUT,
     );
   } catch (e: unknown) {
-    return refuse(
-      transformFailedResult(
-        e,
-        "Nothing was changed. The expression gets the current params as `params` and must " +
-          "return the whole new params, e.g. `({ ...params, key: 1 })`.",
+    throw new ToolRefusal(
+      refuse(
+        transformFailedResult(
+          e,
+          "Nothing was changed. The expression gets the current params as `params` and must " +
+            "return the whole new params, e.g. `({ ...params, key: 1 })`.",
+        ),
       ),
     );
   }
   if (value === undefined || value === null)
-    return refuse(
-      errorResult(
-        "The `update` expression returned no value. Nothing was changed.",
-        "Return the whole new params, e.g. `({ ...params, key: 1 })`.",
+    throw new ToolRefusal(
+      refuse(
+        errorResult(
+          "The `update` expression returned no value. Nothing was changed.",
+          "Return the whole new params, e.g. `({ ...params, key: 1 })`.",
+        ),
       ),
     );
-  return { kind: "params", params: value };
-}
-
-/** The first {@link MAX_NAMED_PATHS} of `paths`, and how many more there are. */
-function named(paths: string[]): string {
-  const shown = paths.slice(0, MAX_NAMED_PATHS).join(", ");
-  return paths.length > MAX_NAMED_PATHS
-    ? `${shown} and ${paths.length - MAX_NAMED_PATHS} more`
-    : shown;
+  return value;
 }
 
 const getBlockContractInput = z.object({

@@ -1,6 +1,50 @@
 import { isDeepStrictEqual } from "node:util";
 import { isPlainObject } from "@milaboratories/helpers";
-import { childPath, ownValue } from "./block-storage";
+
+const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+
+/**
+ * The path of `key` under `path`: `a.b` for a key that is an identifier, `a["b c"]` for any other.
+ * The paths the merge and {@link differingPaths} name are in this form.
+ */
+export function childPath(path: string, key: string): string {
+  if (IDENTIFIER.test(key)) return path === "" ? key : `${path}.${key}`;
+  return `${path}[${JSON.stringify(key)}]`;
+}
+
+/**
+ * `obj[key]` when `key` is a key of `obj` itself; `undefined` for a key it only inherits
+ * (`toString`, `constructor`, `__proto__`).
+ */
+function ownValue(obj: Record<string, unknown>, key: string): unknown {
+  return Object.hasOwn(obj, key) ? obj[key] : undefined;
+}
+
+/**
+ * The paths where `after` differs from `before`, down to the leaves: objects key by key, arrays
+ * index by index; `(root)` when the values differ as a whole.
+ */
+export function differingPaths(before: unknown, after: unknown): string[] {
+  const paths: string[] = [];
+  function walk(path: string, a: unknown, b: unknown): void {
+    if (isDeepStrictEqual(a, b)) return;
+    if (a !== undefined && b !== undefined) {
+      if (Array.isArray(a) && Array.isArray(b)) {
+        for (let i = 0; i < Math.max(a.length, b.length); i++)
+          walk(`${path}[${i}]`, i < a.length ? a[i] : undefined, i < b.length ? b[i] : undefined);
+        return;
+      }
+      if (isPlainObject(a) && isPlainObject(b)) {
+        for (const key of new Set([...Object.keys(a), ...Object.keys(b)]))
+          walk(childPath(path, key), ownValue(a, key), ownValue(b, key));
+        return;
+      }
+    }
+    paths.push(path === "" ? "(root)" : path);
+  }
+  walk("", before, after);
+  return paths;
+}
 
 /** The outcome of {@link mergeThreeWay}. */
 export type MergeOutcome = {
@@ -15,7 +59,7 @@ const ABSENT: unique symbol = Symbol("absent");
 type Slot = unknown;
 
 /**
- * Three-way merge of a block's data for set_block_params: `base` is the data the
+ * Three-way merge of a block's data when new params are put onto it: `base` is the data the
  * block's model builds from the current params, `theirs` the data it builds from the new params,
  * `ours` the block's current data.
  *

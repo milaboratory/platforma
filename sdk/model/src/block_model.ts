@@ -526,7 +526,8 @@ export class BlockModelV3<
    * Declaring it makes it the one way params become data. Data built from params (template
    * apply, creation with params) is `applyParams(defaults, params)`, `defaults` being the data
    * model's default data (its `init` called without params); a write of params onto an existing
-   * block (the MCP `set_block_params`) is `applyParams(current, params)`. Both run after the
+   * block (the middle layer's `Project.setBlockParams`, behind the MCP `set_block_params`) is
+   * `applyParams(current, params)`. Both run after the
    * kind's parser has accepted the params. Without it, data from params is the data model's
    * `init` called with them, as before.
    *
@@ -537,7 +538,8 @@ export class BlockModelV3<
    * - `templateParams(applyParams(d, p))` equals `templateParams(applyParams(defaults, p))` for
    *   any data `d` (the projection may leave out what does not travel, such as files);
    * - `applyParams(d, templateParams(d))` equals `d`.
-   * The middle layer checks the first on every write of params and refuses one that breaks it.
+   * The middle layer checks the first on every write of params onto an existing block
+   * (`Project.setBlockParams`) and refuses one that breaks it, writing nothing.
    *
    * A shallow spread such as `({ ...data, ...params })` is usually wrong. It overwrites whole
    * values the params describe only in part — a list of items replaces the items in data along
