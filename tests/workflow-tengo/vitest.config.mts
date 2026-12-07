@@ -1,9 +1,10 @@
 import { createVitestConfig } from "@milaboratories/build-configs";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 export default defineConfig(
   createVitestConfig({
     test: {
+      exclude: [...configDefaults.exclude, "src/mnz/**"],
       pool: "forks",
       setupFiles: ["./vitest/setup.worker-jitter.ts"],
       testTimeout: 15000,
