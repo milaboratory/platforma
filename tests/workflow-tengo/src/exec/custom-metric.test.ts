@@ -176,3 +176,26 @@ tplTest.concurrent(
   },
   300_000,
 );
+
+/**
+ * Output metrics: a later job's RAM and CPU read the saved JSON outputs of an earlier one. See
+ * exec.metrics.output_metric.
+ */
+tplTest.concurrent(
+  "output metric: a job's resources read the saved JSON outputs of an earlier job",
+  async ({ helper, expect }) => {
+    const result = await helper.renderTemplate(
+      false,
+      "exec.metrics.output_metric",
+      ["limits"],
+      (tx) => ({ nonce: json(tx, randomUUID()) }),
+    );
+    const limits = await result
+      .computeOutput("limits", (a) => a?.getDataAsString())
+      .awaitStableValue();
+    const [ram, cpu] = limits!.split(",").map(Number);
+    expect(ram).toBe(587 * MIB);
+    expect(cpu).toBe(2);
+  },
+  300_000,
+);

@@ -20,10 +20,12 @@ DIMS := [
 	{ dim: "scratch", input: execConstants.META_INPUT_SCRATCH_FORMULA }
 ]
 
-// customResolver reads the custom metrics of `customMetricsMap` (source key -> the template's
-// output, a ready content resource holding a JSON object, or one integer) that `formulas` read.
-// Each output is parsed once, with every metric the formulas read from it: a bare integer is
-// accepted only when one metric reads it. A malformed output fails the run with the metric's name.
+// customResolver reads the custom and output metrics of `customMetricsMap` (source key -> a ready
+// content resource: a metric template's output, a JSON object or one integer, or the saved JSON
+// output an output metric reads) that `formulas` read. A template's output is parsed once, with
+// every metric the formulas read from it: a bare integer is accepted only when one metric reads
+// it. An output metric is read per node, with its own key and default. A malformed output fails
+// the run with the metric's name.
 customResolver := func(customMetricsMap, formulas, onFail) {
 	names := {}
 	for _, formula in formulas {
@@ -32,16 +34,27 @@ customResolver := func(customMetricsMap, formulas, onFail) {
 		}
 	}
 	parsed := {}
+	fail := func(err) {
+		ll.assert(!is_undefined(onFail), "%s", err)
+		// as exec.formula.evaluateResource: the caller was told, and does not use the result
+		onFail(err)
+	}
 	return func(node) {
+		ll.assert(!is_undefined(customMetricsMap) && !is_undefined(customMetricsMap[node.source]),
+			"exec.tpl: a formula reads metric %q, but its output is missing from the %s input", node.name, execConstants.META_INPUT_CUSTOM_METRICS)
+		if node.output {
+			res := execFormula.parseOutputMetric(node, customMetricsMap[node.source].getData())
+			if !is_undefined(res.err) {
+				fail(res.err)
+				return 0
+			}
+			return res.value
+		}
 		if is_undefined(parsed[node.source]) {
-			ll.assert(!is_undefined(customMetricsMap) && !is_undefined(customMetricsMap[node.source]),
-				"exec.tpl: a formula reads custom metric %q, but its template output is missing from the %s input", node.name, execConstants.META_INPUT_CUSTOM_METRICS)
 			sourceNames := is_undefined(names[node.source]) ? [node.name] : names[node.source]
 			res := execFormula.parseMetricOutput(sourceNames, customMetricsMap[node.source].getData())
 			if !is_undefined(res.err) {
-				ll.assert(!is_undefined(onFail), "%s", res.err)
-				// as exec.formula.evaluateResource: the caller was told, and does not use the result
-				onFail(res.err)
+				fail(res.err)
 				res.values = {}
 				for name in sourceNames { res.values[name] = 0 }
 			}
