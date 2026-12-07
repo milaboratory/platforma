@@ -48,6 +48,8 @@ jobs:
               --filter=@milaboratories/drivers-ml-blocks-integration
               --filter=@platforma-sdk/test
     env:
+      # Gives the legacy row its own turbo test cache, so a cache hit on pl main does not skip it.
+      TEST_CACHE_CRUTCH: ${{ matrix.backend.cache-key }}
       # Tests of a feature newer than pl 1.45.3 skip themselves when this is "1".
       PL_TEST_LEGACY_BACKEND: ${{ matrix.backend.legacy && '1' || '' }}
     steps:
@@ -79,24 +81,6 @@ jobs:
           cache-s3-secret-key: ${{ secrets.HZ_CI_CACHE_S3_SECRET_KEY }}
           quay-username: ${{ secrets.QUAY_USERNAME }}
           quay-robot-token: ${{ secrets.QUAY_ROBOT_TOKEN }}
-
-      # Each row and each PR keeps its own test results: a new run reuses the previous run, and the merge queue reuses the PR runs.
-      - name: Pick the test cache key
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          QUEUE_REF: ${{ github.ref_name }}
-          ROW_KEY: ${{ matrix.backend.cache-key }}
-        run: |
-          case "${EVENT_NAME}" in
-            pull_request) pr="${PR_NUMBER}" ;;
-            merge_group) pr=$(sed -n 's|.*/pr-\([0-9]*\)-.*|\1|p' <<<"${QUEUE_REF}") ;;
-            *) pr="" ;;
-          esac
-          key="${ROW_KEY}"
-          if [ -n "${pr}" ]; then key="${ROW_KEY:-local}-pr-${pr}"; fi
-          echo "test cache key: ${key}"
-          echo "TEST_CACHE_CRUTCH=${key}" >> "$GITHUB_ENV"
 
       - name: Check test cache (dry-run)
         if: ${{ !inputs.no-cache }}
