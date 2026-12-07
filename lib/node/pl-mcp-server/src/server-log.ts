@@ -4,7 +4,7 @@ import { inspect } from "node:util";
 import { isPromise } from "es-toolkit";
 import type { McpInstanceId } from "./server";
 import type { CallLog } from "./tools/define";
-import { errorMessage } from "./tools/errors";
+import { errorMessage, ToolError } from "./tools/errors";
 
 /**
  * A call taking longer than this many milliseconds is reported as slow, unless it waits by design
@@ -44,7 +44,11 @@ export type CallOutcome =
   | "ok"
   /** The handler returned a result with `isError: true`. */
   | "error"
-  /** The handler threw. */
+  /**
+   * The handler threw a `ToolError`: an expected refusal, with a message and a hint for the agent.
+   */
+  | "refused"
+  /** The handler threw anything else. */
   | "thrown";
 
 /** The counters of one backend client, read at a moment. */
@@ -285,8 +289,15 @@ export class ServerLog implements CallLog {
     const ms = attempt(() =>
       call.startedAt === undefined ? undefined : Math.round(this.now() - call.startedAt),
     );
-    const failure = attempt(() => failureOf(finish));
-    const outcome: CallOutcome = finish.thrown ? "thrown" : failure === undefined ? "ok" : "error";
+    const refusal = finish.thrown && finish.error instanceof ToolError ? finish.error : undefined;
+    const failure = refusal === undefined ? attempt(() => failureOf(finish)) : undefined;
+    const outcome: CallOutcome = finish.thrown
+      ? refusal !== undefined
+        ? "refused"
+        : "thrown"
+      : failure === undefined
+        ? "ok"
+        : "error";
     // A secret is removed before an id is cut, so that no part of it is left.
     const subject = {
       call: call.id,
@@ -314,7 +325,20 @@ export class ServerLog implements CallLog {
       })}`;
     });
 
-    if (outcome !== "ok")
+    if (refusal !== undefined)
+      // An expected refusal: what the agent was told, without a stack.
+      this.write("warn", () => {
+        const secrets = this.secrets.with(secretArgumentValues(call.args));
+        const message = secrets.redact(errorMessage(refusal));
+        const hint = secrets.redact(refusal.hint);
+        return `mcp-call-failed ${fields({
+          ...subject,
+          outcome,
+          argKeys: (call.argKeys ?? []).join(","),
+          error: summary(message),
+        })}\n${message}${hint === undefined ? "" : `\nHint: ${hint}`}`;
+      });
+    else if (outcome !== "ok")
       this.write("error", () => {
         // Secrets are removed from the whole texts, before any is cut: a secret cut in two would
         // no longer be found.

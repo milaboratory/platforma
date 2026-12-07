@@ -53,22 +53,47 @@ describe("errorMessage", () => {
     );
   });
 
-  test("takes a string cause for the error that carries it", () => {
+  test("takes the string cause of a computable's error for the error", () => {
     // What a computable makes of a string its body threw: the string has no message to take.
-    expect(errorMessage(new Error("Computable error: undefined", { cause: "join refused" }))).toBe(
-      "join refused",
+    const computable = Object.assign(
+      new Error("Computable error: undefined", { cause: "join refused" }),
+      { name: "ComputableError" },
+    );
+    expect(errorMessage(computable)).toBe("join refused");
+    expect(errorMessage(new Error("Reading the table failed", { cause: computable }))).toBe(
+      "Reading the table failed: join refused",
     );
   });
 
-  test("stops where the chain loops, and after a few causes", () => {
+  test("takes the string cause of any other error for one more link", () => {
+    expect(errorMessage(new Error("Upload failed", { cause: "disk full" }))).toBe(
+      "Upload failed: disk full",
+    );
+  });
+
+  test("stops where the chain loops", () => {
     const a = new Error("a");
     const b = new Error("b", { cause: a });
     a.cause = b;
     expect(errorMessage(a)).toBe("a: b");
+  });
 
-    let long = new Error("cause 0");
-    for (let i = 1; i <= 20; i++) long = new Error(`cause ${i}`, { cause: long });
-    expect(errorMessage(long)).toBe("cause 20: cause 19: cause 18: cause 17: cause 16: cause 15");
+  test("cuts a long chain between the outermost messages and the root cause", () => {
+    let long = new Error("cause 00");
+    for (let i = 1; i <= 20; i++)
+      long = new Error(`cause ${String(i).padStart(2, "0")}`, { cause: long });
+    expect(errorMessage(long)).toBe(
+      "cause 20: cause 19: cause 18: cause 17: cause 16: [15 more causes]: cause 00",
+    );
+
+    let fits = new Error("cause 0");
+    for (let i = 1; i <= 5; i++) fits = new Error(`cause ${i}`, { cause: fits });
+    expect(errorMessage(fits)).toBe("cause 5: cause 4: cause 3: cause 2: cause 1: cause 0");
+
+    const oneOver = new Error("cause 6", { cause: fits });
+    expect(errorMessage(oneOver)).toBe(
+      "cause 6: cause 5: cause 4: cause 3: cause 2: [1 more cause]: cause 0",
+    );
   });
 
   test("writes a thrown value that is not an error", () => {

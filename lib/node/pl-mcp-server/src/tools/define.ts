@@ -166,8 +166,8 @@ function reportingRefusals<Args>(
   return {
     "~standard": {
       ...standard,
-      validate: (value) => {
-        const result = standard.validate(value);
+      validate: (value, options) => {
+        const result = standard.validate(value, options);
         return isPromise(result) ? result.then((r) => noted(value, r)) : noted(value, result);
       },
     },

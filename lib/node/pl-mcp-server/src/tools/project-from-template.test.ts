@@ -419,18 +419,6 @@ test("takes exactly one of templatePath and templateId", async () => {
   expect(calls.fromStored).toEqual([]);
 });
 
-test("without the host's registries nothing is created", async () => {
-  const { deps: d, calls } = deps({});
-  const result = await createProjectFromTemplate(
-    { ...d, blockPackProvider: undefined },
-    { templatePath: await templateFile(document) },
-  );
-  expect(result).toMatchObject({ isError: true });
-  expect(textOf(result)).toContain("not available in this environment");
-  expect(calls.fromFile).toEqual([]);
-  expect(calls.fromStored).toEqual([]);
-});
-
 test("labelOfTemplateFile strips the template suffixes", () => {
   expect(labelOfTemplateFile("/a/My-Study.template.yaml")).toBe("My-Study");
   expect(labelOfTemplateFile("/a/plain.yml")).toBe("plain");

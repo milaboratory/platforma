@@ -6,6 +6,7 @@ import type { McpInstanceId } from "./server";
 import type { ServerLogOptions, TxCounters } from "./server-log";
 import { fields, ServerLog } from "./server-log";
 import { recordingLogger } from "./test/recording-logger";
+import { ToolError } from "./tools/errors";
 import { safeEval } from "./tools/sandbox";
 import { errorResult, textResult, timedOutResult, transformFailedResult } from "./tools/types";
 
@@ -225,14 +226,66 @@ describe("a call that throws", () => {
 
   test("stops at a cause chain that is too long", async () => {
     const { log, at, throwing } = logOnManualClock();
-    let error = new Error("cause 0");
-    for (let i = 1; i <= 20; i++) error = new Error(`cause ${i}`, { cause: error });
+    let error = new Error("cause 00");
+    for (let i = 1; i <= 20; i++)
+      error = new Error(`cause ${String(i).padStart(2, "0")}`, { cause: error });
 
     await expect(log.run("ping", undefined, throwing(error))).rejects.toBe(error);
 
     const written = at("error")[0] ?? "";
-    expect(written).toContain("cause 20");
-    expect(written).not.toContain("cause 0\n");
+    // The first line keeps the outermost messages and the root cause.
+    expect(written.split("\n", 1)[0]).toContain(
+      'error="cause 20: cause 19: cause 18: cause 17: cause 16: [15 more causes]: cause 00"',
+    );
+    // The stacks below are cut deeper: they are for finding where the error came from.
+    expect(written).not.toContain("Error: cause 00\n");
+  });
+});
+
+describe("a call refused by its handler", () => {
+  test("is written as a refusal: the message and the hint, without a stack", async () => {
+    const { log, lines, at, throwing } = logOnManualClock();
+    const refusal = new ToolError(
+      "Block listing is not available in this host.",
+      "Use add_block with a kind.",
+    );
+
+    await expect(
+      log.run("list_available_blocks", { password: "hunter2" }, throwing(refusal, 30)),
+    ).rejects.toBe(refusal);
+
+    expect(lines.map((line) => line.level)).toEqual(["info", "warn"]);
+    expect(at("info")[0]).toBe(
+      "mcp-call call=mcp-1a2b3c4d#1 tool=list_available_blocks argsBytes=22 ms=30 " +
+        "outcome=refused resultBytes=0 inflight=0",
+    );
+    expect(at("warn")[0]).toBe(
+      "mcp-call-failed call=mcp-1a2b3c4d#1 tool=list_available_blocks outcome=refused " +
+        'argKeys=password error="Block listing is not available in this host."\n' +
+        "Block listing is not available in this host.\nHint: Use add_block with a kind.",
+    );
+  });
+
+  test("has its secret arguments removed from the message and the hint", async () => {
+    const { log, everything, throwing } = logOnManualClock();
+    const refusal = new ToolError("Login hunter2 refused.", "Not hunter2 again.");
+
+    await expect(
+      log.run("connect_to_server", { password: "hunter2" }, throwing(refusal)),
+    ).rejects.toBe(refusal);
+
+    expect(everything()).not.toContain("hunter2");
+    expect(everything()).toContain("Login <secret> refused.\nHint: Not <secret> again.");
+  });
+
+  test("is told from a crash by its class, not by what it says", async () => {
+    const { log, at, throwing } = logOnManualClock();
+    const crash = new Error("Block listing is not available in this host.");
+
+    await expect(log.run("list_available_blocks", {}, throwing(crash))).rejects.toBe(crash);
+
+    expect(at("info")[0]).toContain(" outcome=thrown ");
+    expect(at("error")[0]).toMatch(/ outcome=thrown [^]*\n\s+at /);
   });
 });
 

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { asTemplateId } from "@milaboratories/pl-model-common";
 import type { Tool } from "./define";
 import { defineTool } from "./define";
+import { requireCallback } from "./errors";
 import { projectIdInput } from "./ids";
 import type { ToolContext } from "./types";
 import { errorResult, hints, textResult } from "./types";
@@ -199,6 +200,13 @@ export function projectTools(ctx: ToolContext): Tool[] {
           .describe("Also consider blocks not published to the stable channel (default false)."),
       }),
       handler: async (input) => {
+        const blockPackProvider = requireCallback(
+          ctx.callbacks,
+          "templateBlockPackProvider",
+          "Creating a project from a template",
+          "Nothing was created. The blocks of a template come from the registries of the " +
+            "desktop application. create_project and add_block build a project block by block.",
+        );
         const ml = ctx.requireMl();
         const author = ctx.getAuthorMarker();
         return await createProjectFromTemplate(
@@ -208,7 +216,7 @@ export function projectTools(ctx: ToolContext): Tool[] {
               return await ml.templateList.awaitStableValue();
             },
             templateDocument: async (id) => (await ml.getTemplateData(id)).document,
-            blockPackProvider: ctx.callbacks.templateBlockPackProvider,
+            blockPackProvider,
             createProjectFromTemplateDocument: (document, label, provider, options) =>
               ml.createProjectFromTemplateDocument(document, label, provider, {
                 ...options,

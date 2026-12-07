@@ -384,7 +384,7 @@ export class PlMcpServer {
 }
 
 /** Every tool of the server. */
-function allTools(ctx: ToolContext): Tool[] {
+export function allTools(ctx: ToolContext): Tool[] {
   return [
     ...pingTools(ctx),
     ...connectionTools(ctx),

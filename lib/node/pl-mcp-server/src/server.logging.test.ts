@@ -297,6 +297,11 @@ describe("a tool that needs what the application did not give", () => {
       arguments: { projectId: "p-1", blockId: "b-1" },
       feature: "Showing a block",
     },
+    {
+      name: "create_project_from_template",
+      arguments: { templateId: "t-1" },
+      feature: "Creating a project from a template",
+    },
   ])("$name says it is not available in this host", async (call) => {
     const { connect } = await start();
     const client = await connect();
@@ -308,6 +313,26 @@ describe("a tool that needs what the application did not give", () => {
       `${call.feature} is not available in this host: the application running this MCP ` +
         "server does not provide it.",
     );
+  });
+
+  test("is logged as a refusal, not as a crash", async () => {
+    const { connect, lines } = await startLogged();
+    const client = await connect();
+
+    await client.callTool({ name: "get_app_log", arguments: {} });
+
+    expect(callLines({ lines })).toEqual([
+      {
+        level: "info",
+        text: expect.stringMatching(/^mcp-call call=\S+ tool=get_app_log .* outcome=refused /),
+      },
+      {
+        level: "warn",
+        text: expect.stringMatching(
+          /^mcp-call-failed call=\S+ tool=get_app_log outcome=refused argKeys=\S+ error="Reading the application log is not available in this host: [^"]+"\nReading the application log is not available in this host: [^\n]+$/,
+        ),
+      },
+    ]);
   });
 
   test("get_connection_status says what the server itself knows", async () => {
@@ -340,17 +365,25 @@ describe("calls of one server", () => {
 
   test("served at the same time say how many were in flight", async () => {
     const release: (() => void)[] = [];
+    let allHeld = () => {};
+    const held = new Promise<void>((resolve) => {
+      allHeld = resolve;
+    });
     const { connect, lines } = await startLogged({
-      // Holds every call of `get_connection_status` until the test lets it go.
+      // Holds every call of `get_connection_status` until the test lets it go; the third one
+      // to arrive tells the test that all are held.
       getConnectionStatus: () =>
-        new Promise((resolve) => release.push(() => resolve({ connected: false }))),
+        new Promise((resolve) => {
+          release.push(() => resolve({ connected: false }));
+          if (release.length === 3) allHeld();
+        }),
     });
     const client = await connect();
 
     const calls = [1, 2, 3].map(() =>
       client.callTool({ name: "get_connection_status", arguments: {} }),
     );
-    await expect.poll(() => release.length).toBe(3);
+    await held;
     for (const letGo of release) letGo();
     await Promise.all(calls);
 

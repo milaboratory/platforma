@@ -128,11 +128,8 @@ export type CreateProjectFromTemplateDeps = {
   listTemplates: () => Promise<readonly TemplateListEntry[]>;
   /** The document of a stored template. */
   templateDocument: (id: TemplateId) => Promise<ProjectTemplateV1>;
-  /**
-   * Where the blocks of the template come from: the host's registries. Absent when the host gives
-   * none, and then no template can be created.
-   */
-  blockPackProvider: (() => Promise<BlockPackProvider>) | undefined;
+  /** Where the blocks of the template come from: the host's registries. */
+  blockPackProvider: () => Promise<BlockPackProvider>;
   /** The middle layer's `createProjectFromTemplateDocument`: a project from a template file. */
   createProjectFromTemplateDocument: (
     document: ProjectTemplateV1,
@@ -286,15 +283,6 @@ export async function createProjectFromTemplate(
   deps: CreateProjectFromTemplateDeps,
   input: CreateProjectFromTemplateInput,
 ) {
-  const { blockPackProvider } = deps;
-  if (blockPackProvider === undefined)
-    return errorResult(
-      `Creating a project from a template is not available in this environment. ${NOTHING_CREATED}`,
-      "The blocks of a template come from the registries of the desktop application, and the " +
-        "application running this server did not provide them. create_project and add_block " +
-        "build a project block by block.",
-    );
-
   const { templatePath, templateId } = input;
   const source =
     templatePath !== undefined && templateId === undefined
@@ -314,7 +302,7 @@ export async function createProjectFromTemplate(
   const label = input.label?.trim() || source.label;
   const outcome = await source.create(
     label,
-    await blockPackProvider(),
+    await deps.blockPackProvider(),
     input.allowUnstable ?? false,
   );
   if (!outcome.ok) return notCreatedResult(document, outcome.problems);
