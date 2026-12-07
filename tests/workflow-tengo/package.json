@@ -23,7 +23,6 @@
     "fmt": "ts-builder format"
   },
   "dependencies": {
-    "@platforma-open/milaboratories.software-conda-empty": "catalog:",
     "@platforma-sdk/workflow-tengo": "workspace:*",
     "@platforma-tests/wasm-table-fixture": "workspace:*"
   },
@@ -39,7 +38,6 @@
     "@milaboratories/ts-configs": "workspace:*",
     "@milaboratories/ts-helpers": "workspace:*",
     "@platforma-open/milaboratories.software-test-utils": "catalog:",
-    "@platforma-open/milaboratories.software-venv-identity-test": "workspace:*",
     "@platforma-sdk/tengo-builder": "workspace:*",
     "@platforma-sdk/test": "workspace:*",
     "@types/node": "catalog:",

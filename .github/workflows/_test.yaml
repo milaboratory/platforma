@@ -102,7 +102,7 @@ jobs:
         env:
           PL_ADDRESS: "http://127.0.0.1:6345"
           # The backend's work storage, bind-mounted from the runner and written as the runner's
-          # user: the exec restart tests delete a working directory there (workflow-tengo-tests
+          # user: the exec restart tests delete a working directory there (workflow-tengo-exec-tests
           # src/exec/restart.test.ts). They skip themselves on a backend without WorkdirSave v3.
           PL_TEST_WORK_STORAGE_ROOT: ${{ steps.pl-compose.outputs.main-root }}/work
           PL_TEST_USER: ${{ secrets.PL_CI_TEST_USER }}
