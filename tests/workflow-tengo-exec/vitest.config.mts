@@ -6,7 +6,7 @@ import { configDefaults, defineConfig } from "vitest/config";
 // the templates of all other tests wait, and tests with a 15s budget fail on
 // timeouts. This test must not run at the same time as other test files: its
 // project has a higher groupOrder, so it starts only after all other files end.
-const ISOLATED_TESTS = ["src/exec/large-workdir.test.ts"];
+const ISOLATED_TESTS = ["src/exec/run/large-workdir.test.ts"];
 
 export default defineConfig(
   createVitestConfig({
