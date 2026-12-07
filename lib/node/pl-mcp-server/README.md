@@ -1,42 +1,38 @@
 # Platforma MCP Server
 
-MCP (Model Context Protocol) server that enables AI assistants to interact with the Platforma Desktop App. It exposes tools for project management, block control, UI interaction, screenshot capture, and data queries through the standardized MCP interface.
+MCP (Model Context Protocol) server that enables AI assistants to interact with the Platforma Desktop App. It exposes tools for project management, block control and data queries through the standardized MCP interface. It does not drive the application window: no screenshots, clicks, typing or JavaScript in the renderer. `select_block` only shows a block to the user.
 
 ## Capabilities
 
-| Tool group         | What it does                                                     |
-| ------------------ | ---------------------------------------------------------------- |
-| **Connection**     | Connect/disconnect to a running Platforma backend server         |
-| **Projects**       | List, open, and manage projects                                  |
-| **Blocks**         | Add blocks, read block state, configure inputs/arguments         |
-| **UI interaction** | Click, type, scroll, and send keyboard events to the desktop app |
-| **Screenshots**    | Capture window screenshots (full composited or per-WebContents)  |
-| **Data query**     | Query PColumn data and result pool contents                      |
-| **Logs**           | Retrieve application logs                                        |
-| **Sandbox**        | Execute JavaScript in the app's renderer process                 |
+| Tool group     | What it does                                             |
+| -------------- | -------------------------------------------------------- |
+| **Connection** | Connect/disconnect to a running Platforma backend server |
+| **Projects**   | List, open, and manage projects                          |
+| **Blocks**     | Add blocks, read block state, configure inputs/arguments |
+| **Data query** | Query PColumn data and result pool contents              |
+| **Logs**       | Retrieve application logs                                |
 
 ## How It Works
 
-The MCP server runs as a worker process inside the Platforma Desktop App (Electron). It communicates with the main process via IPC and exposes tools over the MCP protocol (stdio transport by default, HTTP also supported).
+The MCP server runs in the worker process of the Platforma Desktop App (Electron), next to the middle layer, and serves MCP over Streamable HTTP on `127.0.0.1` at a secret path (protocol revision 2026-07-28; 2025-era clients are served statelessly). Projects are reached through the middle layer, shared with the app's tabs; for what the app owns (connections, block listing, the app log, showing a block) the server calls callbacks the app provides.
 
 ```
-Claude Code  ──MCP──▶  pl-mcp-server (worker)  ──IPC──▶  Desktop App (main process)
-                                                           ├── Main window
-                                                           ├── Block view
-                                                           └── Modals
+Claude Code  ──MCP over HTTP──▶  pl-mcp-server (worker)  ──▶  middle layer  ──▶  Platforma backend
+                                          │
+                                          └──callbacks──▶  Desktop App: connections, block listing, app log, select_block
 ```
 
 ## Connecting From Claude Code
 
 1. **Start the Platforma Desktop App and enable MCP** — the MCP server feature marked as Alpha for now. To enable it open Settings, scroll down to the bottom, enable checkbox "Enable MCP Server". Then copy MCP Server URL.
 
-2. **Add the MCP server to Claude Code** by creating or editing `.claude/settings.json` (don't forget to change the MCP URL):
+2. **Add the MCP server to Claude Code** with `claude mcp add --transport http pl <MCP Server URL>`, or in `.mcp.json` at the project root (keep the URL's token out of version control):
 
    ```json
    {
      "mcpServers": {
        "pl": {
-         "type": "sse",
+         "type": "http",
          "url": "http://127.0.0.1:4200/<!!CHANGE ME!!>/mcp"
        }
      }
@@ -47,7 +43,7 @@ Claude Code  ──MCP──▶  pl-mcp-server (worker)  ──IPC──▶  Des
 
 4. **Connect to the backend** — use `list_connections` to see already saved connections. You could easily reuse them. Or call `connect_to_server` directly with URL, username and password to create new connection.
 
-5. **Open a project** — use `open_project` to start working with a specific project.
+5. **Pick a project** — use `list_projects` or `create_project`. Every tool that works on a project takes its `projectId`.
 
 ## Connecting From Claude Desktop App (Chat)
 
@@ -70,17 +66,45 @@ Claude Desktop App uses stdio transport, so it cannot connect to the HTTP MCP en
 
    Replace the URL with the actual MCP Server URL from the Platforma Desktop App settings.
 
-3. **Restart Claude Desktop App** — the Platforma tools will appear in your chat sessions. Follow the same workflow: `list_connections` -> `connect_to_server` -> `open_project`.
+3. **Restart Claude Desktop App** — the Platforma tools will appear in your chat sessions. Follow the same workflow: `list_connections` -> `connect_to_server` -> `list_projects`.
 
 ## Skill
 
 There is a `mcp-desktop-testing` skill for Claude in ecosystem overlay. Should be found and used automatically if overlay enabled.
 
-## Coordinate System
+## Log
 
-The desktop app uses Electron with potentially multiple WebContents layers. Screenshots are captured in **device pixels** (2x on Retina displays), while input events use **CSS pixels**.
+Give the server a logger (`PlMcpServerOptions.logger`, the `MiLogger` of the middle layer) and it writes what it does; without one it writes nothing. Every entry is one string that starts with its kind and continues with `key=value` fields; a value that is not a plain token is written as a JSON string.
 
-To click on an element visible in a screenshot: divide the screenshot pixel coordinates by the device pixel ratio (typically 2 on macOS Retina).
+| Kind                  | Level | When                                                                   |
+| --------------------- | ----- | ---------------------------------------------------------------------- |
+| `mcp-call`            | info  | A tool call ended. One line per call that reached its handler.         |
+| `mcp-call-failed`     | error | The call threw or returned an error; follows its `mcp-call` line.      |
+| `mcp-call-timeout`    | warn  | A wait (`await_block_done`) answered that it ran out of time.          |
+| `mcp-call-slow`       | warn  | The call took over 5 s. Not written for `await_block_done`.            |
+| `mcp-sdk-error`       | error | The MCP handler refused a request or failed outside a tool handler.    |
+| `mcp-request-failed`  | error | An HTTP request failed outside the MCP handler (answered 500).         |
+| `mcp-server-start`    | info  | The server listens. The secret in the URL is replaced with `<secret>`. |
+| `mcp-server-stop`     | info  | The server stopped; `calls` is how many tool calls it served.          |
+| `mcp-project-release` | info  | The server gave back the hold it kept on a project between calls.      |
+
+```
+mcp-call call=mcp-1a2b3c4d#57 tool=set_block_data project=NG:0x35B1EB block=0b6d2a3e-5f0c-4c1d-9e7a-2f4b8c6d1e90 argsBytes=111 ms=107 outcome=ok resultBytes=52 inflight=0 txConflictsDuring=0
+```
+
+- `call`: the id of the server instance (also the author id of the writes it makes) and the number of the call. The other lines about the same call carry the same id.
+- `project`, `block`: the `projectId` and `blockId` arguments, when the call has them.
+- `argsBytes`: the size of the arguments as JSON, in bytes.
+- `resultBytes`: the size of the content of the result: the UTF-8 bytes of its texts plus the length of its base64 data (binary resources). The JSON around the content is not counted. 0 when the handler threw.
+- `outcome`: `ok`, `error` (the handler returned `isError: true`) or `thrown`.
+- `inflight`: other calls that were being served when this one started.
+- `txConflictsDuring`: commit conflicts of the backend client between the start and the end of the call. The client counts them for all its work, so calls in flight at the same time report the same conflicts. Absent without a backend.
+
+`mcp-project-release` carries `id` (the server instance), `project` and `reason`: `idle` (no call on the project for `projectIdleReleaseMs`), `release-all` (the server stopped or was given another middle layer) or `dropped` (the hold was kept on a middle layer the server no longer uses). A hold the middle layer ends itself, because the project was deleted or the middle layer closed, writes no line.
+
+`mcp-call-failed` adds `argKeys` (the names of the top-level arguments) and `error` (the first line of the error); the lines after the first hold the whole error as it is: for a thrown one what Node writes of it (`util.inspect`: the stack, other properties and every error of the `cause` chain with its stack, six levels deep), for an error result its text, the error of a failed `transform` included.
+
+The log is written like the rest of the application's log: the line of a call holds of its arguments only the `projectId` and `blockId`, their size and their top-level names, but the text of an error is not cut, and it can quote argument values, paths and block data. Secrets are kept out of every line and replaced with `<secret>`: the secret of the URL, and the values of the secret arguments, found by name (`password`, `token`, `secret`, `apiKey`). They are replaced before anything is cut, so no part of one is left. A call refused before its handler (arguments that do not fit the schema, an unknown tool) writes no line.
 
 ## Development
 

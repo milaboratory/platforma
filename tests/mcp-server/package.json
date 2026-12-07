@@ -15,6 +15,7 @@
     "@milaboratories/pl-client": "workspace:*",
     "@milaboratories/pl-mcp-server": "workspace:*",
     "@milaboratories/pl-middle-layer": "workspace:*",
+    "@modelcontextprotocol/client": "catalog:",
     "@modelcontextprotocol/sdk": "catalog:",
     "zod": "catalog:"
   },
@@ -22,6 +23,7 @@
     "@milaboratories/build-configs": "workspace:*",
     "@milaboratories/ts-builder": "workspace:*",
     "@milaboratories/ts-configs": "workspace:*",
+    "@platforma-sdk/block-tools": "workspace:*",
     "@types/node": "catalog:",
     "@vitest/coverage-istanbul": "catalog:",
     "typescript": "catalog:",

@@ -183,9 +183,11 @@ _newState := func() {
 		fallbacks: undefined,
 
 		// test seams: render as on a backend without RunCommand v3 (_forceRunCommandV2()), or
-		// without WorkdirSave v3 (_forceWorkdirSaveV1())
+		// without WorkdirSave v3 (_forceWorkdirSaveV1()); plan as on a backend that does or does
+		// not report OOM (_oomFailReason(), undefined: as the backend says)
 		forceRunCommandV2: false,
 		forceWorkdirSaveV1: false,
+		oomFailReason: undefined,
 
 		// SDK-internal: the exec may run without cpu / ram requests, on its queue's defaults
 		// (_queueDefaultRequests())
@@ -605,6 +607,39 @@ _definedOnly := func(m) {
 		}
 	}
 	return res
+}
+
+/**
+ * Attaches fallbacks to a plan: the plans of the handlers, each with its own fallbacks, and the
+ * policy JSON that names them.
+ *
+ * @param planned: map - the plan that runs first, _planWithoutFallbacks()
+ * @param handlers: map - the normalized policy: reason -> [{ attrs, name, builder }]
+ * @return map - planned, with fallbackPlans and fallbackPolicy set
+ */
+_withFallbacks := func(planned, handlers) {
+	flat := fallback.flatten(handlers)
+	// A handler in a queue without RunCommand v3 would run without the outcome router: its
+	// stream would never join the collection and its own fallbacks would be ignored. As on a
+	// backend without v3 at all (spec §5), the exec then runs without fallbacks.
+	for key, b in flat.plans {
+		if !b._hasRunCommandV3() {
+			ll.print(fmt.sprintf("exec.builder: fallback plan %q runs in a queue without RunCommand v3 on this backend, fallbacks are ignored; a failure is an error", key))
+			return planned
+		}
+	}
+	plans := {}
+	for key, b in flat.plans {
+		hp := b._plan()
+		plans[key] = smart.createMapResource({
+			inputs: smart.createMapResource(_definedOnly(hp.inputs)),
+			meta: smart.createMapResource(_definedOnly(hp.meta))
+		})
+	}
+	planned.inputs.fallbackPlans = smart.createMapResource(plans)
+	planned.inputs.fallbackPolicy = flat.policy
+
+	return planned
 }
 
 // A comparable form of a value that may hold references: references become their ids.
@@ -1996,29 +2031,65 @@ _makeBuilder := func(st) {
 			if p.forceRunCommandV2 || is_undefined(limits.getRunCommandV3Type(p.queue)) {
 				return self._planWithoutRunCommandV3(planned)
 			}
+			oomReported := is_undefined(p.oomFailReason) ? feats.oomFailReason : p.oomFailReason
+			if !is_undefined(p.fallbacks.OOM) && !oomReported {
+				return self._planWithoutOomFailReason()
+			}
+			return _withFallbacks(planned, p.fallbacks)
+		},
 
-			flat := fallback.flatten(p.fallbacks)
-			// A handler in a queue without RunCommand v3 would run without the outcome router: its
-			// stream would never join the collection and its own fallbacks would be ignored. As on a
-			// backend without v3 at all (spec §5), the exec then runs without fallbacks.
-			for key, b in flat.plans {
-				if !b._hasRunCommandV3() {
-					ll.print(fmt.sprintf("exec.builder: fallback plan %q runs in a queue without RunCommand v3 on this backend, fallbacks are ignored; a failure is an error", key))
-					return planned
+		/**
+		 * The plan on a backend that does not report OOM (no oomFailReason feature): an OOM reads
+		 * as UnknownError there, so no OOM handler would ever fire. As on a backend without
+		 * RunCommand v3, the OOM plan with the most RAM below the root runs in its place. Unlike
+		 * there, failures are still seen: the handlers of the other reasons stay, the start plan's
+		 * own first, then the root's for the reasons the start plan has none for. OOM handlers are
+		 * dropped, also those of the start plan, which would only lead to less RAM.
+		 */
+		_planWithoutOomFailReason: func() {
+			chosen := self._biggestOomFallback()
+			start := chosen.builder
+			ll.print(fmt.sprintf("exec.builder: the backend does not report OOM, the plan %q runs instead of the root", chosen.plan))
+
+			handlers := {}
+			// plan key -> builder id of the start plan's handlers: a root handler whose name the
+			// start plan already gives to another builder would make one policy name two plans
+			keys := {}
+			own := start._fallbackEntries()
+			if !is_undefined(own) {
+				for reason, entries in own {
+					if reason != "OOM" {
+						handlers[reason] = entries
+						for i, e in entries {
+							keys[fallback.planKey(reason, i, e)] = e.builder._execBuilderId()
+						}
+					}
 				}
 			}
-			plans := {}
-			for key, b in flat.plans {
-				hp := b._plan()
-				plans[key] = smart.createMapResource({
-					inputs: smart.createMapResource(_definedOnly(hp.inputs)),
-					meta: smart.createMapResource(_definedOnly(hp.meta))
-				})
+			for reason, entries in st.fallbacks {
+				if reason == "OOM" || !is_undefined(handlers[reason]) {
+					continue
+				}
+				clash := undefined
+				for i, e in entries {
+					id := keys[fallback.planKey(reason, i, e)]
+					if !is_undefined(id) && id != e.builder._execBuilderId() {
+						clash = fallback.planKey(reason, i, e)
+					}
+				}
+				if is_undefined(clash) {
+					handlers[reason] = entries
+				} else {
+					ll.print(fmt.sprintf("exec.builder: the root's %s handlers are left out: plan %q of the start plan is another builder", reason, clash))
+				}
 			}
-			planned.inputs.fallbackPlans = smart.createMapResource(plans)
-			planned.inputs.fallbackPolicy = flat.policy
 
-			return planned
+			planned := start._planWithoutFallbacks(false)
+			planned.inputs.runPlan = chosen.plan
+			if len(handlers) == 0 || !start._hasRunCommandV3() {
+				return planned
+			}
+			return _withFallbacks(planned, handlers)
 		},
 
 		/**
@@ -2155,6 +2226,17 @@ _makeBuilder := func(st) {
 		 */
 		_forceWorkdirSaveV1: func() {
 			st.forceWorkdirSaveV1 = true
+			return self
+		},
+
+		/**
+		 * Test seam: plans this exec as on a backend that does (true) or does not (false) report
+		 * OOM, whatever the backend's oomFailReason feature says. Not for blocks.
+		 *
+		 * @param reported: bool
+		 */
+		_oomFailReason: func(reported) {
+			st.oomFailReason = reported
 			return self
 		},
 

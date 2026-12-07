@@ -70,15 +70,80 @@ export function estimateTokens(value: unknown, nodeLimit = NODE_LIMIT): number |
   return overflow ? `>${tokens} (truncated at ${nodeLimit} nodes)` : tokens;
 }
 
-/** Summarize block outputs as concise key/ok/hasValue/tokensEstimate entries. */
-export function summarizeOutputs(
-  outputs: Record<string, unknown> | undefined,
-): { key: string; ok: boolean; hasValue: boolean; tokensEstimate?: number | string }[] {
+/** One block output, summed up without its value or its error. */
+export type OutputSummary = {
+  key: string;
+  /**
+   * `error`: the output failed; `pending`: it has no final value yet (the model marks it not
+   * stable); `ok`: it is computed.
+   */
+  status: "ok" | "pending" | "error";
+  hasValue: boolean;
+  tokensEstimate?: number | string;
+};
+
+/** Cuts `text` to `max` characters, marking the cut. */
+export function clip(text: string, max: number): string {
+  return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+}
+
+/** Cuts `text` to `max` characters in the middle, keeping its start and its end. */
+export function clipMiddle(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const head = Math.ceil((max - 1) / 2);
+  return `${text.slice(0, head)}…${text.slice(text.length - (max - 1 - head))}`;
+}
+
+/** The error text of a failed output: the messages of its errors, one per line. */
+export function outputErrorText(output: unknown): string | undefined {
+  const errors =
+    typeof output === "object" && output !== null && "errors" in output ? output.errors : undefined;
+  if (!Array.isArray(errors) || errors.length === 0) return undefined;
+  const messages = errors.map((e: unknown) =>
+    typeof e === "object" && e !== null && "message" in e && typeof e.message === "string"
+      ? e.message
+      : String(e),
+  );
+  return messages.join("\n");
+}
+
+/**
+ * Sums up block outputs: per output its status, whether it has a value and the estimated tokens of
+ * that value. Error texts are left out: one failed run fails every output with the same text.
+ */
+export function summarizeOutputs(outputs: Record<string, unknown> | undefined): OutputSummary[] {
   if (!outputs) return [];
-  return Object.entries(outputs).map(([key, out]) => {
-    const o = out as { ok?: boolean; value?: unknown } | undefined;
-    const hasValue = o?.value != null;
-    const tokensEstimate = hasValue ? estimateTokens(o!.value) : undefined;
-    return { key, ok: o?.ok ?? false, hasValue, tokensEstimate };
+  return Object.entries(outputs).map(([key, out]): OutputSummary => {
+    const o = typeof out === "object" && out !== null ? out : {};
+    const ok = "ok" in o && o.ok === true;
+    const value = "value" in o ? o.value : undefined;
+    const hasValue = ok && value != null;
+    const summary: OutputSummary = {
+      key,
+      status: !ok ? "error" : "stable" in o && o.stable === false ? "pending" : "ok",
+      hasValue,
+    };
+    if (hasValue) summary.tokensEstimate = estimateTokens(value);
+    return summary;
   });
+}
+
+/** The output summary of a block view, and when outputs failed a note on where to read why. */
+export type OutputsView = { outputs: OutputSummary[]; outputsNote?: string };
+
+/** Sums up block outputs ({@link summarizeOutputs}); a failed output adds `outputsNote`. */
+export function outputsView(outputs: Record<string, unknown> | undefined): OutputsView {
+  const summaries = summarizeOutputs(outputs);
+  const failed = summaries.filter((s) => s.status === "error");
+  const first = failed[0];
+  if (first === undefined) return { outputs: summaries };
+  return { outputs: summaries, outputsNote: failedOutputsNote(failed.length, first.key) };
+}
+
+/** Says how many outputs failed and how to read the error of one of them, `key`. */
+export function failedOutputsNote(failed: number, key: string): string {
+  return (
+    `${failed} ${failed === 1 ? "output" : "outputs"} failed; get_block_outputs with ` +
+    `\`keys: [${JSON.stringify(key)}]\` gives its error.`
+  );
 }

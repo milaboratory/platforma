@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import type { SignedResourceId } from "@milaboratories/pl-client";
 import { field, isNullSignedResourceId, resourceIdToString } from "@milaboratories/pl-client";
 import type {
@@ -10,6 +10,8 @@ import type {
 import { PROJECT_TEMPLATE_SCHEMA_V1, withTemplateMeta } from "@milaboratories/pl-model-common";
 import type { BlockPackSpec } from "@milaboratories/pl-model-middle-layer";
 import type { BlockPackProvider } from "../model/template_resolve";
+import type { TemplateApplyReport } from "../model/template_apply";
+import type { ProjectId } from "../model/project_model";
 import type { ShareId } from "../model/sharing_model";
 import { SharingStateField, hiddenField } from "../model/sharing_model";
 import { withMl } from "../test/with_ml";
@@ -137,6 +139,69 @@ test("an entry nothing can resolve creates no project, and every entry is report
     // the template rather than about a half-built project.
     expect(outcome.problems.map((p) => p.entryId)).toStrictEqual(["a", "b"]);
     expect(await ml.projectList.awaitStableValue()).toStrictEqual([]);
+  });
+});
+
+test("a template document an entry of which nothing can resolve creates no project", async () => {
+  await withMl(async (ml) => {
+    const outcome = await ml.createProjectFromTemplateDocument(
+      documentOf(entry("a"), entry("b")),
+      "From a file",
+      resolvesNothing(),
+    );
+
+    if (outcome.ok) throw new Error("a document nothing can resolve must not apply");
+    expect(outcome.problems.map((p) => p.entryId)).toStrictEqual(["a", "b"]);
+    expect(await ml.projectList.awaitStableValue()).toStrictEqual([]);
+  });
+});
+
+test("a template document whose registries fail creates no project, and the error goes on", async () => {
+  await withMl(async (ml) => {
+    const unreachable: BlockPackProvider = {
+      ...resolvesNothing(),
+      byKind: () => Promise.reject(new Error("registry unreachable")),
+    };
+
+    await expect(
+      ml.createProjectFromTemplateDocument(documentOf(entry("a")), "From a file", unreachable),
+    ).rejects.toThrow("registry unreachable");
+    expect(await ml.projectList.awaitStableValue()).toStrictEqual([]);
+  });
+});
+
+test("an apply that throws after the project is created deletes the project, and the error goes on", async () => {
+  await withMl(async (ml) => {
+    // An empty document prepares for real; the apply that follows, placing the blocks, fails.
+    const apply = failingApply(ml, new Error("backend refused the write"));
+    const deleteProject = vi.spyOn(ml, "deleteProject");
+
+    await expect(
+      ml.createProjectFromTemplateDocument(documentOf(), "From a file", resolvesNothing()),
+    ).rejects.toThrow("backend refused the write");
+
+    expect(apply).toHaveBeenCalledOnce();
+    const [projectId] = apply.mock.calls[0];
+    expect(deleteProject).toHaveBeenCalledWith(projectId);
+    expect(await ml.projectList.awaitStableValue()).toStrictEqual([]);
+  });
+});
+
+test("an apply that throws keeps its error when the delete after it fails too", async () => {
+  await withMl(async (ml) => {
+    const apply = failingApply(ml, new Error("backend refused the write"));
+    const deleteProject = vi
+      .spyOn(ml, "deleteProject")
+      .mockRejectedValue(new Error("delete refused"));
+
+    await expect(
+      ml.createProjectFromTemplateDocument(documentOf(), "From a file", resolvesNothing()),
+    ).rejects.toThrow("backend refused the write");
+
+    const [projectId] = apply.mock.calls[0];
+    expect(deleteProject).toHaveBeenCalledWith(projectId);
+    // The delete failed, so the project is still there.
+    expect((await ml.projectList.awaitStableValue())?.map((p) => p.id)).toStrictEqual([projectId]);
   });
 });
 
@@ -349,6 +414,17 @@ async function hiddenFlagWritten(ml: MiddleLayer, shareId: ShareId): Promise<boo
     if (isNullSignedResourceId(state.value)) throw new Error("the SharingState was never created");
     return (await tx.getFieldIfExists(field(state.value, hiddenField(shareId)))) !== undefined;
   });
+}
+
+/**
+ * Makes the last step of a create from a template, the one placing the blocks into the new
+ * project, throw `error`. A real apply reaches that step only with block packs prepared on disk.
+ */
+function failingApply(ml: MiddleLayer, error: Error) {
+  const placing = ml as unknown as {
+    applyPreparedEntries: (projectId: ProjectId) => Promise<TemplateApplyReport>;
+  };
+  return vi.spyOn(placing, "applyPreparedEntries").mockRejectedValue(error);
 }
 
 /**

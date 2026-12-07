@@ -1,5 +1,11 @@
 # @platforma-sdk/r-builder
 
+## 1.1.13
+
+### Patch Changes
+
+- dbcce67: Build the offline package repo from the locked versions only, so renv restores from the cache instead of compiling newer versions.
+
 ## 1.1.12
 
 ### Patch Changes
