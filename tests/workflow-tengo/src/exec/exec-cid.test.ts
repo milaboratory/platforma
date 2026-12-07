@@ -68,7 +68,7 @@ tplTest.concurrent.skipIf(ON_LEGACY_BACKEND)(
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.cid_render",
-      ["cid", "out"],
+      ["cid"],
       () => ({}),
     );
     expect(
@@ -87,7 +87,7 @@ tplTest.concurrent.skipIf(ON_LEGACY_BACKEND)(
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.cid_render",
-      ["cid", "out"],
+      ["cid"],
       (tx) => ({
         withFallbacks: tx.createValue(Pl.JsonObject, JSON.stringify(true)),
       }),
@@ -105,7 +105,7 @@ tplTest.concurrent(
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.cid_render",
-      ["cid", "out"],
+      ["cid"],
       (tx) => ({
         withFallbacks: tx.createValue(Pl.JsonObject, JSON.stringify(true)),
         handlerMem: tx.createValue(Pl.JsonObject, JSON.stringify("256MiB")),

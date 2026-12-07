@@ -2,6 +2,10 @@
  * The canonical id of the exec.exec render of an exec without fallbacks (exec fallbacks, AC3.1),
  * read once the render is ready. No software: its package version would enter the id.
  *
+ * The only output is "cid". Do not add an output of the exec run: on a Kubernetes executor a
+ * command without software has no docker image, so the run fails. That error goes into the
+ * result map of the test, and the test cannot read "cid" after it gets there.
+ *
  * inputs.withFallbacks: bool, optional - the same exec with an OOM handler
  * inputs.handlerMem: string, optional - the handler's RAM, "128MiB" by default
  */
@@ -11,7 +15,7 @@ exec := import("@platforma-sdk/workflow-tengo:exec")
 render := import("@platforma-sdk/workflow-tengo:render")
 assets := import("@platforma-sdk/workflow-tengo:assets")
 
-self.defineOutputs(["cid", "out"])
+self.defineOutputs(["cid"])
 
 readerTpl := assets.importTemplate(":exec.fallback.cid_reader")
 
@@ -33,5 +37,5 @@ self.body(func(inputs) {
 	res := b.run()
 
 	reader := render.createEphemeral(readerTpl, { exec: res })
-	return { cid: reader.output("cid"), out: res.getFileContent("out.txt") }
+	return { cid: reader.output("cid") }
 })
