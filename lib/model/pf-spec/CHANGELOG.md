@@ -1,5 +1,13 @@
 # @milaboratories/pf-spec
 
+## 1.1.8
+
+### Patch Changes
+
+- Updated dependencies [bf22672]
+  - @milaboratories/pl-model-common@1.61.0
+  - @milaboratories/pl-model-middle-layer@1.41.6
+
 ## 1.1.7
 
 ### Patch Changes
