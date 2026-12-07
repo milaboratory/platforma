@@ -8,6 +8,18 @@ import { configDefaults, defineConfig } from "vitest/config";
 // project has a higher groupOrder, so it starts only after all other files end.
 const ISOLATED_TESTS = ["src/exec/large-workdir.test.ts"];
 
+// Tests of backend features newer than pl 1.45.3. A run with PL_TEST_LEGACY_BACKEND=1 leaves them out.
+const NEWER_BACKEND_TESTS = [
+  "src/exec/fallback.test.ts", // RunCommand v3 fallbacks
+  "src/exec/fallback-streams.test.ts", // RunCommand v3 fallbacks
+  "src/exec/restart.test.ts", // WorkdirSave v3 restarts
+  "src/exec/run-command-v3.test.ts", // RunCommand v3
+  "src/exec/tmpdir_env_forbidden.test.ts", // the backend refuses TMPDIR in the command environment
+  "src/exec/exec-error.test.ts", // the backend names the failed command by the name the block gives it
+  "src/exec/error-recovery.test.ts", // the backend reports a failed exec without a CID conflict
+];
+const LEGACY_EXCLUDE = process.env.PL_TEST_LEGACY_BACKEND === "1" ? NEWER_BACKEND_TESTS : [];
+
 export default defineConfig(
   createVitestConfig({
     test: {
@@ -30,7 +42,7 @@ export default defineConfig(
           extends: true,
           test: {
             name: "shared-backend",
-            exclude: [...configDefaults.exclude, ...ISOLATED_TESTS],
+            exclude: [...configDefaults.exclude, ...ISOLATED_TESTS, ...LEGACY_EXCLUDE],
             sequence: { groupOrder: 0 },
           },
         },

@@ -1,0 +1,146 @@
+name: _test-localfs-docker
+
+# The suites that `_test-k8s-s3.yaml` runs, against a backend with local FS storage and the docker
+# runner: every command with an image runs as a docker container on this runner. The backend runs
+# on the runner host, not in a container, because the pl image has no docker CLI and the docker
+# runner bind-mounts work directories by their host path.
+on:
+  workflow_call: {}
+
+env:
+  BODY_LIMIT: "1048576000"
+
+jobs:
+  test-localfs-docker:
+    name: monorepo tests (localfs, docker runner)
+    runs-on: hz-ubuntu-dind
+    timeout-minutes: 120
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      PL_ADDRESS: http://127.0.0.1:6345
+      PL_ROOT: ${{ github.workspace }}/../pl-localfs-docker
+    steps:
+      - name: Generate GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.GH_ZEN_APP_ID }}
+          private-key: ${{ secrets.GH_ZEN_APP_PRIVATE_KEY }}
+
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+
+      - uses: ./.github/actions/setup
+        with:
+          npmjs-token: ${{ secrets.NPMJS_TOKEN }}
+          github-token: ${{ steps.app-token.outputs.token }}
+          aws-iam-role: ${{ secrets.AWS_CI_IAM_MONOREPO_SIMPLE_ROLE }}
+          turbo-s3-bucket: ${{ vars.HZ_CI_TURBO_S3_BUCKET }}
+          turbo-s3-endpoint: https://${{ vars.HZ_CI_TURBO_S3_ENDPOINT }}
+          turbo-s3-region: ${{ vars.HZ_CI_TURBO_S3_REGION }}
+          turbo-s3-access-key: ${{ secrets.HZ_CI_TURBO_S3_ACCESS_KEY }}
+          turbo-s3-secret-key: ${{ secrets.HZ_CI_TURBO_S3_SECRET_KEY }}
+          cache-s3-access-key: ${{ secrets.HZ_CI_CACHE_S3_ACCESS_KEY }}
+          cache-s3-secret-key: ${{ secrets.HZ_CI_CACHE_S3_SECRET_KEY }}
+          quay-username: ${{ secrets.QUAY_USERNAME }}
+          quay-robot-token: ${{ secrets.QUAY_ROBOT_TOKEN }}
+
+      - name: Login to ECR
+        id: ecr-login
+        uses: aws-actions/amazon-ecr-login@v2
+        with:
+          mask-password: "true"
+
+      - name: Extract backend binaries from the image
+        env:
+          PL_IMAGE: ${{ steps.ecr-login.outputs.registry }}/pl:main
+        run: |
+          mkdir -p "${PL_ROOT}/binaries"
+          docker pull --quiet "${PL_IMAGE}"
+          CID=$(docker create "${PL_IMAGE}")
+          docker cp "${CID}:/app/." "${PL_ROOT}/binaries/"
+          docker rm "${CID}"
+          docker inspect --format '{{.Id}}' "${PL_IMAGE}"
+
+      # A fresh password per run, so no fixed login to the backend lives in this public repo.
+      - name: Create htpasswd
+        run: |
+          PW=$(openssl rand -hex 16)
+          echo "::add-mask::${PW}"
+          echo "PL_TEST_PASSWORD=${PW}" >> "$GITHUB_ENV"
+          echo "PL_TEST_ADMIN_PASSWORD=${PW}" >> "$GITHUB_ENV"
+          echo "testuser1:$(openssl passwd -apr1 "${PW}")" > "${PL_ROOT}/htpasswd"
+
+      - name: Start backend
+        env:
+          MI_LICENSE: ${{ secrets.MI_LICENSE }}
+          PL_LICENSE: ${{ secrets.MI_LICENSE }}
+        run: |
+          openssl rand -base64 48 > "${PL_ROOT}/master-secret"
+          "${PL_ROOT}/binaries/platforma" \
+            --listen-address=127.0.0.1 \
+            --listen-port=6345 \
+            --listen-http-port=6347 \
+            --main-root="${PL_ROOT}/main" \
+            --packages-dir="${PL_ROOT}/packages" \
+            --primary-storage-fs-url=http://localhost:6347 \
+            --data-library-fs="library=${GITHUB_WORKSPACE}/assets" \
+            --auth-htpasswd="${PL_ROOT}/htpasswd" \
+            --admin-user=testuser1 \
+            --master-secret-file="${PL_ROOT}/master-secret" \
+            --runner-enable-docker \
+            --log-level=info \
+            --log-dst="file://${PL_ROOT}/backend.log" \
+            > "${PL_ROOT}/stdout.log" 2>&1 &
+          echo $! > "${PL_ROOT}/platforma.pid"
+          for i in $(seq 1 90); do
+            if (exec 3<>/dev/tcp/127.0.0.1/6345) 2>/dev/null && (exec 3<>/dev/tcp/127.0.0.1/6347) 2>/dev/null; then
+              echo "backend listens after ${i}s"; exit 0
+            fi
+            sleep 1
+          done
+          tail -n 200 "${PL_ROOT}/stdout.log" "${PL_ROOT}/backend.log" || true
+          echo "::error::backend did not listen on 6345 and 6347 within 90 s"
+          exit 1
+
+      - name: Run tests
+        env:
+          NPMJS_TOKEN: ${{ secrets.NPMJS_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ steps.app-token.outputs.token }}
+          MI_LICENSE: ${{ secrets.MI_LICENSE }}
+          PL_TEST_USER: testuser1
+          PL_TEST_ADMIN_USER: testuser1
+          PL_TEST_USE_DOCKER: "true"
+          # Each command with an image pulls it before it runs.
+          LONG_TEST_TIMEOUT: "300000"
+          DOCKER_BUILD_SUMMARY: "false"
+          # The docker runner reads in-repo software as images, as the k8s runner does in `_test-k8s-s3.yaml`.
+          PL_PKG_DEV: local
+          PL_DOCKER_BUILD: "1"
+          PL_DOCKER_AUTOPUSH: "1"
+          PL_DOCKER_REGISTRY: containers.pl-open.science/milaboratories/pl-containers
+          PL_DOCKER_REGISTRY_PUSH_TO: quay.io/milaboratories/pl-containers
+        run: |
+          pnpm run pl_team:test \
+            --filter=@platforma-sdk/workflow-tengo-tests \
+            --filter=@platforma-sdk/workflow-tengo-ptabler-tests \
+            --filter=@milaboratories/pl-client \
+            --filter=@milaboratories/pl-tree \
+            --filter=@milaboratories/drivers-ml-blocks-integration \
+            --filter=@platforma-sdk/test
+
+      - name: Stop backend
+        if: always()
+        run: |
+          if [ -f "${PL_ROOT}/platforma.pid" ]; then kill "$(cat "${PL_ROOT}/platforma.pid")" 2>/dev/null || true; fi
+
+      # The backend log carries the license in its config dump, and this repo is public.
+      - name: Show backend log tail
+        if: failure()
+        env:
+          MI_LICENSE: ${{ secrets.MI_LICENSE }}
+        run: |
+          tail -n 300 "${PL_ROOT}/backend.log" 2>/dev/null | grep -vF "${MI_LICENSE}" || true
