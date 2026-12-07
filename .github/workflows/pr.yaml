@@ -2,7 +2,8 @@ name: Pull Request
 
 on:
   pull_request:
-    types: [opened, reopened, synchronize]
+    # `labeled` starts a run when the `test-k8s` label is added.
+    types: [opened, reopened, synchronize, labeled]
     branches:
       - main
 
@@ -46,7 +47,13 @@ jobs:
     uses: ./.github/workflows/_test.yaml
     secrets: inherit
 
+  test-localfs-docker:
+    uses: ./.github/workflows/_test-localfs-docker.yaml
+    secrets: inherit
+
+  # The k8s suites hold shared e2e nodes, so they run only on a PR with the `test-k8s` label.
   test-k8s-s3:
+    if: ${{ contains(github.event.pull_request.labels.*.name, 'test-k8s') }}
     uses: ./.github/workflows/_test-k8s-s3.yaml
     secrets: inherit
 

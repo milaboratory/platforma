@@ -63,8 +63,9 @@ const MAX_KEY_COMBINATIONS = 10_000;
  * — distinct per split combination, parseable by `extractPObjectId`, and
  * traversable by recipe walkers.
  *
- * Returns `undefined` when any input's `getData()` is not a
- * {@link TreeNodeAccessor} — partition inspection is not yet possible.
+ * Returns `undefined` when the partitions of any input cannot be read: its
+ * data is not there yet, or it failed. A failed input stays that way, and
+ * tells so through `hasDataError()`.
  */
 export function splitByAxes(
   inputs: Column[],
@@ -85,7 +86,8 @@ export function splitByAxes(
   for (const inner of inputs) {
     const data = hasReachableData(inner) ? inner.getData() : undefined;
     // Partition inspection requires either a live tree-accessor or already
-    // parsed DataInfoEntries. Anything else means the input is not yet ready.
+    // parsed DataInfoEntries. Anything else means the input has no data to
+    // inspect: not yet, or because it failed.
     if (!(data instanceof TreeNodeAccessor) && !isDataInfoEntries(data)) {
       return undefined;
     }

@@ -154,7 +154,9 @@ packages:
   # Tests
 
   - tests/workflow-tengo
+  - tests/workflow-tengo-pframes
   - tests/workflow-tengo-ptabler
+  - tests/workflow-tengo-exec
   - tests/workflow-tengo/wasm-fixture
   - tests/software/venv-identity
   - tests/helper
