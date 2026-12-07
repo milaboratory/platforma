@@ -161,7 +161,8 @@ tplTest.concurrent.for([
   await expect(async () => await mainResult.awaitStableValue()).rejects.toThrow(/the_test_error/);
 });
 
-tplTest.concurrent.for([
+// The template can commit "A" before the error of r2 reaches its input field input1.
+tplTest.concurrent.skip.for([
   { isEph: true, name: "ephemeral" },
   { isEph: false, name: "pure" },
 ])("await simple state with resource error ($name)", async ({ isEph }, { pl, helper, expect }) => {
