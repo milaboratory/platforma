@@ -11,6 +11,9 @@ import * as env from "../env";
  */
 const MIB = 1024 * 1024;
 
+// The backend is pl 1.45.3: it has no exec fallbacks (RunCommand v3), so the fallback cases cannot run.
+const ON_LEGACY_BACKEND = process.env.PL_TEST_LEGACY_BACKEND === "1";
+
 // core/platforma/assets/, mounted as the "library" storage: 327 bytes, 42 newlines
 const FIXTURE_NAME = "maybe_the_number_of_lines_is_the_answer.txt";
 const FIXTURE_NEWLINES = 42;
@@ -66,7 +69,7 @@ const cases = [
 ] as const;
 
 for (const tc of cases) {
-  tplTest.concurrent(
+  tplTest.concurrent.skipIf(ON_LEGACY_BACKEND && tc.mode.startsWith("fallback"))(
     `custom metric (${tc.mode}): ${tc.desc}`,
     async ({ helper, expect, driverKit }) => {
       const handle = await fixtureHandle(driverKit);
