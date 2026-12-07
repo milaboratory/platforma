@@ -1,7 +1,7 @@
 import { Pl } from "@milaboratories/pl-middle-layer";
 import { tplTest } from "@platforma-sdk/test";
 import { randomUUID } from "node:crypto";
-import * as env from "../env";
+import * as env from "../../env";
 
 /**
  * Custom metrics (exec.formula.customMetric, MILAB-6912) against a live backend: a template

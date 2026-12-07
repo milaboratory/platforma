@@ -1,4 +1,5 @@
 self := import("@platforma-sdk/workflow-tengo:tpl")
+ll := import("@platforma-sdk/workflow-tengo:ll")
 
 self.defineOutputs(["main"])
 
@@ -6,6 +7,9 @@ self.awaitState("input1", "nestedField", "ResourceReady")
 
 self.body(func(inputs) {
 	res := inputs["input1"].get("nestedField")
+	if res.hasError() {
+		ll.panic("nestedField resource has error: %v", res.getError().getDataAsJson())
+	}
 	return {
 		main: res.isFinal() ? "A" : "B"
 	}
