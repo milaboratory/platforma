@@ -28,7 +28,7 @@ import {
   type UniqueValuesResponse,
 } from "@milaboratories/pl-model-common";
 import { z } from "zod";
-import { clamp, isPlainObject } from "@milaboratories/helpers";
+import { isPlainObject } from "@milaboratories/helpers";
 import { childPath, elementPath, ownValue } from "@milaboratories/pl-middle-layer";
 import type { Tool } from "./define";
 import { defineTool } from "./define";
@@ -42,11 +42,13 @@ import {
   pTableHandleInput,
 } from "./ids";
 import type { ToolContext } from "./types";
-import { expressionTimeoutText, safeEval } from "./sandbox";
+import { safeEval, transformArgs } from "./sandbox";
+import { limitArg, type PageBounds, pageWindow, pagingArgs } from "./paging";
 import {
-  errorResult,
   hints,
   readSignal,
+  refusalResult,
+  refusedResult,
   RESULT_CHAR_LIMIT,
   textResult,
   transformFailedResult,
@@ -62,7 +64,8 @@ const HEX_HASH_RE = /^[a-f0-9]{64}$/;
  * call on it.
  */
 function staleHandleResult(kind: "PFrame" | "PTable", handle: string, err: Error) {
-  return errorResult(
+  return refusedResult(
+    "stale-handle",
     `${kind} handle ${handle} is not valid: ${err.message}`,
     "Handles stop working some time after the last call on their project. " +
       (kind === "PTable"
@@ -114,8 +117,9 @@ async function resolveHandle(
     }
     cache.set(handle, summary);
     return summary;
-  } catch {
-    // not a PTable
+  } catch (err: unknown) {
+    // Not a PTable; any other failure of the driver is the call's.
+    if (!isUnknownHandleError(err)) throw err;
   }
 
   // Try PFrame
@@ -138,8 +142,9 @@ async function resolveHandle(
     }
     cache.set(handle, summary);
     return summary;
-  } catch {
-    // not a PFrame either
+  } catch (err: unknown) {
+    // Not a PFrame either: a value that only looks like a handle.
+    if (!isUnknownHandleError(err)) throw err;
   }
 
   cache.set(handle, handle);
@@ -234,14 +239,15 @@ function exactValue(vector: PTableVector, row: number): string | number | null {
 
 /** The most rows one `query_table` call returns. */
 export const QUERY_MAX_ROWS = 10_000;
-/** Columns `list_columns` gives by default. */
-export const LIST_COLUMNS_DEFAULT = 100;
-/** The most columns one `list_columns` page has. */
-export const LIST_COLUMNS_MAX = 1000;
-/** Values `get_column_values` gives by default. */
-export const COLUMN_VALUES_DEFAULT = 100;
-/** The most values one `get_column_values` call asks the driver for. */
-export const COLUMN_VALUES_MAX = 10_000;
+/**
+ * The rows of a `query_table` page: a row is one value per column, so many fit. A limit of 0 is
+ * taken: it reads the column headers and `totalRows` alone.
+ */
+const QUERY_PAGE: PageBounds = { defaultLimit: 50, maxLimit: QUERY_MAX_ROWS, minLimit: 0 };
+/** The columns of a `list_columns` page: a brief column is small, so more fit than in a list. */
+const LIST_COLUMNS_PAGE: PageBounds = { defaultLimit: 100, maxLimit: 1000 };
+/** The values `get_column_values` asks the driver for: single values, so many fit. */
+const COLUMN_VALUES_PAGE: PageBounds = { defaultLimit: 100, maxLimit: 10_000 };
 
 /**
  * What the data query tools use of the PFrame driver: the public methods, and the internal
@@ -261,11 +267,6 @@ export type DataQueryDriver = Pick<PFrameDriver, "getSpec" | "listColumns"> & {
     signal?: AbortSignal,
   ): Promise<PTableVector[]>;
 };
-
-function clampInt(v: number | undefined, fallback: number, min: number, max: number): number {
-  if (v === undefined || !Number.isFinite(v)) return fallback;
-  return clamp(Math.floor(v), min, max);
-}
 
 /** Options of {@link listColumnsResult}. */
 export type ListColumnsOptions = {
@@ -305,8 +306,7 @@ export async function listColumnsResult(
       if (ownValue(c.spec.annotations ?? {}, key) !== value) return false;
     return true;
   });
-  const offset = clampInt(options.offset, 0, 0, Number.MAX_SAFE_INTEGER);
-  const limit = clampInt(options.limit, LIST_COLUMNS_DEFAULT, 1, LIST_COLUMNS_MAX);
+  const { offset, limit } = pageWindow(options, LIST_COLUMNS_PAGE);
   const page = matching.slice(offset, offset + limit);
   const end = offset + page.length;
   const full = options.detail === "full";
@@ -385,7 +385,8 @@ export async function columnValuesResult(
   }
   const column = findFrameColumn(listed, input.columnId);
   if (column === undefined)
-    return errorResult(
+    return refusedResult(
+      "column-not-found",
       `Column ${input.columnId} is not in PFrame ${input.pFrameHandle}.`,
       "list_columns on the PFrame gives the ids of its columns; ids can change when a block " +
         "runs again: list again.",
@@ -398,14 +399,16 @@ export async function columnValuesResult(
     axisSpec =
       typeof input.axis === "number" ? axes[input.axis] : axes.find((a) => a.name === input.axis);
     if (axisSpec === undefined)
-      return errorResult(
+      return refusedResult(
+        "axis-not-found",
         `The column has no axis ${JSON.stringify(input.axis)}.`,
         `Its axes: ${axes.map((a, i) => `${i}: ${a.name}`).join(", ")}.`,
       );
   }
   const valueType = axisSpec !== undefined ? axisSpec.type : spec.valueType;
   if (input.search !== undefined && valueType !== "String")
-    return errorResult(
+    return refusedResult(
+      "invalid-arguments",
       `\`search\` works on string values; these are ${valueType}.`,
       "Leave out `search`.",
     );
@@ -424,7 +427,7 @@ export async function columnValuesResult(
             predicate: { operator: "StringIContains", substring: input.search },
           },
         ];
-  const limit = clampInt(input.limit, COLUMN_VALUES_DEFAULT, 1, COLUMN_VALUES_MAX);
+  const { limit } = pageWindow(input, COLUMN_VALUES_PAGE);
   let response: UniqueValuesResponse;
   try {
     response = await driver.getUniqueValues(
@@ -435,11 +438,12 @@ export async function columnValuesResult(
   } catch (err) {
     if (isUnknownHandleError(err)) return staleHandleResult("PFrame", input.pFrameHandle, err);
     if (signal?.aborted)
-      return errorResult(
+      return refusedResult(
+        "read-stopped",
         "Reading the values was stopped: it took too long or the request was cancelled.",
         "Narrow it with `search`, or ask for a smaller `limit`.",
       );
-    return errorResult(`Reading the values failed: ${errorMessage(err)}`);
+    return refusedResult("read-failed", `Reading the values failed: ${errorMessage(err)}`);
   }
   const values: (string | number)[] = [];
   let naDropped = 0;
@@ -497,7 +501,8 @@ export async function poolColumnValuesResult(
 ) {
   const id = columnIdFromAgent(input.columnId);
   if (id === undefined)
-    return errorResult(
+    return refusedResult(
+      "column-not-found",
       `${input.columnId} is not a column id of the result pool.`,
       "Copy `columnId` whole from list_pool_columns.",
     );
@@ -507,7 +512,7 @@ export async function poolColumnValuesResult(
     try {
       built = await frame.getValue();
     } catch (err) {
-      return errorResult(`Reading column ${id} failed: ${errorMessage(err)}`);
+      return refusedResult("read-failed", `Reading column ${id} failed: ${errorMessage(err)}`);
     }
     if (built.type === "refused") return poolColumnRefusedResult(built.refused, projectId);
     return await columnValuesResult(
@@ -550,17 +555,21 @@ function poolColumnRefusedResult(refused: readonly PoolFrameRefusal[], projectId
         break;
     }
   }
-  return errorResult(`The values cannot be read.\n${lines.join("\n")}`, [...hints].join(" "));
+  return refusedResult(
+    "columns-unreadable",
+    `The values cannot be read.\n${lines.join("\n")}`,
+    [...hints].join(" "),
+  );
 }
 
 /** Input of {@link queryTableResult}. */
 export type QueryTableInput = {
   pTableHandle: PTableHandle;
   columns?: number[];
-  offset: number;
-  limit: number;
+  offset?: number;
+  limit?: number;
   transform?: string;
-  transformTimeout: number;
+  transformTimeout?: number;
 };
 
 /** What {@link queryTableResult} knows of a table an agent built with create_table. */
@@ -596,7 +605,8 @@ export async function queryTableResult(
   } catch (err) {
     if (isUnknownHandleError(err)) return staleHandleResult("PTable", pTableHandle, err);
     if (signal?.aborted)
-      return errorResult(
+      return refusedResult(
+        "read-stopped",
         `Reading the size of the table failed: ${errorMessage(err)}`,
         "The read took too long or was cancelled: try again, or ask for a smaller table.",
       );
@@ -604,22 +614,23 @@ export async function queryTableResult(
   }
 
   if (columns !== undefined && columns.length === 0)
-    return errorResult(
+    return refusedResult(
+      "invalid-arguments",
       "`columns` is empty: there is nothing to read.",
       "Leave `columns` out to read every column, or name the indices of the ones you need.",
     );
   const columnIndices = columns ?? spec.map((_: PTableColumnSpec, i: number) => i);
   const outOfRange = columnIndices.filter((i) => !Number.isInteger(i) || i < 0 || i >= spec.length);
   if (outOfRange.length > 0)
-    return errorResult(
+    return refusedResult(
+      "column-not-found",
       `No columns ${outOfRange.join(", ")}: the table has columns 0 to ${spec.length - 1}.`,
       isAgentTable
         ? "create_table listed the table's columns with their indices."
         : "get_block_outputs lists the table's columns with their indices.",
     );
 
-  const offset = clampInt(input.offset, 0, 0, Number.MAX_SAFE_INTEGER);
-  const effectiveLimit = clampInt(input.limit, 50, 0, QUERY_MAX_ROWS);
+  const { offset, limit: effectiveLimit } = pageWindow(input, QUERY_PAGE);
   const length = Math.max(0, Math.min(effectiveLimit, totalRows - offset));
   const range = { offset, length };
 
@@ -628,7 +639,8 @@ export async function queryTableResult(
     vectors = length === 0 ? [] : await driver.getData(handle, columnIndices, range, signal);
   } catch (err) {
     if (isUnknownHandleError(err)) return staleHandleResult("PTable", pTableHandle, err);
-    return errorResult(
+    return refusedResult(
+      signal?.aborted ? "read-stopped" : "read-failed",
       `Reading rows ${offset} to ${offset + length} of columns [${columnIndices.join(", ")}] ` +
         `failed: ${errorMessage(err)}`,
       signal?.aborted
@@ -727,7 +739,8 @@ export async function blockOutputsResult(
   if (options.keys !== undefined) {
     const unknown = options.keys.filter((k) => !Object.hasOwn(outputs, k));
     if (unknown.length > 0)
-      return errorResult(
+      return refusedResult(
+        "output-not-found",
         `The block has no outputs ${unknown.join(", ")}.`,
         `Its outputs: ${all.join(", ") || "none"}.`,
       );
@@ -806,11 +819,13 @@ export function dataQueryTools(ctx: ToolContext): Tool[] {
       }),
       handler: async ({ projectId, blockId, keys, maxColumns }) => {
         return await ctx.withProject(projectId, async (project) => {
-          const { block, error } = await findBlock(project, projectId, blockId);
-          if (error) return error;
+          const found = await findBlock(project, projectId, blockId);
+          if (found.refused) return refusalResult(found.refused);
+          const { block } = found;
           const state = await project.getBlockState(blockId).getValue();
           if (!state.outputs)
-            return errorResult(
+            return refusedResult(
+              "no-outputs",
               "Block has no outputs yet.",
               "The block may not have been run. Use get_project_overview to check its calculationStatus, then run_block if needed.",
             );
@@ -852,13 +867,7 @@ export function dataQueryTools(ctx: ToolContext): Tool[] {
           .enum(["brief", "full"])
           .optional()
           .describe("`brief` (default): ids, names, labels, axis names; `full`: whole specs."),
-        offset: z.number().optional().describe("Columns to skip (default 0)."),
-        limit: z
-          .number()
-          .optional()
-          .describe(
-            `Columns per page (default ${LIST_COLUMNS_DEFAULT}, at most ${LIST_COLUMNS_MAX}).`,
-          ),
+        ...pagingArgs("columns", LIST_COLUMNS_PAGE),
       }),
       handler: async ({ projectId, pFrameHandle, ...options }) => {
         // The handle lives as long as its project stays loaded: the read holds it.
@@ -903,13 +912,7 @@ export function dataQueryTools(ctx: ToolContext): Tool[] {
           .string()
           .optional()
           .describe("Only values that contain this text (case-insensitive; string values only)."),
-        limit: z
-          .number()
-          .optional()
-          .describe(
-            `The most values to return (default ${COLUMN_VALUES_DEFAULT}, at most ` +
-              `${COLUMN_VALUES_MAX}).`,
-          ),
+        limit: limitArg("values", COLUMN_VALUES_PAGE),
       }),
       handler: async ({ pFrameHandle, projectId, ...input }, call) => {
         const signal = readSignal(call?.mcpReq.signal);
@@ -945,26 +948,13 @@ export function dataQueryTools(ctx: ToolContext): Tool[] {
               "create_table list column indices. Binary columns give each value's size, " +
               "`{bytes: N}`.",
           ),
-        offset: z.number().optional().default(0).describe("Row offset (default 0)"),
-        limit: z
-          .number()
-          .optional()
-          .default(50)
-          .describe(`Number of rows to return (default 50, at most ${QUERY_MAX_ROWS}).`),
-        transform: z
-          .string()
-          .optional()
-          .describe(
-            "JS expression evaluated server-side against query results. " +
-              "Available variables: `rows` (array of row arrays), `columns` (column headers), " +
-              "`offset`, `rowCount`, `totalRows`. " +
-              "Example: `rows.map(r => r[0])` — extract first column only.",
-          ),
-        transformTimeout: z
-          .number()
-          .optional()
-          .default(5000)
-          .describe(expressionTimeoutText("transform evaluation", 5000)),
+        ...pagingArgs("rows", QUERY_PAGE),
+        ...transformArgs(
+          "JS expression evaluated server-side against query results. " +
+            "Available variables: `rows` (array of row arrays), `columns` (column headers), " +
+            "`offset`, `rowCount`, `totalRows`. " +
+            "Example: `rows.map(r => r[0])` — extract first column only.",
+        ),
       }),
       handler: async (input, call) =>
         // The handle lives as long as its project stays loaded: the read holds it. A table of the

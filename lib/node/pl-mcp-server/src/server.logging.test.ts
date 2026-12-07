@@ -92,30 +92,29 @@ describe.each(eras)("a tool call of a $era client", (era) => {
   });
 
   test("that throws is written with the error the client was not shown", async () => {
-    const { connect, lines } = await startLogged();
+    const { connect, lines } = await startLogged({
+      readAppLog: async () => {
+        throw new Error("The log file is locked.");
+      },
+    });
     const client = await connect(era);
 
-    const result = await client.callTool({
-      name: "set_block_data",
-      arguments: { projectId: "p-1", blockId: "b-1", data: { numbers: [1, 2, 3] } },
-    });
+    const result = await client.callTool({ name: "get_app_log", arguments: {} });
 
     // The client gets the message only.
     expect(result.isError).toBe(true);
-    expect(result.content).toEqual([
-      { type: "text", text: "Not connected to a server. Use connect_to_server first." },
-    ]);
+    expect(result.content).toEqual([{ type: "text", text: "The log file is locked." }]);
     const [info, error, ...rest] = callLines({ lines });
     expect(rest).toEqual([]);
     expect(info).toEqual({
       level: "info",
       text: expect.stringMatching(
-        /^mcp-call call=mcp-[0-9a-f]{8}#1 tool=set_block_data project=p-1 block=b-1 argsBytes=\d+ ms=\d+ outcome=thrown resultBytes=0 inflight=0$/,
+        /^mcp-call call=mcp-[0-9a-f]{8}#1 tool=get_app_log argsBytes=\d+ ms=\d+ outcome=thrown resultBytes=0 inflight=0$/,
       ),
     });
     expect(error?.level).toBe("error");
     expect(error?.text).toMatch(
-      /^mcp-call-failed call=mcp-[0-9a-f]{8}#1 tool=set_block_data project=p-1 block=b-1 outcome=thrown argKeys=projectId,blockId,data error="Not connected to a server\. Use connect_to_server first\."\nError: Not connected to a server\. Use connect_to_server first\.\n\s+at .*requireMl/,
+      /^mcp-call-failed call=mcp-[0-9a-f]{8}#1 tool=get_app_log outcome=thrown argKeys=lines error="The log file is locked\."\nError: The log file is locked\.\n\s+at /,
     );
   });
 
@@ -309,6 +308,7 @@ describe("a tool that needs what the application did not give", () => {
     const result = await client.callTool(call);
 
     expect(result.isError).toBe(true);
+    expect(onlyText(result)).toMatch(/^\[not-available\] /);
     expect(onlyText(result)).toContain(
       `${call.feature} is not available in this host: the application running this MCP ` +
         "server does not provide it.",
@@ -329,7 +329,7 @@ describe("a tool that needs what the application did not give", () => {
       {
         level: "warn",
         text: expect.stringMatching(
-          /^mcp-call-failed call=\S+ tool=get_app_log outcome=refused argKeys=\S+ error="Reading the application log is not available in this host: [^"]+"\nReading the application log is not available in this host: [^\n]+$/,
+          /^mcp-call-failed call=\S+ tool=get_app_log outcome=refused code=not-available argKeys=\S* error="Reading the application log is not available in this host: [^"]+"\nReading the application log is not available in this host: [^\n]+$/,
         ),
       },
     ]);

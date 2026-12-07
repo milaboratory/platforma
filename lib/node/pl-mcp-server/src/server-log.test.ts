@@ -267,6 +267,7 @@ describe("a call refused by its handler", () => {
   test("is written as a refusal: the message and the hint, without a stack", async () => {
     const { log, lines, at, throwing } = logOnManualClock();
     const refusal = new ToolError(
+      "not-available",
       "Block listing is not available in this host.",
       "Use add_block with a kind.",
     );
@@ -282,14 +283,14 @@ describe("a call refused by its handler", () => {
     );
     expect(at("warn")[0]).toBe(
       "mcp-call-failed call=mcp-1a2b3c4d#1 tool=list_available_blocks outcome=refused " +
-        'argKeys=password error="Block listing is not available in this host."\n' +
+        'code=not-available argKeys=password error="Block listing is not available in this host."\n' +
         "Block listing is not available in this host.\nHint: Use add_block with a kind.",
     );
   });
 
   test("has its secret arguments removed from the message and the hint", async () => {
     const { log, everything, throwing } = logOnManualClock();
-    const refusal = new ToolError("Login hunter2 refused.", "Not hunter2 again.");
+    const refusal = new ToolError("not-connected", "Login hunter2 refused.", "Not hunter2 again.");
 
     await expect(
       log.run("connect_to_server", { password: "hunter2" }, throwing(refusal)),
@@ -609,7 +610,7 @@ describe("the text of a failure", () => {
       }
     });
 
-    expect(agentText).toMatch(/^Transform failed: TypeError: .*sample_a/);
+    expect(agentText).toMatch(/^\[expression-failed\] Transform failed: TypeError: .*sample_a/);
     expect(at("error")[0]).toContain(`\n${agentText}`);
     expect(parse(at("error")[0] ?? "").error).toBe(agentText.split("\n", 1)[0]);
   });

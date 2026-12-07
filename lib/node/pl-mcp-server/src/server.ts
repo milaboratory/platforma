@@ -14,6 +14,7 @@ import { findListedProject } from "./project-list";
 import type { TxCounters } from "./server-log";
 import { ServerLog } from "./server-log";
 import type { ToolContext } from "./tools/types";
+import { ToolError } from "./tools/errors";
 import type { Tool } from "./tools/define";
 import { registerTools } from "./tools/define";
 import { authorMarkerSource } from "./tools/types";
@@ -351,9 +352,14 @@ export class PlMcpServer {
     return { client: pl, conflicts: pl.txConflictStat.txCount };
   }
 
-  /** Throws if MiddleLayer is not available (not connected to a server). */
+  /** The middle layer; without one (not connected to a server), the call is refused. */
   private requireMl(): MiddleLayer {
-    if (!this.ml) throw new Error("Not connected to a server. Use connect_to_server first.");
+    if (!this.ml)
+      throw new ToolError(
+        "not-connected",
+        "Not connected to a server.",
+        "Use connect_to_server first.",
+      );
     return this.ml;
   }
 
@@ -363,7 +369,12 @@ export class PlMcpServer {
    */
   private async resolveProject(projectId: ProjectId, ml: MiddleLayer = this.requireMl()) {
     const entry = await findListedProject(ml.projectList, projectId);
-    if (!entry) throw new Error(`Project ${projectId} not found`);
+    if (!entry)
+      throw new ToolError(
+        "project-not-found",
+        `Project ${projectId} not found.`,
+        "list_projects lists the projects and their ids.",
+      );
     return entry;
   }
 

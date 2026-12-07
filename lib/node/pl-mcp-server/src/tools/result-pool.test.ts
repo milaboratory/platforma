@@ -214,14 +214,16 @@ describe("list_pool_columns", () => {
     const unknown = out(
       await listPoolColumnsResult(project, PROJECT, { blockId: asBlockId("nope") }),
     );
-    expect(unknown).toMatch(/^ERROR: Block nope is not in project project-1/);
+    expect(unknown).toMatch(/^ERROR: \[block-not-found\] Block nope is not in project project-1/);
     expect(queries).toEqual([]);
 
     const failing = fakeProject({ fail: new Error("regex parse error") }).project;
     const refused = out(
       await listPoolColumnsResult(failing, PROJECT, { selector: { include: { name: "(" } } }),
     );
-    expect(refused).toMatch(/^ERROR: The selector was not accepted: regex parse error/);
+    expect(refused).toMatch(
+      /^ERROR: \[invalid-selector\] The selector was not accepted: regex parse error/,
+    );
 
     const growing = fakeProject({ isComplete: false }).project;
     const partial = out(await listPoolColumnsResult(growing, PROJECT, { limit: 1 }));
@@ -270,7 +272,9 @@ describe("get_pool_column", () => {
     const { project } = fakeProject();
     const id = createGlobalPObjectId(LOWER, "tableFrame.score");
     const res = out(await poolColumnResult(project, PROJECT, { columnId: id, blockId: UPPER }));
-    expect(res).toMatch(/^ERROR: Column .* is not in the result pool .* as block upper sees it/);
+    expect(res).toMatch(
+      /^ERROR: \[column-not-found\] Column .* is not in the result pool .* as block upper sees it/,
+    );
     expect(res).toMatch(/blocks above it/);
     expect(res).toMatch(/list_pool_columns again/);
   });
@@ -316,7 +320,7 @@ describe("get_pool_column", () => {
     const res = out(
       await poolColumnResult(project, PROJECT, { columnId: id, transform: "nope.x" }),
     );
-    expect(res).toMatch(/^ERROR: Transform failed: ReferenceError/);
+    expect(res).toMatch(/^ERROR: \[expression-failed\] Transform failed: ReferenceError/);
     expect(res).toMatch(/`spec`, `columnId`, `ref`, `path`, `exportName`, `producedBy`/);
   });
 });

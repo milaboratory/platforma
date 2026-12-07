@@ -420,7 +420,9 @@ describe("get_column_values: pool mode", () => {
     const waiting = out(
       await poolColumnValuesResult(notReady.project, PROJECT, driver, { columnId: C1 }),
     );
-    expect(waiting).toMatch(/^ERROR: The values cannot be read\.\n.*still being calculated/);
+    expect(waiting).toMatch(
+      /^ERROR: \[columns-unreadable\] The values cannot be read\.\n.*still being calculated/,
+    );
     expect(waiting).toMatch(/await_block_done/);
     expect(notReady.counts.resets).toBe(1);
 
@@ -442,7 +444,7 @@ describe("get_column_values: pool mode", () => {
     const { driver } = fakeDriver();
     const { project, asked } = poolProject(built);
     const r = out(await poolColumnValuesResult(project, PROJECT, driver, { columnId: "CDR3" }));
-    expect(r).toMatch(/^ERROR: CDR3 is not a column id of the result pool/);
+    expect(r).toMatch(/^ERROR: \[column-not-found\] CDR3 is not a column id of the result pool/);
     expect(asked).toEqual([]);
   });
 });
@@ -493,7 +495,9 @@ describe("query_table", () => {
   test("a failed read is an error result with a next step", async () => {
     const { driver } = fakeDriver({ failGetData: true });
     const r = out(await queryTableResult(driver, base));
-    expect(r).toMatch(/^ERROR: Reading rows 0 to 50 of columns \[0, 1\] failed: engine exploded/);
+    expect(r).toMatch(
+      /^ERROR: \[read-failed\] Reading rows 0 to 50 of columns \[0, 1\] failed: engine exploded/,
+    );
     expect(r).toContain("Hint:");
   });
 
@@ -503,7 +507,7 @@ describe("query_table", () => {
     const pending = queryTableResult(driver, base, controller.signal);
     setTimeout(() => controller.abort(new Error("cancelled")), 10);
     const r = out(await pending);
-    expect(r).toMatch(/^ERROR: Reading the size of the table failed: cancelled/);
+    expect(r).toMatch(/^ERROR: \[read-stopped\] Reading the size of the table failed: cancelled/);
     expect(r).toContain("took too long or was cancelled");
     expect(calls.getData).toHaveLength(0);
   });
@@ -511,7 +515,7 @@ describe("query_table", () => {
   test("column indices out of range are refused before reading", async () => {
     const { driver, calls } = fakeDriver();
     expect(out(await queryTableResult(driver, { ...base, columns: [0, 5] }))).toMatch(
-      /No columns 5: the table has columns 0 to 1/,
+      /^ERROR: \[column-not-found\] No columns 5: the table has columns 0 to 1/,
     );
     expect(calls.getData).toHaveLength(0);
   });
@@ -538,7 +542,7 @@ describe("query_table", () => {
   test("an empty `columns` is refused: there would be no next page to read", async () => {
     const { driver, calls } = fakeDriver();
     expect(out(await queryTableResult(driver, { ...base, columns: [] }))).toMatch(
-      /^ERROR: `columns` is empty/,
+      /^ERROR: \[invalid-arguments\] `columns` is empty/,
     );
     expect(calls.getData).toHaveLength(0);
   });

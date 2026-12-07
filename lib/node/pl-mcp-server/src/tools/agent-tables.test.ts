@@ -494,7 +494,7 @@ describe("createTableResult", () => {
       abort.signal,
     );
     abort.abort();
-    expect(out(await pending)).toMatch(/cancelled/);
+    expect(out(await pending)).toMatch(/^ERROR: \[cancelled\] /);
   });
 
   test("a column hidden by dedup is used by its id", async () => {
@@ -529,7 +529,7 @@ describe("createTableResult", () => {
         (id) => `Block ${id.toUpperCase()}`,
       ),
     );
-    expect(result).toMatch(/No table was built/);
+    expect(result).toMatch(/^ERROR: \[columns-unreadable\] No table was built/);
     expect(result).toMatch(
       /Description .*__isDiscovered.*still being calculated by block Block META/,
     );
@@ -554,7 +554,9 @@ describe("createTableResult", () => {
         },
       ),
     );
-    expect(result).toMatch(/could not be built: axes are incompatible/);
+    expect(result).toMatch(
+      /^ERROR: \[table-build-failed\] .*could not be built: axes are incompatible/,
+    );
     expect(built[0].computable.resets).toBe(1);
   });
 
@@ -645,6 +647,7 @@ describe("query_table on a table of the agent's own", () => {
     const result = out(
       await queryTableResult(driver, { ...input, columns: [5] }, undefined, { stale: false }),
     );
+    expect(result).toMatch(/^ERROR: \[column-not-found\] /);
     expect(result).toMatch(/create_table listed the table's columns/);
   });
 });

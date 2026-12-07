@@ -7,25 +7,14 @@ import { defineTool } from "./define";
 import { requireCallback } from "./errors";
 import { projectIdInput } from "./ids";
 import type { ToolContext } from "./types";
-import { errorResult, hints, textResult } from "./types";
-import { page, pagingArgs } from "./paging";
-import {
-  exportProjectTemplate,
-  TEMPLATE_HANDLES_DEFAULT,
-  TEMPLATE_HANDLES_MAX,
-} from "./project-template";
+import { hints, refusedResult, textResult } from "./types";
+import { LIST_PAGE, page, pagingArgs } from "./paging";
+import { exportProjectTemplate, TEMPLATE_HANDLES_PAGE } from "./project-template";
 import {
   createdBlocks,
   createProjectFromTemplate,
-  LIST_TEMPLATES_DEFAULT_LIMIT,
-  LIST_TEMPLATES_MAX_LIMIT,
   templateListPage,
 } from "./project-from-template";
-
-/** How many projects list_projects returns when the caller does not say. */
-export const LIST_PROJECTS_DEFAULT_LIMIT = 100;
-/** The most projects one list_projects call returns. */
-export const LIST_PROJECTS_MAX_LIMIT = 500;
 
 /** What {@link deleteProject} needs: the middle layer's delete and this server's holds. */
 export type DeleteProjectDeps = {
@@ -51,7 +40,8 @@ export type DeleteProjectDeps = {
 export async function deleteProject(deps: DeleteProjectDeps, projectId: ProjectId) {
   const entry = await deps.resolveProject(projectId);
   const inUse = () =>
-    errorResult(
+    refusedResult(
+      "project-in-use",
       `Project ${projectId} was not deleted: it is still in use by another agent or by the ` +
         "user in the application.",
     );
@@ -76,16 +66,16 @@ export function projectTools(ctx: ToolContext): Tool[] {
       hints: hints.read,
       description:
         "List projects with their IDs, labels, and creation and modification times, " +
-        `${LIST_PROJECTS_DEFAULT_LIMIT} at a time. Result: \`{ projects, total, offset, hasMore }\`; ` +
+        `${LIST_PAGE.defaultLimit} at a time. Result: \`{ projects, total, offset, hasMore }\`; ` +
         "page with `offset` and `limit`, or narrow with `nameContains`.",
       input: z.object({
-        ...pagingArgs("projects", LIST_PROJECTS_DEFAULT_LIMIT, LIST_PROJECTS_MAX_LIMIT),
+        ...pagingArgs("projects", LIST_PAGE),
         nameContains: z
           .string()
           .optional()
           .describe("Only projects whose label contains this text (case-insensitive)."),
       }),
-      handler: async ({ limit, offset, nameContains }) => {
+      handler: async ({ nameContains, ...paging }) => {
         const ml = ctx.requireMl();
         await ml.projectList.refreshState();
         const projects = await ml.projectList.awaitStableValue();
@@ -94,7 +84,7 @@ export function projectTools(ctx: ToolContext): Tool[] {
           needle === undefined
             ? projects
             : projects.filter((p) => p.meta.label.toLowerCase().includes(needle));
-        const { items, ...paging } = page(matching, offset, limit ?? LIST_PROJECTS_DEFAULT_LIMIT);
+        const { items, ...listed } = page(matching, paging, LIST_PAGE);
         return textResult(
           {
             projects: items.map((p) => ({
@@ -103,7 +93,7 @@ export function projectTools(ctx: ToolContext): Tool[] {
               created: p.created.toISOString(),
               lastModified: p.lastModified.toISOString(),
             })),
-            ...paging,
+            ...listed,
           },
           {
             hint:
@@ -132,12 +122,12 @@ export function projectTools(ctx: ToolContext): Tool[] {
       description:
         "List the project templates stored in the application (its template list: templates " +
         "saved from projects, imported from files, or copied from shares), " +
-        `${LIST_TEMPLATES_DEFAULT_LIMIT} at a time. Result: \`{ templates: [{ templateId, label, ` +
+        `${LIST_PAGE.defaultLimit} at a time. Result: \`{ templates: [{ templateId, label, ` +
         "description?, blockCount, created, sourceProjectLabel?, sender? }], total, offset, " +
         "hasMore }`; page with `offset` and `limit`, or narrow with `nameContains`. " +
         "create_project_from_template takes a `templateId`.",
       input: z.object({
-        ...pagingArgs("templates", LIST_TEMPLATES_DEFAULT_LIMIT, LIST_TEMPLATES_MAX_LIMIT),
+        ...pagingArgs("templates", LIST_PAGE),
         nameContains: z
           .string()
           .optional()
@@ -278,7 +268,7 @@ export function projectTools(ctx: ToolContext): Tool[] {
           .string()
           .optional()
           .describe("Absolute path of the new file to write. Omit to list the file handles only."),
-        ...pagingArgs("file handles", TEMPLATE_HANDLES_DEFAULT, TEMPLATE_HANDLES_MAX),
+        ...pagingArgs("file handles", TEMPLATE_HANDLES_PAGE),
       }),
       handler: async (input) => {
         const ml = ctx.requireMl();

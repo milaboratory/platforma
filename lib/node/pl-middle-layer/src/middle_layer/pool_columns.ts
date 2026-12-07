@@ -8,6 +8,7 @@ import {
   isColumnFilteredKey,
   isColumnOverriddenKey,
   isPColumnSpec,
+  isPObjectKey,
   parseColumnIdSafely,
   parseJsonSafely,
   PlRef,
@@ -174,15 +175,27 @@ export function poolColumnsById(
     const upstream = poolView(ctx, prjEntry, viewAs);
     if (upstream === undefined) return ids.map(() => undefined);
     const registry = buildColumnRegistry({ upstreamBlockCtxes: upstream });
-    return ids.map((id) => {
-      try {
-        return poolColumnOf(registry, id);
-      } catch {
-        // An id whose layers do not fit the column, e.g. a filter of an axis it does not have.
-        return undefined;
-      }
-    });
+    return ids.map((id) => (isWellFormedColumnId(id) ? poolColumnOf(registry, id) : undefined));
   });
+}
+
+/**
+ * Whether every layer of `id`, down to its leaf, is one of the forms of a column id. A caller may
+ * check only the top layer of an id it was handed; an id with a layer of no known form is no
+ * column of the pool.
+ */
+function isWellFormedColumnId(id: unknown): boolean {
+  const key = typeof id === "string" ? parseJsonSafely(id) : id;
+  if (isPObjectKey(key)) return true;
+  if (isColumnFilteredKey(key))
+    return (
+      Array.isArray(key.axisFilters) &&
+      key.axisFilters.every((filter) => Array.isArray(filter)) &&
+      isWellFormedColumnId(key.source)
+    );
+  if (isColumnOverriddenKey(key)) return isWellFormedColumnId(key.source);
+  if (isColumnDiscoveredKey(key)) return isWellFormedColumnId(key.column);
+  return false;
 }
 
 /**

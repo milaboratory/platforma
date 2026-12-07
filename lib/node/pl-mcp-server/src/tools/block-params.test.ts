@@ -26,6 +26,10 @@ import { SDK_TYPES } from "./sdk-types";
 import type { BlockKindReference } from "@platforma-sdk/model";
 import { writeBlockData, type WriteOutcome } from "./block-state";
 import { UNSUPPORTED_BLOCK_API_TEXT } from "./block-api";
+import type { Refusal } from "./errors";
+import { refusalCodeOf } from "./refusal-code.testing";
+import { DEFAULT_EXPRESSION_TIMEOUT_MS } from "./sandbox";
+import { refusalResult } from "./types";
 
 const kind = "@platforma-open/org.numbers.kind@1.0.0" as BlockKindReference;
 const resolvedSpec: BlockPackSpecAny = {
@@ -66,7 +70,11 @@ function deps(
 const byKind: GetBlockContractInput = { spec: { type: "kind", kind } };
 
 function resultOf(result: Awaited<ReturnType<typeof getBlockContract>>) {
-  return { isError: "isError" in result, text: result.content[0].text };
+  return {
+    isError: "isError" in result,
+    code: refusalCodeOf(result),
+    text: result.content[0].text,
+  };
 }
 
 describe("get_block_contract", () => {
@@ -220,7 +228,7 @@ describe("get_block_contract", () => {
         byKind,
       ),
     );
-    expect(missing.isError).toBe(true);
+    expect(missing.code).toBe("kind-not-resolved");
     expect(missing.text).toContain(`Kind "${kind}" was not resolved to a block`);
     expect(missing.text).toContain("Check the kind name and version.");
 
@@ -237,7 +245,7 @@ describe("get_block_contract", () => {
         byKind,
       ),
     );
-    expect(outage.isError).toBe(true);
+    expect(outage.code).toBe("registry-unreadable");
     expect(outage.text).toContain("Reading the overview failed: HTTP 503");
     expect(outage.text).toContain("The registry could not be read");
     expect(outage.text).not.toContain("Check the kind name");
@@ -252,7 +260,7 @@ describe("get_block_contract", () => {
         byKind,
       ),
     );
-    expect(result.isError).toBe(true);
+    expect(result.code).toBe("registry-unreadable");
     expect(result.text).toContain("The block was not read: Reading contract.d.ts failed: HTTP 500");
     expect(result.text).toContain("The registry could not be read");
   });
@@ -299,7 +307,7 @@ describe("get_block_params", () => {
 
   test("a failed transform is an error result with a hint", async () => {
     const result = await blockParamsResult(initialization, "params.numbers.foo.bar", 5000);
-    expect("isError" in result && result.isError).toBe(true);
+    expect(refusalCodeOf(result)).toBe("expression-failed");
     expect(result.content[0].text).toContain("Transform failed: TypeError");
     expect(result.content[0].text).toContain("Available variables: kind, params.");
   });
@@ -370,19 +378,24 @@ const author = { authorId: "test", localVersion: 1 };
 function input(
   overrides: Partial<SetBlockParamsInput>,
 ): Omit<SetBlockParamsInput, "projectId" | "wait" | "timeout"> {
-  return { blockId: asBlockId("b1"), ...overrides };
+  return { blockId: asBlockId("b1"), updateTimeout: DEFAULT_EXPRESSION_TIMEOUT_MS, ...overrides };
 }
 
 /** Whether a written outcome left the data unchanged; throws for a refused one. */
 function unchanged(outcome: ParamsWriteOutcome): boolean {
-  if (outcome.kind !== "written") throw new Error(outcome.result.content[0].text);
+  if (outcome.kind !== "written") throw new Error(outcome.refusal.message);
   return outcome.unchanged;
 }
 
-/** The error text of a refused write. */
-function errorText(outcome: ParamsWriteOutcome | WriteOutcome): string {
+/** The refusal of a refused write. */
+function refusalOf(outcome: ParamsWriteOutcome | WriteOutcome): Refusal {
   if (outcome.kind !== "refused") throw new Error("The write was not refused");
-  return outcome.result.content[0].text;
+  return outcome.refusal;
+}
+
+/** The text an agent reads for a refused write. */
+function errorText(outcome: ParamsWriteOutcome | WriteOutcome): string {
+  return refusalResult(refusalOf(outcome)).content[0].text;
 }
 
 describe("set_block_params", () => {
@@ -419,45 +432,48 @@ describe("set_block_params", () => {
 
   test("an update expression that fails or returns nothing is refused", async () => {
     const failing = stubProject(updating({ threshold: 3 }, []));
-    const failed = errorText(
+    const failed = refusalOf(
       await writeBlockParams({
         project: failing.project,
         author,
         input: input({ update: "params.nope.deeper" }),
       }),
     );
-    expect(failed).toContain("Transform failed");
-    expect(failed).toContain("Nothing was changed");
+    expect(failed.code).toBe("expression-failed");
+    expect(failed.hint).toContain("Nothing was changed");
 
     const empty = stubProject(updating({ threshold: 3 }, []));
     expect(
-      errorText(
+      refusalOf(
         await writeBlockParams({
           project: empty.project,
           author,
           input: input({ update: "undefined" }),
         }),
-      ),
-    ).toContain("The `update` expression returned no value");
+      ).code,
+    ).toBe("expression-no-value");
   });
 
   test("params and update together, or neither, are refused", async () => {
     const { project, calls } = stubProject();
-    expect(errorText(await writeBlockParams({ project, author, input: input({}) }))).toContain(
-      "Give either `params` or `update`",
+    expect(refusalOf(await writeBlockParams({ project, author, input: input({}) })).code).toBe(
+      "invalid-arguments",
     );
     expect(
-      errorText(
+      refusalOf(
         await writeBlockParams({ project, author, input: input({ params: {}, update: "params" }) }),
-      ),
-    ).toContain("Give either `params` or `update`");
+      ).code,
+    ).toBe("invalid-arguments");
     expect(calls).toEqual([]);
   });
 
   test("a refusal of the middle layer is its message and where to go next", async () => {
     const refusedWith = async (refusal: BlockParamsRefusal) => {
       const { project } = stubProject(async () => refusal);
-      return errorText(await writeBlockParams({ project, author, input: input({ params: {} }) }));
+      const outcome = await writeBlockParams({ project, author, input: input({ params: {} }) });
+      // The middle layer's code is the agent's code.
+      expect(refusalOf(outcome).code).toBe(refusal.code);
+      return errorText(outcome);
     };
 
     const conflict = await refusedWith({
@@ -501,7 +517,10 @@ describe("set_block_params", () => {
   test("a block on block API 1 gets the shared error before the middle layer is asked", async () => {
     const { project, calls } = stubProject(undefined, { featureFlags: {} });
     const result = await writeBlockParams({ project, author, input: input({ params: {} }) });
-    expect(errorText(result)).toBe(UNSUPPORTED_BLOCK_API_TEXT);
+    expect(refusalOf(result)).toEqual({
+      code: "unsupported-block-api",
+      message: UNSUPPORTED_BLOCK_API_TEXT,
+    });
     expect(calls).toEqual([]);
   });
 
@@ -510,7 +529,7 @@ describe("set_block_params", () => {
       throw new ModelAPIVersionMismatchError("b1", 2, 1);
     });
     const result = await writeBlockParams({ project, author, input: input({ params: {} }) });
-    expect(errorText(result)).toBe(UNSUPPORTED_BLOCK_API_TEXT);
+    expect(refusalOf(result).code).toBe("unsupported-block-api");
   });
 
   test("an unknown block is refused", async () => {
@@ -520,7 +539,7 @@ describe("set_block_params", () => {
       author,
       input: input({ blockId: asBlockId("nope"), params: {} }),
     });
-    expect(errorText(result)).toContain("Block nope not found");
+    expect(refusalOf(result).code).toBe("block-not-found");
     expect(calls).toEqual([]);
   });
 });
@@ -558,10 +577,11 @@ describe("set_block_params and import handles", () => {
       written = true;
       return WRITTEN;
     });
-    const text = errorText(
+    const refused = refusalOf(
       await writeBlockParams({ project, author, input: input({ params: {} }), importHandles: ls }),
     );
-    expect(text).toMatch(/preset\.file: File has changed.*Nothing was changed/s);
+    expect(refused.code).toBe("invalid-import-handles");
+    expect(refused.message).toMatch(/preset\.file: File has changed.*Nothing was changed/s);
     expect(written).toBe(false);
   });
 
@@ -594,7 +614,11 @@ describe("set_block_params and import handles", () => {
           },
         },
         author,
-        input: { blockId: asBlockId("b1"), data: withPreset(foreign) },
+        input: {
+          blockId: asBlockId("b1"),
+          data: withPreset(foreign),
+          updateTimeout: DEFAULT_EXPRESSION_TIMEOUT_MS,
+        },
         importHandles: foreignLs,
       }),
     );

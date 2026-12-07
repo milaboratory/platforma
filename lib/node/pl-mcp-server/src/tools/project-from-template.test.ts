@@ -28,6 +28,7 @@ import {
 } from "./project-from-template";
 import type { TemplateFileChecker } from "./project-template";
 import { templateFileHandles, unresolvedTemplateFileHandles } from "./project-template";
+import { refusalCodeOf } from "./refusal-code.testing";
 import type { ReadinessOverviewBlock } from "./readiness";
 import { RESULT_CHAR_LIMIT } from "./types";
 
@@ -240,7 +241,7 @@ describe("create_project_from_template from a file", () => {
     const result = await createProjectFromTemplate(d, {
       templatePath: await templateFile(document),
     });
-    expect(result).toMatchObject({ isError: true });
+    expect(refusalCodeOf(result)).toBe("template-blocks-refused");
     expect(textOf(result)).toContain("No project was created: 1 block of the template");
     expect(textOf(result)).toContain(
       `- reads (${kind}): The only blocks implementing this kind are pre-release.`,
@@ -352,15 +353,16 @@ describe("create_project_from_template from a file", () => {
   test("a path that is not absolute, a missing file or one that is no template creates nothing", async () => {
     const { deps: d, calls } = deps({});
     const relative = await createProjectFromTemplate(d, { templatePath: "study.template.yaml" });
-    expect(textOf(relative)).toContain("Not an absolute path");
+    expect(refusalCodeOf(relative)).toBe("invalid-path");
     const missing = await createProjectFromTemplate(d, {
       templatePath: path.join(dir, "missing.yaml"),
     });
+    expect(refusalCodeOf(missing)).toBe("invalid-template");
     expect(textOf(missing)).toContain("Could not read the template file");
     const notTemplate = path.join(dir, "notes.yaml");
     await writeFile(notTemplate, "hello: world\n");
     const wrong = await createProjectFromTemplate(d, { templatePath: notTemplate });
-    expect(wrong).toMatchObject({ isError: true });
+    expect(refusalCodeOf(wrong)).toBe("invalid-template");
     expect(textOf(wrong)).toContain("Not a template file");
     expect(calls.fromFile).toEqual([]);
   });
@@ -391,6 +393,7 @@ describe("create_project_from_template from the template list", () => {
       },
     });
     const result = await createProjectFromTemplate(d, { templateId });
+    expect(refusalCodeOf(result)).toBe("template-blocks-refused");
     expect(textOf(result)).toContain("2 blocks of the template");
     expect(textOf(result)).toContain("- numbers (");
     expect(textOf(result)).toContain("- reads (");
@@ -400,7 +403,7 @@ describe("create_project_from_template from the template list", () => {
   test("an unknown template id creates nothing", async () => {
     const { deps: d, calls } = deps({});
     const result = await createProjectFromTemplate(d, { templateId: asTemplateId("nope") });
-    expect(textOf(result)).toContain("No template nope");
+    expect(refusalCodeOf(result)).toBe("template-not-found");
     expect(textOf(result)).toContain("list_templates");
     expect(calls.fromStored).toEqual([]);
   });
@@ -409,12 +412,12 @@ describe("create_project_from_template from the template list", () => {
 test("takes exactly one of templatePath and templateId", async () => {
   const { deps: d, calls } = deps({});
   const neither = await createProjectFromTemplate(d, {});
-  expect(neither).toMatchObject({ isError: true });
+  expect(refusalCodeOf(neither)).toBe("invalid-arguments");
   const both = await createProjectFromTemplate(d, {
     templateId,
     templatePath: await templateFile(document),
   });
-  expect(both).toMatchObject({ isError: true });
+  expect(refusalCodeOf(both)).toBe("invalid-arguments");
   expect(calls.fromFile).toEqual([]);
   expect(calls.fromStored).toEqual([]);
 });

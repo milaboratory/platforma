@@ -23,7 +23,9 @@ import {
 import { RESULT_CHAR_LIMIT, textResult } from "./types";
 import { UNSUPPORTED_BLOCK_API_TEXT } from "./block-api";
 import { asPluginHandle } from "./ids";
+import { DEFAULT_EXPRESSION_TIMEOUT_MS } from "./sandbox";
 import type { Readiness } from "./readiness";
+import type { Refusal } from "./errors";
 
 type Payload = { operation: string; value: unknown; pluginId?: string };
 
@@ -78,19 +80,19 @@ const author = { authorId: "test", localVersion: 1 };
 function input(
   overrides: Partial<SetBlockDataInput>,
 ): Omit<SetBlockDataInput, "projectId" | "wait" | "timeout"> {
-  return { blockId: asBlockId("b1"), ...overrides };
+  return { blockId: asBlockId("b1"), updateTimeout: DEFAULT_EXPRESSION_TIMEOUT_MS, ...overrides };
 }
 
 /** What a written outcome says: whether the value was unchanged, and the changed paths. */
 function written(outcome: WriteOutcome) {
-  if (outcome.kind !== "written") throw new Error(outcome.result.content[0].text);
+  if (outcome.kind !== "written") throw new Error(outcome.refusal.message);
   return { unchanged: outcome.unchanged, ...outcome.changes };
 }
 
-/** The error text of a refused write. */
-function errorText(outcome: WriteOutcome): string {
+/** The refusal of a refused write. */
+function refusalOf(outcome: WriteOutcome): Refusal {
   if (outcome.kind !== "refused") throw new Error("The write was not refused");
-  return outcome.result.content[0].text;
+  return outcome.refusal;
 }
 
 describe("set_block_data", () => {
@@ -101,7 +103,10 @@ describe("set_block_data", () => {
       },
     });
     const result = await writeBlockData({ project, author, input: input({ data: { a: 2 } }) });
-    expect(errorText(result)).toBe(UNSUPPORTED_BLOCK_API_TEXT);
+    expect(refusalOf(result)).toEqual({
+      code: "unsupported-block-api",
+      message: UNSUPPORTED_BLOCK_API_TEXT,
+    });
     expect(writes).toEqual([]);
   });
 
@@ -119,7 +124,7 @@ describe("set_block_data", () => {
       },
     );
     const result = await writeBlockData({ project, author, input: input({ data: { a: 2 } }) });
-    expect(errorText(result)).toBe(UNSUPPORTED_BLOCK_API_TEXT);
+    expect(refusalOf(result).code).toBe("unsupported-block-api");
     expect(writes).toEqual([]);
     expect(mutated).toBe(false);
   });
@@ -157,9 +162,10 @@ describe("set_block_data", () => {
       author,
       input: input({ data: { numbers: [10, 20] } }),
     });
-    const text = errorText(result);
-    expect(text).toContain("labels, description");
-    expect(text).toContain("removeKeys");
+    const { code, message } = refusalOf(result);
+    expect(code).toBe("data-drops-keys");
+    expect(message).toContain("labels, description");
+    expect(refusalOf(result).hint).toContain("removeKeys");
     expect(writes).toEqual([]);
   });
 
@@ -170,7 +176,8 @@ describe("set_block_data", () => {
       author,
       input: input({ data: { a: 1 }, removeKeys: ["b"] }),
     });
-    expect(errorText(refused)).toContain(": c.");
+    expect(refusalOf(refused).code).toBe("data-drops-keys");
+    expect(refusalOf(refused).message).toContain(": c.");
     const result = await writeBlockData({
       project,
       author,
@@ -232,18 +239,25 @@ describe("set_block_data", () => {
 
   test("data and update together, or neither, are refused", async () => {
     const { project, writes } = stubProject(storage({ a: 1 }));
-    errorText(await writeBlockData({ project, author, input: input({}) }));
-    errorText(
-      await writeBlockData({ project, author, input: input({ data: { a: 1 }, update: "data" }) }),
+    expect(refusalOf(await writeBlockData({ project, author, input: input({}) })).code).toBe(
+      "invalid-arguments",
     );
+    expect(
+      refusalOf(
+        await writeBlockData({ project, author, input: input({ data: { a: 1 }, update: "data" }) }),
+      ).code,
+    ).toBe("invalid-arguments");
     expect(writes).toEqual([]);
   });
 
   test("an object is not replaced by a value of another type", async () => {
     const { project, writes } = stubProject(storage({ a: 1 }));
     expect(
-      errorText(await writeBlockData({ project, author, input: input({ data: [1] }) })),
-    ).toContain("must be an object");
+      refusalOf(await writeBlockData({ project, author, input: input({ data: [1] }) })),
+    ).toMatchObject({
+      code: "data-not-object",
+      message: expect.stringContaining("must be an object"),
+    });
     expect(writes).toEqual([]);
   });
 
@@ -279,7 +293,7 @@ describe("set_block_data", () => {
       author,
       input: input({ pluginId: asPluginHandle("counter"), data: { count: 11 } }),
     });
-    expect(errorText(result)).toContain("last");
+    expect(refusalOf(result).code).toBe("data-drops-keys");
     expect(writes).toEqual([]);
   });
 
@@ -290,9 +304,10 @@ describe("set_block_data", () => {
       author,
       input: input({ pluginId: asPluginHandle("nope"), data: { count: 2 } }),
     });
-    const text = errorText(result);
-    expect(text).toContain('no plugin "nope"');
-    expect(text).toContain("counter");
+    const { code, message } = refusalOf(result);
+    expect(code).toBe("plugin-not-found");
+    expect(message).toContain('no plugin "nope"');
+    expect(refusalOf(result).hint).toContain("counter");
     expect(writes).toEqual([]);
   });
 
@@ -306,9 +321,7 @@ describe("set_block_data", () => {
           author,
           input: input({ pluginId: asPluginHandle(handle), ...call }),
         });
-        const text = errorText(result);
-        expect(text).toContain(`no plugin "${handle}"`);
-        expect(text).toContain("counter");
+        expect(refusalOf(result).code).toBe("plugin-not-found");
       }
       expect(writes).toEqual([]);
     },
@@ -337,7 +350,7 @@ describe("set_block_data", () => {
         blockId: asBlockId("zz"),
       },
     });
-    expect(errorText(result)).toContain("not found");
+    expect(refusalOf(result).code).toBe("block-not-found");
     expect(writes).toEqual([]);
   });
 });
@@ -469,8 +482,13 @@ describe("get_project_overview", () => {
       warnings: ["Few numbers"],
       prerun: "staged",
     });
-    // A model that cannot be run leaves out what only the model says.
-    expect(overview.blocks[2].readiness).toEqual({ status: "ready", blockers: [], warnings: [] });
+    // A model that cannot be run leaves out what only the model says, and says why.
+    expect(overview.blocks[2].readiness).toEqual({
+      status: "ready",
+      blockers: [],
+      warnings: [],
+      modelError: "the model cannot be run",
+    });
     expect(overview).not.toHaveProperty("readinessClipped");
   });
 
@@ -597,7 +615,10 @@ describe("set_block_data and import handles", () => {
       input: input({ update: `({ ...data, files: [${JSON.stringify(changed)}] })` }),
       importHandles: ls,
     });
-    expect(errorText(result)).toMatch(/files\[0\]: File has changed.*Nothing was changed/s);
+    expect(refusalOf(result)).toMatchObject({
+      code: "invalid-import-handles",
+      message: expect.stringMatching(/files\[0\]: File has changed.*Nothing was changed/s),
+    });
     expect(writes).toEqual([]);
   });
 
@@ -648,11 +669,12 @@ describe("a write whose block cannot be read afterwards", () => {
   test("is ok with settled: false and the error, so the agent does not write again", async () => {
     const { project, writes } = projectFailingAfterWrite();
     const result = await writeAndSettle(project, author, {
-      blockId: asBlockId("b1"),
-      data: { a: 2 },
+      ...input({ data: { a: 2 } }),
+      wait: true,
+      timeout: 1000,
     });
-    expect("isError" in result).toBe(false);
-    expect(JSON.parse(result.content[0].text)).toMatchObject({
+    expect(result).toMatchObject({ kind: "changed" });
+    expect(result.kind === "changed" ? result.change : undefined).toMatchObject({
       ok: true,
       changes: [{ path: "a", op: "replace", from: 1, to: 2 }],
       settled: false,

@@ -23,7 +23,7 @@ import type { AgentTables, HeldTable } from "../agent-tables";
 import { columnIdInput, projectIdInput, pTableHandleInput } from "./ids";
 import { regexText } from "./result-pool";
 import type { ToolContext } from "./types";
-import { errorResult, hints, textResult } from "./types";
+import { type ErrorResult, hints, refusedResult, textResult } from "./types";
 
 /** How long a table an agent built is kept after it was built or last read: three minutes. */
 export const AGENT_TABLE_IDLE_MS = 180_000;
@@ -407,13 +407,14 @@ export async function createTableResult(
     // as another is found too.
     await lookUpInto(project, [...request.columns, ...(request.secondary ?? [])], found);
   } catch (err) {
-    return errorResult(`Reading the result pool failed: ${errorMessage(err)}`);
+    return refusedResult("read-failed", `Reading the result pool failed: ${errorMessage(err)}`);
   }
   let table: TableDef;
   try {
     table = createTableDef(request, (id) => found.get(id));
   } catch (err) {
-    if (err instanceof TableRequestError) return errorResult(err.message, err.hint);
+    if (err instanceof TableRequestError)
+      return refusedResult("invalid-table-request", err.message, err.hint);
     throw err;
   }
   const built = await buildTable(project, table.def, table.columns, blockTitle);
@@ -426,7 +427,10 @@ export async function createTableResult(
   try {
     spec = await deps.driver.getSpec(handle);
   } catch (err) {
-    return errorResult(`Reading the columns of the new table failed: ${errorMessage(err)}`);
+    return refusedResult(
+      "read-failed",
+      `Reading the columns of the new table failed: ${errorMessage(err)}`,
+    );
   }
 
   const timeout = AbortSignal.timeout(deps.rowsTimeoutMs ?? CREATE_TABLE_ROWS_TIMEOUT_MS);
@@ -440,7 +444,7 @@ export async function createTableResult(
       )
     ).rows;
   } catch (err) {
-    if (signal?.aborted) return errorResult("Building the table was cancelled.");
+    if (signal?.aborted) return refusedResult("cancelled", "Building the table was cancelled.");
     rowsNote = timeout.aborted
       ? "Counting the rows took too long; the table is built as you read it: query_table " +
         "reads it and gives `totalRows`."
@@ -492,7 +496,7 @@ const CREATED_TABLE_KEPT_FIELDS = [
 /** What {@link buildTable} gives: the table and its handle, or the error to answer. */
 type BuiltTable =
   | { type: "ok"; table: PoolTableComputable; handle: PTableHandle }
-  | { type: "error"; result: ReturnType<typeof errorResult> };
+  | { type: "error"; result: ErrorResult };
 
 /**
  * Builds the table `def` defines; a table the engine or the middle layer refuses is given back,
@@ -512,7 +516,8 @@ async function buildTable(
     table.resetState();
     return {
       type: "error",
-      result: errorResult(
+      result: refusedResult(
+        "table-build-failed",
         `The table could not be built: ${errorMessage(err)}`,
         `Check the columns, and the axes the filter and sort name. ${JOIN_HINT}`,
       ),
@@ -520,7 +525,7 @@ async function buildTable(
   }
   if (built.type === "refused") {
     table.resetState();
-    return { type: "error", result: refusedResult(built.refused, columns, blockTitle) };
+    return { type: "error", result: columnsRefusedResult(built.refused, columns, blockTitle) };
   }
   return { type: "ok", table, handle: built.handle };
 }
@@ -541,7 +546,7 @@ async function lookUpInto(
 }
 
 /** What `create_table` answers when the middle layer refused columns. */
-function refusedResult(
+function columnsRefusedResult(
   refused: readonly PoolTableRefusal[],
   columns: readonly PoolColumn[],
   blockTitle: BlockTitles,
@@ -573,7 +578,8 @@ function refusedResult(
         break;
     }
   }
-  return errorResult(
+  return refusedResult(
+    "columns-unreadable",
     `No table was built: these columns cannot be read.\n${lines.join("\n")}`,
     [...hints].join(" "),
   );

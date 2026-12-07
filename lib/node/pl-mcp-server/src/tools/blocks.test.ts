@@ -7,7 +7,10 @@ import {
 } from "@milaboratories/pl-errors";
 import type { BlockReadiness } from "@milaboratories/pl-middle-layer";
 import type { AddBlockDeps, AddBlockInput, RunProject, UpdateProject } from "./blocks";
-import { addNewBlock, runBlockResult, updateBlockResult } from "./blocks";
+import { addNewBlock, runBlock, updateBlock } from "./blocks";
+import { changeResult } from "./change";
+import type { Refusal } from "./errors";
+import { refusalCodeOf } from "./refusal-code.testing";
 import type { ReadinessOverviewBlock } from "./readiness";
 import { UNSUPPORTED_BLOCK_API_TEXT } from "./block-api";
 
@@ -52,11 +55,10 @@ function input(overrides: Partial<AddBlockInput> = {}): Omit<AddBlockInput, "wai
   return { projectId: asProjectId("project"), label: "Block", spec: devSpec, ...overrides };
 }
 
-/** The error text of a refused add. */
-function errorText(added: Awaited<ReturnType<typeof addNewBlock>>): string {
-  if (!("result" in added)) throw new Error("The block was added");
-  expect(added.result.isError).toBe(true);
-  return added.result.content[0].text;
+/** The refusal of a refused add. */
+function refusalOf(added: Awaited<ReturnType<typeof addNewBlock>>): Refusal {
+  if (added.kind !== "refused") throw new Error("The block was added");
+  return added.refusal;
 }
 
 describe("add_block", () => {
@@ -65,7 +67,7 @@ describe("add_block", () => {
 
     const result = await addNewBlock(deps, input());
 
-    expect(result).toEqual({ blockId: "new-block" });
+    expect(result).toEqual({ kind: "added", blockId: "new-block" });
     expect(calls).toEqual([
       {
         label: "Block",
@@ -117,8 +119,8 @@ describe("add_block", () => {
       input({ spec: { type: "kind", kind: "@org/block.kind@9.0.0" } }),
     );
 
-    expect(errorText(result)).toContain("no-matching-kind-version");
-    expect(errorText(result)).toContain("Nothing was created");
+    expect(refusalOf(result).code).toBe("kind-not-resolved");
+    expect(refusalOf(result).message).toContain("no-matching-kind-version");
     expect(calls).toEqual([]);
   });
 
@@ -129,7 +131,10 @@ describe("add_block", () => {
 
     const result = await addNewBlock(deps, input());
 
-    expect(errorText(result)).toBe(UNSUPPORTED_BLOCK_API_TEXT);
+    expect(refusalOf(result)).toEqual({
+      code: "unsupported-block-api",
+      message: UNSUPPORTED_BLOCK_API_TEXT,
+    });
   });
 
   test("reports params the block does not accept, in the block's words", async () => {
@@ -139,8 +144,8 @@ describe("add_block", () => {
 
     const result = await addNewBlock(deps, input({ params: { numbers: "x" } }));
 
-    expect(errorText(result)).toContain("'numbers' must be an array of numbers.");
-    expect(errorText(result)).toContain("Nothing was created");
+    expect(refusalOf(result).code).toBe("params-rejected");
+    expect(refusalOf(result).message).toContain("'numbers' must be an array of numbers.");
   });
 
   test("lets an unexpected failure through", async () => {
@@ -192,6 +197,11 @@ function runProject(options: {
 }
 
 type Result = { content: { text: string }[]; isError?: boolean };
+
+/** What run_block answers. */
+async function runBlockResult(project: RunProject, projectId: typeof P, blockId: BlockId) {
+  return changeResult(await runBlock(project, projectId, blockId));
+}
 
 describe("run_block", () => {
   test("names the blocks the run started", async () => {
@@ -247,7 +257,7 @@ describe("run_block", () => {
       },
     });
     const result: Result = await runBlockResult(project, P, asBlockId("b"));
-    expect(result.isError).toBe(true);
+    expect(refusalCodeOf(result)).toBe("block-cannot-run");
     expect(result.content[0].text).toContain("nothing was started");
     expect(result.content[0].text).toContain("[args] Sources are required");
     expect(result.content[0].text).toContain("[upstream up]");
@@ -257,7 +267,7 @@ describe("run_block", () => {
   test("an unknown block is refused", async () => {
     const { project, runs } = runProject({});
     const result: Result = await runBlockResult(project, P, asBlockId("nope"));
-    expect(result.isError).toBe(true);
+    expect(refusalCodeOf(result)).toBe("block-not-found");
     expect(runs).toEqual([]);
   });
 });
@@ -279,8 +289,10 @@ describe("update_block", () => {
 
   test("asks for a pack on the current block API", async () => {
     const { project, calls } = updateProject(() => {});
-    const result: Result = await updateBlockResult(project, update, author);
-    expect(JSON.parse(result.content[0].text)).toEqual({ ok: true });
+    expect(await updateBlock(project, update, author)).toEqual({
+      kind: "changed",
+      change: { ok: true },
+    });
     expect(calls).toEqual([{ blockId: "b", resetArgs: false, required: 2 }]);
   });
 
@@ -288,8 +300,7 @@ describe("update_block", () => {
     const { project } = updateProject(() => {
       throw new ModelAPIVersionMismatchError("b", 2, 1);
     });
-    const result: Result = await updateBlockResult(project, update, author);
-    expect(result.isError).toBe(true);
-    expect(result.content[0].text).toBe(UNSUPPORTED_BLOCK_API_TEXT);
+    const result = await updateBlock(project, update, author);
+    expect(result).toMatchObject({ kind: "refused", refusal: { code: "unsupported-block-api" } });
   });
 });

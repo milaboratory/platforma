@@ -8,8 +8,9 @@ import type { BlockReadiness, BlockStateOverview } from "@milaboratories/pl-midd
 import { z } from "zod";
 import { isPlainObject } from "@milaboratories/helpers";
 import type { Tool } from "./define";
-import { errorMessage } from "./errors";
+import { errorMessage, refusal } from "./errors";
 import { defineTool } from "./define";
+import { changed, changeResult, type Refused, refused } from "./change";
 import { projectIdInput, blockIdInput, pluginHandleInput } from "./ids";
 import type { AuthorMarker, ToolContext } from "./types";
 import {
@@ -24,45 +25,40 @@ import {
   blockStatus,
   buildReadiness,
   findBlock,
+  type ModelReadiness,
+  overviewNotReady,
   type Readiness,
   type ReadinessOverviewBlock,
 } from "./readiness";
 import {
   awaitBlockSettled,
-  clampWait,
   pendingOutputKeys,
   progressReporter,
   type SettleBlockState,
   type SettleProject,
   type WaitContext,
+  writeWait,
+  writeWaitArgs,
 } from "./settle";
 import { importsOf } from "./imports";
-import { expressionTimeoutText, safeEval } from "./sandbox";
-import { invalidHandlesResult, invalidNewImportHandles, type FileLsDriver } from "./files";
-import { page, pagingArgs } from "./paging";
-import { blockApiGuardResult, unsupportedBlockApiResult } from "./block-api";
-import { errorResult, hints, RESULT_CHAR_LIMIT, textResult, transformFailedResult } from "./types";
+import { expressionTimeoutArg, safeEval, transformArgs } from "./sandbox";
+import { invalidHandles, invalidNewImportHandles, type FileLsDriver } from "./files";
+import { DETAIL_PAGE, page, pagingArgs } from "./paging";
+import { blockApiGuard, unsupportedBlockApi } from "./block-api";
+import {
+  hints,
+  RESULT_CHAR_LIMIT,
+  refusalResult,
+  textResult,
+  transformFailed,
+  transformFailedResult,
+} from "./types";
 import { jsonChars } from "./value-outline";
 
 export { blockStatus, type BlockStatus } from "./readiness";
 
-/** How many blocks get_project_overview returns when the caller does not say. */
-export const OVERVIEW_DEFAULT_LIMIT = 50;
-/** The most blocks one get_project_overview call returns. */
-export const OVERVIEW_MAX_LIMIT = 200;
-
 /** The most characters of an output or exports error the project overview carries per block. */
 const OVERVIEW_ERROR_CHARS = 300;
-
-/** Default timeout of a `transform` or `update` expression, in milliseconds. */
-export const DEFAULT_EXPRESSION_TIMEOUT = 5000;
-
-/** The default wait of a write for the block's outputs to settle, in milliseconds. */
-export const WRITE_WAIT_DEFAULT_MS = 30_000;
-/** The shortest wait a write may ask for. */
-export const WRITE_WAIT_MIN_MS = 1_000;
-/** The longest wait a write may ask for: for clients whose request timeout is longer than the common 60 s. */
-export const WRITE_WAIT_MAX_MS = 120_000;
 
 /** What {@link writeBlockData} needs of a project; a `Project` of the middle layer has it. */
 export type BlockDataProject = {
@@ -116,22 +112,8 @@ const setBlockDataInput = z.object({
       "Top-level keys of the current data the write removes on purpose. A write that leaves out " +
         "a top-level key not named here is refused.",
     ),
-  updateTimeout: z
-    .number()
-    .optional()
-    .describe(expressionTimeoutText("the `update` expression", DEFAULT_EXPRESSION_TIMEOUT)),
-  wait: z
-    .boolean()
-    .optional()
-    .describe(
-      "Wait for the block's outputs to settle on the new data before answering (default true).",
-    ),
-  timeout: z
-    .number()
-    .optional()
-    .describe(
-      `The longest wait in ms (default ${WRITE_WAIT_DEFAULT_MS}, at most ${WRITE_WAIT_MAX_MS}).`,
-    ),
+  updateTimeout: expressionTimeoutArg("the `update` expression"),
+  ...writeWaitArgs(true, "the block's outputs to settle on the new data"),
 });
 
 /** What checks the import handles a write adds: the middle layer's ls driver. */
@@ -158,16 +140,13 @@ export type WriteBlockDataArgs = {
 
 /** What {@link writeBlockData} did. */
 export type WriteOutcome =
-  | WriteRefused
+  | Refused
   | { kind: "written"; unchanged: boolean; changes: ReturnType<typeof diffValues> };
-
-/** A write that was refused: nothing was written; `result` is the tool's error result. */
-export type WriteRefused = { kind: "refused"; result: ReturnType<typeof errorResult> };
 
 /**
  * The `set_block_data` tool on one project: {@link writeBlockData}, then the wait for the block's
  * outputs to settle on the new data ({@link settleAfterChange}). Once the value is written the
- * result is `ok`, whatever the wait finds.
+ * change is `ok`, whatever the wait finds.
  */
 export async function writeAndSettle(
   project: BlockDataProject & ChangeProject,
@@ -178,13 +157,12 @@ export async function writeAndSettle(
 ) {
   const { wait, timeout, ...write } = input;
   const outcome = await writeBlockData({ project, author, input: write, importHandles });
-  if (outcome.kind === "refused") return outcome.result;
-  return textResult({
-    ok: true,
+  if (outcome.kind === "refused") return outcome;
+  return changed({
+    ok: true as const,
     ...writeSummary(outcome),
     ...(await settleAfterChange(project, input.blockId, {
-      wait: wait ?? true,
-      timeoutMs: clampWait(timeout, WRITE_WAIT_DEFAULT_MS, WRITE_WAIT_MIN_MS, WRITE_WAIT_MAX_MS),
+      ...writeWait({ wait, timeout }, true),
       call,
       notePrerun: true,
     })),
@@ -267,8 +245,9 @@ async function writeNow(
 ): Promise<WriteOutcome> {
   const { blockId, pluginId, data, update } = input;
   if ((data === undefined) === (update === undefined))
-    return refuse(
-      errorResult(
+    return refused(
+      refusal(
+        "invalid-arguments",
         "Give either `data` or `update`. Nothing was changed.",
         "`data` is the whole new value; `update` is an expression computing it from the current " +
           "one.",
@@ -294,8 +273,8 @@ async function writeNow(
   try {
     await project.mutateBlockStorage(blockId, payload, author);
   } catch (e: unknown) {
-    const unsupported = unsupportedBlockApiResult(e);
-    if (unsupported) return refuse(unsupported);
+    const unsupported = unsupportedBlockApi(e);
+    if (unsupported) return refused(unsupported);
     throw e;
   }
   return { kind: "written", unchanged: false, changes: diffValues(current, next) };
@@ -308,25 +287,20 @@ async function writeNow(
 export async function unwritableBlock(
   project: Pick<BlockDataProject, "overview">,
   blockId: BlockId,
-): Promise<WriteRefused | undefined> {
+): Promise<Refused | undefined> {
   const overview = await project.overview.getValue();
-  if (!overview)
-    return refuse(errorResult("Project overview not available yet. Nothing was changed."));
+  if (!overview) return refused(overviewNotReady(true));
   const block = overview.blocks.find((b) => b.id === blockId);
   if (!block)
-    return refuse(
-      errorResult(
+    return refused(
+      refusal(
+        "block-not-found",
         `Block ${blockId} not found. Nothing was changed.`,
         "Use get_project_overview to list the block IDs of the project.",
       ),
     );
-  const otherApi = blockApiGuardResult(block);
-  return otherApi ? refuse(otherApi) : undefined;
-}
-
-/** A refused write with `result` as the tool's error result. */
-export function refuse(result: ReturnType<typeof errorResult>): WriteRefused {
-  return { kind: "refused", result };
+  const otherApi = blockApiGuard(block);
+  return otherApi ? refused(otherApi) : undefined;
 }
 
 /**
@@ -337,7 +311,7 @@ async function planWrite(
   rawStorage: unknown,
   input: WriteInput,
   importHandles: ImportHandleChecker | undefined,
-): Promise<WriteRefused | { kind: "write"; current: unknown; next: unknown }> {
+): Promise<Refused | { kind: "write"; current: unknown; next: unknown }> {
   const { blockId, pluginId, data, update, removeKeys, updateTimeout } = input;
   const storage = readStorageView(rawStorage);
   let current: unknown;
@@ -345,8 +319,9 @@ async function planWrite(
     const plugin = pluginOf(storage, pluginId);
     if (plugin === undefined) {
       const known = Object.keys(storage.plugins);
-      return refuse(
-        errorResult(
+      return refused(
+        refusal(
+          "plugin-not-found",
           `Block ${blockId} has no plugin "${pluginId}". Nothing was changed.`,
           known.length > 0
             ? `Its plugins: ${known.join(", ")}.`
@@ -362,10 +337,10 @@ async function planWrite(
   let next: unknown;
   if (update !== undefined) {
     try {
-      next = await safeEval(update, { data: current }, updateTimeout ?? DEFAULT_EXPRESSION_TIMEOUT);
+      next = await safeEval(update, { data: current }, updateTimeout);
     } catch (e: unknown) {
-      return refuse(
-        transformFailedResult(
+      return refused(
+        transformFailed(
           e,
           "Nothing was changed. The expression gets the current data as `data` and must return " +
             "the whole new data, e.g. `({ ...data, key: 1 })`.",
@@ -373,8 +348,9 @@ async function planWrite(
       );
     }
     if (next === undefined || next === null)
-      return refuse(
-        errorResult(
+      return refused(
+        refusal(
+          "expression-no-value",
           "The `update` expression returned no value. Nothing was changed.",
           "Return the whole new data, e.g. `({ ...data, key: 1 })`.",
         ),
@@ -384,8 +360,9 @@ async function planWrite(
   }
 
   if (isPlainObject(current) && !isPlainObject(next))
-    return refuse(
-      errorResult(
+    return refused(
+      refusal(
+        "data-not-object",
         "The current data is an object; the new data must be an object too. Nothing was changed.",
         "Read the data with get_block_state, change it and write the whole object back.",
       ),
@@ -394,8 +371,9 @@ async function planWrite(
   const allowed = new Set(removeKeys ?? []);
   const dropped = missingTopLevelKeys(current, next).filter((k) => !allowed.has(k));
   if (dropped.length > 0)
-    return refuse(
-      errorResult(
+    return refused(
+      refusal(
+        "data-drops-keys",
         `The new data leaves out top-level keys of the current data: ${dropped.join(", ")}. ` +
           "Nothing was changed.",
         "Send the whole object: read it with get_block_state, change it and write all of it " +
@@ -406,7 +384,7 @@ async function planWrite(
   // A value equal to the current one has no new handles: nothing is checked.
   if (importHandles !== undefined) {
     const invalid = await invalidNewImportHandles(importHandles, current, next);
-    if (invalid.length > 0) return refuse(invalidHandlesResult(invalid));
+    if (invalid.length > 0) return refused(invalidHandles(invalid));
   }
 
   return { kind: "write", current, next };
@@ -449,7 +427,7 @@ export type ReadinessProject = {
 /**
  * The readiness of a block (see {@link Readiness}): the block's overview entry, those of the blocks
  * above, and what its model makes of its current data. `undefined` when the project has no such
- * block. A model that cannot be run leaves out what only the model says.
+ * block. A model that cannot be run leaves out what only the model says, and `modelError` says why.
  */
 export async function readinessOf(
   project: ReadinessProject,
@@ -462,18 +440,22 @@ export async function readinessOf(
 }
 
 /**
- * What the block's model makes of its current data; `undefined` when the model cannot be run. The
- * model runs on the first ask and again only after the project changed.
+ * What the block's model makes of its current data, or the error of the model's run when it cannot
+ * be run. The model runs on the first ask and again only after the project changed.
  */
 async function modelReadinessOf(
   project: Pick<ReadinessProject, "getBlockReadiness">,
   blockId: BlockId,
-): Promise<BlockReadiness | undefined> {
+): Promise<ModelReadiness> {
+  let model: BlockReadiness | undefined;
   try {
-    return await project.getBlockReadiness(blockId).getValue();
-  } catch {
-    return undefined;
+    model = await project.getBlockReadiness(blockId).getValue();
+  } catch (e: unknown) {
+    // The readiness is read alongside what a tool answers: the error goes into it, the answer
+    // stands.
+    return { modelError: errorMessage(e) };
   }
+  return { model };
 }
 
 /** Options of {@link settleAfterChange}. */
@@ -602,18 +584,14 @@ export async function projectOverview(
   input: { blockIds?: readonly BlockId[]; limit?: number; offset?: number },
 ) {
   const overview = await project.overview.getValue();
-  if (!overview) return errorResult("Project overview not available yet.");
+  if (!overview) return refusalResult(overviewNotReady());
   const { blockIds } = input;
   const wanted = blockIds === undefined ? undefined : new Set<string>(blockIds);
   const selected =
     wanted === undefined ? overview.blocks : overview.blocks.filter((b) => wanted.has(b.id));
   const known = new Set(overview.blocks.map((b) => b.id));
   const notFound = (blockIds ?? []).filter((id) => !known.has(id));
-  const { items, total, ...paging } = page(
-    selected,
-    input.offset,
-    input.limit ?? OVERVIEW_DEFAULT_LIMIT,
-  );
+  const { items, total, ...paging } = page(selected, input, DETAIL_PAGE);
   const readiness = await Promise.all(
     items.map(async (b) =>
       buildReadiness(b, overview.blocks, await modelReadinessOf(project, asBlockId(b.id))),
@@ -662,6 +640,7 @@ function clipReadiness(readiness: Readiness, max: number): Readiness {
     ...(readiness.prerunReason !== undefined
       ? { prerunReason: clip(readiness.prerunReason, max) }
       : {}),
+    ...(readiness.modelError !== undefined ? { modelError: clip(readiness.modelError, max) } : {}),
   };
 }
 
@@ -680,10 +659,11 @@ export function blockStateTools(ctx: ToolContext): Tool[] {
         "ready (can run), blocked (cannot run: invalid inputs, an invalid upstream or a " +
         "missing reference; `readiness.blockers` says why). " +
         "`readiness`: `{ status, blockers: [{ kind, message, blockId? }], warnings, prerun, " +
-        "prerunReason? }`, the same as get_block_state gives: why the block can or cannot run, " +
-        "in the words of its own model, and whether its pre-run follows the current data.\n\n" +
+        "prerunReason?, modelError? }`, the same as get_block_state gives: why the block can or " +
+        "cannot run, in the words of its own model, and whether its pre-run follows the current " +
+        "data; `modelError` says why the model could not tell.\n\n" +
         `Result: \`{ label, blocks, totalBlocks, offset, hasMore, notFound?, readinessClipped?, ` +
-        `note? }\`: at most ${OVERVIEW_DEFAULT_LIMIT} blocks unless \`limit\` says otherwise; ` +
+        `note? }\`: at most ${DETAIL_PAGE.defaultLimit} blocks unless \`limit\` says otherwise; ` +
         "page with `offset`, or ask for some blocks by id with `blockIds`. When the blocks with " +
         `their whole readiness are too large for one result, readiness messages are cut at ` +
         `${OVERVIEW_ERROR_CHARS} characters and \`readinessClipped\` is true.`,
@@ -695,7 +675,7 @@ export function blockStateTools(ctx: ToolContext): Tool[] {
           .describe(
             "Only these blocks, in project order; `notFound` lists the ids the project lacks.",
           ),
-        ...pagingArgs("blocks", OVERVIEW_DEFAULT_LIMIT, OVERVIEW_MAX_LIMIT),
+        ...pagingArgs("blocks", DETAIL_PAGE),
       }),
       handler: async ({ projectId, blockIds, limit, offset }) =>
         await ctx.withProject(projectId, (project) =>
@@ -714,10 +694,11 @@ export function blockStateTools(ctx: ToolContext): Tool[] {
         "Output `status` is ok, pending (no final value yet) or error; `outputsNote` says how " +
         "to read an error. " +
         "`outputsSettled` is true when no output is pending. `readiness`: `{ status, blockers: " +
-        "[{ kind, message, blockId? }], warnings, prerun, prerunReason? }`, why the block can or " +
-        "cannot run, in the words of the block's own model (kind args), or a missing reference " +
-        "or a block above that cannot run; `prerun` says whether the pre-run outputs follow the " +
-        "current data (staged) or still show an earlier one. The options a block offers for " +
+        "[{ kind, message, blockId? }], warnings, prerun, prerunReason?, modelError? }`, why the " +
+        "block can or cannot run, in the words of the block's own model (kind args), or a " +
+        "missing reference or a block above that cannot run; `prerun` says whether the pre-run " +
+        "outputs follow the current data (staged) or still show an earlier one; `modelError` " +
+        "says why the block's model could not tell its readiness. The options a block offers for " +
         "results of blocks above appear only once those results exist, and some blocks publish " +
         "results only from their run: if an option is missing and the block above has not run, " +
         "run it first (run_block, await_block_done). An answer over the size limit is an " +
@@ -731,24 +712,16 @@ export function blockStateTools(ctx: ToolContext): Tool[] {
       input: z.object({
         projectId: projectIdInput.describe("Project ID"),
         blockId: blockIdInput.describe("Block ID"),
-        transform: z
-          .string()
-          .optional()
-          .describe(
-            "JS expression evaluated server-side against the block. " +
-              "Available variables: `data` (block data), `plugins` (plugin handle → plugin " +
-              "data), `outputs` (raw outputs object). Omit for the default view.",
-          ),
-        transformTimeout: z
-          .number()
-          .optional()
-          .default(DEFAULT_EXPRESSION_TIMEOUT)
-          .describe(expressionTimeoutText("transform evaluation", DEFAULT_EXPRESSION_TIMEOUT)),
+        ...transformArgs(
+          "JS expression evaluated server-side against the block. " +
+            "Available variables: `data` (block data), `plugins` (plugin handle → plugin " +
+            "data), `outputs` (raw outputs object). Omit for the default view.",
+        ),
       }),
       handler: async ({ projectId, blockId, transform, transformTimeout }) => {
         return await ctx.withProject(projectId, async (project) => {
-          const { error } = await findBlock(project, projectId, blockId);
-          if (error) return error;
+          const { refused: notFound } = await findBlock(project, projectId, blockId);
+          if (notFound) return refusalResult(notFound);
           const state = await project.getBlockState(blockId).getValue();
           if (transform) {
             const storage = readStorageView(state.blockStorage);
@@ -814,15 +787,17 @@ export function blockStateTools(ctx: ToolContext): Tool[] {
         "is refused; `imports` in the result and in get_block_state shows the upload progress.",
       input: setBlockDataInput,
       // Waits for the outputs to settle, unless asked not to.
-      traits: { waits: ({ wait }) => wait !== false },
+      traits: { waits: (input) => writeWait(input, true).wait },
       handler: async ({ projectId, ...input }, call) => {
-        return await ctx.withProject(projectId, (project) =>
-          writeAndSettle(
-            project,
-            ctx.getAuthorMarker(),
-            input,
-            ctx.requireMl().internalDriverKit.lsDriver,
-            call,
+        return await ctx.withProject(projectId, async (project) =>
+          changeResult(
+            await writeAndSettle(
+              project,
+              ctx.getAuthorMarker(),
+              input,
+              ctx.requireMl().internalDriverKit.lsDriver,
+              call,
+            ),
           ),
         );
       },

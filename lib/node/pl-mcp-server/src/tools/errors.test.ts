@@ -53,6 +53,15 @@ describe("errorMessage", () => {
     );
   });
 
+  test("keeps a cause the message only contains, not ends with", () => {
+    expect(errorMessage(new Error("cause 10", { cause: new Error("cause 1") }))).toBe(
+      "cause 10: cause 1",
+    );
+    expect(
+      errorMessage(new Error("column a of block b is missing", { cause: new Error("block b") })),
+    ).toBe("column a of block b is missing: block b");
+  });
+
   test("takes the string cause of a computable's error for the error", () => {
     // What a computable makes of a string its body threw: the string has no message to take.
     // Built here by name: the class is `ComputableError` of
@@ -139,6 +148,7 @@ describe("requireCallback", () => {
     })();
     expect(thrown).toBeInstanceOf(ToolError);
     expect(thrown).toMatchObject({
+      code: "not-available",
       message:
         "Block listing is not available in this host: the application running this MCP server " +
         "does not provide it.",

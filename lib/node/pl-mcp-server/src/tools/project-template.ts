@@ -13,8 +13,8 @@ import {
   isImportFileHandleUpload,
 } from "@milaboratories/pl-model-common";
 import { type FileLsDriver, handleProblem, importHandlesIn } from "./files";
-import { page } from "./paging";
-import { errorResult, textResult } from "./types";
+import { type PageBounds, page } from "./paging";
+import { refusedResult, textResult } from "./types";
 
 /** What `export_project_template` uses of the middle layer and the server. */
 export type ExportProjectTemplateDeps = {
@@ -105,10 +105,11 @@ function problemLine(problem: TemplateExportProblem): string {
   return `- ${JSON.stringify(problem.blockLabel)} (${problem.blockId}): ${problem.error}`;
 }
 
-/** File handles one `export_project_template` answer lists by default. */
-export const TEMPLATE_HANDLES_DEFAULT = 50;
-/** The most file handles one `export_project_template` answer lists. */
-export const TEMPLATE_HANDLES_MAX = 100;
+/**
+ * The file handles one `export_project_template` answer lists: each carries its block, its path in
+ * the params and the file it names, so fewer fit than in a list of small items.
+ */
+export const TEMPLATE_HANDLES_PAGE: PageBounds = { defaultLimit: 50, maxLimit: 100 };
 
 /** Input of {@link exportProjectTemplate}. */
 export type ExportProjectTemplateInput = {
@@ -132,12 +133,16 @@ export async function exportProjectTemplate(
 ) {
   const { projectId, savePath } = input;
   if (savePath !== undefined && !path.isAbsolute(savePath))
-    return errorResult(`Not an absolute path: ${savePath}. Nothing was exported.`);
+    return refusedResult(
+      "invalid-path",
+      `Not an absolute path: ${savePath}. Nothing was exported.`,
+    );
   const entry = await deps.resolveProject(projectId);
   const outcome = await deps.exportProjectAsTemplate(entry.id);
   if (!outcome.ok) {
     const n = outcome.problems.length;
-    return errorResult(
+    return refusedResult(
+      "template-blocks-refused",
       `Nothing was exported: ${n} block${n === 1 ? "" : "s"} of project ${projectId} cannot be ` +
         `written to a template.\n${outcome.problems.map(problemLine).join("\n")}`,
       "Each line names a block and the reason. A block whose version cannot be written to a " +
@@ -150,7 +155,8 @@ export async function exportProjectTemplate(
     try {
       await writeFile(savePath, yaml, { flag: "wx" });
     } catch (e: unknown) {
-      return errorResult(
+      return refusedResult(
+        "write-failed",
         `Could not write the template: ${errorMessage(e)}`,
         "Check that the folder exists and is writable and that no file exists at the path; a " +
           "file is never overwritten.",
@@ -158,11 +164,7 @@ export async function exportProjectTemplate(
     }
   }
   const handles = templateFileHandles(outcome.document.blocks);
-  const { items, total, ...paging } = page(
-    handles,
-    input.offset,
-    input.limit ?? TEMPLATE_HANDLES_DEFAULT,
-  );
+  const { items, total, ...paging } = page(handles, input, TEMPLATE_HANDLES_PAGE);
   return textResult(
     {
       ...(savePath !== undefined ? { path: savePath, bytes: Buffer.byteLength(yaml, "utf8") } : {}),

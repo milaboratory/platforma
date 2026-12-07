@@ -4,6 +4,7 @@ import { describe, expect, test } from "vitest";
 import type { Hold, HoldSource } from "../project-holds";
 import { ProjectHolds } from "../project-holds";
 import { deleteProject } from "./projects";
+import { refusalCodeOf } from "./refusal-code.testing";
 
 const P1 = "p1" as ProjectId;
 const HOLDER = "mcp:test" as ProjectHolder;
@@ -86,7 +87,7 @@ describe("delete_project", () => {
     await Promise.resolve();
 
     const refused: Result = await remove();
-    expect(refused.isError).toBe(true);
+    expect(refusalCodeOf(refused)).toBe("project-in-use");
     expect(refused.content[0].text).toContain("still in use by another agent");
     expect(ml.deleted).toEqual([]);
 
@@ -107,7 +108,7 @@ describe("delete_project", () => {
     };
     const call = holds.use(slow, P1, async () => {});
     const refused: Result = await remove();
-    expect(refused.isError).toBe(true);
+    expect(refusalCodeOf(refused)).toBe("project-in-use");
     await call;
   });
 
@@ -116,7 +117,7 @@ describe("delete_project", () => {
     const { remove } = server(ml);
     await ml.acquireProject(P1, "desktop" as ProjectHolder);
     const refused: Result = await remove();
-    expect(refused.isError).toBe(true);
+    expect(refusalCodeOf(refused)).toBe("project-in-use");
     expect(ml.deleted).toEqual([]);
   });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { BlockReadiness } from "@milaboratories/pl-middle-layer";
 import { asBlockId, asProjectId } from "@milaboratories/pl-model-common";
-import type { ReadinessOverviewBlock } from "./readiness";
+import type { ModelReadiness, ReadinessOverviewBlock } from "./readiness";
 import { buildReadiness, findBlock } from "./readiness";
 import { dedupeHandleSummaries } from "./data-query";
 
@@ -20,12 +20,14 @@ function overviewBlock(
   };
 }
 
-function model(overrides: Partial<BlockReadiness> = {}): BlockReadiness {
+function model(overrides: Partial<BlockReadiness> = {}): ModelReadiness {
   return {
-    args: { type: "runnable", issues: [] },
-    prerun: { type: "staged", issues: [] },
-    missingReferences: [],
-    ...overrides,
+    model: {
+      args: { type: "runnable", issues: [] },
+      prerun: { type: "staged", issues: [] },
+      missingReferences: [],
+      ...overrides,
+    },
   };
 }
 
@@ -124,11 +126,23 @@ describe("buildReadiness", () => {
 
   test("without model readiness there is no pre-run and the stored facts stay", () => {
     const b = overviewBlock({ id: "b", canRun: false, missingReference: true });
-    const readiness = buildReadiness(b, [b], undefined);
+    const readiness = buildReadiness(b, [b], { model: undefined });
     expect(readiness.prerun).toBeUndefined();
+    expect(readiness.modelError).toBeUndefined();
     expect(readiness.blockers).toEqual([
       { kind: "missing-reference", message: expect.any(String) },
     ]);
+  });
+
+  test("a model that could not tell its readiness says why, with the stored facts", () => {
+    const b = overviewBlock({ id: "b", canRun: false, missingReference: true });
+    const readiness = buildReadiness(b, [b], { modelError: "args() threw: boom" });
+    expect(readiness).toEqual({
+      status: "blocked",
+      blockers: [{ kind: "missing-reference", message: expect.any(String) }],
+      warnings: [],
+      modelError: "args() threw: boom",
+    });
   });
 
   test("status follows the stored fields", () => {
@@ -151,11 +165,19 @@ describe("findBlock", () => {
     });
   });
 
-  test("an unknown block is an error result naming it and pointing to the overview", async () => {
-    const { error } = await findBlock(project, asProjectId("p"), asBlockId("zz"));
-    expect(error?.isError).toBe(true);
-    expect(error?.content[0].text).toContain("Block zz is not in project p.");
-    expect(error?.content[0].text).toContain("get_project_overview");
+  test("an unknown block is a refusal naming it and pointing to the overview", async () => {
+    const { refused } = await findBlock(project, asProjectId("p"), asBlockId("zz"));
+    expect(refused).toEqual({
+      code: "block-not-found",
+      message: "Block zz is not in project p.",
+      hint: "Use get_project_overview to list the block ids of the project.",
+    });
+  });
+
+  test("a project whose overview is not computed yet is a refusal to try again", async () => {
+    const pending = { overview: { getValue: async () => undefined } };
+    const { refused } = await findBlock(pending, asProjectId("p"), asBlockId("b"));
+    expect(refused?.code).toBe("not-ready");
   });
 });
 

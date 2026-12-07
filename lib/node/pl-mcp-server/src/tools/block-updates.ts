@@ -7,28 +7,24 @@ import type {
 } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
 import type { Tool } from "./define";
-import { errorMessage } from "./errors";
+import { errorMessage, refusal } from "./errors";
 import { defineTool } from "./define";
-import { AWAIT_DEFAULT_MS, AWAIT_MAX_MS, AWAIT_MIN_MS } from "./await";
 import { readinessOf, type ReadinessProject } from "./block-state";
 import { applyBlockPack, type BlockPackProject, updateBlockSpecInput } from "./blocks";
+import { changed, changeResult, type ChangeOutcome, refused } from "./change";
 import { blockIdInput, projectIdInput } from "./ids";
-import { page, pagingArgs } from "./paging";
+import { DETAIL_PAGE, page, pagingArgs } from "./paging";
 import {
   type BlockStatus,
+  overviewNotReady,
   type Readiness,
   type ReadinessBlocker,
-  unknownBlockResult,
+  unknownBlock,
 } from "./readiness";
-import { clampWait, progressReporter, withDeadline } from "./settle";
+import { progressReporter, RUN_WAIT, timeoutArg, waitTimeout, withDeadline } from "./settle";
 import { clip } from "./tokens";
 import type { AuthorMarker, ToolContext } from "./types";
-import { errorResult, hints, textResult } from "./types";
-
-/** How many blocks list_block_updates returns when the caller does not say. */
-export const BLOCK_UPDATES_DEFAULT_LIMIT = 50;
-/** The most blocks one list_block_updates call returns. */
-export const BLOCK_UPDATES_MAX_LIMIT = 200;
+import { hints, refusalResult, textResult } from "./types";
 
 /** The most characters of the reason of a block's outcome in the answer of update_blocks. */
 export const UPDATE_REASON_CHARS = 300;
@@ -124,33 +120,64 @@ export const UPDATE_CHECK_PENDING_NOTE =
   "The application's check of the registries for updates has not finished: some blocks may " +
   "have updates that are not shown yet. Call again in a moment.";
 
+/** What the update tools say when the check of the registries failed. */
+export const UPDATE_CHECK_FAILED_NOTE =
+  "The application's check of the registries for updates failed (`updateCheckError` says " +
+  "why): some blocks may have updates that are not shown. Call again; if it fails again, the " +
+  "registries cannot be reached from the application.";
+
+/**
+ * How the application's check of the registries for updates went: `done`, `pending` (not in yet)
+ * or `failed`, with `error`, its error.
+ */
+export type UpdateCheck =
+  | { state: "done" }
+  | { state: "pending" }
+  | { state: "failed"; error: string };
+
 /**
  * The project overview with the application's update check fresh: asks for a new check and
- * waits for it, at most `timeoutMs` or until `signal`. `checked: false` when the check was not in
- * by then: the updates the overview gives may then miss some.
+ * waits for it, at most `timeoutMs` or until `signal`. A check that is not in by then, or failed,
+ * says so (see {@link UpdateCheck}): the updates the overview gives may then miss some.
  */
 export async function overviewWithUpdates(
   project: UpdatesProject,
   timeoutMs: number,
   signal?: AbortSignal,
-): Promise<{ overview: { blocks: UpdatesOverviewBlock[] } | undefined; checked: boolean }> {
+): Promise<{ overview: { blocks: UpdatesOverviewBlock[] } | undefined; check: UpdateCheck }> {
   // Read once first: the overview knows its sources only once it was computed.
   const first = await project.overview.getValue();
-  if (first === undefined) return { overview: undefined, checked: false };
-  const checked = await withDeadline(
+  if (first === undefined) return { overview: undefined, check: { state: "pending" } };
+  const check = await withDeadline(
     timeoutMs,
     signal,
     (deadline) =>
-      new Promise<boolean>((resolve) => {
-        if (deadline.aborted) return resolve(false);
-        deadline.addEventListener("abort", () => resolve(false), { once: true });
+      new Promise<UpdateCheck>((resolve) => {
+        if (deadline.aborted) return resolve({ state: "pending" });
+        deadline.addEventListener("abort", () => resolve({ state: "pending" }), { once: true });
         project.overview.refreshState().then(
-          () => resolve(true),
-          () => resolve(false),
+          () => resolve({ state: "done" }),
+          (e: unknown) => resolve({ state: "failed", error: errorMessage(e) }),
         );
       }),
   );
-  return { overview: await project.overview.getValue(), checked };
+  return { overview: await project.overview.getValue(), check };
+}
+
+/** The fields of an answer that say the update check is not done: its state, why, a note. */
+function updateCheckFields(check: UpdateCheck) {
+  switch (check.state) {
+    case "done":
+      return {};
+    case "pending":
+      return { updateCheck: "pending" as const, note: UPDATE_CHECK_PENDING_NOTE };
+    case "failed":
+      return {
+        updateCheck: "failed" as const,
+        updateCheckError: clip(check.error, UPDATE_REASON_CHARS),
+        note: UPDATE_CHECK_FAILED_NOTE,
+      };
+  }
 }
 
 /** Where `spec` comes from. */
@@ -230,20 +257,20 @@ export type ListBlockUpdatesInput = {
 
 /**
  * The blocks of a project with their updates, filtered and paged (list_block_updates). Waits for
- * the application's update check first (at most `updateCheckMs`); when it is not in, the answer
- * says so (`updateCheck: "pending"`) rather than showing no updates.
+ * the application's update check first (at most `updateCheckMs`); when it is not in, or failed, the
+ * answer says so (`updateCheck: "pending"` or `"failed"`) rather than showing no updates.
  */
 export async function listBlockUpdates(
   project: UpdatesProject,
   input: ListBlockUpdatesInput,
   options: { updateCheckMs?: number; signal?: AbortSignal } = {},
 ) {
-  const { overview, checked } = await overviewWithUpdates(
+  const { overview, check } = await overviewWithUpdates(
     project,
     options.updateCheckMs ?? UPDATE_CHECK_WAIT_MS,
     options.signal,
   );
-  if (overview === undefined) return errorResult("Project overview not available yet. Try again.");
+  if (overview === undefined) return refusalResult(overviewNotReady());
   const wanted = input.blockIds === undefined ? undefined : new Set<string>(input.blockIds);
   const known = new Set(overview.blocks.map((b) => b.id));
   const notFound = (input.blockIds ?? []).filter((id) => !known.has(id));
@@ -251,17 +278,13 @@ export async function listBlockUpdates(
     .filter((b) => wanted === undefined || wanted.has(b.id))
     .map(blockUpdatesOf)
     .filter((u) => input.all === true || hasUpdate(u));
-  const { items, ...paging } = page(
-    selected,
-    input.offset,
-    input.limit ?? BLOCK_UPDATES_DEFAULT_LIMIT,
-  );
+  const { items, ...paging } = page(selected, input, DETAIL_PAGE);
   return textResult(
     {
       blocks: items,
       ...paging,
       ...(notFound.length > 0 ? { notFound } : {}),
-      ...(checked ? {} : { updateCheck: "pending", note: UPDATE_CHECK_PENDING_NOTE }),
+      ...updateCheckFields(check),
     },
     {
       hint:
@@ -290,6 +313,8 @@ export type BlockUpdateOutcome = {
   reason?: string;
   /** The block's readiness after the update: a new version may need its data changed. */
   readiness?: Readiness;
+  /** Why the readiness after the update could not be read; the block was updated. */
+  readinessError?: string;
 };
 
 /**
@@ -302,6 +327,8 @@ export type ReadinessSummary = {
   blockers?: ReadinessBlocker[];
   /** How many blockers were left out. */
   moreBlockers?: number;
+  /** Why the block's model could not tell its readiness. */
+  modelError?: string;
 };
 
 /** One block in the answer of update_blocks: its outcome with every text cut to a bound. */
@@ -356,56 +383,92 @@ class StoppedWhileWaiting extends Error {
   }
 }
 
+/** What update_blocks did: each block's outcome and their counts. */
+export type UpdateBlocksChange = {
+  blocks: BlockUpdateEntry[];
+  done: number;
+  failed: number;
+  skipped: number;
+  unchanged: number;
+  stoppedBy?: StopReason;
+  note?: string;
+};
+
 /**
  * Updates blocks of a project, one at a time, top to bottom, each through {@link applyBlockPack}.
  * Each target is resolved from the project overview first, once the application's update check
  * is in (see {@link overviewWithUpdates}); a target the block does not have fails that block
- * only. While the update check is not in, `all: "recommended"` changes
- * nothing and says so, and a block named with `recommended` or a release line is skipped. Stops
- * starting blocks on `signal` or after `timeoutMs`, checked again when a block's turn
- * starts: the blocks still waiting are `skipped`. Runs nothing.
+ * only. While the update check is not in, or when it failed, `all: "recommended"` changes nothing
+ * and says so, and a block named with `recommended` or a release line is skipped. Stops starting
+ * blocks on `signal` or after `timeoutMs`, checked again when a block's turn starts: the blocks
+ * still waiting are `skipped`. Runs nothing.
  */
 export async function updateBlocks(
   project: UpdateBlocksProject,
   input: UpdateBlocksInput,
   options: UpdateBlocksOptions,
-) {
+): Promise<ChangeOutcome<UpdateBlocksChange>> {
   const start = Date.now();
   const { projectId, updates, all } = input;
   if ((updates === undefined) === (all === undefined))
-    return errorResult(
-      "Give either `updates` or `all`, not both and not neither. Nothing was changed.",
-      'updates: [{ blockId, to }] names the blocks; all: "recommended" takes every block with ' +
-        "a recommended update.",
+    return refused(
+      refusal(
+        "invalid-arguments",
+        "Give either `updates` or `all`, not both and not neither. Nothing was changed.",
+        'updates: [{ blockId, to }] names the blocks; all: "recommended" takes every block with ' +
+          "a recommended update.",
+      ),
     );
   if (updates !== undefined) {
     if (updates.length === 0)
-      return errorResult("`updates` is empty. Nothing was changed.", "Name at least one block.");
+      return refused(
+        refusal(
+          "invalid-arguments",
+          "`updates` is empty. Nothing was changed.",
+          "Name at least one block.",
+        ),
+      );
     const seen = new Set<string>();
     for (const { blockId } of updates) {
       if (seen.has(blockId))
-        return errorResult(
-          `Block ${blockId} is named twice in \`updates\`. Nothing was changed.`,
-          "Name each block once, with the one version to update it to.",
+        return refused(
+          refusal(
+            "invalid-arguments",
+            `Block ${blockId} is named twice in \`updates\`. Nothing was changed.`,
+            "Name each block once, with the one version to update it to.",
+          ),
         );
       seen.add(blockId);
     }
   }
 
-  const { overview, checked } = await overviewWithUpdates(
+  const { overview, check } = await overviewWithUpdates(
     project,
     Math.min(options.updateCheckMs ?? UPDATE_CHECK_WAIT_MS, options.timeoutMs),
     options.signal,
   );
-  if (overview === undefined) return errorResult("Project overview not available yet. Try again.");
+  if (overview === undefined) return refused(overviewNotReady());
   const known = new Set(overview.blocks.map((b) => b.id));
   const unknown = updates?.find((u) => !known.has(u.blockId));
-  if (unknown !== undefined) return unknownBlockResult(projectId, unknown.blockId, true);
-  if (!checked && all !== undefined)
-    return errorResult(
-      "The application's check of the registries for updates has not finished, so which " +
-        "blocks have a recommended update is not known yet. Nothing was changed.",
-      'Call update_blocks with all: "recommended" again in a moment.',
+  if (unknown !== undefined) return refused(unknownBlock(projectId, unknown.blockId, true));
+  if (check.state === "pending" && all !== undefined)
+    return refused(
+      refusal(
+        "update-check-pending",
+        "The application's check of the registries for updates has not finished, so which " +
+          "blocks have a recommended update is not known yet. Nothing was changed.",
+        'Call update_blocks with all: "recommended" again in a moment.',
+      ),
+    );
+  if (check.state === "failed" && all !== undefined)
+    return refused(
+      refusal(
+        "update-check-failed",
+        "The application's check of the registries for updates failed, so which blocks have a " +
+          `recommended update is not known: ${check.error}. Nothing was changed.`,
+        'Call update_blocks with all: "recommended" again; if the check fails again, the ' +
+          "registries cannot be reached from the application.",
+      ),
     );
 
   const targets = new Map<string, UpdateTarget>(
@@ -417,7 +480,9 @@ export async function updateBlocks(
   const plan = overview.blocks.flatMap((b): PlannedUpdate[] => {
     const to = targets.get(b.id);
     if (to === undefined) return [];
-    return [!checked && typeof to === "string" ? checkPending(b) : planUpdate(b, to)];
+    return [
+      check.state !== "done" && typeof to === "string" ? checkNotIn(b, check) : planUpdate(b, to),
+    ];
   });
 
   const total = plan.length;
@@ -447,7 +512,7 @@ export async function updateBlocks(
       continue;
     }
     try {
-      const refused = await applyBlockPack(project, outcome.blockId, spec, {
+      const refusedPack = await applyBlockPack(project, outcome.blockId, spec, {
         resetArgs: false,
         author: options.author(),
         // The block may have waited behind an earlier change of it: check again at its turn.
@@ -456,9 +521,9 @@ export async function updateBlocks(
           if (stop !== undefined) throw new StoppedWhileWaiting(stop);
         },
       });
-      if (refused !== undefined) {
+      if (refusedPack !== undefined) {
         outcome.status = "failed";
-        outcome.reason = refused.content[0].text;
+        outcome.reason = refusedPack.message;
       } else {
         outcome.status = "done";
       }
@@ -478,38 +543,38 @@ export async function updateBlocks(
       }
     }
     if (outcome.status === "done") {
-      // The block is updated by now: a failure to read it afterwards only leaves the readiness out.
-      const readiness = await readinessOf(project, outcome.blockId).catch(() => undefined);
-      if (readiness !== undefined) outcome.readiness = readiness;
+      // The block is updated by now: a failure to read it afterwards is said, not thrown.
+      try {
+        const readiness = await readinessOf(project, outcome.blockId);
+        if (readiness !== undefined) outcome.readiness = readiness;
+      } catch (e: unknown) {
+        outcome.readinessError = errorMessage(e);
+      }
     }
     report(`${nameOf(outcome)}: ${outcome.status}`);
   }
 
   const outcomes = plan.map((s) => s.outcome);
   const count = (status: UpdateStatus) => outcomes.filter((o) => o.status === status).length;
-  return textResult(
-    {
-      blocks: outcomes.map(entryOf),
-      done: count("done"),
-      failed: count("failed"),
-      skipped: count("skipped"),
-      unchanged: count("unchanged"),
-      ...(stoppedBy !== undefined ? { stoppedBy } : {}),
-      ...(outcomes.length === 0
-        ? { note: "No block of the project has a recommended update." }
-        : {}),
-    },
-    {
-      hint:
-        "The updates were applied as far as they went; list_block_updates and get_block_state " +
-        "show the current state of each block.",
-    },
-  );
+  return changed({
+    blocks: outcomes.map(entryOf),
+    done: count("done"),
+    failed: count("failed"),
+    skipped: count("skipped"),
+    unchanged: count("unchanged"),
+    ...(stoppedBy !== undefined ? { stoppedBy } : {}),
+    ...(outcomes.length === 0 ? { note: "No block of the project has a recommended update." } : {}),
+  });
 }
+
+/** What update_blocks says, besides its answer, when the answer is over the size limit. */
+const UPDATE_BLOCKS_HINT =
+  "The updates were applied as far as they went; list_block_updates and get_block_state " +
+  "show the current state of each block.";
 
 /** One outcome with its texts cut and its readiness summed up. */
 function entryOf(outcome: BlockUpdateOutcome): BlockUpdateEntry {
-  const { readiness, label, from, to, reason, ...rest } = outcome;
+  const { readiness, readinessError, label, from, to, reason, ...rest } = outcome;
   return {
     ...rest,
     label: label === undefined ? undefined : clip(label, UPDATE_LABEL_CHARS),
@@ -517,6 +582,9 @@ function entryOf(outcome: BlockUpdateOutcome): BlockUpdateEntry {
     ...(to !== undefined ? { to: clipSource(to) } : {}),
     ...(reason !== undefined ? { reason: clip(reason, UPDATE_REASON_CHARS) } : {}),
     ...(readiness !== undefined ? { readiness: summaryOf(readiness) } : {}),
+    ...(readinessError !== undefined
+      ? { readinessError: clip(readinessError, UPDATE_REASON_CHARS) }
+      : {}),
   };
 }
 
@@ -525,7 +593,14 @@ function summaryOf(readiness: Readiness): ReadinessSummary {
     .slice(0, UPDATE_READINESS_BLOCKERS)
     .map((b) => ({ ...b, message: clip(b.message, UPDATE_BLOCKER_CHARS) }));
   const more = readiness.blockers.length - blockers.length;
-  return { status: readiness.status, blockers, ...(more > 0 ? { moreBlockers: more } : {}) };
+  return {
+    status: readiness.status,
+    blockers,
+    ...(more > 0 ? { moreBlockers: more } : {}),
+    ...(readiness.modelError !== undefined
+      ? { modelError: clip(readiness.modelError, UPDATE_BLOCKER_CHARS) }
+      : {}),
+  };
 }
 
 function clipSource(source: PackSource): PackSource {
@@ -557,8 +632,8 @@ function isInUpdateAll(block: UpdatesOverviewBlock): boolean {
   );
 }
 
-/** A block whose target needs the update check, which is not in: skipped. */
-function checkPending(block: UpdatesOverviewBlock): PlannedUpdate {
+/** A block whose target needs the update check, which is not in or failed: skipped. */
+function checkNotIn(block: UpdatesOverviewBlock, check: UpdateCheck): PlannedUpdate {
   const updates = blockUpdatesOf(block);
   return {
     outcome: {
@@ -567,8 +642,11 @@ function checkPending(block: UpdatesOverviewBlock): PlannedUpdate {
       ...(updates.current !== undefined ? { from: updates.current } : {}),
       status: "skipped",
       reason:
-        "The application's check of the registries for updates has not finished; call " +
-        "update_blocks again for this block in a moment.",
+        check.state === "failed"
+          ? `The application's check of the registries for updates failed: ${check.error}. ` +
+            "Call update_blocks again for this block."
+          : "The application's check of the registries for updates has not finished; call " +
+            "update_blocks again for this block in a moment.",
     },
   };
 }
@@ -658,9 +736,10 @@ export function blockUpdateTools(ctx: ToolContext): Tool[] {
         "a given pack (a dev block after a rebuild, too).\n\n" +
         "The application checks the registries in the background; the call waits for that " +
         'check, and when it is not in yet says so with `updateCheck: "pending"` and a `note`: ' +
-        "some updates may not be shown yet, call again.\n\n" +
-        "Result: `{ blocks, total, offset, hasMore, notFound?, updateCheck?, note? }`, blocks " +
-        "in project order.",
+        "some updates may not be shown yet, call again. A check that failed is `updateCheck: " +
+        '"failed"` with `updateCheckError`, its error.\n\n' +
+        "Result: `{ blocks, total, offset, hasMore, notFound?, updateCheck?, updateCheckError?, " +
+        "note? }`, blocks in project order.",
       input: z.object({
         projectId: projectIdInput.describe("Project ID"),
         blockIds: z
@@ -671,7 +750,7 @@ export function blockUpdateTools(ctx: ToolContext): Tool[] {
           .boolean()
           .optional()
           .describe("Also list blocks with nothing to update (default false)."),
-        ...pagingArgs("blocks", BLOCK_UPDATES_DEFAULT_LIMIT, BLOCK_UPDATES_MAX_LIMIT),
+        ...pagingArgs("blocks", DETAIL_PAGE),
       }),
       // Waits for the check of the registries, up to UPDATE_CHECK_WAIT_MS.
       traits: { waits: true },
@@ -699,17 +778,19 @@ export function blockUpdateTools(ctx: ToolContext): Tool[] {
         "Each updated block comes back with its readiness: a new version may need data " +
         "changes, and the readiness says what to fix (set_block_params, set_block_data) before " +
         "run_block. The application's open views of an updated block reload.\n\n" +
-        `The call stops at \`timeout\` (default ${AWAIT_DEFAULT_MS} ms, at most ${AWAIT_MAX_MS}) ` +
+        `The call stops at \`timeout\` (default ${RUN_WAIT.defaultMs} ms, at most ` +
+        `${RUN_WAIT.maxMs}) ` +
         "or when cancelled: the block being updated finishes, the blocks still waiting are " +
         "`skipped`; call again for them. The call first waits for the application's check of " +
-        'the registries; when it is not in yet, all: "recommended" changes nothing and says so, ' +
-        "and blocks named with `recommended` or a release line are `skipped`. Progress " +
-        "notifications count the blocks.\n\n" +
-        "Result: `{ blocks: [{ blockId, label, from, to, status, reason?, readiness? }], done, " +
-        "failed, skipped, unchanged, stoppedBy?, note? }`; status is done, failed, " +
-        "skipped or unchanged (already on that version, or nothing recommended). Labels and " +
-        "reasons are cut short; `readiness` is the status and at most " +
-        `${UPDATE_READINESS_BLOCKERS} blockers (get_block_state gives it in full).`,
+        'the registries; when it is not in yet or failed, all: "recommended" changes nothing ' +
+        "and says so, and blocks named with `recommended` or a release line are `skipped`. " +
+        "Progress notifications count the blocks.\n\n" +
+        "Result: `{ blocks: [{ blockId, label, from, to, status, reason?, readiness?, " +
+        "readinessError? }], done, failed, skipped, unchanged, stoppedBy?, note? }`; status is " +
+        "done, failed, skipped or unchanged (already on that version, or nothing recommended). " +
+        "Labels and reasons are cut short; `readiness` is the status and at most " +
+        `${UPDATE_READINESS_BLOCKERS} blockers (get_block_state gives it in full); ` +
+        "`readinessError` says why it could not be read after the update.",
       input: z.object({
         projectId: projectIdInput.describe("Project ID"),
         updates: z
@@ -730,24 +811,21 @@ export function blockUpdateTools(ctx: ToolContext): Tool[] {
             "Update every block with a recommended registry update, as Update All does. Give " +
               "this or `updates`.",
           ),
-        timeout: z
-          .number()
-          .optional()
-          .describe(
-            `No block starts updating after this many ms (default ${AWAIT_DEFAULT_MS}, at most ` +
-              `${AWAIT_MAX_MS}).`,
-          ),
+        timeout: timeoutArg(RUN_WAIT, "No block starts updating after this many ms"),
       }),
       // Waits for the check of the registries, then updates blocks until `timeout`.
       traits: { waits: true },
       handler: async ({ timeout, ...input }, call) => {
-        return await ctx.withProject(input.projectId, (project) =>
-          updateBlocks(project, input, {
-            author: ctx.getAuthorMarker,
-            timeoutMs: clampWait(timeout, AWAIT_DEFAULT_MS, AWAIT_MIN_MS, AWAIT_MAX_MS),
-            signal: call.mcpReq.signal,
-            onProgress: progressReporter(call, "Updating blocks", 1),
-          }),
+        return await ctx.withProject(input.projectId, async (project) =>
+          changeResult(
+            await updateBlocks(project, input, {
+              author: ctx.getAuthorMarker,
+              timeoutMs: waitTimeout(timeout, RUN_WAIT),
+              signal: call.mcpReq.signal,
+              onProgress: progressReporter(call, "Updating blocks", 1),
+            }),
+            { hint: UPDATE_BLOCKS_HINT },
+          ),
         );
       },
     }),

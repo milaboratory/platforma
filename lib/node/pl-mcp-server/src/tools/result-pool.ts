@@ -26,16 +26,18 @@ import type { Tool } from "./define";
 import { errorMessage } from "./errors";
 import { defineTool } from "./define";
 import { blockIdInput, columnIdFromAgent, columnIdInput, plRefObject, projectIdInput } from "./ids";
-import { pagingArgs } from "./paging";
-import { findBlock, type BlockLookupProject } from "./readiness";
-import { expressionTimeoutText, safeEval } from "./sandbox";
+import { DETAIL_PAGE, pageWindow, pagingArgs } from "./paging";
+import { findBlock, type BlockLookupProject, overviewNotReady } from "./readiness";
+import { safeEval, transformArgs } from "./sandbox";
 import type { ToolContext } from "./types";
-import { errorResult, hints, textResult, transformFailedResult } from "./types";
-
-/** Default page of {@link listPoolColumnsResult}. */
-export const POOL_COLUMNS_DEFAULT = 50;
-/** Largest page of {@link listPoolColumnsResult}. */
-export const POOL_COLUMNS_MAX = 200;
+import {
+  type ErrorResult,
+  hints,
+  refusalResult,
+  refusedResult,
+  textResult,
+  transformFailedResult,
+} from "./types";
 
 // Selectors, in the forms block models pass them. Typed against the SDK's types, so a schema that
 // drifts from them does not compile.
@@ -164,15 +166,13 @@ async function blockTitles(
   projectId: ProjectId,
   blockId: BlockId | undefined,
 ): Promise<
-  | { titles: Map<string, string>; error?: undefined }
-  | { titles?: undefined; error: ReturnType<typeof errorResult> }
+  { titles: Map<string, string>; error?: undefined } | { titles?: undefined; error: ErrorResult }
 > {
   const overview = await project.overview.getValue();
-  if (overview === undefined)
-    return { error: errorResult("Project overview not available yet. Try again.") };
+  if (overview === undefined) return { error: refusalResult(overviewNotReady()) };
   if (blockId !== undefined) {
-    const { error } = await findBlock(project, projectId, blockId);
-    if (error) return { error };
+    const { refused } = await findBlock(project, projectId, blockId);
+    if (refused) return { error: refusalResult(refused) };
   }
   const titles = new Map<string, string>();
   for (const b of overview.blocks) if (b.title !== undefined) titles.set(b.id, b.title);
@@ -185,8 +185,7 @@ async function readPool(
   projectId: ProjectId,
   input: Pick<PoolListInput, "blockId" | "selector" | "anchors" | "mode" | "maxHops">,
 ): Promise<
-  | { pool: PoolColumns; titles: Map<string, string>; error?: undefined }
-  | { error: ReturnType<typeof errorResult> }
+  { pool: PoolColumns; titles: Map<string, string>; error?: undefined } | { error: ErrorResult }
 > {
   const { titles, error } = await blockTitles(project, projectId, input.blockId);
   if (error !== undefined) return { error };
@@ -207,16 +206,18 @@ async function readPool(
     return {
       error:
         input.anchors !== undefined
-          ? errorResult(
+          ? refusedResult(
+              "invalid-selector",
               `The anchors or the selector were not accepted: ${message}`,
               "An anchor selector must match exactly one column, and two anchors not the same one.",
             )
           : input.selector !== undefined
-            ? errorResult(
+            ? refusedResult(
+                "invalid-selector",
                 `The selector was not accepted: ${message}`,
                 "Check the selector against the ColumnSelector type of the SDK; a plain string is a regular expression.",
               )
-            : errorResult(`Reading the result pool failed: ${message}`),
+            : refusedResult("read-failed", `Reading the result pool failed: ${message}`),
     };
   }
 }
@@ -270,8 +271,7 @@ export async function listPoolColumnsResult(
   if (read.error) return read.error;
   const { pool, titles } = read;
   const matching = pool.columns;
-  const offset = input.offset ?? 0;
-  const limit = input.limit ?? POOL_COLUMNS_DEFAULT;
+  const { offset, limit } = pageWindow(input, DETAIL_PAGE);
   const pageItems = matching.slice(offset, offset + limit);
   const end = offset + pageItems.length;
   const full = input.detail === "full";
@@ -289,9 +289,6 @@ export async function listPoolColumnsResult(
     },
   );
 }
-
-/** Default timeout of a `transform` of `get_pool_column`, in milliseconds. */
-const DEFAULT_TRANSFORM_TIMEOUT = 5000;
 
 const POOL_COLUMN_TRANSFORM_VARIABLES =
   "`spec`, `columnId`, `ref`, `path`, `exportName`, `producedBy`";
@@ -315,7 +312,8 @@ export async function poolColumnResult(
   if (error !== undefined) return error;
   const [column] = await project.getPoolColumnsById([input.columnId], input.blockId).getValue();
   if (column === undefined)
-    return errorResult(
+    return refusedResult(
+      "column-not-found",
       `Column ${input.columnId} is not in the result pool of project ${projectId}` +
         (input.blockId !== undefined ? ` as block ${input.blockId} sees it.` : "."),
       "list_pool_columns lists the column ids of the pool" +
@@ -342,7 +340,7 @@ export async function poolColumnResult(
             exportName: column.exportName,
             producedBy,
           },
-          input.transformTimeout ?? DEFAULT_TRANSFORM_TIMEOUT,
+          input.transformTimeout,
         ),
       );
     } catch (e: unknown) {
@@ -439,7 +437,7 @@ export function resultPoolTools(ctx: ToolContext): Tool[] {
           .enum(["summary", "full"])
           .optional()
           .describe("`summary` (default): no annotations; `full`: column and axis annotations."),
-        ...pagingArgs("columns", POOL_COLUMNS_DEFAULT, POOL_COLUMNS_MAX),
+        ...pagingArgs("columns", DETAIL_PAGE),
       }),
       handler: async ({ projectId, ...input }) =>
         await ctx.withProject(projectId, (project) =>
@@ -462,19 +460,11 @@ export function resultPoolTools(ctx: ToolContext): Tool[] {
         blockId: blockIdInput
           .optional()
           .describe("Look the column up as this block sees the pool (default: every block's)."),
-        transform: z
-          .string()
-          .optional()
-          .describe(
-            "JS expression evaluated server-side against the column. Available variables: " +
-              `${POOL_COLUMN_TRANSFORM_VARIABLES} (\`{ blockId, label? }\`). Omit for the whole ` +
-              "answer.",
-          ),
-        transformTimeout: z
-          .number()
-          .optional()
-          .default(DEFAULT_TRANSFORM_TIMEOUT)
-          .describe(expressionTimeoutText("transform evaluation", DEFAULT_TRANSFORM_TIMEOUT)),
+        ...transformArgs(
+          "JS expression evaluated server-side against the column. Available variables: " +
+            `${POOL_COLUMN_TRANSFORM_VARIABLES} (\`{ blockId, label? }\`). Omit for the whole ` +
+            "answer.",
+        ),
       }),
       handler: async ({ projectId, ...input }) =>
         await ctx.withProject(projectId, (project) => poolColumnResult(project, projectId, input)),

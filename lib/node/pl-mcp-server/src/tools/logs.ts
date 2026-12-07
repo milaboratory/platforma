@@ -6,15 +6,13 @@ import type { Tool } from "./define";
 import { defineTool } from "./define";
 import { projectIdInput, blockIdInput } from "./ids";
 import type { ToolContext } from "./types";
-import { errorResult, hints, textResult } from "./types";
+import { hints, refusalResult, refusedResult, textResult } from "./types";
 import { findBlock } from "./readiness";
-import { requireCallback } from "./errors";
-import { page, pagingArgs } from "./paging";
+import { errorMessage, requireCallback } from "./errors";
+import { type PageBounds, page, pagingArgs } from "./paging";
 
-/** How many logs get_block_logs reads when the caller does not say. */
-export const LOGS_DEFAULT_LIMIT = 10;
-/** The most logs one get_block_logs call reads. */
-export const LOGS_MAX_LIMIT = 100;
+/** The logs one get_block_logs call reads: each log is up to `lines` lines, so few fit. */
+const LOGS_PAGE: PageBounds = { defaultLimit: 10, maxLimit: 100 };
 
 /** How deep into an output value log handles are looked for. */
 const MAX_DEPTH = 8;
@@ -111,9 +109,10 @@ export function logTools(ctx: ToolContext): Tool[] {
       description:
         "Read execution logs for a block. Finds the log handles in the block's outputs (an " +
         "output that is a log, or holds logs per sample or run, at any depth) and reads them, " +
-        `${LOGS_DEFAULT_LIMIT} logs at a time. Result: \`{ logs, total, offset, hasMore }\`, ` +
-        "`logs` keyed `<output key>/<sample or run id>` (the output key alone for an output " +
-        "that is one log); page with `offset` and `limit`.",
+        `${LOGS_PAGE.defaultLimit} logs at a time. Result: \`{ logs, readErrors?, total, offset, ` +
+        "hasMore }`, `logs` keyed `<output key>/<sample or run id>` (the output key alone for an " +
+        "output that is one log); `readErrors` gives, by the same key, why a log could not be " +
+        "read; page with `offset` and `limit`.",
       input: z.object({
         projectId: projectIdInput.describe("Project ID"),
         blockId: blockIdInput.describe("Block ID"),
@@ -124,15 +123,16 @@ export function logTools(ctx: ToolContext): Tool[] {
           .describe(
             "Only the logs of this sample or run id, or of this output key (reads all if omitted)",
           ),
-        ...pagingArgs("logs", LOGS_DEFAULT_LIMIT, LOGS_MAX_LIMIT),
+        ...pagingArgs("logs", LOGS_PAGE),
       }),
       handler: async ({ projectId, blockId, lines, sampleId, limit, offset }) => {
         return await ctx.withProject(projectId, async (project) => {
-          const { error } = await findBlock(project, projectId, blockId);
-          if (error) return error;
+          const { refused: notFound } = await findBlock(project, projectId, blockId);
+          if (notFound) return refusalResult(notFound);
           const state = await project.getBlockState(blockId).getValue();
           if (!state.outputs)
-            return errorResult(
+            return refusedResult(
+              "no-outputs",
               "Block has no outputs yet.",
               "The block may not have been run. Use get_project_overview to check its calculationStatus, then run_block if needed.",
             );
@@ -141,7 +141,8 @@ export function logTools(ctx: ToolContext): Tool[] {
           const { entries: logEntries, cutOutputs } = collectLogHandles(state.outputs);
 
           if (logEntries.length === 0) {
-            return errorResult(
+            return refusedResult(
+              "no-logs",
               "No log handles found in block outputs." +
                 (cutOutputs.length > 0 ? ` ${cutNote(cutOutputs)}` : ""),
               "This block may not produce logs, or it hasn't run yet. Use get_block_outputs to inspect available output types.",
@@ -150,12 +151,13 @@ export function logTools(ctx: ToolContext): Tool[] {
 
           const logDriver = ctx.requireMl().driverKit.logDriver;
           const results: Record<string, string> = {};
+          const readErrors: Record<string, string> = {};
           const { items, ...paging } = page(
             sampleId
               ? logEntries.filter((e) => e.path.includes(sampleId) || e.outputKey === sampleId)
               : logEntries,
-            offset,
-            limit ?? LOGS_DEFAULT_LIMIT,
+            { limit, offset },
+            LOGS_PAGE,
           );
 
           for (const entry of items) {
@@ -167,14 +169,16 @@ export function logTools(ctx: ToolContext): Tool[] {
               } else {
                 results[key] = new TextDecoder().decode(response.data);
               }
-            } catch (err) {
-              results[key] = `Error reading log: ${err}`;
+            } catch (err: unknown) {
+              // A log that cannot be read is said apart from the logs, not given as one.
+              readErrors[key] = errorMessage(err);
             }
           }
 
           return textResult(
             {
               logs: results,
+              ...(Object.keys(readErrors).length > 0 ? { readErrors } : {}),
               ...paging,
               ...(cutOutputs.length > 0 ? { note: cutNote(cutOutputs) } : {}),
             },

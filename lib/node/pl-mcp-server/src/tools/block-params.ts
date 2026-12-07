@@ -12,30 +12,32 @@ import type { BlockKindReference } from "@platforma-sdk/model";
 import { z } from "zod";
 import type { Tool } from "./define";
 import { defineTool } from "./define";
-import { errorMessage } from "./errors";
+import { errorMessage, refusal, type Refusal } from "./errors";
 import { blockSpecInput, centralBlockRegistryUrl } from "./blocks";
 import { SDK_TYPES } from "./sdk-types";
 import { projectIdInput, blockIdInput } from "./ids";
-import { expressionTimeoutText, safeEval } from "./sandbox";
+import { expressionTimeoutArg, safeEval, transformArgs } from "./sandbox";
 import type { AuthorMarker, ToolContext } from "./types";
-import { errorResult, hints, textResult, transformFailedResult } from "./types";
+import {
+  hints,
+  refusalResult,
+  refusedResult,
+  textResult,
+  transformFailed,
+  transformFailedResult,
+} from "./types";
 import { findBlock } from "./readiness";
 import {
   type BlockDataProject,
-  DEFAULT_EXPRESSION_TIMEOUT,
   type ImportHandleChecker,
   oneAtATime,
-  refuse,
   settleAfterChange,
   unwritableBlock,
-  type WriteRefused,
-  WRITE_WAIT_DEFAULT_MS,
-  WRITE_WAIT_MAX_MS,
-  WRITE_WAIT_MIN_MS,
 } from "./block-state";
-import { invalidHandlesResult, invalidNewImportHandles } from "./files";
-import { clampWait } from "./settle";
-import { unsupportedBlockApiResult } from "./block-api";
+import { changed, changeResult, type Refused, refused } from "./change";
+import { invalidHandles, invalidNewImportHandles } from "./files";
+import { writeWait, writeWaitArgs } from "./settle";
+import { unsupportedBlockApi } from "./block-api";
 
 /** Where a refusal of set_block_params sends the agent. */
 const USE_SET_BLOCK_DATA =
@@ -69,22 +71,8 @@ const setBlockParamsInput = z.object({
         "available as `params`; its value is the whole new params. " +
         "Example: `({ ...params, threshold: 2 })`.",
     ),
-  updateTimeout: z
-    .number()
-    .optional()
-    .describe(expressionTimeoutText("the `update` expression", DEFAULT_EXPRESSION_TIMEOUT)),
-  wait: z
-    .boolean()
-    .optional()
-    .describe(
-      "Wait for the block's outputs to settle on the new data before answering (default true).",
-    ),
-  timeout: z
-    .number()
-    .optional()
-    .describe(
-      `The longest wait in ms (default ${WRITE_WAIT_DEFAULT_MS}, at most ${WRITE_WAIT_MAX_MS}).`,
-    ),
+  updateTimeout: expressionTimeoutArg("the `update` expression"),
+  ...writeWaitArgs(true, "the block's outputs to settle on the new data"),
 });
 
 /** Input of the `set_block_params` tool. */
@@ -102,11 +90,11 @@ export type WriteBlockParamsArgs = {
 };
 
 /** What {@link writeBlockParams} did. */
-export type ParamsWriteOutcome = WriteRefused | { kind: "written"; unchanged: boolean };
+export type ParamsWriteOutcome = Refused | { kind: "written"; unchanged: boolean };
 
 /** A refusal of the tool's own, thrown out of the middle layer's write to stop it. */
 class ToolRefusal extends Error {
-  constructor(readonly refused: WriteRefused) {
+  constructor(readonly refused: Refused) {
     super("Refused by set_block_params");
   }
 }
@@ -128,8 +116,9 @@ export async function writeBlockParams({
 }: WriteBlockParamsArgs): Promise<ParamsWriteOutcome> {
   const { blockId, params, update, updateTimeout } = input;
   if ((params === undefined) === (update === undefined))
-    return refuse(
-      errorResult(
+    return refused(
+      refusal(
+        "invalid-arguments",
         "Give either `params` or `update`. Nothing was changed.",
         "`params` is the whole new params; `update` is an expression computing them from the " +
           "current ones.",
@@ -145,7 +134,7 @@ export async function writeBlockParams({
       ? undefined
       : async (current: unknown, next: unknown) => {
           const invalid = await invalidNewImportHandles(importHandles, current, next);
-          if (invalid.length > 0) throw new ToolRefusal(refuse(invalidHandlesResult(invalid)));
+          if (invalid.length > 0) throw new ToolRefusal(refused(invalidHandles(invalid)));
         };
 
   return await oneAtATime(project, blockId, async () => {
@@ -156,32 +145,34 @@ export async function writeBlockParams({
       result = await project.setBlockParams(blockId, newParams, { author, check });
     } catch (e: unknown) {
       if (e instanceof ToolRefusal) return e.refused;
-      const unsupported = unsupportedBlockApiResult(e);
-      if (unsupported) return refuse(unsupported);
+      const unsupported = unsupportedBlockApi(e);
+      if (unsupported) return refused(unsupported);
       throw e;
     }
-    if (result.kind === "refused") return refuse(refusalResult(result));
+    if (result.kind === "refused") return refused(paramsRefusal(result));
     return { kind: "written", unchanged: result.unchanged };
   });
 }
 
-/** The tool's error result for a refusal of the middle layer. */
-function refusalResult(refusal: BlockParamsRefusal): ReturnType<typeof errorResult> {
-  const text = `${refusal.message} Nothing was changed.`;
-  switch (refusal.code) {
+/** The tool's refusal for a refusal of the middle layer: its code, its message, the tool's hint. */
+function paramsRefusal({ code, message }: BlockParamsRefusal): Refusal {
+  const text = `${message} Nothing was changed.`;
+  switch (code) {
     case "params-rejected":
-      return errorResult(
+      return refusal(
+        code,
         text,
         "get_block_params gives the current params; change them and send them whole.",
       );
     case "data-version-changed":
-      return errorResult(
+      return refusal(
+        code,
         text,
         "The block's data was migrated meanwhile: read the params again with get_block_params " +
           "and send them again.",
       );
     default:
-      return errorResult(text, USE_SET_BLOCK_DATA);
+      return refusal(code, text, USE_SET_BLOCK_DATA);
   }
 }
 
@@ -193,15 +184,11 @@ async function evaluateUpdate(
 ): Promise<unknown> {
   let value: unknown;
   try {
-    value = await safeEval(
-      update,
-      { params: current },
-      updateTimeout ?? DEFAULT_EXPRESSION_TIMEOUT,
-    );
+    value = await safeEval(update, { params: current }, updateTimeout);
   } catch (e: unknown) {
     throw new ToolRefusal(
-      refuse(
-        transformFailedResult(
+      refused(
+        transformFailed(
           e,
           "Nothing was changed. The expression gets the current params as `params` and must " +
             "return the whole new params, e.g. `({ ...params, key: 1 })`.",
@@ -211,8 +198,9 @@ async function evaluateUpdate(
   }
   if (value === undefined || value === null)
     throw new ToolRefusal(
-      refuse(
-        errorResult(
+      refused(
+        refusal(
+          "expression-no-value",
           "The `update` expression returned no value. Nothing was changed.",
           "Return the whole new params, e.g. `({ ...params, key: 1 })`.",
         ),
@@ -268,8 +256,13 @@ export async function getBlockContract(deps: GetBlockContractDeps, input: GetBlo
       );
     } catch (e: unknown) {
       return isRegistryReadError(e)
-        ? errorResult(`Kind "${spec.kind}" was not resolved: ${errorMessage(e)}`, REGISTRY_HINT)
-        : errorResult(
+        ? refusedResult(
+            "registry-unreadable",
+            `Kind "${spec.kind}" was not resolved: ${errorMessage(e)}`,
+            REGISTRY_HINT,
+          )
+        : refusedResult(
+            "kind-not-resolved",
             `Kind "${spec.kind}" was not resolved to a block: ${errorMessage(e)}`,
             "Check the kind name and version. Pass allowUnstable: true if the block is not " +
               "published to the stable channel, or registryUrl if it lives in another registry.",
@@ -283,10 +276,13 @@ export async function getBlockContract(deps: GetBlockContractDeps, input: GetBlo
   try {
     described = await deps.describeBlockPack(blockPackSpec);
   } catch (e: unknown) {
-    return errorResult(
-      `The block was not read: ${errorMessage(e)}`,
-      isRegistryReadError(e) ? REGISTRY_HINT : undefined,
-    );
+    return isRegistryReadError(e)
+      ? refusedResult(
+          "registry-unreadable",
+          `The block was not read: ${errorMessage(e)}`,
+          REGISTRY_HINT,
+        )
+      : refusedResult("block-pack-unreadable", `The block was not read: ${errorMessage(e)}`);
   }
 
   if (described.kind === undefined)
@@ -346,9 +342,6 @@ export async function getBlockContract(deps: GetBlockContractDeps, input: GetBlo
   });
 }
 
-/** Default timeout of a `transform` of `get_block_params`, in milliseconds. */
-const DEFAULT_TRANSFORM_TIMEOUT = 5000;
-
 /**
  * The answer of `get_block_params`: the block's kind and params, or, with `transform`, the value
  * of that expression evaluated in the sandbox against them (variables `kind` and `params`).
@@ -356,7 +349,7 @@ const DEFAULT_TRANSFORM_TIMEOUT = 5000;
 export async function blockParamsResult(
   initialization: { kind: BlockKindReference | undefined; params: unknown },
   transform: string | undefined,
-  transformTimeout: number,
+  transformTimeout: number | undefined,
 ) {
   if (!transform)
     return textResult(initialization, {
@@ -397,23 +390,15 @@ export function blockParamsTools(ctx: ToolContext): Tool[] {
       input: z.object({
         projectId: projectIdInput.describe("Project ID"),
         blockId: blockIdInput.describe("Block ID"),
-        transform: z
-          .string()
-          .optional()
-          .describe(
-            "JS expression evaluated server-side against the params. Available variables: " +
-              "`kind` (the block's kind), `params` (its params). Omit for `{ kind, params }`.",
-          ),
-        transformTimeout: z
-          .number()
-          .optional()
-          .default(DEFAULT_TRANSFORM_TIMEOUT)
-          .describe(expressionTimeoutText("transform evaluation", DEFAULT_TRANSFORM_TIMEOUT)),
+        ...transformArgs(
+          "JS expression evaluated server-side against the params. Available variables: " +
+            "`kind` (the block's kind), `params` (its params). Omit for `{ kind, params }`.",
+        ),
       }),
       handler: async ({ projectId, blockId, transform, transformTimeout }) => {
         return await ctx.withProject(projectId, async (project) => {
-          const { error } = await findBlock(project, projectId, blockId);
-          if (error) return error;
+          const { refused: notFound } = await findBlock(project, projectId, blockId);
+          if (notFound) return refusalResult(notFound);
           return await blockParamsResult(
             await project.getBlockInitializationParams(blockId),
             transform,
@@ -490,7 +475,7 @@ export function blockParamsTools(ctx: ToolContext): Tool[] {
         "as set_block_data gives them, without the changed paths.",
       input: setBlockParamsInput,
       // Waits for the outputs to settle, unless asked not to.
-      traits: { waits: ({ wait }) => wait !== false },
+      traits: { waits: (input) => writeWait(input, true).wait },
       handler: async ({ projectId, wait, timeout, ...input }, call) => {
         return await ctx.withProject(projectId, async (project) => {
           const author = ctx.getAuthorMarker();
@@ -500,22 +485,18 @@ export function blockParamsTools(ctx: ToolContext): Tool[] {
             input,
             importHandles: ctx.requireMl().internalDriverKit.lsDriver,
           });
-          if (outcome.kind === "refused") return outcome.result;
-          return textResult({
-            ok: true,
-            ...(outcome.unchanged ? { unchanged: true } : {}),
-            ...(await settleAfterChange(project, input.blockId, {
-              wait: wait ?? true,
-              timeoutMs: clampWait(
-                timeout,
-                WRITE_WAIT_DEFAULT_MS,
-                WRITE_WAIT_MIN_MS,
-                WRITE_WAIT_MAX_MS,
-              ),
-              call,
-              notePrerun: true,
-            })),
-          });
+          if (outcome.kind === "refused") return changeResult(outcome);
+          return changeResult(
+            changed({
+              ok: true,
+              ...(outcome.unchanged ? { unchanged: true } : {}),
+              ...(await settleAfterChange(project, input.blockId, {
+                ...writeWait({ wait, timeout }, true),
+                call,
+                notePrerun: true,
+              })),
+            }),
+          );
         });
       },
     }),

@@ -222,10 +222,10 @@ describe("list_files", () => {
   test("unknown storage and invalid pattern are errors", async () => {
     const { ls } = fakeLs();
     expect(out(await listFilesResult(ls, { storage: "nope", path: "" }))).toMatch(
-      /^ERROR: No storage "nope"/,
+      /^ERROR: \[storage-not-found\] No storage "nope"/,
     );
     expect(out(await listFilesResult(ls, { path: dir, pattern: "(" }))).toMatch(
-      /^ERROR: `pattern` is not a valid regular expression/,
+      /^ERROR: \[invalid-arguments\] `pattern` is not a valid regular expression/,
     );
   });
 
@@ -237,7 +237,9 @@ describe("list_files", () => {
     const slow = out(
       await listFilesResult(ls, { storage: "library", path: "slow", pattern: "^(a+)+$" }),
     );
-    expect(slow).toMatch(/^ERROR: `pattern` took longer than 500 ms to match 1 name\./);
+    expect(slow).toMatch(
+      /^ERROR: \[invalid-arguments\] `pattern` took longer than 500 ms to match 1 name\./,
+    );
     expect(slow).toContain("Simplify it");
   });
 });
@@ -431,7 +433,7 @@ describe("read_file", () => {
     expect(r).toMatchObject({ source: "upload", size: 8, offset: 4, text: "1,2\n", eof: true });
     const changed = uploadHandle("/data/changed.csv");
     expect(out(await readFileResult(ls, noBlob, { handle: changed }, signal))).toMatch(
-      /^ERROR: Cannot read the handle: File has changed/,
+      /^ERROR: \[read-failed\] Cannot read the handle: File has changed/,
     );
   });
 
@@ -448,7 +450,7 @@ describe("read_file", () => {
     await vi.waitFor(() => expect(asked).toBe(true));
     controller.abort();
     const r = out(await pending);
-    expect(r).toMatch(/^ERROR: Read failed: /);
+    expect(r).toMatch(/^ERROR: \[read-stopped\] Read failed: /);
     expect(r).toContain("took too long or was cancelled");
   });
 
@@ -466,7 +468,7 @@ describe("read_file", () => {
       return new Uint8Array(0);
     };
     const r = out(await readFileResult(ls, noBlob, { handle: h }, controller.signal));
-    expect(r).toMatch(/^ERROR: Read failed: /);
+    expect(r).toMatch(/^ERROR: \[read-stopped\] Read failed: /);
     expect(r).toContain("took too long or was cancelled");
     expect(asked).toBe(false);
   });
@@ -487,7 +489,7 @@ describe("read_file", () => {
     process.on("unhandledRejection", unhandled);
     try {
       const r = out(await readFileResult(ls, noBlob, { handle: h }, controller.signal));
-      expect(r).toMatch(/^ERROR: Read failed: /);
+      expect(r).toMatch(/^ERROR: \[read-stopped\] Read failed: /);
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(unhandled).not.toHaveBeenCalled();
     } finally {
@@ -498,7 +500,7 @@ describe("read_file", () => {
   test("an index:// handle is refused with the way to its content", async () => {
     const { ls } = fakeLs();
     const r = out(await readFileResult(ls, noBlob, { handle: indexHandle("x") }, signal));
-    expect(r).toMatch(/^ERROR: An index:\/\/ handle/);
+    expect(r).toMatch(/^ERROR: \[invalid-handle\] An index:\/\/ handle/);
     expect(r).toContain("pre-run");
   });
 
@@ -565,16 +567,18 @@ describe("read_file", () => {
     out(await readFileResult(ls, noBlob, { path: path.join(dir, "notes.txt") }, signal, hold));
     expect(holds).toEqual([projectId]);
     expect(out(await readFileResult(ls, blob, { handle }, signal, hold))).toMatch(
-      /^ERROR: A blob handle is read with `projectId`/,
+      /^ERROR: \[invalid-arguments\] A blob handle is read with `projectId`/,
     );
   });
 
   test("other strings and both or neither of path and handle are errors", async () => {
     const { ls } = fakeLs();
     expect(out(await readFileResult(ls, noBlob, { handle: "nope" }, signal))).toMatch(
-      /^ERROR: Not a handle/,
+      /^ERROR: \[invalid-handle\] Not a handle/,
     );
-    expect(out(await readFileResult(ls, noBlob, {}, signal))).toMatch(/^ERROR: Give either/);
+    expect(out(await readFileResult(ls, noBlob, {}, signal))).toMatch(
+      /^ERROR: \[invalid-arguments\] Give either/,
+    );
   });
 });
 

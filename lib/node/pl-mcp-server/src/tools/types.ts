@@ -8,7 +8,7 @@ import type {
 } from "@milaboratories/pl-middle-layer";
 import type { AgentTables } from "../agent-tables";
 import type { McpInstanceId, PlMcpServerCallbacks } from "../server";
-import { errorMessage } from "./errors";
+import { errorMessage, refusal, type Refusal, type RefusalCode } from "./errors";
 import { jsonChars, outlineValue, stripBytes } from "./value-outline";
 
 export type { AuthorMarker };
@@ -289,8 +289,9 @@ function cutForJson(text: string, max: number): string {
 }
 
 /**
- * Return an MCP error result with an actionable hint for the AI agent. The text is cut at
- * {@link RESULT_CHAR_LIMIT} characters.
+ * An MCP error result: `message`, then `hint` after a blank line. The text is cut at
+ * {@link RESULT_CHAR_LIMIT} characters. A refusal goes through {@link refusalResult}; this alone is
+ * for a failure the tool did not expect (see `thrownResult`).
  */
 export function errorResult(message: string, hint?: string) {
   const full = hint ? `${message}\n\nHint: ${hint}` : message;
@@ -305,6 +306,24 @@ export function errorResult(message: string, hint?: string) {
 }
 
 /**
+ * The error result of a refusal: its code in brackets, then its message, then its hint, as
+ * `[block-not-found] Block b-1 is not in project p-1.\n\nHint: …`. The code leads the text, since
+ * the text is what an agent reads of a result; it is how an agent tells one refusal from another,
+ * and an error result without one from a failure nobody expected.
+ */
+export function refusalResult(refused: Refusal) {
+  return errorResult(`[${refused.code}] ${refused.message}`, refused.hint);
+}
+
+/** The error result of the refusal `code` with `message` and `hint` (see {@link refusalResult}). */
+export function refusedResult(code: RefusalCode, message: string, hint?: string) {
+  return refusalResult(refusal(code, message, hint));
+}
+
+/** The error result a tool returns; a refusal's is one of them. */
+export type ErrorResult = ReturnType<typeof errorResult>;
+
+/**
  * Returns the result of a tool that waited for something and ran out of time: the JSON of `data`
  * with `timedOut: true` in front. It is not an error result, the caller is expected to wait again.
  * The result is marked `timedOut` besides: the registrar hands the mark to the server's log and
@@ -315,9 +334,14 @@ export function timedOutResult(data: Record<string, unknown>) {
 }
 
 /**
- * Returns the error result of a tool whose `transform` failed: `Transform failed: ` and the whole
- * error, then `hint`. The agent needs the whole error to fix its expression.
+ * The refusal of a call whose `transform` or `update` expression failed: `Transform failed: ` and
+ * the whole error, then `hint`. The agent needs the whole error to fix its expression.
  */
+export function transformFailed(error: unknown, hint: string): Refusal {
+  return refusal("expression-failed", `Transform failed: ${errorMessage(error)}`, hint);
+}
+
+/** The error result of {@link transformFailed}. */
 export function transformFailedResult(error: unknown, hint: string) {
-  return errorResult(`Transform failed: ${errorMessage(error)}`, hint);
+  return refusalResult(transformFailed(error, hint));
 }

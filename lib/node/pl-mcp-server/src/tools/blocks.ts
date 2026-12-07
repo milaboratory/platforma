@@ -7,26 +7,20 @@ import type { Tool } from "./define";
 import { defineTool } from "./define";
 import { projectIdInput, blockIdInput } from "./ids";
 import type { AuthorMarker, ToolContext } from "./types";
-import { errorResult, hints, textResult } from "./types";
+import { hints, refusalResult, refusedResult, textResult } from "./types";
+import { oneAtATime, readinessOf, type ReadinessProject, settleAfterChange } from "./block-state";
+import { blockStatus, type BlockLookupProject, findBlock, unknownBlock } from "./readiness";
+import { writeWait, writeWaitArgs } from "./settle";
+import { LIST_PAGE, page, pagingArgs } from "./paging";
 import {
-  oneAtATime,
-  readinessOf,
-  type ReadinessProject,
-  settleAfterChange,
-  WRITE_WAIT_DEFAULT_MS,
-  WRITE_WAIT_MAX_MS,
-  WRITE_WAIT_MIN_MS,
-} from "./block-state";
-import { blockStatus, type BlockLookupProject, findBlock, unknownBlockResult } from "./readiness";
-import { clampWait } from "./settle";
-import { page, pagingArgs } from "./paging";
-import { errorMessage, isBlockInitParamsRejectedError, requireCallback } from "./errors";
-import { SUPPORTED_BLOCK_API, unsupportedBlockApiResult } from "./block-api";
-
-/** How many blocks list_available_blocks returns when the caller does not say. */
-export const AVAILABLE_BLOCKS_DEFAULT_LIMIT = 100;
-/** The most blocks one list_available_blocks call returns. */
-export const AVAILABLE_BLOCKS_MAX_LIMIT = 500;
+  errorMessage,
+  isBlockInitParamsRejectedError,
+  type Refusal,
+  refusal,
+  requireCallback,
+} from "./errors";
+import { SUPPORTED_BLOCK_API, unsupportedBlockApi } from "./block-api";
+import { changed, changeResult, type ChangeOutcome, type Refused, refused } from "./change";
 
 /** Where a kind is resolved when the caller names no registry. */
 export function centralBlockRegistryUrl(): string {
@@ -92,17 +86,7 @@ const addBlockInput = z.object({
   before: blockIdInput
     .optional()
     .describe("ID of the block to insert the new block before (default: add at the end)"),
-  wait: z
-    .boolean()
-    .optional()
-    .describe("Wait for the new block's outputs to settle before answering (default false)."),
-  timeout: z
-    .number()
-    .optional()
-    .describe(
-      `The longest wait in ms with \`wait\` (default ${WRITE_WAIT_DEFAULT_MS}, at most ` +
-        `${WRITE_WAIT_MAX_MS}).`,
-    ),
+  ...writeWaitArgs(false, "the new block's outputs to settle"),
 });
 
 /** Input of the `add_block` tool. */
@@ -122,14 +106,13 @@ export type AddBlockDeps = {
 
 /**
  * Adds the block the input describes, started from its params when it carries them. Every way the
- * block can be refused comes back as an error result saying nothing was created.
+ * block can be refused comes back as a refusal saying nothing was created.
  */
 export async function addNewBlock(
   deps: AddBlockDeps,
   input: Omit<AddBlockInput, "wait" | "timeout">,
-): Promise<{ blockId: BlockId } | { result: ReturnType<typeof errorResult> }> {
+): Promise<{ kind: "added"; blockId: BlockId } | Refused> {
   const { label, spec, params, blockIds, before } = input;
-  const refuse = (message: string, hint: string) => ({ result: errorResult(message, hint) });
 
   let blockPackSpec: BlockPackSpecAny;
   if (spec.type === "kind") {
@@ -140,10 +123,13 @@ export async function addNewBlock(
         spec.allowUnstable ?? false,
       );
     } catch (e: unknown) {
-      return refuse(
-        `Kind "${spec.kind}" was not resolved to a block: ${errorMessage(e)}. Nothing was created.`,
-        "Check the kind name and version. Pass allowUnstable: true if the block is not " +
-          "published to the stable channel, or registryUrl if it lives in another registry.",
+      return refused(
+        refusal(
+          "kind-not-resolved",
+          `Kind "${spec.kind}" was not resolved to a block: ${errorMessage(e)}. Nothing was created.`,
+          "Check the kind name and version. Pass allowUnstable: true if the block is not " +
+            "published to the stable channel, or registryUrl if it lives in another registry.",
+        ),
       );
     }
   } else {
@@ -162,15 +148,18 @@ export async function addNewBlock(
         requireModelAPIVersion: SUPPORTED_BLOCK_API,
       },
     );
-    return { blockId: asBlockId(blockId) };
+    return { kind: "added", blockId: asBlockId(blockId) };
   } catch (e: unknown) {
-    const unsupported = unsupportedBlockApiResult(e);
-    if (unsupported) return { result: unsupported };
+    const unsupported = unsupportedBlockApi(e);
+    if (unsupported) return refused(unsupported);
     if (isBlockInitParamsRejectedError(e))
-      return refuse(
-        `The block did not accept the params: ${e.reason}. Nothing was created.`,
-        "Fix the params and call add_block again. get_block_contract on the kind shows the " +
-          "params it accepts.",
+      return refused(
+        refusal(
+          "params-rejected",
+          `The block did not accept the params: ${e.reason}. Nothing was created.`,
+          "Fix the params and call add_block again. get_block_contract on the kind shows the " +
+            "params it accepts.",
+        ),
       );
     throw e;
   }
@@ -185,38 +174,51 @@ export type RunProject = ReadinessProject & {
   runBlock(blockId: BlockId): Promise<readonly BlockId[] | void>;
 };
 
+/** What run_block did: the blocks it started, or nothing to run. */
+export type RunChange =
+  | { ok: true; started: readonly BlockId[] | true }
+  | { ok: true; nothingToRun: true; note: string };
+
 /**
  * Runs a block, unless it cannot run: the readiness is computed first, and a block with blockers
- * is refused with them, nothing started. The result names the blocks started, or says there was
+ * is refused with them, nothing started. The change names the blocks started, or says there was
  * nothing to run (the block and the blocks above it are up to date).
  */
-export async function runBlockResult(project: RunProject, projectId: ProjectId, blockId: BlockId) {
-  const { block, error } = await findBlock(project, projectId, blockId, { nothingChanged: true });
-  if (error) return error;
+export async function runBlock(
+  project: RunProject,
+  projectId: ProjectId,
+  blockId: BlockId,
+): Promise<ChangeOutcome<RunChange>> {
+  const found = await findBlock(project, projectId, blockId, { nothingChanged: true });
+  if (found.refused) return refused(found.refused);
+  const { block } = found;
   const readiness = await readinessOf(project, blockId);
   if (readiness !== undefined && readiness.blockers.length > 0)
-    return errorResult(
-      `Block ${blockId} cannot run; nothing was started. ` +
-        readiness.blockers
-          .map((b) => `[${b.kind}${b.blockId !== undefined ? ` ${b.blockId}` : ""}] ${b.message}`)
-          .join(" "),
-      "Fix what the blockers name: set_block_params changes the block's params, " +
-        "set_block_data its data; get_block_state shows its readiness. A blocker of a block " +
-        "above is fixed on that block.",
+    return refused(
+      refusal(
+        "block-cannot-run",
+        `Block ${blockId} cannot run; nothing was started. ` +
+          readiness.blockers
+            .map((b) => `[${b.kind}${b.blockId !== undefined ? ` ${b.blockId}` : ""}] ${b.message}`)
+            .join(" "),
+        "Fix what the blockers name: set_block_params changes the block's params, " +
+          "set_block_data its data; get_block_state shows its readiness. A blocker of a block " +
+          "above is fixed on that block.",
+      ),
     );
   const started = await project.runBlock(blockId);
   const nothingToRun = Array.isArray(started)
     ? started.length === 0
     : blockStatus(block) === "up-to-date";
   if (nothingToRun)
-    return textResult({
+    return changed({
       ok: true,
       nothingToRun: true,
       note:
         "The block and the blocks above it are up to date: nothing was started. Its results " +
         "follow its current data; get_block_outputs reads them.",
     });
-  return textResult(Array.isArray(started) ? { ok: true, started } : { ok: true, started: true });
+  return changed({ ok: true, started: Array.isArray(started) ? started : true });
 }
 
 /** The block packs `update_block` and `update_blocks` move a block to: a registry block or a dev folder. */
@@ -249,9 +251,9 @@ export type BlockPackProject = Pick<Project, "updateBlockPack">;
 /**
  * The one way this server moves a block to another block pack (`update_block`, `update_blocks`):
  * in the block's turn among this server's changes of it ({@link oneAtATime}), asking the middle layer for a pack on the
- * current block API. Answers the error result of the shared block API guard when the pack is
- * refused for its block API (nothing is changed), `undefined` when the block was moved; any other
- * failure is thrown.
+ * current block API. Answers the refusal of the shared block API guard when the pack is refused
+ * for its block API (nothing is changed), `undefined` when the block was moved; any other failure
+ * is thrown.
  *
  * `beforeWrite` runs when the block's turn starts, right before the write: what it throws is
  * thrown here and nothing is changed. A caller that waited for its turn checks there whether it
@@ -262,7 +264,7 @@ export async function applyBlockPack(
   blockId: BlockId,
   spec: BlockPackSpecAny,
   options: { resetArgs: boolean; author: AuthorMarker; beforeWrite?: () => void },
-): Promise<ReturnType<typeof errorResult> | undefined> {
+): Promise<Refusal | undefined> {
   try {
     await oneAtATime(project, blockId, async () => {
       options.beforeWrite?.();
@@ -271,7 +273,7 @@ export async function applyBlockPack(
       });
     });
   } catch (e: unknown) {
-    const unsupported = unsupportedBlockApiResult(e);
+    const unsupported = unsupportedBlockApi(e);
     if (unsupported) return unsupported;
     throw e;
   }
@@ -285,19 +287,38 @@ export type UpdateProject = BlockLookupProject<{ id: string }> & BlockPackProjec
  * Moves a block to another block pack. Nothing is changed when the block is not in the project or
  * the pack is refused (the shared block API guard included).
  */
-export async function updateBlockResult(
+export async function updateBlock(
   project: UpdateProject,
   input: { projectId: ProjectId; blockId: BlockId; spec: BlockPackSpecAny; resetArgs?: boolean },
   author: AuthorMarker,
-) {
+): Promise<ChangeOutcome<{ ok: true }>> {
   const { projectId, blockId } = input;
-  const { error } = await findBlock(project, projectId, blockId, { nothingChanged: true });
-  if (error) return error;
-  const refused = await applyBlockPack(project, blockId, input.spec, {
+  const found = await findBlock(project, projectId, blockId, { nothingChanged: true });
+  if (found.refused) return refused(found.refused);
+  const refusedPack = await applyBlockPack(project, blockId, input.spec, {
     resetArgs: input.resetArgs ?? false,
     author,
   });
-  return refused ?? textResult({ ok: true });
+  return refusedPack !== undefined ? refused(refusedPack) : changed({ ok: true });
+}
+
+/** What a tool that removes or stops a block needs of a project. */
+type BlockActionProject = BlockLookupProject<{ id: string }>;
+
+/**
+ * Does `act` to a block of the project, unless the project has no such block: the change of
+ * remove_block and stop_block.
+ */
+async function onBlock(
+  project: BlockActionProject,
+  projectId: ProjectId,
+  blockId: BlockId,
+  act: () => Promise<void>,
+): Promise<ChangeOutcome<{ ok: true }>> {
+  const found = await findBlock(project, projectId, blockId, { nothingChanged: true });
+  if (found.refused) return refused(found.refused);
+  await act();
+  return changed({ ok: true });
 }
 
 /**
@@ -339,15 +360,15 @@ export function blockTools(ctx: ToolContext): Tool[] {
         "not an error: the block was added, and `settled: false` says what is still pending.",
       input: addBlockInput,
       // Waits for the outputs to settle only when asked to.
-      traits: { waits: ({ wait }) => wait === true },
+      traits: { waits: (input) => writeWait(input, false).wait },
       handler: async ({ wait, timeout, ...input }, call) => {
         const ml = ctx.requireMl();
         return await ctx.withProject(input.projectId, async (project) => {
           if (input.before !== undefined) {
-            const { error } = await findBlock(project, input.projectId, input.before, {
+            const found = await findBlock(project, input.projectId, input.before, {
               nothingChanged: true,
             });
-            if (error) return error;
+            if (found.refused) return changeResult(refused(found.refused));
           }
           const added = await addNewBlock(
             {
@@ -360,23 +381,17 @@ export function blockTools(ctx: ToolContext): Tool[] {
             },
             input,
           );
-          if ("result" in added) return added.result;
-          return textResult(
-            {
+          if (added.kind === "refused") return changeResult(added);
+          return changeResult(
+            changed({
               blockId: added.blockId,
               // No marker to wait for: the block's storage was created, not written by a call.
               ...(await settleAfterChange(project, added.blockId, {
-                wait: wait ?? false,
-                timeoutMs: clampWait(
-                  timeout,
-                  WRITE_WAIT_DEFAULT_MS,
-                  WRITE_WAIT_MIN_MS,
-                  WRITE_WAIT_MAX_MS,
-                ),
+                ...writeWait({ wait, timeout }, false),
                 call,
                 notePrerun: false,
               })),
-            },
+            }),
             {
               keep: ADDED_BLOCK_KEPT_FIELDS,
               hint:
@@ -409,11 +424,13 @@ export function blockTools(ctx: ToolContext): Tool[] {
           ),
       }),
       handler: async ({ projectId, blockId, spec, resetArgs }) => {
-        return await ctx.withProject(projectId, (project) =>
-          updateBlockResult(
-            project,
-            { projectId, blockId, spec: spec as BlockPackSpecAny, resetArgs },
-            ctx.getAuthorMarker(),
+        return await ctx.withProject(projectId, async (project) =>
+          changeResult(
+            await updateBlock(
+              project,
+              { projectId, blockId, spec: spec as BlockPackSpecAny, resetArgs },
+              ctx.getAuthorMarker(),
+            ),
           ),
         );
       },
@@ -429,14 +446,15 @@ export function blockTools(ctx: ToolContext): Tool[] {
         blockId: blockIdInput.describe("Block ID to remove"),
       }),
       handler: async ({ projectId, blockId }) => {
-        return await ctx.withProject(projectId, async (project) => {
-          const { error } = await findBlock(project, projectId, blockId, { nothingChanged: true });
-          if (error) return error;
-          await oneAtATime(project, blockId, () =>
-            project.deleteBlock(blockId, ctx.getAuthorMarker()),
-          );
-          return textResult({ ok: true });
-        });
+        return await ctx.withProject(projectId, async (project) =>
+          changeResult(
+            await onBlock(project, projectId, blockId, () =>
+              oneAtATime(project, blockId, () =>
+                project.deleteBlock(blockId, ctx.getAuthorMarker()),
+              ),
+            ),
+          ),
+        );
       },
     }),
     defineTool({
@@ -457,8 +475,8 @@ export function blockTools(ctx: ToolContext): Tool[] {
         blockId: blockIdInput.describe("Block ID to run"),
       }),
       handler: async ({ projectId, blockId }) => {
-        return await ctx.withProject(projectId, (project) =>
-          runBlockResult(project, projectId, blockId),
+        return await ctx.withProject(projectId, async (project) =>
+          changeResult(await runBlock(project, projectId, blockId)),
         );
       },
     }),
@@ -472,12 +490,11 @@ export function blockTools(ctx: ToolContext): Tool[] {
         blockId: blockIdInput.describe("Block ID to stop"),
       }),
       handler: async ({ projectId, blockId }) => {
-        return await ctx.withProject(projectId, async (project) => {
-          const { error } = await findBlock(project, projectId, blockId, { nothingChanged: true });
-          if (error) return error;
-          await project.stopBlock(blockId);
-          return textResult({ ok: true });
-        });
+        return await ctx.withProject(projectId, async (project) =>
+          changeResult(
+            await onBlock(project, projectId, blockId, () => project.stopBlock(blockId)),
+          ),
+        );
       },
     }),
     defineTool({
@@ -494,9 +511,10 @@ export function blockTools(ctx: ToolContext): Tool[] {
           const overview = await project.overview.getValue();
           const known = new Set(overview?.blocks.map((b) => b.id));
           const unknown = blockIds.find((id) => !known.has(id));
-          if (unknown !== undefined) return unknownBlockResult(projectId, unknown, true);
+          if (unknown !== undefined)
+            return changeResult(refused(unknownBlock(projectId, unknown, true)));
           await project.reorderBlocks(blockIds, ctx.getAuthorMarker());
-          return textResult({ ok: true });
+          return changeResult(changed({ ok: true }));
         });
       },
     }),
@@ -506,16 +524,16 @@ export function blockTools(ctx: ToolContext): Tool[] {
       hints: hints.read,
       description:
         "List available blocks from configured registries, " +
-        `${AVAILABLE_BLOCKS_DEFAULT_LIMIT} at a time. Optional query to filter by name. ` +
+        `${LIST_PAGE.defaultLimit} at a time. Optional query to filter by name. ` +
         "Result: `{ blocks, total, offset, hasMore }`; page with `offset` and `limit`.",
       input: z.object({
         query: z
           .string()
           .optional()
           .describe("Filter blocks by name (case-insensitive substring match)"),
-        ...pagingArgs("blocks", AVAILABLE_BLOCKS_DEFAULT_LIMIT, AVAILABLE_BLOCKS_MAX_LIMIT),
+        ...pagingArgs("blocks", LIST_PAGE),
       }),
-      handler: async ({ query, limit, offset }) => {
+      handler: async ({ query, ...paging }) => {
         const listAvailableBlocks = requireCallback(
           ctx.callbacks,
           "listAvailableBlocks",
@@ -523,9 +541,9 @@ export function blockTools(ctx: ToolContext): Tool[] {
           REGISTRY_FREE_HINT,
         );
         const blocks = await listAvailableBlocks(query);
-        const { items, ...paging } = page(blocks, offset, limit ?? AVAILABLE_BLOCKS_DEFAULT_LIMIT);
+        const { items, ...listed } = page(blocks, paging, LIST_PAGE);
         return textResult(
-          { blocks: items, ...paging },
+          { blocks: items, ...listed },
           {
             hint:
               "Ask for fewer blocks: a smaller `limit` with `offset` to page, or `query` to narrow " +
@@ -565,7 +583,8 @@ export function blockTools(ctx: ToolContext): Tool[] {
         );
         const registry = registryId ?? registryUrl;
         if (registry === undefined) {
-          return errorResult(
+          return refusedResult(
+            "invalid-arguments",
             "Give `registryId`: the registry of the block.",
             "list_available_blocks gives each block's `registryId`.",
           );
@@ -591,7 +610,7 @@ export function blockTools(ctx: ToolContext): Tool[] {
           projectId,
           async (project) => await findBlock(project, projectId, blockId),
         );
-        if (found.error) return found.error;
+        if (found.refused) return refusalResult(found.refused);
         await selectBlock(projectId, blockId);
         return textResult({ ok: true });
       },

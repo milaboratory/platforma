@@ -22,6 +22,8 @@ import type { ReadinessOverviewBlock } from "./readiness";
 import { progressReporter, type WaitContext } from "./settle";
 import { updateBlockSpecInput } from "./blocks";
 import { oneAtATime } from "./block-state";
+import { changeResult } from "./change";
+import { refusalCodeOf } from "./refusal-code.testing";
 
 const P = asProjectId("p");
 const REGISTRY = "https://registry.test/";
@@ -115,7 +117,13 @@ type Outcome = {
   reason?: string;
   from?: unknown;
   to?: unknown;
-  readiness?: { status: string; blockers?: { message: string }[]; moreBlockers?: number };
+  readiness?: {
+    status: string;
+    blockers?: { message: string }[];
+    moreBlockers?: number;
+    modelError?: string;
+  };
+  readinessError?: string;
 };
 type Answer = {
   blocks: Outcome[];
@@ -132,10 +140,8 @@ async function run(
   input: Omit<UpdateBlocksInput, "projectId">,
   opts: Partial<UpdateBlocksOptions> = {},
 ) {
-  const result: { content: { text: string }[]; isError?: boolean } = await updateBlocks(
-    project,
-    { projectId: P, ...input },
-    options(opts),
+  const result: { content: { text: string }[]; isError?: boolean } = changeResult(
+    await updateBlocks(project, { projectId: P, ...input }, options(opts)),
   );
   return result;
 }
@@ -215,6 +221,11 @@ function pendingCheck(blocks: FakeBlock[], after: FakeBlock[]) {
 /** Never in. */
 const neverChecked = () => new Promise<void>(() => {});
 
+/** An update check that fails. */
+const checkFailing = async () => {
+  throw new Error("registry unreachable");
+};
+
 describe("list_block_updates", () => {
   const blocks = [block("a"), upgradable("b"), upgradable("c")];
 
@@ -264,6 +275,17 @@ describe("list_block_updates", () => {
     );
     expect(result).toMatchObject({ blocks: [], updateCheck: "pending" });
     expect(result.note).toContain("has not finished");
+  });
+
+  test("says the update check failed, and why, when it failed", async () => {
+    const { project } = fakeProject([block("a")], undefined, checkFailing);
+    const result = JSON.parse((await listBlockUpdates(project, { projectId: P })).content[0].text);
+    expect(result).toMatchObject({
+      blocks: [],
+      updateCheck: "failed",
+      updateCheckError: "registry unreachable",
+    });
+    expect(result.note).toContain("failed");
   });
 });
 
@@ -532,10 +554,13 @@ describe("update_blocks", () => {
       ],
     });
     const unknown = await run(project, { updates: [{ blockId: asBlockId("x"), to: "patch" }] });
-    for (const result of [both, neither, empty, twice, unknown]) {
-      expect(result.isError).toBe(true);
-      expect(result.content[0].text).toContain("Nothing was changed");
-    }
+    expect([both, neither, empty, twice, unknown].map(refusalCodeOf)).toEqual([
+      "invalid-arguments",
+      "invalid-arguments",
+      "invalid-arguments",
+      "invalid-arguments",
+      "block-not-found",
+    ]);
     expect(calls).toEqual([]);
   });
 
@@ -552,10 +577,75 @@ describe("update_blocks", () => {
   test("while the update check is not in, all: recommended changes nothing and says why", async () => {
     const { project, calls } = fakeProject([upgradable("a")], undefined, neverChecked);
     const result = await run(project, { all: "recommended" }, { updateCheckMs: 10 });
-    expect(result.isError).toBe(true);
+    expect(refusalCodeOf(result)).toBe("update-check-pending");
     expect(result.content[0].text).toContain("has not finished");
     expect(result.content[0].text).toContain("Nothing was changed");
     expect(calls).toEqual([]);
+  });
+
+  test("when the update check failed, all: recommended changes nothing and gives its error", async () => {
+    const { project, calls } = fakeProject([upgradable("a")], undefined, checkFailing);
+    const result = await run(project, { all: "recommended" });
+    expect(refusalCodeOf(result)).toBe("update-check-failed");
+    expect(result.content[0].text).toContain("registry unreachable");
+    expect(calls).toEqual([]);
+  });
+
+  test("when the update check failed, a block named by a level is skipped with its error", async () => {
+    const { project, calls } = fakeProject(
+      [upgradable("a"), upgradable("b")],
+      undefined,
+      checkFailing,
+    );
+    const answer = answerOf(
+      await run(project, {
+        updates: [
+          { blockId: asBlockId("a"), to: "recommended" },
+          { blockId: asBlockId("b"), to: targetSpec("1.1.0") },
+        ],
+      }),
+    );
+    expect(answer.blocks.map((b) => [b.blockId, b.status])).toEqual([
+      ["a", "skipped"],
+      ["b", "done"],
+    ]);
+    expect(answer.blocks[0].reason).toContain("registry unreachable");
+    expect(calls.map((c) => c.blockId)).toEqual(["b"]);
+  });
+
+  test("an updated block whose model cannot be run says why in its readiness", async () => {
+    const { project } = fakeProject([upgradable("a")]);
+    project.getBlockReadiness = () => ({
+      getValue: async () => {
+        throw new Error("model crashed");
+      },
+    });
+    const answer = answerOf(
+      await run(project, { updates: [{ blockId: asBlockId("a"), to: "recommended" }] }),
+    );
+    expect(answer.blocks[0]).toMatchObject({
+      status: "done",
+      readiness: { modelError: "model crashed" },
+    });
+  });
+
+  test("an updated block whose readiness cannot be read says why", async () => {
+    let updated = false;
+    const { project } = fakeProject([upgradable("a")], () => {
+      updated = true;
+    });
+    const blocks = [upgradable("a")];
+    project.overview = {
+      getValue: async () => {
+        if (updated) throw new Error("backend went away");
+        return { blocks };
+      },
+      refreshState: async () => {},
+    };
+    const answer = answerOf(
+      await run(project, { updates: [{ blockId: asBlockId("a"), to: "recommended" }] }),
+    );
+    expect(answer.blocks[0]).toMatchObject({ status: "done", readinessError: "backend went away" });
   });
 
   test("while the update check is not in, only blocks named by a pack spec are updated", async () => {

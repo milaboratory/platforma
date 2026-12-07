@@ -1,3 +1,4 @@
+import type { BlockParamsRefusalCode } from "@milaboratories/pl-middle-layer";
 import type { PlMcpServerCallbacks } from "../server";
 
 /**
@@ -37,8 +38,8 @@ const MAX_LINKS = 100;
 
 /**
  * What an error says, for an agent or a log line: its message, then the message of each error of
- * its `cause` chain, joined with `: `. A cause whose text the message already holds adds nothing
- * and is left out; the chain is read to its end, to where it loops or to {@link MAX_LINKS} errors,
+ * its `cause` chain, joined with `: `. A cause the message before it ends with adds nothing and is
+ * left out; the chain is read to its end, to where it loops or to {@link MAX_LINKS} errors,
  * and cut to {@link MAX_CAUSES} messages. A thrown string is its own message; another thrown value
  * is written as JSON, and so is such a value as a cause.
  *
@@ -73,9 +74,12 @@ export function errorMessage(error: unknown): string {
   );
 }
 
-/** Adds `text` to the parts of a message, unless it is empty or the parts already say it. */
+/**
+ * Adds `text` to the parts of a message, unless it is empty or the part before ends with it: a
+ * message that wraps its cause as `"<message>: <cause>"` already says it.
+ */
 function add(parts: string[], text: string): void {
-  if (text === "" || parts.some((part) => part.includes(text))) return;
+  if (text === "" || parts.at(-1)?.endsWith(text) === true) return;
   parts.push(text);
 }
 
@@ -92,18 +96,117 @@ function describeValue(value: unknown): string {
 }
 
 /**
- * An error a tool throws to end its call with a message for the agent and a hint of what to do.
- * The registrar turns any thrown error into an error result (see `thrownResult`); this one is the
- * error whose hint it gives.
+ * The kinds of refusal a tool answers with: the stable code an agent (and a test) tells refusals
+ * apart by, whatever their words. The codes of the middle layer's refusals of new params
+ * (set_block_params) are passed on as they are.
+ */
+export type RefusalCode =
+  | BlockParamsRefusalCode
+  /** The server has no connection to a backend. */
+  | "not-connected"
+  /** The application running the server does not provide what the tool needs. */
+  | "not-available"
+  | "project-not-found"
+  /** The project is used by another agent or the user; it was not deleted. */
+  | "project-in-use"
+  | "block-not-found"
+  /** What the tool reads is not computed yet (the project overview, a block's outputs). */
+  | "not-ready"
+  /** The arguments do not fit together, or name nothing to do. */
+  | "invalid-arguments"
+  /** A `transform` or `update` expression failed. */
+  | "expression-failed"
+  /** An `update` expression gave no value. */
+  | "expression-no-value"
+  /** The new data leaves out top-level keys of the current data not named in `removeKeys`. */
+  | "data-drops-keys"
+  | "plugin-not-found"
+  /** Import handles the new data adds do not check out. */
+  | "invalid-import-handles"
+  /** The block is on block API 1. */
+  | "unsupported-block-api"
+  /** The block cannot run: its readiness has blockers. */
+  | "block-cannot-run"
+  /** A block kind reference names no block of the registry. */
+  | "kind-not-resolved"
+  /** A registry did not answer; this says nothing of what was asked for. */
+  | "registry-unreadable"
+  /** The block pack could not be read. */
+  | "block-pack-unreadable"
+  /** The application's check of the registries for updates has not finished. */
+  | "update-check-pending"
+  /** The application's check of the registries for updates failed. */
+  | "update-check-failed"
+  /** A PFrame or PTable handle the driver does not know (any more). */
+  | "stale-handle"
+  | "column-not-found"
+  | "axis-not-found"
+  | "output-not-found"
+  /** The block has no outputs, or no log among them. */
+  | "no-outputs"
+  | "no-logs"
+  /** The block has no action context tree. */
+  | "no-action-context"
+  | "action-context-not-found"
+  /** A read of data, files or the result pool failed. */
+  | "read-failed"
+  /** A read was stopped: it took too long or the call was cancelled. */
+  | "read-stopped"
+  | "storage-not-found"
+  /** A path that is not absolute, or not a file. */
+  | "invalid-path"
+  /** A handle the tool does not read. */
+  | "invalid-handle"
+  | "template-not-found"
+  /** A file that is not a template, or cannot be read. */
+  | "invalid-template"
+  /** Blocks of a template, or of a project to export, cannot be created or written. */
+  | "template-blocks-refused"
+  /** A file could not be written. */
+  | "write-failed"
+  /** A column selector or anchors the result pool does not accept. */
+  | "invalid-selector"
+  /** A create_table request that does not describe a table. */
+  | "invalid-table-request"
+  | "table-build-failed"
+  /** Columns that cannot be read into a table or a frame. */
+  | "columns-unreadable"
+  /** The call was cancelled. */
+  | "cancelled";
+
+/** A refusal: what a tool answers when it does not do what it was asked, and why. */
+export type Refusal = {
+  code: RefusalCode;
+  /** What was refused and why. */
+  message: string;
+  /** What the agent can do instead. */
+  hint?: string;
+};
+
+/** A {@link Refusal}. */
+export function refusal(code: RefusalCode, message: string, hint?: string): Refusal {
+  return hint === undefined ? { code, message } : { code, message, hint };
+}
+
+/**
+ * An error a tool throws to end its call with a refusal: a code, a message for the agent and a
+ * hint of what to do. The registrar turns any thrown error into an error result (see
+ * `thrownResult`); this one is the error it answers as a refusal, with its code.
  */
 export class ToolError extends Error {
   override name = "ToolError";
 
   constructor(
+    readonly code: RefusalCode,
     message: string,
     readonly hint?: string,
   ) {
     super(message);
+  }
+
+  /** The refusal the error stands for. */
+  get refusal(): Refusal {
+    return refusal(this.code, this.message, this.hint);
   }
 }
 
@@ -121,6 +224,7 @@ export function requireCallback<K extends keyof PlMcpServerCallbacks>(
   const callback = callbacks[name];
   if (callback === undefined || callback === null)
     throw new ToolError(
+      "not-available",
       `${feature} is not available in this host: the application running this MCP server ` +
         "does not provide it.",
       hint,

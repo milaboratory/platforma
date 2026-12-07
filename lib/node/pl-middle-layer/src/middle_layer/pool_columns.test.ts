@@ -7,6 +7,7 @@ import {
   createLocalPObjectId,
   isColumnDiscoveredId,
   stringifyColumnDiscoveredId,
+  type ColumnUniversalId,
   type PColumnSpec,
 } from "@milaboratories/pl-model-common";
 import { describe, expect, test } from "vitest";
@@ -201,6 +202,25 @@ describe("poolColumnsById", () => {
         producedBy: "one",
       });
     expect(found.map((c) => c?.ref)).toEqual([undefined, undefined, undefined]);
+  });
+
+  test("an id with a layer of no known form is no column of the pool", async () => {
+    const prj = project({ one: { description: { spec: DESCRIPTION, cells: ["first"] } } });
+    const leaf = createGlobalPObjectId("one", "description");
+    const ids = [
+      createColumnFilteredId({ source: "not an id" as ColumnUniversalId, axisFilters: [] }),
+      createColumnOverriddenId({
+        source: '{"name":"description"}' as ColumnUniversalId,
+        specOverrides: {},
+      }),
+      JSON.stringify({
+        __isFiltered: true,
+        source: leaf,
+        axisFilters: "none",
+      }) as ColumnUniversalId,
+    ];
+    const found = await poolColumnsById(prj.tree().entry(), ids, undefined).getValue();
+    expect(found).toEqual([undefined, undefined, undefined]);
   });
 
   test("a filtered or overridden leaf id has no linker path", async () => {

@@ -4,7 +4,7 @@ import type { Tool } from "./define";
 import { defineTool } from "./define";
 import { projectIdInput, blockIdInput } from "./ids";
 import type { ToolContext } from "./types";
-import { errorResult, hints, textResult } from "./types";
+import { refusalResult, refusedResult, hints, textResult } from "./types";
 import { findBlock } from "./readiness";
 
 /** An action context tree node as the tool returns it: cut to the requested depth and history. */
@@ -101,17 +101,19 @@ export function blockActionContextTools(ctx: ToolContext): Tool[] {
       }),
       handler: async ({ projectId, blockId, mode, contextId, maxDepth, maxTransitions }) => {
         return await ctx.withProject(projectId, async (project) => {
-          const { error } = await findBlock(project, projectId, blockId);
-          if (error) return error;
+          const { refused } = await findBlock(project, projectId, blockId);
+          if (refused) return refusalResult(refused);
           const tree = await project.getBlockActionContext(blockId, mode ?? "prod");
           if (tree === undefined)
-            return errorResult(
+            return refusedResult(
+              "no-action-context",
               "Block has no action context tree: it was not rendered yet, or the backend does not support block action context.",
             );
 
           const node = contextId === undefined ? tree : findBlockActionContextNode(tree, contextId);
           if (node === undefined)
-            return errorResult(
+            return refusedResult(
+              "action-context-not-found",
               `Action context ${contextId} is not in the action context tree of the block. Call without contextId to see the tree.`,
             );
 

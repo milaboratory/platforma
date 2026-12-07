@@ -45,7 +45,8 @@ export type CallOutcome =
   /** The handler returned a result with `isError: true`. */
   | "error"
   /**
-   * The handler threw a `ToolError`: an expected refusal, with a message and a hint for the agent.
+   * The handler threw a `ToolError`: an expected refusal, with a code, a message and a hint for the
+   * agent.
    */
   | "refused"
   /** The handler threw anything else. */
@@ -336,6 +337,7 @@ export class ServerLog implements CallLog {
         return `mcp-call-failed ${fields({
           ...subject,
           outcome,
+          code: refusal.code,
           argKeys: (call.argKeys ?? []).join(","),
           error: summary(message),
         })}\n${message}${hint === undefined ? "" : `\nHint: ${hint}`}`;

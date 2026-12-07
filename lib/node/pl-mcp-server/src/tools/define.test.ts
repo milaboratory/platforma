@@ -124,14 +124,14 @@ describe("a handler that throws", () => {
   test("with a ToolError gives its hint", async () => {
     const { client } = await serve([
       tool("refuses", async () => {
-        throw new ToolError("Nothing to do.", "Call another tool.");
+        throw new ToolError("not-ready", "Nothing to do.", "Call another tool.");
       }),
     ]);
 
     const result = await client.callTool({ name: "refuses", arguments: {} });
 
     expect(result.isError).toBe(true);
-    expect(onlyText(result)).toBe("Nothing to do.\n\nHint: Call another tool.");
+    expect(onlyText(result)).toBe("[not-ready] Nothing to do.\n\nHint: Call another tool.");
   });
 
   test("with a long message is cut to the limit of a result", async () => {

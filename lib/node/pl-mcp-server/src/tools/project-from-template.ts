@@ -19,24 +19,19 @@ import {
   type BlockKindSelectorReference,
 } from "@milaboratories/pl-model-common";
 import { readinessOf, type ReadinessProject } from "./block-state";
-import { page } from "./paging";
+import { LIST_PAGE, page } from "./paging";
 import {
   type TemplateFileChecker,
-  TEMPLATE_HANDLES_DEFAULT,
+  TEMPLATE_HANDLES_PAGE,
   templateFileHandles,
   unresolvedTemplateFileHandles,
 } from "./project-template";
 import type { Readiness, ReadinessOverviewBlock } from "./readiness";
-import { errorResult, textResult } from "./types";
+import { type ErrorResult, refusedResult, textResult } from "./types";
 
 // ---------------------------------------------------------------------------------------------
 // list_templates
 // ---------------------------------------------------------------------------------------------
-
-/** How many templates list_templates returns when the caller does not say. */
-export const LIST_TEMPLATES_DEFAULT_LIMIT = 100;
-/** The most templates one list_templates call returns. */
-export const LIST_TEMPLATES_MAX_LIMIT = 500;
 
 /** A page of the stored templates, those whose label contains `nameContains` when it is given. */
 export function templateListPage(
@@ -48,11 +43,7 @@ export function templateListPage(
     needle === undefined
       ? templates
       : templates.filter((t) => t.label.toLowerCase().includes(needle));
-  const { items, ...paging } = page(
-    matching,
-    input.offset,
-    input.limit ?? LIST_TEMPLATES_DEFAULT_LIMIT,
-  );
+  const { items, ...paging } = page(matching, input, LIST_PAGE);
   return {
     templates: items.map((t) => ({
       templateId: t.id,
@@ -187,15 +178,21 @@ export function labelOfTemplateFile(filePath: string): string {
 async function fileSource(
   deps: CreateProjectFromTemplateDeps,
   templatePath: string,
-): Promise<TemplateSource | { result: ReturnType<typeof errorResult> }> {
+): Promise<TemplateSource | { result: ErrorResult }> {
   if (!path.isAbsolute(templatePath))
-    return { result: errorResult(`Not an absolute path: ${templatePath}. ${NOTHING_CREATED}`) };
+    return {
+      result: refusedResult(
+        "invalid-path",
+        `Not an absolute path: ${templatePath}. ${NOTHING_CREATED}`,
+      ),
+    };
   let text: string;
   try {
     text = await readFile(templatePath, "utf-8");
   } catch (e: unknown) {
     return {
-      result: errorResult(
+      result: refusedResult(
+        "invalid-template",
         `Could not read the template file: ${errorMessage(e)}. ` + NOTHING_CREATED,
       ),
     };
@@ -203,7 +200,8 @@ async function fileSource(
   const parsed = parseProjectTemplateV1Yaml(text);
   if (!parsed.ok)
     return {
-      result: errorResult(
+      result: refusedResult(
+        "invalid-template",
         `Not a template file: ${parsed.error}. ${NOTHING_CREATED}`,
         "A template file is the `template-v1` YAML export_project_template and the " +
           "application's Export Project as Template… write.",
@@ -221,11 +219,12 @@ async function fileSource(
 async function storedSource(
   deps: CreateProjectFromTemplateDeps,
   templateId: TemplateId,
-): Promise<TemplateSource | { result: ReturnType<typeof errorResult> }> {
+): Promise<TemplateSource | { result: ErrorResult }> {
   const entry = (await deps.listTemplates()).find((t) => t.id === templateId);
   if (entry === undefined)
     return {
-      result: errorResult(
+      result: refusedResult(
+        "template-not-found",
         `No template ${templateId}. ${NOTHING_CREATED}`,
         "list_templates lists the templates and their `templateId`.",
       ),
@@ -246,7 +245,8 @@ function notCreatedResult(document: ProjectTemplateV1, problems: readonly Templa
     const kind = kindOf.get(p.entryId);
     return `- ${p.entryId}${kind !== undefined ? ` (${kind})` : ""}: ${p.error}`;
   });
-  return errorResult(
+  return refusedResult(
+    "template-blocks-refused",
     `No project was created: ${n} block${n === 1 ? "" : "s"} of the template cannot be ` +
       `created.\n${lines.join("\n")}`,
     "Each line names an entry of the template (its `id`), its kind and the reason. The blocks are " +
@@ -291,7 +291,8 @@ export async function createProjectFromTemplate(
         ? await storedSource(deps, templateId)
         : undefined;
   if (source === undefined)
-    return errorResult(
+    return refusedResult(
+      "invalid-arguments",
       `Give one of \`templatePath\` and \`templateId\`. ${NOTHING_CREATED}`,
       "`templatePath`: the absolute path of a template file (export_project_template writes " +
         "one). `templateId`: a template of the application's list (list_templates).",
@@ -357,7 +358,7 @@ export async function createProjectFromTemplate(
       ...(unresolved.length > 0
         ? {
             unresolvedFileHandlesTotal: unresolved.length,
-            unresolvedFileHandles: unresolved.slice(0, TEMPLATE_HANDLES_DEFAULT),
+            unresolvedFileHandles: unresolved.slice(0, TEMPLATE_HANDLES_PAGE.defaultLimit),
           }
         : {}),
       ...(notes.length > 0 ? { note: notes.join(" ") } : {}),

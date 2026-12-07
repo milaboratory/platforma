@@ -8,7 +8,7 @@ import type {
 import { isPromise } from "es-toolkit";
 import { errorMessage, ToolError } from "./errors";
 import type { ToolHints } from "./types";
-import { errorResult } from "./types";
+import { errorResult, refusalResult } from "./types";
 
 /** The schema of a tool's arguments; the SDK checks a call against it before the handler runs. */
 export type ToolInput<Args> = StandardSchemaWithJSON<unknown, Args>;
@@ -133,11 +133,14 @@ export function registerTools(server: McpServer, tools: readonly Tool[], log?: C
 }
 
 /**
- * The result a call ends with when its handler threw: the error's message with its causes (see
- * {@link errorMessage}) and, from a {@link ToolError}, its hint.
+ * The result a call ends with when its handler threw: of a {@link ToolError}, its refusal, with
+ * its code and hint (see `refusalResult`); of any other error, its message with its causes (see
+ * {@link errorMessage}) and no code: a failure nobody expected.
  */
 function thrownResult(error: unknown) {
-  return errorResult(errorMessage(error), error instanceof ToolError ? error.hint : undefined);
+  return error instanceof ToolError
+    ? refusalResult(error.refusal)
+    : errorResult(errorMessage(error));
 }
 
 /** `result` as it is sent: without the marks that are for the log. */

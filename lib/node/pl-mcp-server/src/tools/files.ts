@@ -20,24 +20,22 @@ import { clamp, isPlainObject, trimChars } from "@milaboratories/helpers";
 import { childPath, elementPath, namedPath } from "@milaboratories/pl-middle-layer";
 import type { Tool } from "./define";
 import { defineTool } from "./define";
-import { errorMessage } from "./errors";
+import { errorMessage, refusal, type Refusal } from "./errors";
 import { projectIdInput } from "./ids";
 import { isImportHandle } from "./imports";
-import { expressionTimeoutText, safeEval, SandboxError, TIMEOUT } from "./sandbox";
+import { LIST_PAGE, pageWindow, pagingArgs } from "./paging";
+import { safeEval, SandboxError, TIMEOUT, transformArgs } from "./sandbox";
 import type { ToolContext } from "./types";
 import {
-  errorResult,
+  type ErrorResult,
   hints,
   readSignal,
+  refusedResult,
   RESULT_CHAR_LIMIT,
   textResult,
   transformFailedResult,
 } from "./types";
 
-/** Entries `list_files` gives by default. */
-export const LIST_DEFAULT_LIMIT = 100;
-/** The most entries one `list_files` page has. */
-export const LIST_MAX_LIMIT = 500;
 /** The most files one `get_file_handles` call makes handles for. */
 export const MAX_HANDLES = 200;
 /** Bytes `read_file` reads by default. */
@@ -48,8 +46,6 @@ export const READ_MAX_BYTES = 65_536;
 export const READ_MAX_TRANSFORM_BYTES = 4 * 1024 * 1024;
 /** How long matching `pattern` against the names of one folder may take, in milliseconds. */
 export const PATTERN_TIME_BUDGET_MS = 500;
-/** Default timeout of a `transform`, in milliseconds. */
-const DEFAULT_TRANSFORM_TIMEOUT = 5000;
 
 /** What the file tools use of the middle layer's ls driver (`InternalLsDriver`). */
 export type FileLsDriver = {
@@ -118,7 +114,8 @@ export function findStorage(storages: StorageEntry[], ref: string): StorageEntry
 }
 
 function unknownStorage(ref: string, storages: StorageEntry[]) {
-  return errorResult(
+  return refusedResult(
+    "storage-not-found",
     `No storage "${ref}".`,
     `Storages: ${storages.map((s) => s.id).join(", ") || "none"}. list_files with no arguments lists them.`,
   );
@@ -128,6 +125,11 @@ function unknownStorage(ref: string, storages: StorageEntry[]) {
 function localPath(entry: StorageEntry | undefined, p: string): string {
   if (path.isAbsolute(p)) return p;
   return path.join(entry === undefined ? "/" : localStorageRoot(entry), p);
+}
+
+/** Whether `e` is a file system error with one of `codes`. */
+function isFsError(e: unknown, ...codes: string[]): boolean {
+  return e instanceof Error && "code" in e && typeof e.code === "string" && codes.includes(e.code);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -226,12 +228,6 @@ export async function pageEntries<E extends { name: string; type: "file" | "dir"
   return { total: matching.length, page, hasMore, ...(hasMore ? { nextOffset: end } : {}) };
 }
 
-/** The page size asked for, clamped to `[1, LIST_MAX_LIMIT]`. */
-export function clampLimit(limit: number | undefined, fallback: number, max: number): number {
-  if (limit === undefined || !Number.isFinite(limit)) return fallback;
-  return clamp(Math.floor(limit), 1, max);
-}
-
 /**
  * Lists a local folder. Every entry's type comes from the folder listing (a symbolic link from a
  * `stat` of its target); sizes are read with one `stat` per file of the returned page only, so a
@@ -249,8 +245,10 @@ export async function listLocalFolder(dir: string, options: PageOptions): Promis
       try {
         const st = await fsp.stat(full);
         type = st.isFile() ? "file" : st.isDirectory() ? "dir" : undefined;
-      } catch {
-        type = undefined; // a dangling link
+      } catch (e: unknown) {
+        // A dangling link, or one that loops, lists as nothing; any other failure is the listing's.
+        if (!isFsError(e, "ENOENT", "ELOOP")) throw e;
+        type = undefined;
       }
     }
     if (type !== undefined) entries.push({ name: d.name, type, path: full });
@@ -261,7 +259,9 @@ export async function listLocalFolder(dir: string, options: PageOptions): Promis
       if (e.type !== "file") return e;
       try {
         return { ...e, size: (await fsp.stat(e.path)).size };
-      } catch {
+      } catch (error: unknown) {
+        // A file removed since the folder was read lists without its size.
+        if (!isFsError(error, "ENOENT")) throw error;
         return e;
       }
     }),
@@ -513,17 +513,18 @@ async function resolveSource(
   blob: FileBlobDriver,
   input: { path?: string; handle?: string },
   signal: AbortSignal,
-): Promise<ReadSource | ReturnType<typeof errorResult>> {
+): Promise<ReadSource | ErrorResult> {
   if (input.path !== undefined) {
     const p = input.path;
-    if (!path.isAbsolute(p)) return errorResult(`Not an absolute path: ${p}`);
+    if (!path.isAbsolute(p)) return refusedResult("invalid-path", `Not an absolute path: ${p}`);
     const st = await fsp.stat(p);
-    if (!st.isFile()) return errorResult(`Not a file: ${p}`);
+    if (!st.isFile()) return refusedResult("invalid-path", `Not a file: ${p}`);
     return localSource(ls, "local", await ls.getLocalFileHandle(p), st.size, signal);
   }
   const handle = input.handle ?? "";
   if (isImportHandle(handle)) {
-    if (isImportFileHandleIndex(handle)) return errorResult(INDEX_HANDLE_ERROR, INDEX_HANDLE_HINT);
+    if (isImportFileHandleIndex(handle))
+      return refusedResult("invalid-handle", INDEX_HANDLE_ERROR, INDEX_HANDLE_HINT);
     const upload = handle as LocalImportFileHandle;
     return localSource(ls, "upload", upload, await ls.getLocalFileSize(upload), signal);
   }
@@ -539,7 +540,8 @@ async function resolveSource(
       read: (range) => blob.getContent(parsed.handle, { range, signal }),
     };
   }
-  return errorResult(
+  return refusedResult(
+    "invalid-handle",
     "Not a handle read_file reads.",
     "Give `path` (an absolute local path), an upload:// import handle (get_file_handles), or a " +
       "blob+local:// / blob+remote:// handle from a block's outputs.",
@@ -620,14 +622,15 @@ export async function handleProblem(
 const MAX_INVALID_NAMED = 10;
 
 /** The refusal of a write that carries invalid new import handles. */
-export function invalidHandlesResult(invalid: InvalidHandle[]) {
+export function invalidHandles(invalid: InvalidHandle[]): Refusal {
   const named = invalid
     .slice(0, MAX_INVALID_NAMED)
     .map((h) => `${h.path}: ${h.error}`)
     .join("; ");
   const more =
     invalid.length > MAX_INVALID_NAMED ? ` (and ${invalid.length - MAX_INVALID_NAMED} more)` : "";
-  return errorResult(
+  return refusal(
+    "invalid-import-handles",
     `The new data has ${invalid.length} import handle(s) that do not check out: ${named}${more}. ` +
       "Nothing was changed.",
     "Make the handles with get_file_handles and copy them as they are. A handle of a local file " +
@@ -651,7 +654,7 @@ export type ListFilesInput = {
 
 /** The storages, or a page of a folder's entries (`list_files`). */
 export async function listFilesResult(ls: FileLsDriver, input: ListFilesInput) {
-  const { storage, path: dir, pattern, type, offset, limit } = input;
+  const { storage, path: dir, pattern, type } = input;
   const storages = await ls.getStorageList();
   if (storage === undefined && dir === undefined)
     return textResult({
@@ -666,8 +669,7 @@ export async function listFilesResult(ls: FileLsDriver, input: ListFilesInput) {
   const options: PageOptions = {
     pattern: pattern === undefined || pattern === "" ? undefined : pattern,
     type,
-    offset: Math.max(0, Math.floor(offset ?? 0)),
-    limit: clampLimit(limit, LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
+    ...pageWindow(input, LIST_PAGE),
   };
 
   const entry = storage === undefined ? undefined : findStorage(storages, storage);
@@ -688,8 +690,9 @@ export async function listFilesResult(ls: FileLsDriver, input: ListFilesInput) {
       ...(await listLocalFolder(folder, options)),
     });
   } catch (e: unknown) {
-    if (e instanceof PatternError) return errorResult(e.message, e.hint);
-    return errorResult(
+    if (e instanceof PatternError) return refusedResult("invalid-arguments", e.message, e.hint);
+    return refusedResult(
+      "read-failed",
       `Cannot list ${dir ?? "the folder"}: ${errorMessage(e)}`,
       "Check the path with list_files on its parent folder.",
     );
@@ -702,9 +705,10 @@ export async function fileHandlesResult(
   input: { paths: string[]; storage?: string },
 ) {
   const { paths, storage } = input;
-  if (paths.length === 0) return errorResult("`paths` is empty.");
+  if (paths.length === 0) return refusedResult("invalid-arguments", "`paths` is empty.");
   if (paths.length > MAX_HANDLES)
-    return errorResult(
+    return refusedResult(
+      "invalid-arguments",
       `${paths.length} paths; at most ${MAX_HANDLES} per call.`,
       "Split the paths over several calls.",
     );
@@ -752,23 +756,25 @@ export async function readFileResult(
   input: ReadFileInput,
   signal: AbortSignal,
   holdProject?: ProjectHold,
-): Promise<ReturnType<typeof textResult> | ReturnType<typeof errorResult>> {
+): Promise<ReturnType<typeof textResult> | ErrorResult> {
   if ((input.path === undefined) === (input.handle === undefined))
-    return errorResult("Give either `path` or `handle`.");
+    return refusedResult("invalid-arguments", "Give either `path` or `handle`.");
   const isBlob = input.handle !== undefined && parseBlobHandle(input.handle) !== undefined;
   if (isBlob && holdProject !== undefined) {
     if (input.projectId === undefined)
-      return errorResult(
+      return refusedResult(
+        "invalid-arguments",
         "A blob handle is read with `projectId`: the project whose block outputs gave it.",
       );
     return await holdProject(input.projectId, () => readFileResult(ls, blob, input, signal));
   }
 
-  let source: ReadSource | ReturnType<typeof errorResult>;
+  let source: ReadSource | ErrorResult;
   try {
     source = await resolveSource(ls, blob, input, signal);
   } catch (e: unknown) {
-    return errorResult(
+    return refusedResult(
+      "read-failed",
       `Cannot read ${input.path ?? "the handle"}: ${errorMessage(e)}`,
       input.path === undefined
         ? "A handle of a local file stops working when the file changes; make a new one " +
@@ -787,7 +793,8 @@ export async function readFileResult(
   try {
     bytes = range.to > range.from ? await source.read(range) : new Uint8Array(0);
   } catch (e: unknown) {
-    return errorResult(
+    return refusedResult(
+      signal.aborted ? "read-stopped" : "read-failed",
       `Read failed: ${errorMessage(e)}`,
       signal.aborted
         ? "The read took too long or was cancelled: try again, or read a smaller range."
@@ -829,7 +836,7 @@ export async function readFileResult(
           bytesRead: meta.bytesRead,
           eof: meta.eof,
         },
-        input.transformTimeout ?? DEFAULT_TRANSFORM_TIMEOUT,
+        input.transformTimeout,
       );
       return textResult({ ...meta, result });
     } catch (e: unknown) {
@@ -885,11 +892,7 @@ export function fileTools(ctx: ToolContext): Tool[] {
               `Matching one folder may take at most ${PATTERN_TIME_BUDGET_MS} ms.`,
           ),
         type: z.enum(["file", "dir"]).optional().describe("Only files, or only folders."),
-        offset: z.number().optional().describe("Entries to skip (default 0)."),
-        limit: z
-          .number()
-          .optional()
-          .describe(`Entries per page (default ${LIST_DEFAULT_LIMIT}, at most ${LIST_MAX_LIMIT}).`),
+        ...pagingArgs("entries", LIST_PAGE),
       }),
       handler: async (input) => listFilesResult(drivers().ls, input),
     }),
@@ -957,18 +960,11 @@ export function fileTools(ctx: ToolContext): Tool[] {
           .boolean()
           .optional()
           .describe("Return binary content as base64 (default false: its byte count only)."),
-        transform: z
-          .string()
-          .optional()
-          .describe(
-            "JS expression evaluated in the server against the content: `text` (UTF-8 content, " +
-              "or undefined), `base64` (binary content, or undefined), `size`, `offset`, " +
-              "`bytesRead`, `eof`. Example: `text.split('\\n').slice(0, 3)` for the first lines.",
-          ),
-        transformTimeout: z
-          .number()
-          .optional()
-          .describe(expressionTimeoutText("the transform", DEFAULT_TRANSFORM_TIMEOUT)),
+        ...transformArgs(
+          "JS expression evaluated in the server against the content: `text` (UTF-8 content, " +
+            "or undefined), `base64` (binary content, or undefined), `size`, `offset`, " +
+            "`bytesRead`, `eof`. Example: `text.split('\\n').slice(0, 3)` for the first lines.",
+        ),
       }),
       handler: async (input, call) =>
         readFileResult(
