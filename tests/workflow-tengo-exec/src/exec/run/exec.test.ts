@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 import { Pl } from "@milaboratories/pl-middle-layer";
 import { tplTest } from "@platforma-sdk/test";
-import * as env from "../env";
+import * as env from "../../env";
 
 /*
  * Checks, that default limits are applied based

@@ -126,6 +126,7 @@ jobs:
         run: |
           pnpm run pl_team:test \
             --filter=@platforma-sdk/workflow-tengo-tests \
+            --filter=@platforma-sdk/workflow-tengo-exec-tests \
             --filter=@platforma-sdk/workflow-tengo-ptabler-tests \
             --filter=@milaboratories/pl-client \
             --filter=@milaboratories/pl-tree \

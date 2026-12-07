@@ -1,24 +1,5 @@
 import { createVitestConfig } from "@milaboratories/build-configs";
-import { configDefaults, defineConfig } from "vitest/config";
-
-// The 10k-file workdir test makes the backend workflow controller busy for
-// about a minute. The controller runs one template at a time, so in this time
-// the templates of all other tests wait, and tests with a 15s budget fail on
-// timeouts. This test must not run at the same time as other test files: its
-// project has a higher groupOrder, so it starts only after all other files end.
-const ISOLATED_TESTS = ["src/exec/large-workdir.test.ts"];
-
-// Tests of backend features newer than pl 1.45.3. A run with PL_TEST_LEGACY_BACKEND=1 leaves them out.
-const NEWER_BACKEND_TESTS = [
-  "src/exec/fallback.test.ts", // RunCommand v3 fallbacks
-  "src/exec/fallback-streams.test.ts", // RunCommand v3 fallbacks
-  "src/exec/restart.test.ts", // WorkdirSave v3 restarts
-  "src/exec/run-command-v3.test.ts", // RunCommand v3
-  "src/exec/tmpdir_env_forbidden.test.ts", // the backend refuses TMPDIR in the command environment
-  "src/exec/exec-error.test.ts", // the backend names the failed command by the name the block gives it
-  "src/exec/error-recovery.test.ts", // the backend reports a failed exec without a CID conflict
-];
-const LEGACY_EXCLUDE = process.env.PL_TEST_LEGACY_BACKEND === "1" ? NEWER_BACKEND_TESTS : [];
+import { defineConfig } from "vitest/config";
 
 export default defineConfig(
   createVitestConfig({
@@ -37,24 +18,6 @@ export default defineConfig(
         seed: Number(process.env.VITEST_SEED ?? Date.now()),
         concurrent: false,
       },
-      projects: [
-        {
-          extends: true,
-          test: {
-            name: "shared-backend",
-            exclude: [...configDefaults.exclude, ...ISOLATED_TESTS, ...LEGACY_EXCLUDE],
-            sequence: { groupOrder: 0 },
-          },
-        },
-        {
-          extends: true,
-          test: {
-            name: "isolated",
-            include: ISOLATED_TESTS,
-            sequence: { groupOrder: 1 },
-          },
-        },
-      ],
     },
   }),
 );

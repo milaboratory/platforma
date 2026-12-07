@@ -41,6 +41,7 @@ jobs:
             test-args: >-
               --continue
               --filter=@platforma-sdk/workflow-tengo-tests
+              --filter=@platforma-sdk/workflow-tengo-exec-tests
               --filter=@platforma-sdk/workflow-tengo-ptabler-tests
               --filter=@milaboratories/pl-client
               --filter=@milaboratories/pl-tree
@@ -198,8 +199,8 @@ jobs:
         env:
           PL_ADDRESS: "http://127.0.0.1:6345"
           # The backend's work storage, bind-mounted from the runner and written as the runner's
-          # user: the exec restart tests delete a working directory there (workflow-tengo-tests
-          # src/exec/restart.test.ts). They skip themselves on a backend without WorkdirSave v3.
+          # user: the exec restart tests delete a working directory there (workflow-tengo-exec-tests
+          # src/exec/fallback/restart.test.ts). They skip themselves on a backend without WorkdirSave v3.
           PL_TEST_WORK_STORAGE_ROOT: ${{ steps.pl-compose.outputs.main-root || steps.pl-legacy.outputs.main-root }}/work
           PL_TEST_USER: ${{ secrets.PL_CI_TEST_USER }}
           PL_TEST_PASSWORD: ${{ secrets.PL_CI_TEST_PASSWORD }}
