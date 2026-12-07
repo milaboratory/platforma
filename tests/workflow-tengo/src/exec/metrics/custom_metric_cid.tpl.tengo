@@ -1,0 +1,56 @@
+/**
+ * Custom metrics stay out of the exec's identity (MILAB-6912).
+ *
+ * The job is the same in every variant: same software, same script (with the nonce), no staged
+ * files. Only its RAM request differs, and with it the custom metric outputs the exec gets. The
+ * metric outputs and the formulas are meta inputs, so every variant with one nonce deduplicates to
+ * the first one rendered, and reads back the RAM that one was granted.
+ *
+ * inputs.file: the library fixture (42 newlines, 327 bytes)
+ * inputs.variant: string -
+ *   "one"    - 512 MiB + 1 MiB per line of the fixture, read once (a metric job over one file)
+ *   "two"    - the same formula over the fixture twice: another metric job, another value
+ *   "static" - a static 1 GiB, no custom metrics at all
+ * inputs.nonce: string - the job's identity across the variants of one test
+ */
+
+self := import("@platforma-sdk/workflow-tengo:tpl")
+exec := import("@platforma-sdk/workflow-tengo:exec")
+assets := import("@platforma-sdk/workflow-tengo:assets")
+file := import("@platforma-sdk/workflow-tengo:file")
+ll := import("@platforma-sdk/workflow-tengo:ll")
+
+f := exec.formula
+
+self.defineOutputs(["limits"])
+
+shellSw := assets.importSoftware("@platforma-open/milaboratories.software-test-utils:shell")
+statsTpl := assets.importTemplate(":exec.metrics.custom_metric_stats")
+
+self.body(func(inputs) {
+	inputFile := file.importFile(inputs.file).file
+
+	ram := undefined
+	if inputs.variant == "one" {
+		ram = f.customMetric("lines", { "a.txt": inputFile }, statsTpl).times(f.mib(1)).plus(f.mib(512))
+	} else if inputs.variant == "two" {
+		ram = f.customMetric("lines", { "a.txt": inputFile, "b.txt": inputFile }, statsTpl).times(f.mib(1)).plus(f.mib(512))
+	} else if inputs.variant == "static" {
+		ram = "1GiB"
+	} else {
+		ll.panic("custom_metric_cid: unknown variant %v", inputs.variant)
+	}
+
+	run := exec.builder().
+		inLightQueue().
+		software(shellSw).
+		arg("-c").
+		arg("printf '%s,%s' \"$RAM\" \"$CPU\" > limits.txt # cid " + inputs.nonce).
+		envWithVar("RAM", "{system.ram.bytes}").
+		envWithVar("CPU", "{system.cpu}").
+		resources({ onCPU: { ram: ram, cpu: 1 } }).
+		saveFileContent("limits.txt").
+		run()
+
+	return { limits: run.getFileContent("limits.txt") }
+})
