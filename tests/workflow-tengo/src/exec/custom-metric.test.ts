@@ -63,6 +63,13 @@ const cases = [
     cpu: 1,
     plans: ["root", "sized"],
   },
+  {
+    mode: "fallbackOnly",
+    desc: "a metric only a fallback plan reads, whose template fails, does not run when the root succeeds",
+    ram: 256 * MIB,
+    cpu: 1,
+    plans: ["root"],
+  },
 ] as const;
 
 for (const tc of cases) {

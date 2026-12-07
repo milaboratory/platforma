@@ -7,6 +7,7 @@
 
 ll := import(":ll")
 maps := import(":maps")
+render := import(":render")
 slices := import(":slices")
 execConstants := import(":exec.constants")
 execFormula := import(":exec.formula")
@@ -86,7 +87,22 @@ applyPendingFormulas := func(quota, pending, customMetricsMap) {
 	return res
 }
 
+/**
+ * Runs the template of a custom metric over its files (exec.formula.customMetric). One definition
+ * for the builder, which renders the jobs of the plan run first, and the outcome router, which
+ * renders a fallback plan's: the same template over the same files is one render, so a fallback
+ * that reads the root's metrics reuses its job.
+ *
+ * @param tpl: the metric template (assets.importTemplate)
+ * @param files: map resource - file name -> file
+ * @return field - the template's output
+ */
+renderMetricJob := func(tpl, files) {
+	return render.create(tpl, { files: files }).output("output")
+}
+
 export ll.toStrict({
+	renderMetricJob: renderMetricJob,
 	DIMS: DIMS,
 	customResolver: customResolver,
 	applyFormulas: applyFormulas,
