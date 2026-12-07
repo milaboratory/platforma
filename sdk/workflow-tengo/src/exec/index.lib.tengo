@@ -88,7 +88,15 @@ _lastBuilderId := 0
 // Run ids, one per run(), for the output metrics of its result: two runs may save files of one
 // name (two builders, or one builder run twice), and each future field of an output is a new
 // resource, so the label of an output carries the id of its run to keep one label one output.
-_lastRunId := 0
+// The counter is kept in the execution context: each import(":exec") may be a module instance of
+// its own (ll.moduleVars), and two counters would give two runs one id.
+_nextRunId := func() {
+	vars := ll.moduleVars("exec.runIds")
+	id := vars.get("last")
+	id = is_undefined(id) ? 1 : id + 1
+	vars.set("last", id)
+	return id
+}
 
 /**
  * The whole state of one builder, in one map, so copy() is a clone of it.
@@ -2265,8 +2273,7 @@ _makeBuilder := func(st) {
 			fin := planned.st
 
 			tpl := render.create(assets.importTemplate(":exec.exec"), planned.inputs, planned.renderOpts)
-			_lastRunId += 1
-			runId := _lastRunId
+			runId := _nextRunId()
 			outputLabel := func(fileName) { return "run" + string(runId) + "/" + fileName }
 
 			res := undefined
@@ -2297,7 +2304,7 @@ _makeBuilder := func(st) {
 
 				/**
 				 * A metric read from a JSON file this exec saved with saveFileContent(), as an
-				 * exec.formula leaf for the resources of a later exec (exec.formula.outputMetric).
+				 * exec.formula leaf for the resources of a later exec (exec.formula._internal.outputMetric).
 				 * The saved content is the metric input: no template, no extra job.
 				 *
 				 *   clones := alignRun.metric("clones", "align.json", { key: "estimatedInitialClones", default: 0 })
@@ -2309,7 +2316,7 @@ _makeBuilder := func(st) {
 				 * @return formula
 				 */
 				metric: func(name, fileName, ...opts) {
-					return execFormula.outputMetric(name, outputLabel(fileName), res.getFileContent(fileName), opts...)
+					return execFormula._internal.outputMetric(name, outputLabel(fileName), res.getFileContent(fileName), opts...)
 				},
 
 				/**
@@ -2318,7 +2325,7 @@ _makeBuilder := func(st) {
 				 */
 				stdoutMetric: func(name, ...opts) {
 					// labelled by the file stdout is saved as, so metric(name, <that file>) reads the same output
-					return execFormula.outputMetric(name, outputLabel(fin.stdout), res.getStdoutContent(), opts...)
+					return execFormula._internal.outputMetric(name, outputLabel(fin.stdout), res.getStdoutContent(), opts...)
 				},
 
 				/**

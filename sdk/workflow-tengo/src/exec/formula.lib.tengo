@@ -777,8 +777,9 @@ customMetric := func(name, input, tpl, ...opts) {
 
 /**
  * outputMetric reads a metric from the saved JSON output of an exec that has already run, for
- * the resources of a later one: no template and no extra job. Blocks reach it through the exec
- * result, `run.metric(name, fileName, opts)`, which passes the saved content.
+ * the resources of a later one: no template and no extra job. SDK-internal: blocks use the exec
+ * result, `run.metric(name, fileName, opts)` / `run.stdoutMetric(name, opts)`, which pass the
+ * saved content and a label unique to the run.
  *
  *   clones := alignRun.metric("clones", "align.json", { key: "estimatedInitialClones", default: 0 })
  *   b.resources({ onCPU: { ram: clones.times(16).dividedBy(1000000).plus(10).times(f.gib(1)) } })
@@ -837,7 +838,6 @@ export {
 	//   Evaluated only where the backend evaluates formulas; elsewhere the dimension takes its
 	//   .staticFallback(), as any formula does.
 	customMetric: customMetric,
-	outputMetric: outputMetric,
 
 	gib: func(n) { return _const(n * units.GiB) },
 	mib: func(n) { return _const(n * units.MiB) },
@@ -885,5 +885,7 @@ export {
 	// and no-top-level-comparison guards (it can return a bool or a non-positive int),
 	// so it must not be used to compute a quota. Exposed only for the unit tests and
 	// evaluateResource's own use; authors use the constructors + evaluateResource.
-	_internal: { evaluate: evaluate }
+	// outputMetric is the leaf behind run.metric() / run.stdoutMetric(), which label each run's
+	// outputs apart; a label picked by hand could make two outputs one.
+	_internal: { evaluate: evaluate, outputMetric: outputMetric }
 }

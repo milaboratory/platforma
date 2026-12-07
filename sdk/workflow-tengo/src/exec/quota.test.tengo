@@ -43,13 +43,13 @@ TestCustomResolverRejectsABareIntegerForTwoMetrics := func() {
 
 TestCustomResolverReadsEachOutputMetricWithItsOwnDefault := func() {
 	content := { id: { ResourceID: 7, Name: "report.json" } }
-	a := f.outputMetric("clones", "run1/report.json", content, { default: 5 })
-	b := f.outputMetric("clones", "run1/report.json", content, { default: 9 })
+	a := f._internal.outputMetric("clones", "run1/report.json", content, { default: 5 })
+	b := f._internal.outputMetric("clones", "run1/report.json", content, { default: 9 })
 	formula := f.resolveAst(a.plus(b.times(10)), {}, [])
 	custom := quota.customResolver({ "output:run1/report.json": _output(`{"aligned": 1}`) }, { ram: formula }, undefined)
 	test.isEqual(95, f.evaluateResource(formula, { custom: custom }, "ram"))
 	// and an absent key without a default is an error, whatever the other node's default
-	c := f.outputMetric("clones", "run1/report.json", content)
+	c := f._internal.outputMetric("clones", "run1/report.json", content)
 	failed := undefined
 	withoutDefault := f.resolveAst(a.plus(c), {}, [])
 	custom = quota.customResolver({ "output:run1/report.json": _output(`{"aligned": 1}`) }, { ram: withoutDefault }, func(msg) { failed = msg })

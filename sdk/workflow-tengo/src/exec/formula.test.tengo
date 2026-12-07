@@ -545,24 +545,24 @@ TestEvaluateWith := func() {
 _content := func(resourceId, name) { return { id: { ResourceID: resourceId, Name: name } } }
 
 TestOutputMetricAst := func() {
-	m := f.outputMetric("clones", "align.json", _content(7, "align.json"), { key: "estimatedInitialClones", default: 0 })
+	m := f._internal.outputMetric("clones", "align.json", _content(7, "align.json"), { key: "estimatedInitialClones", default: 0 })
 	test.isEqual({ op: "metric", metric: "output", source: "output:align.json", name: "clones", key: "estimatedInitialClones", "default": 0 }, f.astOf(m))
 	test.isEqual(["output:align.json"], maps.getKeys(f.sourcesOf(m)))
 	// the key defaults to the name
-	test.isEqual("aligned", f.astOf(f.outputMetric("aligned", "align.json", _content(7, "align.json"))).key)
+	test.isEqual("aligned", f.astOf(f._internal.outputMetric("aligned", "align.json", _content(7, "align.json"))).key)
 }
 
 TestOutputMetricsOfOneOutputShareAnInput := func() {
 	c := _content(7, "align.json")
-	clones := f.outputMetric("clones", "align.json", c, { key: "estimatedInitialClones" })
-	aligned := f.outputMetric("aligned", "align.json", c)
+	clones := f._internal.outputMetric("clones", "align.json", c, { key: "estimatedInitialClones" })
+	aligned := f._internal.outputMetric("aligned", "align.json", c)
 	sources := f.sourcesOf(clones.plus(aligned))
 	test.isEqual(1, len(sources))
 	test.isEqual(["clones", "aligned"], sources["output:align.json"].names)
 }
 
 TestOutputMetricResolvesWithoutFiles := func() {
-	m := f.outputMetric("clones", "align.json", _content(7, "align.json"), { key: "estimatedInitialClones", default: 3 })
+	m := f._internal.outputMetric("clones", "align.json", _content(7, "align.json"), { key: "estimatedInitialClones", default: 3 })
 	resolved := f.resolveAst(m, { input: ["a.fq"] }, ["a.fq"])
 	test.isEqual({ op: "custom", output: true, source: "output:align.json", name: "clones", key: "estimatedInitialClones", files: [], "default": 3 }, resolved)
 	test.isEqual({ "output:align.json": { files: [], names: ["clones"] } }, f.referencedSources(resolved))
@@ -586,7 +586,7 @@ TestParseOutputMetric := func() {
 }
 
 TestPlanMetricsFollowsTheFormula := func() {
-	clones := f.outputMetric("clones", "align.json", _content(7, "align.json"))
+	clones := f._internal.outputMetric("clones", "align.json", _content(7, "align.json"))
 	ram := clones.times(16).plus(f.gib(1))
 	plan := f.planMetrics({ ram: { ast: f.astOf(ram), sources: f.sourcesOf(ram) }, cpu: { ast: undefined } }, {}, [])
 	test.isEqual(["output:align.json"], maps.getKeys(plan.jobs))
@@ -610,7 +610,7 @@ TestTimesTakesADecimalMultiplier := func() {
 }
 
 TestOutputMetricIsLeftToExecImpl := func() {
-	clones := f.outputMetric("clones", "align.json", _content(7, "align.json"), { key: "estimatedInitialClones" })
+	clones := f._internal.outputMetric("clones", "align.json", _content(7, "align.json"), { key: "estimatedInitialClones" })
 	ram := clones.times(16).plus(f.size())
 	resolved := f.resolveAst(ram, {}, ["a.fq"])
 	// exec.tpl binds the size and hands the output metric to exec-impl
@@ -621,7 +621,7 @@ TestOutputMetricIsLeftToExecImpl := func() {
 }
 
 TestPlanMetricsJoinsCustomAndOutputMetrics := func() {
-	clones := f.outputMetric("clones", "align.json", _content(7, "align.json"))
+	clones := f._internal.outputMetric("clones", "align.json", _content(7, "align.json"))
 	reads := f.customMetric("reads", "input", _statsTpl)
 	ram := clones.plus(reads)
 	plan := f.planMetrics({ ram: { ast: f.astOf(ram), sources: f.sourcesOf(ram) }, cpu: { ast: f.astOf(reads), sources: f.sourcesOf(reads) } }, { input: ["a.fq"] }, ["a.fq"])
