@@ -2,7 +2,7 @@ import type { PlTransaction, PUniversalColumnSpec } from "@milaboratories/pl-mid
 import { Annotation, Pl, resourceType } from "@milaboratories/pl-middle-layer";
 import type { TplTestHelpers } from "@platforma-sdk/test";
 import { awaitStableState } from "@platforma-sdk/test";
-import { TEST_TIMEOUT } from "../timeouts";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 import type { ExpectStatic } from "vitest";
 import type { SimpleNode, SimpleNodeResource, SimpleTreeHelper } from "./extended_tpl_test";
 import { assertBlob, assertResource } from "./extended_tpl_test";
@@ -61,7 +61,7 @@ export const xsvSettingsIsolation = {
   storageFormat: "Json",
 } as const;
 
-export const TIMEOUT = 5 * TEST_TIMEOUT;
+export const TIMEOUT = 15 * TEST_TIMEOUT;
 
 /** Creates a locked PColumnData/Json resource from a record map. */
 export function createJsonData(

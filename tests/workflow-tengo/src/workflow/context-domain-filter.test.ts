@@ -1,10 +1,10 @@
 import { awaitStableState, ML, TestWorkflowResults, tplTest } from "@platforma-sdk/test";
 import { vi } from "vitest";
-import { TEST_TIMEOUT } from "../timeouts";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 
 const AWAIT_TIMEOUT = 30_000;
 
-vi.setConfig({ testTimeout: 6 * TEST_TIMEOUT });
+vi.setConfig({ testTimeout: 18 * TEST_TIMEOUT });
 
 const SETUP_TEMPLATE = "workflow.context-domain-filter.setup";
 const QUERY_TEMPLATE = "workflow.context-domain-filter.query";

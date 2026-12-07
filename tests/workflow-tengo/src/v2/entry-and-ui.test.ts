@@ -1,10 +1,10 @@
 import { vi } from "vitest";
 import { tplTest } from "@platforma-sdk/test";
 import { hasValuesTree, renderUiExport, renderWorkflowV2, resultJson } from "./render-v2";
-import { TEST_TIMEOUT } from "../timeouts";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 
 // Each test renders several templates on a live backend.
-vi.setConfig({ testTimeout: 16 * TEST_TIMEOUT });
+vi.setConfig({ testTimeout: 48 * TEST_TIMEOUT });
 
 tplTest.concurrent(
   "the UI export of a folder tree mirrors it: folders stay std/map/1, collections become exported frames",

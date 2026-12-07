@@ -3,9 +3,9 @@ import { canonicalizeJson, createPlRef } from "@milaboratories/pl-middle-layer";
 import { awaitStableState, getFileContent, tplTest } from "@platforma-sdk/test";
 import dedent from "dedent";
 import { vi } from "vitest";
-import { LONG_TEST_TIMEOUT } from "@milaboratories/test-helpers";
+import { LONG_TEST_TIMEOUT, TEST_TIMEOUT } from "@milaboratories/test-helpers";
 
-vi.setConfig({ testTimeout: LONG_TEST_TIMEOUT });
+vi.setConfig({ testTimeout: 15 * TEST_TIMEOUT });
 
 tplTest.concurrent(
   "pt frameFromColumnBundle test - should return frame from column bundle with filtered columns",

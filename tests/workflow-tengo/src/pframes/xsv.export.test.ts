@@ -3,9 +3,9 @@ import { Annotation, field, Pl } from "@milaboratories/pl-middle-layer";
 import { getFileContent, tplTest } from "@platforma-sdk/test";
 import { vi } from "vitest";
 import dedent from "dedent";
-import { TEST_TIMEOUT } from "../timeouts";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 
-vi.setConfig({ testTimeout: 5 * TEST_TIMEOUT });
+vi.setConfig({ testTimeout: 15 * TEST_TIMEOUT });
 
 // dummy csv data
 const csvData = dedent`

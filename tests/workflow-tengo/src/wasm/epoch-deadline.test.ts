@@ -1,6 +1,6 @@
 import { tplTest } from "@platforma-sdk/test";
 import { vi } from "vitest";
-import { TEST_TIMEOUT } from "../timeouts";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 
 // Two-part epoch-deadline probe.
 //
@@ -19,7 +19,7 @@ import { TEST_TIMEOUT } from "../timeouts";
 
 const RUN_SLOW = process.env.PL_TEST_RUN_SLOW === "1";
 
-vi.setConfig({ testTimeout: 12 * TEST_TIMEOUT });
+vi.setConfig({ testTimeout: 36 * TEST_TIMEOUT });
 
 tplTest.concurrent(
   "assets.importWasm — short spinMillis call completes",

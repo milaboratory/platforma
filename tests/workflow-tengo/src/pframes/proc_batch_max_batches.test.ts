@@ -1,9 +1,9 @@
 import { eTplTest } from "./extended_tpl_test";
-import { TEST_TIMEOUT } from "../timeouts";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 import { vi } from "vitest";
 import { jsonParams, readJsonPartition, runBatch, singleAxisSpec } from "./proc_batch_common";
 
-vi.setConfig({ testTimeout: 5 * TEST_TIMEOUT });
+vi.setConfig({ testTimeout: 15 * TEST_TIMEOUT });
 
 // batch.maxBatches on PARTITIONED input.
 //

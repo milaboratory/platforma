@@ -1,7 +1,7 @@
 import { Pl } from "@milaboratories/pl-middle-layer";
 import { tplTest } from "@platforma-sdk/test";
 import * as env from "../env";
-import { TEST_TIMEOUT } from "../timeouts";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 
 /**
  * End-to-end proof that resource formulas (RAM / CPU) are
@@ -132,7 +132,7 @@ for (const tc of fileCases) {
       expect(Number(ramStr)).eq(tc.expectedRam);
       expect(Number(cpuStr)).eq(tc.expectedCpu);
     },
-    8 * TEST_TIMEOUT,
+    24 * TEST_TIMEOUT,
   );
 }
 
@@ -180,7 +180,7 @@ for (const tc of constCases) {
       expect(Number(ramStr)).eq(tc.expectedRam);
       expect(Number(cpuStr)).eq(tc.expectedCpu);
     },
-    5 * TEST_TIMEOUT,
+    15 * TEST_TIMEOUT,
   );
 }
 
@@ -242,7 +242,7 @@ for (const tc of compressedCases) {
       expect(Number(ramStr)).eq(expectedRam);
       expect(Number(cpuStr)).eq(2);
     },
-    8 * TEST_TIMEOUT,
+    24 * TEST_TIMEOUT,
   );
 }
 
@@ -284,7 +284,7 @@ tplTest.concurrent(
     expect(Number(ramStr)).eq(expectedRam);
     expect(Number(cpuStr)).eq(2);
   },
-  8 * TEST_TIMEOUT,
+  24 * TEST_TIMEOUT,
 );
 
 /**
@@ -361,7 +361,7 @@ for (const tc of rejectCases) {
         await result.computeOutput("limits", (a) => a?.getDataAsString()).awaitStableValue();
       }).rejects.toThrow(tc.pattern);
     },
-    8 * TEST_TIMEOUT,
+    24 * TEST_TIMEOUT,
   );
 }
 
@@ -406,7 +406,7 @@ tplTest.concurrent(
     expect(ram2).eq(2 * GIB);
     expect(ram4).eq(2 * GIB); // formula is CID-excluded: the second exec dedups to the first
   },
-  8 * TEST_TIMEOUT,
+  24 * TEST_TIMEOUT,
 );
 
 /**
@@ -450,7 +450,7 @@ for (const tc of transparencyCases) {
       expect(ram1).eq(tc.metric + 1 * GIB);
       expect(ram2).eq(tc.metric + 1 * GIB); // deduped: NOT metric + 2 GiB
     },
-    8 * TEST_TIMEOUT,
+    24 * TEST_TIMEOUT,
   );
 }
 
@@ -491,5 +491,5 @@ tplTest.concurrent(
     expect(ramB).eq(512 * MIB);
     expect(ramA).not.eq(ramB); // measuring different files differentiates (intended)
   },
-  8 * TEST_TIMEOUT,
+  24 * TEST_TIMEOUT,
 );

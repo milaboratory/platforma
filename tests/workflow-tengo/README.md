@@ -4,10 +4,10 @@ Tests of the Tengo SDK library. They run against a platforma backend: localfs in
 
 ## Timeouts
 
-Every test budget is a multiple of `TEST_TIMEOUT` from `src/timeouts.ts`, for example `4 * TEST_TIMEOUT`. A test without its own budget gets `TEST_TIMEOUT` from `vitest.config.mts`. Write a multiple, not a number of milliseconds, so that one env var retunes all tests of one backend.
+Every test budget is a multiple of `TEST_TIMEOUT` from `@milaboratories/test-helpers`, for example `12 * TEST_TIMEOUT`. `vitest.config.mts` sets `3 * TEST_TIMEOUT` as the default of this package. Write a multiple, not a number of milliseconds, so that one env var retunes all tests of one backend. The other packages of the k8s job (pl-client, pl-tree, ptabler-tests, drivers-ml-blocks-integration, sdk/test) use the same base.
 
-| Env var           | localfs default  | k8s value |
-| ----------------- | ---------------- | --------- |
-| `PL_TEST_TIMEOUT` | 15000 ms (unset) | 60000 ms  |
+| Env var           | localfs default | k8s value |
+| ----------------- | --------------- | --------- |
+| `PL_TEST_TIMEOUT` | 5000 ms (unset) | 20000 ms  |
 
-Set `PL_TEST_TIMEOUT` in milliseconds. Other packages read the same var through `createVitestConfig` as their default test budget, and that reader takes only a plain number.
+Set `PL_TEST_TIMEOUT` in milliseconds. `createVitestConfig` reads the same var as the default test budget of every package, and that reader takes only a plain number.

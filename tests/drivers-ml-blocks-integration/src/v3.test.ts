@@ -1,3 +1,4 @@
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 import { BlockPointer as enterNumberSpec } from "@milaboratories/milaboratories.test-enter-numbers";
 import { BlockPointer as sumNumbersSpec } from "@milaboratories/milaboratories.test-sum-numbers";
 import { test } from "vitest";
@@ -13,7 +14,7 @@ import { BlockDumpArraySchemaUnified } from "./unified-state-schema";
 import type { BlockStateOverview } from "@milaboratories/pl-middle-layer";
 
 // Test for prerunArgs / fastNumbers feature
-test("v3: prerunArgs fastNumbers test", { timeout: 30_000 }, async ({ expect }) => {
+test("v3: prerunArgs fastNumbers test", { timeout: 6 * TEST_TIMEOUT }, async ({ expect }) => {
   await withMl(async (ml, workFolder) => {
     const prj1Id = await ml.createProject({ label: "PrerunArgs Test" });
     await ml.openProject(prj1Id);
@@ -151,7 +152,7 @@ test("v3: prerunArgs fastNumbers test", { timeout: 30_000 }, async ({ expect }) 
   });
 });
 
-test("v3: project watcher test", { timeout: 20_000 }, async ({ expect }) => {
+test("v3: project watcher test", { timeout: 4 * TEST_TIMEOUT }, async ({ expect }) => {
   await withMl(async (ml, workFolder) => {
     const prj1Id = await ml.createProject({ label: "Project 1" });
     await ml.openProject(prj1Id);

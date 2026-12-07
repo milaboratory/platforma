@@ -3,13 +3,13 @@ import type { TestRenderResults } from "@platforma-sdk/test";
 import { awaitStableState, tplTest } from "@platforma-sdk/test";
 import { Templates } from "../../dist";
 import { deepClone } from "@milaboratories/helpers";
-import { TEST_TIMEOUT } from "../timeouts";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 import { assert, vi } from "vitest";
 import type { PlTreeNodeAccessor } from "@milaboratories/pl-tree";
 import type { ComputableCtx } from "@milaboratories/computable";
 import dedent from "dedent";
 
-const TIMEOUT = 5 * TEST_TIMEOUT;
+const TIMEOUT = 15 * TEST_TIMEOUT;
 
 vi.setConfig({
   testTimeout: TIMEOUT,

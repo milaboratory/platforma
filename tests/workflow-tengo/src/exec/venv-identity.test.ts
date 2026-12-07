@@ -1,5 +1,5 @@
 import { tplTest } from "@platforma-sdk/test";
-import { TEST_TIMEOUT } from "../timeouts";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 
 // The fixture is a local binary package: it declares requireDocker false and builds with
 // PL_BUILD_VARIANT=binary PL_BUILD_LOCATION=local, so its only artifact is the source tree on
@@ -25,7 +25,7 @@ const ON_K8S = process.env.PL_TEST_K8S === "1";
 // Each script prints sys.prefix, which is the venv root it is actually running in.
 tplTest.concurrent(
   "two python softwares sharing an interpreter get their own virtual environments",
-  { timeout: 20 * TEST_TIMEOUT },
+  { timeout: 60 * TEST_TIMEOUT },
   async ({ helper, expect, skip }) => {
     if (ON_K8S) {
       skip("the venv-identity fixture is a local binary package with no docker artifact");

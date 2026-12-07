@@ -12,10 +12,10 @@ import {
   resultJson,
   type V2Render,
 } from "./render-v2";
-import { TEST_TIMEOUT } from "../timeouts";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 
 // Each test renders a workflow and waits for its imports on a live backend.
-vi.setConfig({ testTimeout: 16 * TEST_TIMEOUT });
+vi.setConfig({ testTimeout: 48 * TEST_TIMEOUT });
 
 /*
  * The stored layout of a render's effect, as the engine reads it:

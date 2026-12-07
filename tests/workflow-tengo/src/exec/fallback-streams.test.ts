@@ -17,7 +17,7 @@ import { Pl } from "@milaboratories/pl-middle-layer";
 import type { PlTreeNodeAccessor } from "@milaboratories/pl-tree";
 import { tplTest } from "@platforma-sdk/test";
 import { createHash, randomUUID } from "node:crypto";
-import { TEST_TIMEOUT } from "../timeouts";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 
 type Sample = { kind: "none" | "live" | "blob"; text?: string };
 type Attempt = {
@@ -214,7 +214,7 @@ tplTest.for([{ forceSaveV1: false }, { forceSaveV1: true }])(
       exitCode: 0,
     });
   },
-  16 * TEST_TIMEOUT,
+  48 * TEST_TIMEOUT,
 );
 
 tplTest(
@@ -246,7 +246,7 @@ tplTest(
     const state = await result.computeOutput("stdoutStream", (a) => streamState(a)).getValue();
     expect(state?.self.type).toBe("StreamManager:2");
   },
-  8 * TEST_TIMEOUT,
+  24 * TEST_TIMEOUT,
 );
 
 // Review 2, m7: the reverse of the stderr variant: the root wrote nothing to stderr, the handler
@@ -285,7 +285,7 @@ tplTest(
     expect(last?.handle.startsWith("log+ready://")).toBe(true);
     expect(withoutJobScript(last?.text ?? "")).toBe(`${delimiter}handler-err\n`);
   },
-  12 * TEST_TIMEOUT,
+  36 * TEST_TIMEOUT,
 );
 
 // Review of platforma#1948: a job that no plan can continue fails, and the collection's `stream`
@@ -376,7 +376,7 @@ tplTest(
       "root\n--- attempt 0 (root) failed: SoftwareError, exit code 2 ---\nfallback-1\n",
     );
   },
-  8 * TEST_TIMEOUT,
+  24 * TEST_TIMEOUT,
 );
 
 // Review 2, m1: on RunCommand v2 getAttempts() follows the run: a failed run has no attempts
@@ -402,7 +402,7 @@ tplTest(
     expect(attempts).toBeInstanceOf(Error);
     expect((attempts as Error).message).toContain("Exited with code 1.");
   },
-  8 * TEST_TIMEOUT,
+  24 * TEST_TIMEOUT,
 );
 
 // Review 4 m3, review 5 m2/T1: a failed attempt's streamed file that cannot be saved (the root
@@ -473,5 +473,5 @@ tplTest(
       "--- attempt 0 (root) failed: SoftwareError, exit code 2 ---\n",
     );
   },
-  8 * TEST_TIMEOUT,
+  24 * TEST_TIMEOUT,
 );

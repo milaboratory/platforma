@@ -2,7 +2,7 @@ import type { PUniversalColumnSpec } from "@milaboratories/pl-middle-layer";
 import type { TplTestHelpers } from "@platforma-sdk/test";
 import { assertResource, eTplTest } from "./extended_tpl_test";
 import type { SimpleTreeHelper } from "./extended_tpl_test";
-import { TEST_TIMEOUT } from "../timeouts";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 import type { ExpectStatic } from "vitest";
 import { vi } from "vitest";
 import {
@@ -15,7 +15,7 @@ import {
   xsvSettings,
 } from "./proc_batch_common";
 
-vi.setConfig({ testTimeout: 5 * TEST_TIMEOUT });
+vi.setConfig({ testTimeout: 15 * TEST_TIMEOUT });
 
 // Most validation tests vary a single parameter on top of an otherwise-valid
 // request. This wrapper builds the valid request, merges the override, and

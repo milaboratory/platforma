@@ -1,7 +1,7 @@
 import type { PlTransaction } from "@milaboratories/pl-middle-layer";
 import { Pl } from "@milaboratories/pl-middle-layer";
 import { tplTest } from "@platforma-sdk/test";
-import { TEST_TIMEOUT } from "../timeouts";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 
 /** The test should:
  * - run monetization with a fake product key
@@ -68,5 +68,5 @@ tplTest.concurrent.skip(
       },
     });
   },
-  4 * TEST_TIMEOUT,
+  12 * TEST_TIMEOUT,
 );

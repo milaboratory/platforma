@@ -1,12 +1,12 @@
 import { tplTest } from "@platforma-sdk/test";
 import { vi } from "vitest";
-import { TEST_TIMEOUT } from "../timeouts";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 
 // Payload-size round-trip. Asserts that echoBytes returns exactly `n`
 // bytes for each tested size and that the deterministic pattern survives
 // the host<->guest copy path byte-for-byte. The 8 MiB case dominates
 // runtime; raise testTimeout so we don't false-fail on slower hardware.
-vi.setConfig({ testTimeout: 4 * TEST_TIMEOUT });
+vi.setConfig({ testTimeout: 12 * TEST_TIMEOUT });
 
 const PATTERN = "0123456789";
 

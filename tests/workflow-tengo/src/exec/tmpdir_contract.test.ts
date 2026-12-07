@@ -1,5 +1,5 @@
 import { tplTest } from "@platforma-sdk/test";
-import { TEST_TIMEOUT } from "../timeouts";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 
 /*
  * The temporary-directory contract, seen from inside the running command.
@@ -20,7 +20,7 @@ import { TEST_TIMEOUT } from "../timeouts";
  */
 tplTest(
   "tmpdir-and-scratch-path-agree",
-  { timeout: 60 * TEST_TIMEOUT },
+  { timeout: 180 * TEST_TIMEOUT },
   async ({ helper, expect }) => {
     const result = await helper.renderTemplate(
       false,

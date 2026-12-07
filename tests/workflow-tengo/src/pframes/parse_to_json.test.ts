@@ -2,10 +2,10 @@ import { Annotation, type PColumnSpec } from "@milaboratories/pl-middle-layer";
 import { Pl } from "@milaboratories/pl-middle-layer";
 import { awaitStableState } from "@platforma-sdk/test";
 import { assertJson, assertResource, eTplTest } from "./extended_tpl_test";
-import { TEST_TIMEOUT } from "../timeouts";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 import { vi } from "vitest";
 
-const TIMEOUT = 5 * TEST_TIMEOUT;
+const TIMEOUT = 15 * TEST_TIMEOUT;
 
 vi.setConfig({
   testTimeout: TIMEOUT,

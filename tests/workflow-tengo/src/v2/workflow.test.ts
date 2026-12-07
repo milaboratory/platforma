@@ -1,10 +1,10 @@
 import { vi } from "vitest";
 import { tplTest } from "@platforma-sdk/test";
 import { describeNode, exportsAt, hasValuesTree, renderWorkflowV2, resultJson } from "./render-v2";
-import { TEST_TIMEOUT } from "../timeouts";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 
 // Each test renders several templates on a live backend.
-vi.setConfig({ testTimeout: 16 * TEST_TIMEOUT });
+vi.setConfig({ testTimeout: 48 * TEST_TIMEOUT });
 
 const numbersRef = (block: string) => ({ block, workflow: "main", name: "numbers" });
 

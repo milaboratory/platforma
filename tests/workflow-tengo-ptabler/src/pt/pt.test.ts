@@ -10,9 +10,9 @@ import { awaitStableState, getFileContent, getTableData, tplTest } from "@platfo
 import { vi } from "vitest";
 import dedent from "dedent";
 import { mapValues } from "es-toolkit";
-import { LONG_TEST_TIMEOUT } from "@milaboratories/test-helpers";
+import { LONG_TEST_TIMEOUT, TEST_TIMEOUT } from "@milaboratories/test-helpers";
 
-vi.setConfig({ testTimeout: LONG_TEST_TIMEOUT });
+vi.setConfig({ testTimeout: 15 * TEST_TIMEOUT });
 
 const normalizeCsv = (str: string) => str.replace(/\r\n/g, "\n").trim();
 const normalizeTsv = normalizeCsv;

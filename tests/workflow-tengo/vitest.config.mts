@@ -1,6 +1,6 @@
 import { createVitestConfig } from "@milaboratories/build-configs";
 import { configDefaults, defineConfig } from "vitest/config";
-import { TEST_TIMEOUT } from "./src/timeouts";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 
 // The 10k-file workdir test makes the backend workflow controller busy for
 // about a minute. The controller runs one template at a time, so in this time
@@ -14,7 +14,7 @@ export default defineConfig(
     test: {
       pool: "forks",
       setupFiles: ["./vitest/setup.worker-jitter.ts"],
-      testTimeout: TEST_TIMEOUT,
+      testTimeout: 3 * TEST_TIMEOUT,
       maxConcurrency: 1,
       // PL_TEST_MAX_WORKERS lets a CI backend with spare job capacity run more
       // test files at once; 2 when unset.

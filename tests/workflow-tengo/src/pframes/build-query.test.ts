@@ -6,11 +6,11 @@ import { SpecDriver } from "@milaboratories/pf-spec-driver";
 import { Pl } from "@milaboratories/pl-middle-layer";
 import type { BuildQueryInput, PDataColumnSpec, PObjectId } from "@milaboratories/pl-model-common";
 import { awaitStableState } from "@platforma-sdk/test";
-import { TEST_TIMEOUT } from "../timeouts";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 import { vi } from "vitest";
 import { assertJson, assertResource, eTplTest } from "./extended_tpl_test";
 
-const TIMEOUT = 5 * TEST_TIMEOUT;
+const TIMEOUT = 15 * TEST_TIMEOUT;
 
 vi.setConfig({
   testTimeout: TIMEOUT,

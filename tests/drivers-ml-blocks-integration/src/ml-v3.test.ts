@@ -1,3 +1,4 @@
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 import { BlockPointer as downloadBlobURLSpec } from "@milaboratories/milaboratories.test-blob-url-custom-protocol";
 import type { platforma as downloadBlobURLModel } from "@milaboratories/milaboratories.test-blob-url-custom-protocol.model";
 import { BlockPointer as downloadFileSpec } from "@milaboratories/milaboratories.test-download-file";
@@ -242,7 +243,7 @@ test("v3: duplicate project - name deduplication test", async ({ expect }) => {
   });
 });
 
-test("v3: simple project manipulations test", { timeout: 40000 }, async ({ expect }) => {
+test("v3: simple project manipulations test", { timeout: 8 * TEST_TIMEOUT }, async ({ expect }) => {
   await withMl(async (ml) => {
     const projectList = ml.projectList;
     expect(await projectList.awaitStableValue()).toEqual([]);
@@ -405,7 +406,7 @@ test("v3: simple project manipulations test", { timeout: 40000 }, async ({ expec
   });
 });
 
-test("v3: reorder & rename blocks", { timeout: 20000 }, async ({ expect }) => {
+test("v3: reorder & rename blocks", { timeout: 4 * TEST_TIMEOUT }, async ({ expect }) => {
   await withMl(async (ml) => {
     const projectList = ml.projectList;
     expect(await projectList.awaitStableValue()).toEqual([]);
@@ -466,7 +467,7 @@ test("v3: reorder & rename blocks", { timeout: 20000 }, async ({ expect }) => {
   });
 });
 
-test("v3: dependency test", { timeout: 20000 }, async ({ expect }) => {
+test("v3: dependency test", { timeout: 4 * TEST_TIMEOUT }, async ({ expect }) => {
   await withMl(async (ml) => {
     const projectList = ml.projectList;
     expect(await projectList.awaitStableValue()).toEqual([]);
@@ -554,7 +555,7 @@ test("v3: dependency test", { timeout: 20000 }, async ({ expect }) => {
 
 test(
   "v3: column links reach the block state, not the overview",
-  { timeout: 20000 },
+  { timeout: 4 * TEST_TIMEOUT },
   async ({ expect }) => {
     await withMl(async (ml) => {
       const prjId = await ml.createProject({ label: "Project 1" });
@@ -1029,7 +1030,7 @@ blockTest(
 
 blockTest(
   "v3: transfer-files concurrent downloads",
-  { timeout: 600000 },
+  { timeout: 120 * TEST_TIMEOUT },
   async ({ rawPrj: project, ml, tmpFolder, expect }) => {
     const blockId = await project.addBlock("TransferFiles", transferFilesSpec);
 
@@ -1281,7 +1282,7 @@ blockTest(
 
 blockTest(
   "v3: transfer-files big files",
-  { timeout: 600000 },
+  { timeout: 120 * TEST_TIMEOUT },
   async ({ rawPrj: project, ml, tmpFolder, expect }) => {
     const blockId = await project.addBlock("TransferFiles", transferFilesSpec);
 
@@ -1539,7 +1540,7 @@ blockTest(
 
 blockTest(
   "v3: should create blob-url-custom-protocol block, render it and gets outputs from its config",
-  { timeout: 90000 },
+  { timeout: 18 * TEST_TIMEOUT },
   async ({ rawPrj: project, ml, expect }) => {
     const blockId = await project.addBlock("DownloadBlobUrl", downloadBlobURLSpec);
 
@@ -1639,7 +1640,7 @@ blockTest(
   // that run is a pod scheduled and an image pulled. 20s covered neither and the case reported
   // a bare timeout. The sibling that only renders a block already takes 90s, and the two that
   // download take 600s.
-  { timeout: 300000 },
+  { timeout: 60 * TEST_TIMEOUT },
   async ({ rawPrj: project, ml, helpers: _helpers, expect }) => {
     const blockId = await project.addBlock("ReadLogs", readLogsSpec);
 

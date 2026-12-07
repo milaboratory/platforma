@@ -1,6 +1,6 @@
 import type { PColumnSpec } from "@milaboratories/pl-middle-layer";
 import { assertJson, assertResource, eTplTest } from "./extended_tpl_test";
-import { TEST_TIMEOUT } from "../timeouts";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 import { vi } from "vitest";
 import {
   createJsonData,
@@ -12,7 +12,7 @@ import {
   twoAxisSpec,
 } from "./proc_batch_common";
 
-vi.setConfig({ testTimeout: 5 * TEST_TIMEOUT });
+vi.setConfig({ testTimeout: 15 * TEST_TIMEOUT });
 
 // Xsv output that declares a body-produced "half" axis (Long) alongside the
 // batch-key axis "key". The body splits each sequence in half, emitting one row

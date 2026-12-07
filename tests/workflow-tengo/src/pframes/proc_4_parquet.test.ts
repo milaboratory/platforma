@@ -2,11 +2,11 @@ import type { PUniversalColumnSpec } from "@milaboratories/pl-middle-layer";
 import { Annotation, field, resourceType } from "@milaboratories/pl-middle-layer";
 import { awaitStableState } from "@platforma-sdk/test";
 import { assertResource, eTplTest } from "./extended_tpl_test";
-import { TEST_TIMEOUT } from "../timeouts";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 import { vi } from "vitest";
 import dedent from "dedent";
 
-const TIMEOUT = 5 * TEST_TIMEOUT;
+const TIMEOUT = 15 * TEST_TIMEOUT;
 
 vi.setConfig({
   testTimeout: TIMEOUT,

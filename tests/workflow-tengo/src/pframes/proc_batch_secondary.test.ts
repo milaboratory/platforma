@@ -1,6 +1,6 @@
 import type { PUniversalColumnSpec } from "@milaboratories/pl-middle-layer";
 import { eTplTest } from "./extended_tpl_test";
-import { TEST_TIMEOUT } from "../timeouts";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 import { vi } from "vitest";
 import {
   createJsonData,
@@ -13,7 +13,7 @@ import {
   xsvSettings,
 } from "./proc_batch_common";
 
-vi.setConfig({ testTimeout: 5 * TEST_TIMEOUT });
+vi.setConfig({ testTimeout: 15 * TEST_TIMEOUT });
 
 const secondaryScoreSpec: PUniversalColumnSpec = {
   kind: "PColumn",
