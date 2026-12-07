@@ -191,7 +191,9 @@ describe("a call that throws", () => {
       "mcp-call-failed call=mcp-1a2b3c4d#1 tool=add_block project=p-1 outcome=thrown " +
         'argKeys=projectId error="Failed to add block: transaction failed: socket hang up"',
     );
-    const details = rest.join("\n");
+    // The whole message first, then the error as Node writes it.
+    expect(rest[0]).toBe("Failed to add block: transaction failed: socket hang up");
+    const details = rest.slice(1).join("\n");
     expect(details).toMatch(/^Error: Failed to add block\n\s+at /);
     expect(details).toMatch(/\n\s+\[cause\]: Error: transaction failed\n\s+at /);
     expect(details).toMatch(/\n\s+\[cause\]: TypeError: socket hang up\n\s+at /);
@@ -209,7 +211,7 @@ describe("a call that throws", () => {
 
     expect(at("error")).toEqual([
       'mcp-call-failed call=mcp-1a2b3c4d#1 tool=ping outcome=thrown argKeys="" error="just a string"\njust a string',
-      'mcp-call-failed call=mcp-1a2b3c4d#2 tool=ping outcome=thrown argKeys="" error="{\\"code\\":7}"\n{ code: 7 }',
+      'mcp-call-failed call=mcp-1a2b3c4d#2 tool=ping outcome=thrown argKeys="" error="{\\"code\\":7}"\n{"code":7}\n{ code: 7 }',
     ]);
   });
 
@@ -239,6 +241,25 @@ describe("a call that throws", () => {
     );
     // The stacks below are cut deeper: they are for finding where the error came from.
     expect(written).not.toContain("Error: cause 00\n");
+  });
+
+  test("keeps the root cause of a long chain of long messages", async () => {
+    const { log, at, throwing } = logOnManualClock();
+    const root = `the root cause ${"r".repeat(85)}`;
+    let error = new Error(root);
+    for (let i = 1; i <= 10; i++)
+      error = new Error(`link ${String(i).padStart(2, "0")} ${"m".repeat(92)}`, { cause: error });
+
+    await expect(log.run("ping", undefined, throwing(error))).rejects.toBe(error);
+
+    const written = at("error")[0] ?? "";
+    const [head = "", message = ""] = written.split("\n");
+    // The first line is cut before the root cause, and the stacks stop before it: only the whole
+    // message, on the line after the first, holds it.
+    expect(head).not.toContain(root);
+    expect(written.split(root).length).toBe(2);
+    expect(message).toMatch(/^link 10 m+: link 09 m+: .*\[5 more causes\]: the root cause r+$/);
+    expect(message.endsWith(root)).toBe(true);
   });
 });
 

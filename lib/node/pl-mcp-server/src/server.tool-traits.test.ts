@@ -58,7 +58,7 @@ async function serveAllTools() {
 
 const block = { projectId: "p-1", blockId: "b-1" };
 
-test("the tools that wait by design say so for a normal call; the others do not", async () => {
+test("the seven tools that wait by design say so for a normal call; two that do not, do not", async () => {
   const { client, waits, refused } = await serveAllTools();
   const calls = {
     await_block_done: block,

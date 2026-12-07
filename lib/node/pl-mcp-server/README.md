@@ -76,18 +76,18 @@ There is a `mcp-desktop-testing` skill for Claude in ecosystem overlay. Should b
 
 Give the server a logger (`PlMcpServerOptions.logger`, the `MiLogger` of the middle layer) and it writes what it does; without one it writes nothing. Every entry is one string that starts with its kind and continues with `key=value` fields; a value that is not a plain token is written as a JSON string.
 
-| Kind                  | Level | When                                                                   |
-| --------------------- | ----- | ---------------------------------------------------------------------- |
-| `mcp-call`            | info  | A tool call ended. One line per call that reached its handler.         |
-| `mcp-call-failed`     | error | The call threw or returned an error; follows its `mcp-call` line.      |
-| `mcp-call-refused`    | warn  | The arguments of a call did not fit the tool's schema; no handler ran. |
-| `mcp-call-timeout`    | warn  | A wait (`await_block_done`) answered that it ran out of time.          |
-| `mcp-call-slow`       | warn  | The call took over 5 s. Not written for a call that waits by design.   |
-| `mcp-sdk-error`       | error | The MCP handler refused a request or failed outside a tool handler.    |
-| `mcp-request-failed`  | error | An HTTP request failed outside the MCP handler (answered 500).         |
-| `mcp-server-start`    | info  | The server listens. The secret in the URL is replaced with `<secret>`. |
-| `mcp-server-stop`     | info  | The server stopped; `calls` is how many tool calls it served.          |
-| `mcp-project-release` | info  | The server gave back the hold it kept on a project between calls.      |
+| Kind                  | Level       | When                                                                   |
+| --------------------- | ----------- | ---------------------------------------------------------------------- |
+| `mcp-call`            | info        | A tool call ended. One line per call that reached its handler.         |
+| `mcp-call-failed`     | error, warn | The call failed; follows its `mcp-call` line. warn when refused.       |
+| `mcp-call-refused`    | warn        | The arguments of a call did not fit the tool's schema; no handler ran. |
+| `mcp-call-timeout`    | warn        | A wait (`await_block_done`) answered that it ran out of time.          |
+| `mcp-call-slow`       | warn        | The call took over 5 s. Not written for a call that waits by design.   |
+| `mcp-sdk-error`       | error       | The MCP handler refused a request or failed outside a tool handler.    |
+| `mcp-request-failed`  | error       | An HTTP request failed outside the MCP handler (answered 500).         |
+| `mcp-server-start`    | info        | The server listens. The secret in the URL is replaced with `<secret>`. |
+| `mcp-server-stop`     | info        | The server stopped; `calls` is how many tool calls it served.          |
+| `mcp-project-release` | info        | The server gave back the hold it kept on a project between calls.      |
 
 ```
 mcp-call call=mcp-1a2b3c4d#57 tool=set_block_data project=NG:0x35B1EB block=0b6d2a3e-5f0c-4c1d-9e7a-2f4b8c6d1e90 argsBytes=111 ms=107 outcome=ok resultBytes=52 inflight=0 txConflictsDuring=0
@@ -97,7 +97,7 @@ mcp-call call=mcp-1a2b3c4d#57 tool=set_block_data project=NG:0x35B1EB block=0b6d
 - `project`, `block`: the `projectId` and `blockId` arguments, when the call has them.
 - `argsBytes`: the size of the arguments as JSON, in bytes.
 - `resultBytes`: the size of the content of the result: the UTF-8 bytes of its texts plus the length of its base64 data (binary resources). The JSON around the content is not counted. 0 when the handler threw.
-- `outcome`: `ok`, `error` (the handler returned `isError: true`) or `thrown`.
+- `outcome`: `ok`, `error` (the handler returned `isError: true`), `refused` (the handler threw a `ToolError`: it ran and refused the call, as when the application lacks a feature the tool needs) or `thrown` (the handler threw anything else). A `refused` call is not an `mcp-call-refused` line: that one is written when the arguments did not fit the schema and no handler ran.
 - `inflight`: other calls that were being served when this one started.
 - `txConflictsDuring`: commit conflicts of the backend client between the start and the end of the call. The client counts them for all its work, so calls in flight at the same time report the same conflicts. Absent without a backend.
 
@@ -105,7 +105,7 @@ mcp-call call=mcp-1a2b3c4d#57 tool=set_block_data project=NG:0x35B1EB block=0b6d
 
 A call waits by design when its tool says so (the `waits` trait of `defineTool`): `await_block_done`, `update_blocks`, `list_block_updates` and `create_table` always; `set_block_data` and `set_block_params` unless `wait: false`; `add_block` with `wait: true`.
 
-`mcp-call-failed` adds `argKeys` (the names of the top-level arguments) and `error` (the first line of the error, with the messages of its causes); the lines after the first hold the whole error as it is: for a thrown one what Node writes of it (`util.inspect`: the stack, other properties and every error of the `cause` chain with its stack, six levels deep), for an error result its text, the error of a failed `transform` included.
+`mcp-call-failed` is written at warn for a `refused` call and at error for an `error` or `thrown` one. It adds `argKeys` (the names of the top-level arguments) and `error` (the first line of the error, with the messages of its causes, cut to 300 characters); the lines after the first hold the whole error as it is. For a refusal they are its message and its hint (`Hint: …`), without a stack: the refusal is expected. For a thrown error they are its whole message, with the messages of its causes and the root cause, then what Node writes of it (`util.inspect`: the stack, other properties and every error of the `cause` chain with its stack, six levels deep); the message is left out when that text already holds it. For an error result they are its text, the error of a failed `transform` included.
 
 The log is written like the rest of the application's log: the line of a call holds of its arguments only the `projectId` and `blockId`, their size and their top-level names, but the text of an error is not cut, and it can quote argument values, paths and block data. Secrets are kept out of every line and replaced with `<secret>`: the secret of the URL, and the values of the secret arguments, found by name (`password`, `token`, `secret`, `apiKey`). They are replaced before anything is cut, so no part of one is left. A call refused because its arguments do not fit the schema writes one `mcp-call-refused` line: `id` (the server instance), `tool`, `project` and `block` when they are strings, `argKeys` and `error`, what did not fit as the agent is told; it has no call number and is not counted in `calls`. A call of an unknown tool writes no line.
 

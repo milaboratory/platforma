@@ -204,8 +204,8 @@ export function projectTools(ctx: ToolContext): Tool[] {
           ctx.callbacks,
           "templateBlockPackProvider",
           "Creating a project from a template",
-          "Nothing was created. The blocks of a template come from the registries of the " +
-            "desktop application. create_project and add_block build a project block by block.",
+          "The blocks of a template come from the registries of the desktop application. " +
+            "create_project and add_block build a project block by block.",
         );
         const ml = ctx.requireMl();
         const author = ctx.getAuthorMarker();

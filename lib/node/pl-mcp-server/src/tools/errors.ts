@@ -25,30 +25,36 @@ export function isBlockInitParamsRejectedError(e: unknown): e is Error & { reaso
 }
 
 /**
- * How many messages of a `cause` chain {@link errorMessage} writes at most. A longer chain keeps its
- * outermost messages and its root cause, and says how many it skipped between them.
+ * How many messages of a `cause` chain {@link errorMessage} writes at most. A chain longer by two
+ * or more keeps its outermost messages and its root cause, and says how many it skipped between
+ * them; a chain longer by one is written whole, since its one skipped message would take the place
+ * of the note.
  */
 const MAX_CAUSES = 6;
+
+/** How many errors of a `cause` chain {@link errorMessage} reads at most. */
+const MAX_LINKS = 100;
 
 /**
  * What an error says, for an agent or a log line: its message, then the message of each error of
  * its `cause` chain, joined with `: `. A cause whose text the message already holds adds nothing
- * and is left out; the chain is read to its end or to where it loops, and cut to
- * {@link MAX_CAUSES} messages. A thrown string is its own message; another thrown value is written
- * as JSON, and so is such a value as a cause.
+ * and is left out; the chain is read to its end, to where it loops or to {@link MAX_LINKS} errors,
+ * and cut to {@link MAX_CAUSES} messages. A thrown string is its own message; another thrown value
+ * is written as JSON, and so is such a value as a cause.
  *
  * A `ComputableError` whose cause is a string stands for that string: a computable wraps what its
  * body threw, taking the thrown value's message, and the engine throws plain strings, which have
- * none. A string cause of any other error is one more link of the chain.
+ * none. Such an error is known by its name, as the guards above know the errors of the middle
+ * layer. A string cause of any other error is one more link of the chain.
  */
 export function errorMessage(error: unknown): string {
   const parts: string[] = [];
   const seen = new Set<unknown>();
   let current: unknown = error;
-  while (!seen.has(current)) {
+  while (!seen.has(current) && seen.size < MAX_LINKS) {
     seen.add(current);
     if (current instanceof Error) {
-      if (isComputableErrorOfString(current)) {
+      if (current.name === "ComputableError" && typeof current.cause === "string") {
         add(parts, current.cause);
         break;
       }
@@ -60,29 +66,11 @@ export function errorMessage(error: unknown): string {
       break;
     }
   }
-  return cutChain(parts).join(": ");
-}
-
-/**
- * Whether `e` is a computable's error over a thrown string. Known by its name, as the guards above
- * know the errors of the middle layer.
- */
-function isComputableErrorOfString(e: Error): e is Error & { cause: string } {
-  return e.name === "ComputableError" && typeof e.cause === "string";
-}
-
-/**
- * `parts` cut to {@link MAX_CAUSES}: the outermost ones and the root cause, with a note of how
- * many were skipped between them.
- */
-function cutChain(parts: string[]): string[] {
-  if (parts.length <= MAX_CAUSES) return parts;
   const skipped = parts.length - MAX_CAUSES;
-  return [
-    ...parts.slice(0, MAX_CAUSES - 1),
-    `[${skipped} more cause${skipped === 1 ? "" : "s"}]`,
-    ...parts.slice(-1),
-  ];
+  if (skipped < 2) return parts.join(": ");
+  return [...parts.slice(0, MAX_CAUSES - 1), `[${skipped} more causes]`, ...parts.slice(-1)].join(
+    ": ",
+  );
 }
 
 /** Adds `text` to the parts of a message, unless it is empty or the parts already say it. */

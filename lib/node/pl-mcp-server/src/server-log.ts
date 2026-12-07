@@ -289,7 +289,9 @@ export class ServerLog implements CallLog {
     const ms = attempt(() =>
       call.startedAt === undefined ? undefined : Math.round(this.now() - call.startedAt),
     );
-    const refusal = finish.thrown && finish.error instanceof ToolError ? finish.error : undefined;
+    const refusal = attempt(() =>
+      finish.thrown && finish.error instanceof ToolError ? finish.error : undefined,
+    );
     const failure = refusal === undefined ? attempt(() => failureOf(finish)) : undefined;
     const outcome: CallOutcome = finish.thrown
       ? refusal !== undefined
@@ -345,12 +347,15 @@ export class ServerLog implements CallLog {
         const secrets = this.secrets.with(secretArgumentValues(call.args));
         const text = secrets.redact(failure ?? "");
         const message = finish.thrown ? secrets.redact(errorMessage(finish.error)) : text;
+        // The summary and the inspected error can both stop before the root cause of a long chain;
+        // the whole message of a thrown error holds it, so it goes first unless the text has it.
+        const body = finish.thrown && !text.includes(message) ? `${message}\n${text}` : text;
         return `mcp-call-failed ${fields({
           ...subject,
           outcome,
           argKeys: (call.argKeys ?? []).join(","),
           error: summary(message),
-        })}\n${text}`;
+        })}\n${body}`;
       });
 
     if (!finish.thrown && attempt(() => isTimedOut(finish.result)) === true)

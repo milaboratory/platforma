@@ -365,10 +365,7 @@ describe("calls of one server", () => {
 
   test("served at the same time say how many were in flight", async () => {
     const release: (() => void)[] = [];
-    let allHeld = () => {};
-    const held = new Promise<void>((resolve) => {
-      allHeld = resolve;
-    });
+    const { promise: held, resolve: allHeld } = Promise.withResolvers<void>();
     const { connect, lines } = await startLogged({
       // Holds every call of `get_connection_status` until the test lets it go; the third one
       // to arrive tells the test that all are held.

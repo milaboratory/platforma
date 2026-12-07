@@ -55,6 +55,8 @@ describe("errorMessage", () => {
 
   test("takes the string cause of a computable's error for the error", () => {
     // What a computable makes of a string its body threw: the string has no message to take.
+    // Built here by name: the class is `ComputableError` of
+    // lib/node/computable/src/computable/computable.ts, a package this one does not depend on.
     const computable = Object.assign(
       new Error("Computable error: undefined", { cause: "join refused" }),
       { name: "ComputableError" },
@@ -90,9 +92,24 @@ describe("errorMessage", () => {
     for (let i = 1; i <= 5; i++) fits = new Error(`cause ${i}`, { cause: fits });
     expect(errorMessage(fits)).toBe("cause 5: cause 4: cause 3: cause 2: cause 1: cause 0");
 
+    // One message over is written whole: a note in its place would save nothing.
     const oneOver = new Error("cause 6", { cause: fits });
     expect(errorMessage(oneOver)).toBe(
-      "cause 6: cause 5: cause 4: cause 3: cause 2: [1 more cause]: cause 0",
+      "cause 6: cause 5: cause 4: cause 3: cause 2: cause 1: cause 0",
+    );
+
+    const twoOver = new Error("cause 7", { cause: oneOver });
+    expect(errorMessage(twoOver)).toBe(
+      "cause 7: cause 6: cause 5: cause 4: cause 3: [2 more causes]: cause 0",
+    );
+  });
+
+  test("reads at most a hundred errors of a chain", () => {
+    let endless = new Error("cause 000");
+    for (let i = 1; i <= 150; i++)
+      endless = new Error(`cause ${String(i).padStart(3, "0")}`, { cause: endless });
+    expect(errorMessage(endless)).toBe(
+      "cause 150: cause 149: cause 148: cause 147: cause 146: [94 more causes]: cause 051",
     );
   });
 
