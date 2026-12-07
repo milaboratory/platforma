@@ -5,8 +5,8 @@ self := import("@platforma-sdk/workflow-tengo:tpl")
 
 self.defineOutputs(["main"])
 
-// Wait for column.spec to be ready (data may still be computing)
-self.awaitState("column", "spec", "ResourceReady")
+// Wait for the ref and the spec of the column (data may still be computing)
+self.awaitState("column", "BQueryResultSingle")
 
 self.body(func(inputs) {
 	return {
