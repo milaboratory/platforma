@@ -487,11 +487,15 @@ describe("set_block_params", () => {
     const notObject = await refusedWith({
       kind: "refused",
       code: "data-not-object",
-      message: "The current data is an object; the new data must be an object too.",
+      message:
+        "The block's model built data that is not an object from these params; the current " +
+        "data is one.",
     });
     expect(notObject).toContain(
-      "The current data is an object; the new data must be an object too. Nothing was changed.",
+      "The block's model built data that is not an object from these params; the current data " +
+        "is one. Nothing was changed.",
     );
+    expect(notObject).toContain("Hint: Write the block's data with set_block_data instead");
   });
 
   test("a block on block API 1 gets the shared error before the middle layer is asked", async () => {

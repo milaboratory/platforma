@@ -29,7 +29,7 @@ import {
 } from "@milaboratories/pl-model-common";
 import { z } from "zod";
 import { clamp, isPlainObject } from "@milaboratories/helpers";
-import { ownValue } from "@milaboratories/pl-middle-layer";
+import { childPath, elementPath, ownValue } from "@milaboratories/pl-middle-layer";
 import {
   blockIdInput,
   columnIdFromAgent,
@@ -180,7 +180,7 @@ export function dedupeHandleSummaries(outputs: Record<string, unknown>): Record<
   const firstSeen = new Map<string, string>();
   const walk = (value: unknown, path: string): unknown => {
     if (typeof value !== "object" || value === null) return value;
-    if (Array.isArray(value)) return value.map((v, i) => walk(v, `${path}[${i}]`));
+    if (Array.isArray(value)) return value.map((v, i) => walk(v, elementPath(path, i)));
     const record: Record<string, unknown> = Object.fromEntries(Object.entries(value));
     const handle = record.handle;
     if ((record._type === "PTable" || record._type === "PFrame") && typeof handle === "string") {
@@ -190,23 +190,12 @@ export function dedupeHandleSummaries(outputs: Record<string, unknown>): Record<
       return record;
     }
     return Object.fromEntries(
-      Object.entries(record).map(([k, v]) => [k, walk(v, `${path}${propertyAccessor(k)}`)]),
+      Object.entries(record).map(([k, v]) => [k, walk(v, childPath(path, k))]),
     );
   };
   return Object.fromEntries(
-    Object.entries(outputs).map(([key, v]) => [
-      key,
-      walk(v, JS_IDENTIFIER.test(key) ? key : propertyAccessor(key)),
-    ]),
+    Object.entries(outputs).map(([key, v]) => [key, walk(v, childPath("", key))]),
   );
-}
-
-/** A name JavaScript accepts after a dot. */
-const JS_IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
-
-/** How JavaScript reads property `key`: `.key`, or `["key"]` for a key that is not a plain name. */
-function propertyAccessor(key: string): string {
-  return JS_IDENTIFIER.test(key) ? `.${key}` : `[${JSON.stringify(key)}]`;
 }
 
 /**

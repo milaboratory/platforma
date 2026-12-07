@@ -480,9 +480,11 @@ export function registerBlockParamsTools(server: ToolRegistrar, ctx: ToolContext
         "Refused, with nothing changed, when the block is not on the current block API, gives no " +
         "params, its data waits for a " +
         "migration, the block rejects the params, the new params change a part of the data that " +
-        "also holds other changes, or the new data would not give the params back; the error " +
-        "names the paths. set_block_data writes the data directly then. Refused too when the " +
-        "block's data was migrated meanwhile: read the params again and send them again. " +
+        "also holds other changes, the new data would not give the params back (the error " +
+        "names the paths), or the model builds data that is not an object from the params " +
+        "while the current data is one. set_block_data writes the data directly then. Refused " +
+        "too when the block's data was migrated meanwhile: read the params again and send them " +
+        "again. " +
         "Keys the kind accepts but its params leave out are written too and do not show in get_block_params " +
         "afterwards: file handles (from get_file_handles), per-sample values, resource " +
         "settings. Give files here when the kind accepts them; set_block_data only when it " +

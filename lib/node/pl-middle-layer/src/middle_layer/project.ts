@@ -54,7 +54,9 @@ import {
   projectFieldName,
   ProjectStatusFieldPattern,
   projectStatusFieldRegex,
+  ProjectStructureKey,
 } from "../model/project_model";
+import { allBlocks } from "../model/project_model_util";
 import {
   cachedDeserialize,
   notEmpty,
@@ -104,9 +106,9 @@ import canonicalize from "canonicalize";
 import type { ProjectOverviewLight } from "./project_overview_light";
 import { projectOverviewLight } from "./project_overview_light";
 import { applyProjectMigrations } from "../mutator/migration";
-import { blockParamsModel, storedBlockData } from "../model/block_params_model";
+import { requireBlockParamsModel, storedBlockData } from "../model/block_params_model";
 import {
-  setBlockParams,
+  setBlockParams as putParamsOntoBlock,
   type NewBlockParams,
   type SetBlockParamsResult,
 } from "../model/set_block_params";
@@ -386,12 +388,15 @@ export class Project {
   }
 
   /**
-   * Brings the project tree up to a write that has just committed.
+   * Brings the project tree up to the backend after a transaction of this project: a write that
+   * has just committed, or a write refused because the stored data had changed since the tree
+   * last saw it.
    *
-   * The write is already on the backend when this runs, so a project destroyed meanwhile (closed
-   * by its last holder, or deleted) must not turn it into a failure: a caller told it failed would
-   * retry it and apply it twice. `destroy` marks the project destroyed before it terminates the
-   * tree, so a refresh failing on a terminated tree always finds the mark set.
+   * What the transaction found or did is already on the backend when this runs, so a project
+   * destroyed meanwhile (closed by its last holder, or deleted) must not turn it into a failure: a
+   * caller told a write failed would retry it and apply it twice. `destroy` marks the project
+   * destroyed before it terminates the tree, so a refresh failing on a terminated tree always
+   * finds the mark set.
    */
   private async refreshAfterWrite(): Promise<void> {
     if (this.destroyed) return;
@@ -517,7 +522,7 @@ export class Project {
     // nothing on the backend.
     let initialStorage: string | undefined;
     if (ops.init !== undefined) {
-      const model = blockParamsModel(this.env.projectHelper, blockId, blockCfg);
+      const model = requireBlockParamsModel(this.env.projectHelper, blockId, blockCfg);
       if (!model.createsFromParams)
         throw new BlockInitParamsRejectedError(
           "this version of the block was built before blocks could be created from " +
@@ -888,15 +893,13 @@ export class Project {
    * data, which re-derives its args. A block whose model declares `applyParams` puts them on
    * itself; for any other block the data its model builds from the new params is merged into the
    * current data, so what the params do not drive (view state) stays. The new data must give the
-   * new params back; the stored data must still be at the version the new data was computed for
-   * when it is written. See `setBlockParams` of `model/set_block_params.ts`.
+   * new params back.
    *
    * The block's model runs outside the write transaction, on the block as the project tree holds
-   * it. A change of the block's data written in between, at the same data version, is
-   * overwritten: the last writer wins. The block pack needs no comparison in the transaction: a
-   * pack change that changes the data model migrates the data, so its version changes, and the
-   * transaction re-derives the args with the config of the pack it holds. After a
-   * `data-version-changed` refusal the project tree is refreshed, so a retry reads the new data.
+   * it; the write happens only while the stored data is still at the version the new data was
+   * computed for. What that check lets through, and why the block pack needs none, is told at
+   * `setBlockParams` of `model/set_block_params.ts`. After a `data-version-changed` refusal the
+   * project tree is refreshed, so a retry reads the new data.
    *
    * @returns written, or unchanged when the new data equals the current data (nothing is written
    *   then); or refused with a code and a message, nothing written
@@ -909,9 +912,9 @@ export class Project {
     ops: SetBlockParamsOps = {},
   ): Promise<SetBlockParamsResult> {
     const { config, storageJson } = await this.readBlock(blockId);
-    const result = await setBlockParams({
+    const result = await putParamsOntoBlock({
       blockId,
-      model: blockParamsModel(this.env.projectHelper, blockId, config),
+      model: requireBlockParamsModel(this.env.projectHelper, blockId, config),
       stored: storedBlockData(storageJson),
       params,
       check: ops.check,
@@ -955,7 +958,11 @@ export class Project {
   }> {
     const entry = this.projectTree.entry();
     const block = await Computable.make((c) => {
-      const bp = getBlockPackInfo(c.accessor(entry).node(), blockId);
+      const prj = c.accessor(entry).node();
+      // Checked first: reading the fields of a block the project does not have fails.
+      const structure = notEmpty(prj.getKeyValueAsJson<ProjectStructure>(ProjectStructureKey));
+      if (![...allBlocks(structure)].some((b) => b.id === blockId)) return undefined;
+      const bp = getBlockPackInfo(prj, blockId);
       if (bp === undefined) return undefined;
       return {
         config: bp.cfg,

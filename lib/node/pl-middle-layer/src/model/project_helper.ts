@@ -436,22 +436,17 @@ export class ProjectHelper {
 
     // A model built before this callback existed has no entry for it. Falling back to the
     // params-less initializer is not an option: it would produce a default-configured block
-    // that looks like a successful apply, so the block the user gets would silently differ
-    // from the one the template describes. Nor could its params be used as written — they name
-    // the blocks of the project the template came from, and only this callback knows which of
-    // the values in there are references at all.
+    // that looks as if the params were applied. Nor could the params be used as written — they
+    // may name the blocks of another project, and only this callback knows which of the values
+    // in there are references at all.
     //
-    // The message offers the two actions available to whoever applied the file. The
-    // second one is the reason this branch is reachable at all: kind resolution only
-    // ever returns a block that declares a kind, and such a block is new enough to
-    // support this — but an entry may pin an exact block version instead, bypassing
-    // resolution, and that pin can name anything ever published.
+    // Every caller checks `createsFromParams` of the block's params model first and words the
+    // refusal for its own situation, so this is a fallback that names no way out.
     if (callback === undefined) {
       return {
         error: new Error(
-          "This version of the block cannot be created from a template. Use a newer " +
-            "version of the block, or remove the pinned block version from the template " +
-            "entry so a supported one is chosen automatically.",
+          "This version of the block cannot be created from params: its model was built " +
+            "before blocks could be.",
         ),
       };
     }

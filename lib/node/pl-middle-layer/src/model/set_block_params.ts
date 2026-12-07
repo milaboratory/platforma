@@ -268,12 +268,16 @@ function appliedParams(
   return { kind: "data", data: next.value };
 }
 
-/** Nothing when `current` is no object or `next` is one too; otherwise the refusal. */
+/**
+ * Nothing when `current` is no object or `next`, the data the block's model built from the new
+ * params, is one too; otherwise the refusal.
+ */
 function staysObject(current: unknown, next: VersionedBlockData): BlockParamsRefusal | undefined {
   if (!isPlainObject(current) || isPlainObject(next.data)) return undefined;
   return refuse(
     "data-not-object",
-    "The current data is an object; the new data must be an object too.",
+    "The block's model built data that is not an object from these params; the current data " +
+      "is one.",
   );
 }
 
@@ -296,10 +300,9 @@ function givesParamsBack(
       "The block's model could not derive params from the new data: " +
         `${(wanted.error ?? got.error)?.message}.`,
     );
-  if (isDeepStrictEqual(wanted.value, got.value)) return undefined;
   const paths: string[] = [];
   forEachDifference(wanted.value, got.value, (path) => paths.push(path));
-  return differ(paths);
+  return paths.length === 0 ? undefined : differ(paths);
 }
 
 function refuse(code: BlockParamsRefusalCode, message: string): BlockParamsRefusal {

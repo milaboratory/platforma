@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { isPlainObject } from "@milaboratories/helpers";
-import { childPath, ownValue } from "./value_paths";
+import { childPath, namedPath, ownValue } from "./value_paths";
 
 /** The outcome of {@link mergeThreeWay}. */
 export type MergeOutcome = {
@@ -53,7 +53,7 @@ function mergeAt(path: string, base: Slot, theirs: Slot, ours: Slot, conflicts: 
     if (b !== undefined && t !== undefined && o !== undefined)
       return mergeById(path, b, t, o, conflicts);
   }
-  conflicts.push(path === "" ? "(root)" : path);
+  conflicts.push(namedPath(path));
   return ours;
 }
 

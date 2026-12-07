@@ -12,7 +12,7 @@ export type {
   SetBlockParamsResult,
 } from "./set_block_params";
 // The paths the params write names, in the one form the tools that report changed paths use too.
-export { childPath, forEachDifference, ownValue } from "./value_paths";
+export { childPath, elementPath, forEachDifference, namedPath, ownValue } from "./value_paths";
 
 export {
   ProjectMetaKey,

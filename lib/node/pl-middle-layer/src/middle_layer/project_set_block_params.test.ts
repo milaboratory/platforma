@@ -51,6 +51,30 @@ async function storedData(project: Project, blockId: BlockId): Promise<StoredBlo
   return storedBlockData(storageJson);
 }
 
+/**
+ * What `run` gives, and how many times it refreshed the project tree; a refresh inside
+ * {@link withoutTreeRefresh} does not count. The tree also polls the backend on its own, which is
+ * no call of `refreshState`.
+ */
+async function countingTreeRefreshes<T>(
+  project: Project,
+  run: () => Promise<T>,
+): Promise<{ value: T; refreshes: number }> {
+  const tree = project["projectTree"];
+  const refresh = tree.refreshState;
+  let refreshes = 0;
+  tree.refreshState = async () => {
+    refreshes++;
+    await refresh.call(tree);
+  };
+  try {
+    const value = await run();
+    return { value, refreshes };
+  } finally {
+    tree.refreshState = refresh;
+  }
+}
+
 /** Runs `write` with the project tree not refreshed after it; puts the refresh back after. */
 async function withoutTreeRefresh(project: Project, write: () => Promise<void>): Promise<void> {
   const tree = project["projectTree"];
@@ -111,19 +135,23 @@ test("data whose version moved between the read and the write is refused; nothin
     // write transaction, with the tree left as it was, so only the transaction sees it.
     const moved = JSON.stringify({ ...storage, __dataVersion: "v4" });
 
-    const result = await project.setBlockParams(
-      blockId,
-      { params: { numbers: [7] } },
-      {
-        check: () => withoutTreeRefresh(project, () => project.setBlockStorageRaw(blockId, moved)),
-      },
+    const { value: result, refreshes } = await countingTreeRefreshes(project, () =>
+      project.setBlockParams(
+        blockId,
+        { params: { numbers: [7] } },
+        {
+          check: () =>
+            withoutTreeRefresh(project, () => project.setBlockStorageRaw(blockId, moved)),
+        },
+      ),
     );
 
     expect(result).toMatchObject({ kind: "refused", code: "data-version-changed" });
     if (result.kind !== "refused") throw new Error("The write was not refused");
     expect(result.message).toContain("from version v3 to v4");
-    // Nothing was written over the moved storage, and the refusal refreshed the tree, so a retry
-    // reads the new version.
+    // The refusal refreshed the tree, so a retry reads the new version.
+    expect(refreshes).toBe(1);
+    // Nothing was written over the moved storage.
     expect(await storedData(project, blockId)).toEqual({
       dataVersion: "v4",
       data: { numbers: [1, 2], labels: [], description: "" },

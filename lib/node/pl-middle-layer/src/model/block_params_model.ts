@@ -118,12 +118,13 @@ export interface BlockParamsModel extends BlockParamsCapabilities {
 const NO_BLOCK_IDS: ReadonlyMap<string, string> = new Map();
 
 /**
- * The {@link BlockParamsModel} of block `blockId` with model `config`.
+ * The {@link BlockParamsModel} of block `blockId` with model `config`; throws where
+ * {@link blockParamsModelOf} gives `undefined`.
  *
  * @throws {ModelAPIVersionMismatchError} when the block is not on BlockModelV3: such a model has
  *   no storage facade and no params
  */
-export function blockParamsModel(
+export function requireBlockParamsModel(
   helper: ProjectHelper,
   blockId: string,
   config: BlockConfig,

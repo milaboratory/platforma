@@ -397,7 +397,9 @@ describe("setBlockParams with applyParams", () => {
     expect(refusal(result)).toEqual({
       kind: "refused",
       code: "data-not-object",
-      message: "The current data is an object; the new data must be an object too.",
+      message:
+        "The block's model built data that is not an object from these params; the current " +
+        "data is one.",
     });
     expect(writes).toEqual([]);
   });

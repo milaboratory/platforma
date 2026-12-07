@@ -17,7 +17,7 @@ import * as fsp from "node:fs/promises";
 import * as path from "node:path";
 import { z } from "zod";
 import { clamp, isPlainObject, trimChars } from "@milaboratories/helpers";
-import { childPath } from "@milaboratories/pl-middle-layer";
+import { childPath, elementPath, namedPath } from "@milaboratories/pl-middle-layer";
 import { projectIdInput } from "./ids";
 import { isImportHandle } from "./imports";
 import { expressionTimeoutText, safeEval, SandboxError, TIMEOUT } from "./sandbox";
@@ -554,8 +554,8 @@ export type FoundHandle = { path: string; handle: ImportFileHandle };
 export function importHandlesIn(value: unknown): FoundHandle[] {
   const found: FoundHandle[] = [];
   const walk = (v: unknown, p: string) => {
-    if (isImportHandle(v)) found.push({ path: p || "(root)", handle: v });
-    else if (Array.isArray(v)) v.forEach((item, i) => walk(item, `${p}[${i}]`));
+    if (isImportHandle(v)) found.push({ path: namedPath(p), handle: v });
+    else if (Array.isArray(v)) v.forEach((item, i) => walk(item, elementPath(p, i)));
     else if (isPlainObject(v))
       for (const [k, item] of Object.entries(v)) walk(item, childPath(p, k));
   };
