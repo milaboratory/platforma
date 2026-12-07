@@ -1,6 +1,7 @@
 import { Pl } from "@milaboratories/pl-middle-layer";
 import { tplTest } from "@platforma-sdk/test";
 import dedent from "dedent";
+import { TEST_TIMEOUT } from "../../timeouts";
 
 const tsv = dedent`
   a	b
@@ -73,5 +74,5 @@ tplTest.concurrent.for([
   // run to completion, twice over in 'add' mode. The budget is set above that so a slow
   // run reports whatever the command actually did; at 15s, and then at 60s, every such
   // case came back as a bare timeout and hid its own error.
-  300_000,
+  20 * TEST_TIMEOUT,
 );

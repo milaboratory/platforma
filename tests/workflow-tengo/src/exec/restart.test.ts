@@ -13,6 +13,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
 import type { PlTreeNodeAccessor } from "@milaboratories/pl-tree";
+import { TEST_TIMEOUT } from "../timeouts";
 
 type Attempt = {
   attempt: number;
@@ -171,7 +172,7 @@ tplTest.skipIf(WORK_ROOT === undefined)(
     expect(r.out).toBe("first\n");
     expect(r.attempts).toEqual([{ attempt: 0, plan: "root", result: "success", exitCode: 0 }]);
   },
-  120_000,
+  8 * TEST_TIMEOUT,
 );
 
 tplTest.skipIf(WORK_ROOT === undefined)(
@@ -186,7 +187,7 @@ tplTest.skipIf(WORK_ROOT === undefined)(
       { attempt: 1, plan: "root", result: "success", exitCode: 0 },
     ]);
   },
-  120_000,
+  8 * TEST_TIMEOUT,
 );
 
 // Only a lost working directory restarts. A saved file gone from a directory that is still there
@@ -205,7 +206,7 @@ tplTest.skipIf(WORK_ROOT === undefined)(
     expect((r.out as Error).message).toContain("not found");
     expect((r.out as Error).message).not.toContain("restarted");
   },
-  120_000,
+  8 * TEST_TIMEOUT,
 );
 
 tplTest.skipIf(WORK_ROOT === undefined)(
@@ -221,7 +222,7 @@ tplTest.skipIf(WORK_ROOT === undefined)(
       "#0 root workdirMissing (restart 0) → infrastructure attempt limit reached",
     );
   },
-  120_000,
+  8 * TEST_TIMEOUT,
 );
 
 // Review finding M1: a workdir processor reads the directory through a save of its own, before the
@@ -241,7 +242,7 @@ tplTest.skipIf(WORK_ROOT === undefined).for([{ lost: false }, { lost: true }])(
       lost ? ["workdirMissing", "success"] : ["success"],
     );
   },
-  120_000,
+  8 * TEST_TIMEOUT,
 );
 
 // A restart of a fallback attempt: the same plan, the restart writes attempt<K> of the collection
@@ -271,7 +272,7 @@ tplTest.skipIf(WORK_ROOT === undefined)(
     });
     expect(r.collection?.streamHash).toBe(sha256("restarted\n"));
   },
-  120_000,
+  8 * TEST_TIMEOUT,
 );
 
 tplTest.skipIf(WORK_ROOT === undefined)(
@@ -290,7 +291,7 @@ tplTest.skipIf(WORK_ROOT === undefined)(
       "#1 h1 workdirMissing (restart 1) → infrastructure attempt limit reached",
     );
   },
-  120_000,
+  8 * TEST_TIMEOUT,
 );
 
 // Review finding M2: a job starting on a collection that holds an earlier job's attempts.

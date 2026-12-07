@@ -1,10 +1,10 @@
 import { Annotation, type DriverKit, Pl, stringifyJson } from "@milaboratories/pl-middle-layer";
 import { awaitStableState, tplTest } from "@platforma-sdk/test";
 import * as env from "../env";
-import { getLongTestTimeout } from "@milaboratories/test-helpers";
+import { TEST_TIMEOUT } from "../timeouts";
 import { vi } from "vitest";
 
-const TIMEOUT = getLongTestTimeout(40_000);
+const TIMEOUT = 5 * TEST_TIMEOUT;
 
 vi.setConfig({
   testTimeout: TIMEOUT,

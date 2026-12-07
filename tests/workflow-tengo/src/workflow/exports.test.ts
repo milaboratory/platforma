@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 import { awaitStableState, tplTest } from "@platforma-sdk/test";
+import { TEST_TIMEOUT } from "../timeouts";
 
 tplTest.concurrent(
   "resolve: should return resolved export",
@@ -93,7 +94,7 @@ tplTest.concurrent(
       { a: "a", b: "b" },
       { blockId: "serialized-producer" },
     );
-    const ctx = await awaitStableState(producer.context(), 60_000);
+    const ctx = await awaitStableState(producer.context(), TEST_TIMEOUT);
     const id = JSON.stringify({ __isRef: true, blockId: "serialized-producer", name: "e1" });
     const consumer = await helper.renderWorkflow(
       "workflow.bundle-serialized",
@@ -104,13 +105,13 @@ tplTest.concurrent(
     expect(
       await awaitStableState(
         consumer.output("kind", (a) => a?.getDataAsJson()),
-        60_000,
+        TEST_TIMEOUT,
       ),
     ).eq("Json");
     expect(
       await awaitStableState(
         consumer.output("data", (a) => a?.getDataAsJson()),
-        60_000,
+        TEST_TIMEOUT,
       ),
     ).toStrictEqual(["a", "b"]);
   },

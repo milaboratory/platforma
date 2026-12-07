@@ -3,10 +3,10 @@ import { Pl } from "@milaboratories/pl-middle-layer";
 import { tplTest } from "@platforma-sdk/test";
 import path from "path";
 import * as env from "../env";
-import { getLongTestTimeout } from "@milaboratories/test-helpers";
+import { TEST_TIMEOUT } from "../timeouts";
 import { vi } from "vitest";
 
-const TIMEOUT = getLongTestTimeout(60_000);
+const TIMEOUT = 5 * TEST_TIMEOUT;
 
 vi.setConfig({
   testTimeout: TIMEOUT,

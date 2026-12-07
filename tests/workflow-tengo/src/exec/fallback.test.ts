@@ -4,6 +4,7 @@
 import { Pl } from "@milaboratories/pl-middle-layer";
 import { tplTest } from "@platforma-sdk/test";
 import { randomUUID } from "node:crypto";
+import { TEST_TIMEOUT } from "../timeouts";
 
 type Attempt = {
   attempt: number;
@@ -56,7 +57,7 @@ tplTest.concurrent.for([{ forceSaveV1: false }, { forceSaveV1: true }])(
       { attempt: 1, plan: "ok", result: "success", exitCode: 0 },
     ]);
   },
-  120_000,
+  8 * TEST_TIMEOUT,
 );
 
 // messageMatch end to end: the root exits 1, its output matches, the handler runs
@@ -85,7 +86,7 @@ tplTest.concurrent(
       ["ok", "success", 0],
     ]);
   },
-  120_000,
+  8 * TEST_TIMEOUT,
 );
 
 // A backend without RunCommand v3 (the seam stands in for it) sees no failure: a GPU plan gives
@@ -116,7 +117,7 @@ tplTest.concurrent.for([
       .awaitStableValue();
     expect(attempts).toEqual([{ attempt: 0, plan, result: "success" }]);
   },
-  120_000,
+  8 * TEST_TIMEOUT,
 );
 
 // A backend with RunCommand v3 that does not report OOM (the seam stands in for it): an OOM would
@@ -164,7 +165,7 @@ tplTest.concurrent.for([
         .awaitStableValue(),
     ).toEqual(attempts);
   },
-  120_000,
+  8 * TEST_TIMEOUT,
 );
 
 // A handler in a queue without RunCommand v3 (the seam stands in for it): the exec runs without
@@ -188,7 +189,7 @@ tplTest.concurrent(
         "#0 root fail SoftwareError (exit 2) → no fallback for this failure",
       );
   },
-  120_000,
+  8 * TEST_TIMEOUT,
 );
 
 tplTest.concurrent(
@@ -212,7 +213,7 @@ tplTest.concurrent(
     expect(msg).toMatch(/Attempts \(1, backend cap \d+\):/);
     expect(msg).toContain("#0 root fail SoftwareError (exit 1) → no fallback for this failure");
   },
-  120_000,
+  8 * TEST_TIMEOUT,
 );
 
 tplTest.concurrent(
@@ -239,7 +240,7 @@ tplTest.concurrent(
       ]);
     }
   },
-  120_000,
+  8 * TEST_TIMEOUT,
 );
 
 // The local backend has no GPU execution: a GPU request finishes as GPUMissed with
@@ -266,7 +267,7 @@ tplTest.concurrent(
       { attempt: 1, plan: "cpuOnly", result: "success", exitCode: 0 },
     ]);
   },
-  120_000,
+  8 * TEST_TIMEOUT,
 );
 
 tplTest.concurrent.for([
@@ -313,7 +314,7 @@ tplTest.concurrent(
     expect(out.message).toContain(`Attempts (${cap}, backend cap ${cap}):`);
     expect(out.message).toMatch(/→ backend attempt limit reached/);
   },
-  180_000,
+  12 * TEST_TIMEOUT,
 );
 
 tplTest.concurrent(
@@ -332,7 +333,7 @@ tplTest.concurrent(
     );
   },
   // two execs: on Kubernetes each one is a pod to schedule
-  120_000,
+  8 * TEST_TIMEOUT,
 );
 
 // Review 2 M1, review 3 T1/T2: a saved file the software never wrote. It is that file's error,
@@ -391,7 +392,7 @@ tplTest.concurrent.for(partialSaveCases)(
       }
     }
   },
-  300_000,
+  20 * TEST_TIMEOUT,
 );
 
 // Review 2, m4: a file set matching a file named workdir, the key WorkdirSave v3 reserves
@@ -420,7 +421,7 @@ tplTest.concurrent(
     expect(set?.workdir).toMatch(/^Blob/);
     expect(set?.other).toMatch(/^Blob/);
   },
-  120_000,
+  8 * TEST_TIMEOUT,
 );
 
 // Review 3, T6: nested handlers succeeding two levels deep. Plan keys are per policy, so entries
@@ -449,7 +450,7 @@ tplTest.concurrent(
       [2, "SoftwareError[0]", "success"],
     ]);
   },
-  180_000,
+  12 * TEST_TIMEOUT,
 );
 
 // Review 4, m2: getAttempts() follows the save, also without WorkdirSave v3
@@ -468,7 +469,7 @@ tplTest.concurrent.for([{ forceSaveV1: false }, { forceSaveV1: true }])(
     expect(out).toBeInstanceOf(Error);
     expect((out as Error).message).toContain("the processor failed on purpose");
   },
-  120_000,
+  8 * TEST_TIMEOUT,
 );
 
 // Review 4, m6: saveFileSetContent() saves the set under its name
@@ -501,5 +502,5 @@ tplTest.concurrent(
     const out = await result.computeOutput("out", (a) => a?.getDataAsString()).awaitStableValue();
     expect(Number(out?.trim())).toBe(96 * 1024 * 1024);
   },
-  120_000,
+  8 * TEST_TIMEOUT,
 );

@@ -4,11 +4,11 @@ import { awaitStableState } from "@platforma-sdk/test";
 import type { SimpleTreeHelper } from "./extended_tpl_test";
 import { assertJson, assertResource, eTplTest } from "./extended_tpl_test";
 import { expect } from "vitest";
-import { getLongTestTimeout } from "@milaboratories/test-helpers";
+import { TEST_TIMEOUT } from "../timeouts";
 import { vi } from "vitest";
 import type { PlTreeEntry } from "@milaboratories/pl-tree";
 
-const TIMEOUT = getLongTestTimeout(30_000);
+const TIMEOUT = 5 * TEST_TIMEOUT;
 
 vi.setConfig({
   testTimeout: TIMEOUT,

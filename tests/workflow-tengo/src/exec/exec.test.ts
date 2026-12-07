@@ -2,6 +2,7 @@
 import { Pl } from "@milaboratories/pl-middle-layer";
 import { tplTest } from "@platforma-sdk/test";
 import * as env from "../env";
+import { TEST_TIMEOUT } from "../timeouts";
 
 /*
  * Checks, that default limits are applied based
@@ -52,7 +53,7 @@ tplTest.concurrent.for([
   { queue: "light", defaultCpuCores: 1, defaultRamBytes: 512 * 1024 * 1024 },
 ])(
   "queue-default-limits ($queue)",
-  { timeout: 180_000 },
+  { timeout: 12 * TEST_TIMEOUT },
   async ({ queue, defaultCpuCores, defaultRamBytes }, { helper, expect }) => {
     const result = await helper.renderTemplate(
       false,
@@ -114,7 +115,7 @@ tplTest.concurrent.for([{ gpuMemory: "16GiB" }])(
 // asks for hundreds of gigabytes would start failing on whichever runner happens to be smaller.
 tplTest.concurrent.for([{ scratchFreeSpace: "1GiB", expectedGiB: env.expectedScratchGiB(1) }])(
   "scratch-space (scratchFreeSpace=$scratchFreeSpace)",
-  { timeout: 60_000 },
+  { timeout: 4 * TEST_TIMEOUT },
   async ({ scratchFreeSpace, expectedGiB }, { helper, pl, expect, skip }) => {
     if (!pl.hasCapability("scratchSpace:v1")) {
       skip("deployment has no scratch storage (pl started without --has-scratch-space)");
@@ -162,7 +163,7 @@ tplTest.concurrent.for([
   { withFallback: false, expectedGiB: env.expectedScratchGiB(2) },
 ])(
   "scratch-formula (withFallback=$withFallback)",
-  { timeout: 60_000 },
+  { timeout: 4 * TEST_TIMEOUT },
   async ({ withFallback, expectedGiB }, { helper, pl, expect, skip }) => {
     if (!pl.hasCapability("scratchSpace:v1")) {
       skip("deployment has no scratch storage (pl started without --has-scratch-space)");

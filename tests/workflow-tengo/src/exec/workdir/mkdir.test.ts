@@ -1,4 +1,5 @@
 import { tplTest } from "@platforma-sdk/test";
+import { TEST_TIMEOUT } from "../../timeouts";
 
 /**
  * MILAB-6460: exec/workdir builder mkDir must create real nested directories,
@@ -38,5 +39,5 @@ tplTest.concurrent(
   // A Kubernetes deploy runs the command as its own Job, and a pod scheduled plus an
   // image pulled costs far more than the 15s default. At that budget the case came back
   // as a bare timeout and hid whatever the command actually printed.
-  300_000,
+  20 * TEST_TIMEOUT,
 );

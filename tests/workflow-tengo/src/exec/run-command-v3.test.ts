@@ -3,6 +3,7 @@
 import { Pl } from "@milaboratories/pl-middle-layer";
 import { tplTest } from "@platforma-sdk/test";
 import { randomUUID } from "node:crypto";
+import { TEST_TIMEOUT } from "../timeouts";
 
 type Outcome = {
   result: string;
@@ -53,7 +54,7 @@ tplTest.concurrent(
     expect(wd?.error).toBe(false);
     expect(wd?.files).toContain("stderr.txt");
   },
-  60_000,
+  4 * TEST_TIMEOUT,
 );
 
 tplTest.concurrent(
@@ -70,7 +71,7 @@ tplTest.concurrent(
     expect(error).toBeInstanceOf(Error);
     if (process.env.DUMP_ERR) console.log("AC1.2 ERROR", (error as Error).message);
   },
-  60_000,
+  4 * TEST_TIMEOUT,
 );
 
 tplTest.concurrent(
@@ -98,5 +99,5 @@ tplTest.concurrent(
       expect(outcome?.lastLogLines[outcome.lastLogLines.length - 1]).toMatch(/^9999 x+$/);
     }
   },
-  120_000,
+  8 * TEST_TIMEOUT,
 );

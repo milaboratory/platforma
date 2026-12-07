@@ -3,7 +3,7 @@ import type { TestRenderResults, TplTestHelpers } from "@platforma-sdk/test";
 import { tplTest } from "@platforma-sdk/test";
 import type { ExpectStatic } from "vitest";
 import { randomUUID } from "node:crypto";
-import { getLongTestTimeout } from "@milaboratories/test-helpers";
+import { TEST_TIMEOUT } from "../timeouts";
 
 /**
  * A failed computation must keep its inputs, so a retry re-runs only the step that
@@ -82,7 +82,7 @@ tplTest(
       errorFragment: "stage2 died on purpose",
     });
   },
-  getLongTestTimeout(60_000),
+  5 * TEST_TIMEOUT,
 );
 
 tplTest(
@@ -93,7 +93,7 @@ tplTest(
       errorFragment: "stage2 died on purpose",
     });
   },
-  getLongTestTimeout(60_000),
+  5 * TEST_TIMEOUT,
 );
 
 tplTest(
@@ -104,5 +104,5 @@ tplTest(
       errorFragment: "intermediate template failed on purpose",
     });
   },
-  getLongTestTimeout(60_000),
+  5 * TEST_TIMEOUT,
 );

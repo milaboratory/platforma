@@ -1,7 +1,7 @@
 import type { PUniversalColumnSpec } from "@milaboratories/pl-middle-layer";
 import { Annotation } from "@milaboratories/pl-middle-layer";
 import { assertBlob, assertResource, eTplTest } from "./extended_tpl_test";
-import { getLongTestTimeout } from "@milaboratories/test-helpers";
+import { TEST_TIMEOUT } from "../timeouts";
 import { vi } from "vitest";
 import {
   createJsonData,
@@ -15,7 +15,7 @@ import {
   xsvSettingsIsolation,
 } from "./proc_batch_common";
 
-vi.setConfig({ testTimeout: getLongTestTimeout(60_000) });
+vi.setConfig({ testTimeout: 5 * TEST_TIMEOUT });
 
 const secondaryPrimarySpec: PUniversalColumnSpec = {
   kind: "PColumn",

@@ -1,6 +1,7 @@
 import type { PlTransaction } from "@milaboratories/pl-middle-layer";
 import { Pl } from "@milaboratories/pl-middle-layer";
 import { tplTest } from "@platforma-sdk/test";
+import { TEST_TIMEOUT } from "../timeouts";
 
 /** The test should:
  * - run monetization with a fake product key
@@ -27,7 +28,7 @@ tplTest.concurrent(
   },
 );
 
-// Flaky on the k8s backend: it times out at 15s on all three tries, while the other test of this file passes.
+// Flaky on the k8s backend: it timed out at 15s on all three tries, while the other test of this file passed.
 tplTest.concurrent.skip(
   "should run dry-run monetization and return info with remaining runs",
   async ({ helper, expect }) => {
@@ -67,4 +68,5 @@ tplTest.concurrent.skip(
       },
     });
   },
+  4 * TEST_TIMEOUT,
 );
