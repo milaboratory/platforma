@@ -3,7 +3,7 @@ import { configDefaults, defineConfig } from "vitest/config";
 
 // The 10k-file workdir test makes the backend workflow controller busy for
 // about a minute. The controller runs one template at a time, so in this time
-// the templates of all other tests wait, and tests with a short budget fail on
+// the templates of all other tests wait, and tests with a 15s budget fail on
 // timeouts. This test must not run at the same time as other test files: its
 // project has a higher groupOrder, so it starts only after all other files end.
 const ISOLATED_TESTS = ["src/exec/large-workdir.test.ts"];
@@ -13,7 +13,7 @@ export default defineConfig(
     test: {
       pool: "forks",
       setupFiles: ["./vitest/setup.worker-jitter.ts"],
-      testTimeout: 60_000,
+      testTimeout: 15000,
       maxConcurrency: 1,
       // PL_TEST_MAX_WORKERS lets a CI backend with spare job capacity run more
       // test files at once; 2 when unset.

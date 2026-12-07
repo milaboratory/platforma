@@ -5,7 +5,7 @@ import { assertBlob, assertResource, eTplTest } from "./extended_tpl_test";
 import { getLongTestTimeout } from "@milaboratories/test-helpers";
 import { vi } from "vitest";
 
-const TIMEOUT = getLongTestTimeout(60_000);
+const TIMEOUT = getLongTestTimeout(30_000);
 
 vi.setConfig({
   testTimeout: TIMEOUT,
