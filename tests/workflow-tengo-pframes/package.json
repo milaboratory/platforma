@@ -1,0 +1,37 @@
+{
+  "name": "@platforma-sdk/workflow-tengo-pframes-tests",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Tests of the pframes Tengo SDK library",
+  "type": "module",
+  "scripts": {
+    "build": "shx rm -rf dist && pl-tengo build",
+    "test": "vitest run --coverage",
+    "fmt": "ts-builder format"
+  },
+  "dependencies": {
+    "@platforma-open/milaboratories.software-test-utils": "catalog:",
+    "@platforma-sdk/workflow-tengo": "workspace:*"
+  },
+  "devDependencies": {
+    "@milaboratories/build-configs": "workspace:*",
+    "@milaboratories/computable": "workspace:*",
+    "@milaboratories/helpers": "workspace:*",
+    "@milaboratories/pf-spec-driver": "workspace:*",
+    "@milaboratories/pl-drivers": "workspace:*",
+    "@milaboratories/pl-middle-layer": "workspace:*",
+    "@milaboratories/pl-model-common": "workspace:*",
+    "@milaboratories/pl-tree": "workspace:*",
+    "@milaboratories/test-helpers": "workspace:*",
+    "@milaboratories/ts-builder": "workspace:*",
+    "@milaboratories/ts-configs": "workspace:*",
+    "@milaboratories/ts-helpers": "workspace:*",
+    "@platforma-sdk/tengo-builder": "workspace:*",
+    "@platforma-sdk/test": "workspace:*",
+    "@types/node": "catalog:",
+    "@vitest/coverage-istanbul": "catalog:",
+    "dedent": "catalog:",
+    "shx": "catalog:",
+    "vitest": "catalog:"
+  }
+}

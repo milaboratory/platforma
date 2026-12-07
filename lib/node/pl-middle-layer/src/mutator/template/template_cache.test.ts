@@ -2,6 +2,7 @@ import {
   ensureSignedResourceIdNotNull,
   field,
   isNotNullSignedResourceId,
+  parseSignedResourceId,
   poll,
   TestHelpers,
   toGlobalResourceId,
@@ -21,6 +22,7 @@ import {
   dropTemplateCache,
   flattenTemplateTree,
   getOrCreateTemplateCache,
+  installTemplateOnBackend,
   loadTemplateCached,
   runGc,
   TemplateCacheType,
@@ -203,6 +205,27 @@ describe("cacheBlockPackTemplate", () => {
     });
   }, 15000);
 
+  test("drops a failed backend install so the client falls back", async (ctx) => {
+    await TestHelpers.withTempRoot(async (pl) => {
+      if (!pl.hasCapability("templateInstall:v1")) ctx.skip();
+      const testCache = await createTestCacheInTx(pl);
+      const sha256 = "0".repeat(64);
+
+      const installed = await installTemplateOnBackend(pl, testCache, {
+        type: "registry-pack",
+        url: "https://untrusted.invalid/main.plj.gz",
+        sha256,
+      });
+      expect(installed).toBeUndefined();
+
+      const installKept = await pl.withReadTx("check", (tx) =>
+        tx.fieldExists(field(testCache, `install_${sha256}`)),
+      );
+      expect(installKept).toBe(false);
+    });
+    // Above the 60 s install timeout, for a backend slow to refuse the import.
+  }, 70_000);
+
   test("returns already-cached spec unchanged", async () => {
     await TestHelpers.withTempRoot(async (pl) => {
       const testCache = await createTestCacheInTx(pl);
@@ -257,7 +280,9 @@ describe("template cache produces equivalent resources", () => {
       // Either one points to the other, or both point to a common original.
       const resolvedCached = isNotNullSignedResourceId(cachedOriginal) ? cachedOriginal : cachedId;
       const resolvedLegacy = isNotNullSignedResourceId(legacyOriginal) ? legacyOriginal : legacyId;
-      expect(resolvedCached).toBe(resolvedLegacy);
+      expect(parseSignedResourceId(resolvedCached).globalId).toBe(
+        parseSignedResourceId(resolvedLegacy).globalId,
+      );
     });
   }, 30000);
 });

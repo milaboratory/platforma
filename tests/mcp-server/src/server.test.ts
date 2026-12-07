@@ -22,7 +22,7 @@ test("lists ping tool", { timeout: 30_000 }, async () => {
     const { tools } = await client.listTools();
     const ping = tools.find((t) => t.name === "ping");
     expect(ping).toBeDefined();
-    expect(ping!.description).toBe("Health check");
+    expect(ping!.title).toBe("Ping");
   });
 });
 

@@ -1,5 +1,113 @@
 # @milaboratories/pl-tree
 
+## 1.18.16
+
+### Patch Changes
+
+- @milaboratories/pl-client@3.28.5
+- @milaboratories/pl-errors@1.5.3
+
+## 1.18.15
+
+### Patch Changes
+
+- Updated dependencies [6ed24dc]
+  - @milaboratories/pl-client@3.28.4
+  - @milaboratories/pl-errors@1.5.2
+
+## 1.18.14
+
+### Patch Changes
+
+- Updated dependencies [337792c]
+  - @milaboratories/pl-client@3.28.3
+  - @milaboratories/computable@2.9.10
+  - @milaboratories/pl-errors@1.5.1
+  - @milaboratories/ts-helpers@1.9.1
+
+## 1.18.13
+
+### Patch Changes
+
+- Updated dependencies [d71bf58]
+  - @milaboratories/pl-errors@1.5.0
+
+## 1.18.12
+
+### Patch Changes
+
+- @milaboratories/pl-client@3.28.2
+- @milaboratories/pl-errors@1.4.73
+
+## 1.18.11
+
+### Patch Changes
+
+- @milaboratories/pl-client@3.28.1
+- @milaboratories/pl-errors@1.4.72
+
+## 1.18.10
+
+### Patch Changes
+
+- Updated dependencies [2bcfded]
+  - @milaboratories/pl-client@3.28.0
+  - @milaboratories/pl-errors@1.4.71
+
+## 1.18.9
+
+### Patch Changes
+
+- @milaboratories/pl-client@3.27.2
+- @milaboratories/pl-errors@1.4.70
+
+## 1.18.8
+
+### Patch Changes
+
+- @milaboratories/pl-client@3.27.1
+- @milaboratories/pl-errors@1.4.69
+
+## 1.18.7
+
+### Patch Changes
+
+- Updated dependencies [30071dc]
+  - @milaboratories/pl-client@3.27.0
+  - @milaboratories/pl-errors@1.4.68
+
+## 1.18.6
+
+### Patch Changes
+
+- Updated dependencies [c1869c8]
+  - @milaboratories/pl-client@3.26.1
+  - @milaboratories/pl-errors@1.4.67
+
+## 1.18.5
+
+### Patch Changes
+
+- Updated dependencies [8cc6580]
+  - @milaboratories/pl-client@3.26.0
+  - @milaboratories/pl-errors@1.4.66
+
+## 1.18.4
+
+### Patch Changes
+
+- Updated dependencies [fda52f0]
+  - @milaboratories/pl-client@3.25.0
+  - @milaboratories/pl-errors@1.4.65
+
+## 1.18.3
+
+### Patch Changes
+
+- Updated dependencies [41cdddf]
+  - @milaboratories/pl-client@3.24.0
+  - @milaboratories/pl-errors@1.4.64
+
 ## 1.18.2
 
 ### Patch Changes

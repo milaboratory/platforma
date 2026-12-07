@@ -1,5 +1,288 @@
 # @platforma-sdk/pl-cli
 
+## 0.14.12
+
+### Patch Changes
+
+- Updated dependencies [bf22672]
+  - @milaboratories/pl-middle-layer@2.14.0
+  - @milaboratories/pl-client@3.28.5
+
+## 0.14.11
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.13.2
+
+## 0.14.10
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.13.1
+
+## 0.14.9
+
+### Patch Changes
+
+- Updated dependencies [fa8c091]
+  - @milaboratories/pl-middle-layer@2.13.0
+
+## 0.14.8
+
+### Patch Changes
+
+- Updated dependencies [6ed24dc]
+  - @milaboratories/pl-middle-layer@2.12.0
+  - @milaboratories/pl-client@3.28.4
+
+## 0.14.7
+
+### Patch Changes
+
+- Updated dependencies [64a1de9]
+- Updated dependencies [1dc83a7]
+- Updated dependencies [634dcbf]
+- Updated dependencies [573d788]
+- Updated dependencies [38f3f9c]
+- Updated dependencies [6a06842]
+- Updated dependencies [f7f60e5]
+- Updated dependencies [7e5ac29]
+- Updated dependencies [337792c]
+  - @milaboratories/pl-middle-layer@2.11.0
+  - @milaboratories/pl-client@3.28.3
+
+## 0.14.6
+
+### Patch Changes
+
+- Updated dependencies [f8700df]
+  - @milaboratories/pl-middle-layer@2.10.1
+
+## 0.14.5
+
+### Patch Changes
+
+- Updated dependencies [f2c3ab5]
+  - @milaboratories/pl-middle-layer@2.10.0
+
+## 0.14.4
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.9.1
+
+## 0.14.3
+
+### Patch Changes
+
+- Updated dependencies [d71bf58]
+  - @milaboratories/pl-middle-layer@2.9.0
+
+## 0.14.2
+
+### Patch Changes
+
+- @milaboratories/pl-client@3.28.2
+- @milaboratories/pl-middle-layer@2.8.10
+
+## 0.14.1
+
+### Patch Changes
+
+- @milaboratories/pl-client@3.28.1
+- @milaboratories/pl-middle-layer@2.8.9
+
+## 0.14.0
+
+### Minor Changes
+
+- 2bcfded: pl-cli: add `login`, `logout` and `session list|select|remove`. `login` needs `--method <id>` (SSO with the same PKCE flow as the Desktop App, or a password/token method); `login --list-methods` shows the login methods of the Backend. Commands use the stored session of the Backend instance when no credentials are given; sessions are keyed by the instance ID from the ping answer. Without `--address`, commands use the default session (set by `login` and `session select`): its stored address, only if the Backend there has the same instance ID. `pl-cli login` and stored sessions need Backend v3.6.0 or newer; on older Backends give `--user/--password` per command. Library API: `createPlConnection` now uses stored sessions by default; give `sessionStore: null` for the old behaviour (explicit credentials only). pl-client: add `UnauthenticatedPlClient.refreshToken(token)` to renew a stored token without new credentials.
+
+### Patch Changes
+
+- Updated dependencies [2bcfded]
+  - @milaboratories/pl-client@3.28.0
+  - @milaboratories/pl-middle-layer@2.8.8
+
+## 0.13.6
+
+### Patch Changes
+
+- Updated dependencies [8e66bd2]
+  - @milaboratories/pl-middle-layer@2.8.7
+
+## 0.13.5
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.8.6
+- @milaboratories/pl-client@3.27.2
+
+## 0.13.4
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.8.5
+
+## 0.13.3
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.8.4
+- @milaboratories/pl-client@3.27.1
+
+## 0.13.2
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.8.3
+
+## 0.13.1
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.8.2
+
+## 0.13.0
+
+### Minor Changes
+
+- 31e5ef7: The `pl-cli maintenance controller` commands are removed, because newer backends keep the resources fixup progress in a different place and `rerun-fixups` no longer had any effect.
+
+## 0.12.17
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.8.1
+
+## 0.12.16
+
+### Patch Changes
+
+- Updated dependencies [26adc15]
+  - @milaboratories/pl-middle-layer@2.8.0
+
+## 0.12.15
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.7.12
+
+## 0.12.14
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.7.11
+
+## 0.12.13
+
+### Patch Changes
+
+- Updated dependencies [392eabe]
+  - @milaboratories/pl-middle-layer@2.7.10
+
+## 0.12.12
+
+### Patch Changes
+
+- Updated dependencies [07a5ecd]
+  - @milaboratories/pl-middle-layer@2.7.9
+
+## 0.12.11
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.7.8
+
+## 0.12.10
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.7.7
+
+## 0.12.9
+
+### Patch Changes
+
+- Updated dependencies [70671c3]
+  - @milaboratories/pl-middle-layer@2.7.6
+
+## 0.12.8
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.7.5
+
+## 0.12.7
+
+### Patch Changes
+
+- Updated dependencies [30071dc]
+  - @milaboratories/pl-client@3.27.0
+  - @milaboratories/pl-middle-layer@2.7.4
+
+## 0.12.6
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.7.3
+
+## 0.12.5
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.7.2
+
+## 0.12.4
+
+### Patch Changes
+
+- Updated dependencies [c1869c8]
+- Updated dependencies [c1869c8]
+  - @milaboratories/pl-client@3.26.1
+  - @milaboratories/pl-middle-layer@2.7.1
+
+## 0.12.3
+
+### Patch Changes
+
+- 8cc6580: Support user listing that the server controls per client role (`userListing:v2`).
+
+  - pl-client: `PlClient.canListUsers` tells if the authenticated user can list users. On a `userListing:v2` backend it reads `GetSessionInfo.can_list_users`; on a `userListing:v1` backend it is true. `GetSessionInfo` responses carry `canListUsers`.
+  - pl-client: the protocol definitions are synced with the backend. `MaintenanceAPI_Ping_Response.requiredCapabilities` is renamed to `requiredClientCapabilities`, as in the backend proto.
+  - pl-middle-layer: `MiddleLayer.userListingAvailable` selects the recipient picker or paste-a-login UI.
+  - pl-cli: `admin user-list` tells clearly when the server does not let the user list users.
+
+- Updated dependencies [8cc6580]
+  - @milaboratories/pl-client@3.26.0
+  - @milaboratories/pl-middle-layer@2.7.0
+
+## 0.12.2
+
+### Patch Changes
+
+- Updated dependencies [fda52f0]
+  - @milaboratories/pl-client@3.25.0
+  - @milaboratories/pl-middle-layer@2.6.4
+
+## 0.12.1
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.6.3
+
+## 0.12.0
+
+### Minor Changes
+
+- 41cdddf: Add the `pl-cli maintenance controller` command group. `list` prints the registered controllers with their IDs and resources fixup levels. `rerun-fixups --controller-name <type> | --controller-id <id>` sets the resources fixup level of the selected controllers to 0, so each of them applies its one-time resources fixups again on the next backend start. Use it after a rollback to a backend version without resources fixups. `pl-client` gets `listRegisteredControllers`, and `PlTransaction` gets `setControllerKValue` and `getControllerKValueIfExists` for the controller key-value store (controller or admin credentials).
+
+### Patch Changes
+
+- Updated dependencies [41cdddf]
+  - @milaboratories/pl-client@3.24.0
+  - @milaboratories/pl-middle-layer@2.6.2
+
 ## 0.11.4
 
 ### Patch Changes

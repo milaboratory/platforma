@@ -1,5 +1,132 @@
 # @platforma-sdk/model
 
+## 1.98.0
+
+### Minor Changes
+
+- bf22672: A column whose data failed no longer fails the PFrame it is in, and a table shows it with the `error` status. The data of a column failed when its `.data` field holds an error, with or without a value.
+  The field is read in one place, `readLeafData` in `@milaboratories/pl-model-common`, by both the middle layer and the block model, so a column the middle layer puts into a PFrame empty is the column the model reports as failed. It gives the data resource, `unset` for a field that is not there or has no value yet, or `errored` with the error resource.
+  Middle layer: a column given to `createPFrame`, `createPTable` or `createPTableV2` by id enters the frame with no values when its data failed, the way a column whose data is still to come already does. Before, one failed column failed the call for every column given with it, for example after an out-of-memory in one step of the block that produces them. A column whose `.spec` field holds an error still fails the call.
+  Model: a table built with `createPlDataTableV3` shows such a column with the `error` status. Before, a field with an error and no value made the table output throw, and a field with an error and a value was shown as ready. `getData()` gives `undefined` for such a column, where a field with an error and no value made it throw before, and the new `hasDataError()` of a column whose data can be read tells failed data from data still to come. `splitByAxes` gives `undefined` for an input whose data failed, as for one whose data is still to come; a block that reads `getData()` or calls `splitByAxes` asks `hasDataError()` to tell the user about the failure. The error is found by the read the table already makes for its visible columns, so no column is read that was not read before, and `getDataStatus()` still does not read the data. New `getColumnDataState` tells ready, pending and failed data apart; `hasColumnData` behaves as before for data that did not fail.
+  New `TreeNodeAccessor.getField(step)` gives a field with its error, `{ value?, error? }`, or `undefined` when the resource has no such field; `traverse` and `resolve` throw the error as before. It is backed by a new `getField` method of the render context, and `AccessorLike` requires it.
+  New `requiresFieldErrors` block flag, set for every block the SDK builds: a block built with this SDK runs only in a desktop app whose middle layer offers the read, and an older one refuses it.
+
+### Patch Changes
+
+- Updated dependencies [bf22672]
+  - @milaboratories/pl-model-common@1.61.0
+  - @milaboratories/pl-model-middle-layer@1.41.6
+  - @milaboratories/ptabler-expression-js@1.2.55
+
+## 1.97.0
+
+### Minor Changes
+
+- 64a1de9: A block may declare `applyParams(data, params) → data` next to `templateParams`, its inverse: the block itself puts its kind's params onto live data and keeps what they do not describe.
+
+  - @platforma-sdk/model: `BlockModelV3.applyParams((data, params) => data)`, typed by the kind's `Params` and the data model's data like `templateParams`. With it, data from params is `applyParams(defaults, params)`, `defaults` being the data model's default data (its `init` called without params), so template apply and creation with params run the block's own code; the data model's `init` is unchanged. The JSDoc states the two laws and shows a careful `applyParams` (list items matched by id, their files and view state kept); a shallow spread `({ ...data, ...params })` is usually wrong. New lifecycle callback `__pl_storage_applyParams` (`BlockStorageFacadeCallbacks.StorageApplyParams`): storage and params in, storage with the params applied out; the readable reference spelling is expanded and the kind's parser checks the params first, data at another version than the data model's current one is refused, plugins are kept. It is registered, and listed in the config's `blockLifecycleCallbacks`, only when the block declares `applyParams`; `BlockStorageFacadeHandles` now holds the callbacks every block registers, `BlockStorageFacadeOptionalHandles` the others. Blocks without `applyParams` behave as before.
+  - pl-middle-layer: `BlockParamsModel.appliesParams` and `BlockParamsModel.applyParams(data, params)` run the callback in the VM and give the data with its version; nothing is written. `ProjectHelper.applyParamsInVM`.
+  - pl-mcp-server: `set_block_params` on a block that declares `applyParams` writes `applyParams(current data, new params)` instead of the three-way merge, and refuses, with nothing changed, when the result does not give back the params the new params alone give (the block's `applyParams` does not give its params back). Other blocks keep the merge.
+
+### Patch Changes
+
+- c6a4ba7: `QueryColumnIdAxis.id` is a `SingleAxisSelector`: a whole axis id as before, or a selector (a name, with a domain or context domain when needed) that the engine matches against the axes of the query, refusing one that matches no axis or several. `filterSpecToSpecQueryExpr` passes it on unchanged.
+  - @milaboratories/pl-model-common@1.60.0
+  - @milaboratories/pl-model-middle-layer@1.41.5
+  - @milaboratories/pl-error-like@1.12.11
+  - @milaboratories/ptabler-expression-js@1.2.54
+  - @milaboratories/helpers@1.14.7
+
+## 1.96.4
+
+### Patch Changes
+
+- Updated dependencies [f2c3ab5]
+  - @milaboratories/pl-model-middle-layer@1.41.5
+
+## 1.96.1
+
+### Patch Changes
+
+- Updated dependencies [6829a2c]
+  - @milaboratories/pl-model-common@1.60.0
+  - @milaboratories/pl-model-middle-layer@1.41.4
+  - @milaboratories/ptabler-expression-js@1.2.54
+
+## 1.95.0
+
+### Minor Changes
+
+- 0f8e73f: Experiment designs as result-pool objects
+
+  A block can publish an experiment design as its own object, and an analysis block can pick
+  one the way it picks a dataset. The design carries the tensors derived from its graph
+  (trajectories, partitions, panels, recurrence) and the names meant for a reader; it carries
+  no edges, so nothing downstream has to learn the graph vocabulary.
+
+  - `pl-model-common`: the spec and data types; `DesignTensorLocalKey`, a tensor inside one
+    design, which every reader of the data takes (`designTensorKeys`, `designTensor`,
+    `designTensorLabel`, `designSamples`, `designTensorSamples`); `designAnalyses`, which groups
+    the tensors an analysis block runs in one pass, with `designFactors` for the columns that tell
+    one group's members apart; and `DesignTensorId` (a design's pool address plus a local key)
+    with its create, parse and guard functions, for a choice that leaves the design.
+  - `@platforma-sdk/model`: `ExperimentDesign` with the `ref` a block stores and the `id` a
+    `DesignTensorId` carries, `experimentDesign(ref)`, `listExperimentDesigns()` and
+    `deriveExperimentDesignOptions()` for a block model.
+  - `workflow-tengo`: `experiment-design.publish({ label, sampleAxis, data })`, and
+    `ID_DOMAIN` for the publisher's own design id.
+
+### Patch Changes
+
+- Updated dependencies [0f8e73f]
+  - @milaboratories/pl-model-common@1.59.0
+  - @milaboratories/pl-model-middle-layer@1.41.3
+  - @milaboratories/ptabler-expression-js@1.2.53
+
+## 1.94.0
+
+### Minor Changes
+
+- a8e8cbd: getLogHandle on a `StreamCollection/1` (the `fileStreams` entry of an exec with fallbacks) returns a composite log handle: every attempt's log in order, each failed attempt followed by a delimiter line built from its outcome (`--- attempt 0 (root) failed: SoftwareError, exit code 2 ---`), the last attempt live while it runs. `readText` and `lastLines` read it as one text, with offsets in the joined text. The handle keeps the `log+live://` / `log+ready://` prefixes, so `PlLogView` and `isLiveLog` work unchanged; `isCompositeLogHandle` tells it apart. A bare `StreamManager/2` gets the same handle as before. A stream whose file the run never wrote (the workflow SDK sets a JSON stand-in as its final content) reads as no log.
+
+### Patch Changes
+
+- Updated dependencies [a8e8cbd]
+  - @milaboratories/pl-model-common@1.58.0
+  - @milaboratories/pl-model-middle-layer@1.41.2
+  - @milaboratories/ptabler-expression-js@1.2.52
+
+## 1.92.0
+
+### Minor Changes
+
+- de76be5: `buildDatasetOptions` finds datasets, filters and enrichments through `ColumnsCollection` instead of the deprecated `ctx.resultPool`. A `primary` selector is now matched by the host. Result pool columns with the same name, domain and axes are offered once. `filterMatchesToOptions` derives each filter's ref from the column id, so `FilterMatchOptions.refsByObjectId` and `buildRefMap` are removed.
+- 067b04b: A dataset's enrichment is named by its column id. `DatasetOption.enrichments` and `DatasetSelection.enrichments` hold `{ id, label }` entries (`DatasetEnrichment`), where `id` is the id of the discovered column. `tableBuilder.addColumn` / `addColumns` take a column id — a block output or a discovered column — and `{ id, label }` entries. `EnrichmentRef`, `EnrichmentStep`, `LabeledEnrichmentRef`, `createEnrichmentRef` and `isEnrichmentRef` are removed; `tableBuilder` no longer takes `{ __isEnrichment: "v1" }` maps. A dataset selection saved with enrichments in the old format has to be picked again.
+
+### Patch Changes
+
+- Updated dependencies [067b04b]
+  - @milaboratories/pl-model-common@1.57.0
+  - @milaboratories/pl-model-middle-layer@1.41.1
+  - @milaboratories/ptabler-expression-js@1.2.51
+
+## 1.91.0
+
+### Minor Changes
+
+- 976564c: PlAgDataTableV2 sheets can show several values at once, and blocks can fix filters and sorting the user cannot remove.
+
+  - `createPlDataTableSheet` takes `{ selection: "multiple" }`: the user then picks any number of the sheet's values, or all of them, in a multi-select dropdown. `PlDataTableSheet` carries `selection`, `"single"` by default. Such a sheet saves the picked `{ axisId, values }`, or `{ axisId, allValues: true }`, which also takes values that appear later.
+  - While a sheet shows several values, the table shows its axis and label column, and the fast search looks into the axis. `isSheetFixedToOneValue` tells whether a sheet's saved state picks a single value.
+  - New `createPlDataTableV3` options `fixedFilters` and `fixedSorting`: applied on every render, not stored, not shown and not removable by the user. The fixed sorting orders the rows first, and the user's sorting, or the block's default while the user has not sorted, orders them within it.
+
+## 1.90.20
+
+### Patch Changes
+
+- Updated dependencies [26adc15]
+  - @milaboratories/pl-model-middle-layer@1.41.0
+
 ## 1.90.2
 
 ### Patch Changes

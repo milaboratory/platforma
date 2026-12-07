@@ -1,5 +1,71 @@
 # @milaboratories/pl-model-middle-layer
 
+## 1.41.6
+
+### Patch Changes
+
+- Updated dependencies [bf22672]
+  - @milaboratories/pl-model-common@1.61.0
+
+## 1.41.5
+
+### Patch Changes
+
+- f2c3ab5: Shared project handles: a project stays loaded as long as anyone holds it, and nobody's close takes it from another holder.
+
+  Middle layer:
+
+  - `MiddleLayer.acquireProject(id, holder)` returns a `ProjectHandle` (`project`, `signal`, `ended`, `release()`, `[Symbol.asyncDispose]`). Concurrent acquires share one load; the project is destroyed when the last handle is released; an acquire during a destroy waits for it and loads the project anew. `projectHolders(id)` lists the labels of the live holds. A holder is a `ProjectHolder`, a branded label made once with `asProjectHolder`, e.g. `asProjectHolder("desktop")`; `projectHolders`, `ProjectHandle.holder`, `ProjectInUseError.holders` and the `refuseIfHeldBy` predicate carry the same type.
+  - `deleteProject`, `deleteFolder`, a delete seen by the project's maintenance loop, and `close()` take the project from every holder: the handles end with `signal.reason` `deleted` or `closed`, and a deleted project is not snapshotted. `close()` resolves after the projects of loads in flight are destroyed too. An acquire whose load is cut short by such a delete rejects with `Project <id> not found in the project list.`
+  - `deleteProject(id, { refuseIfHeldBy })` refuses the delete with a `ProjectInUseError` (`projectId`, `holders`; `isProjectInUseError` recognises it) when the predicate is `true` for any holder. Holds taken while the delete runs end with it. Without the option holds do not prevent a delete.
+  - `openProject` and `closeProject` (deprecated) are one `legacy` hold: a second `openProject` is a no-op instead of throwing `already opened`, `closeProject` destroys the project only when nobody else holds it, and closing a project it does not hold does nothing. `getOpenedProject` and `isProjectOpened` answer for a loaded project whoever holds it.
+  - A project write whose transaction committed resolves even when the project is destroyed before the write's refresh of the project tree, instead of failing with `tree synchronization is terminated`.
+
+  MCP server:
+
+  - `open_project` and `close_project` are removed. Every tool that takes a `projectId` loads the project when needed and holds it while it runs, and for `projectIdleReleaseMs` (new option, default 3 minutes) after the last call on it.
+  - `list_projects` no longer returns `opened`.
+  - `delete_project` is refused while another agent (another MCP server included) or the application holds the project. The server's own hold ends with the delete; no snapshot of the deleted project is written.
+  - `query_table` and `list_columns` take the `projectId` the handle came from, hold that project like any other call, and restart its idle time. Only the driver's unknown-handle error reports a handle as not valid; other driver errors are reported as they are.
+  - A call running when the server stops or gets another middle layer gives its hold back when it ends instead of keeping it.
+  - Requires `@milaboratories/pl-middle-layer` 2.9.0 or newer. The `onProjectOpened` and `onProjectClosed` callbacks are removed: no tool opens or closes a project.
+
+  Model: the doc of `ProjectListEntry.opened` says what it now means: the project is loaded in the middle layer, whoever holds it.
+
+## 1.41.4
+
+### Patch Changes
+
+- Updated dependencies [6829a2c]
+  - @milaboratories/pl-model-common@1.60.0
+
+## 1.41.3
+
+### Patch Changes
+
+- Updated dependencies [0f8e73f]
+  - @milaboratories/pl-model-common@1.59.0
+
+## 1.41.2
+
+### Patch Changes
+
+- Updated dependencies [a8e8cbd]
+  - @milaboratories/pl-model-common@1.58.0
+
+## 1.41.1
+
+### Patch Changes
+
+- Updated dependencies [067b04b]
+  - @milaboratories/pl-model-common@1.57.0
+
+## 1.41.0
+
+### Minor Changes
+
+- 26adc15: `BlockStatusSummary.usage`: the peak CPU and RAM of the block's jobs and what they were granted, summed over the runner's `exec/telemetry` readings. Absent until a job reports; only the k8s runner does.
+
 ## 1.40.0
 
 ### Minor Changes

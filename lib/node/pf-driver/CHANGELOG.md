@@ -1,5 +1,74 @@
 # @milaboratories/pf-driver
 
+## 1.9.26
+
+### Patch Changes
+
+- Updated dependencies [bf22672]
+  - @milaboratories/pl-model-common@1.61.0
+  - @milaboratories/pl-model-middle-layer@1.41.6
+  - @milaboratories/pf-spec@1.1.8
+
+## 1.9.25
+
+### Patch Changes
+
+- Updated dependencies [f2c3ab5]
+  - @milaboratories/pl-model-middle-layer@1.41.5
+  - @milaboratories/pf-spec@1.1.7
+
+## 1.9.24
+
+### Patch Changes
+
+- Updated dependencies [6829a2c]
+  - @milaboratories/pl-model-common@1.60.0
+  - @milaboratories/pl-model-middle-layer@1.41.4
+  - @milaboratories/pf-spec@1.1.6
+
+## 1.9.23
+
+### Patch Changes
+
+- Updated dependencies [0f8e73f]
+  - @milaboratories/pl-model-common@1.59.0
+  - @milaboratories/pl-model-middle-layer@1.41.3
+  - @milaboratories/pf-spec@1.1.5
+
+## 1.9.22
+
+### Patch Changes
+
+- Updated dependencies [a8e8cbd]
+  - @milaboratories/pl-model-common@1.58.0
+  - @milaboratories/pl-model-middle-layer@1.41.2
+  - @milaboratories/pf-spec@1.1.4
+
+## 1.9.21
+
+### Patch Changes
+
+- Updated dependencies [067b04b]
+  - @milaboratories/pl-model-common@1.57.0
+  - @milaboratories/pl-model-middle-layer@1.41.1
+  - @milaboratories/pf-spec@1.1.3
+
+## 1.9.20
+
+### Patch Changes
+
+- Updated dependencies [26adc15]
+  - @milaboratories/pl-model-middle-layer@1.41.0
+  - @milaboratories/pf-spec@1.1.2
+
+## 1.9.19
+
+### Patch Changes
+
+- c1869c8: Update pframes-rs-node, pframes-rs-wasip2 and polars-pf to 1.3.1. pframes-rs-node and polars-pf get fixes for security advisories in the Rust crates arrow, parquet, rustix and zstd. pframes-rs-wasip2 has no functional change. polars-pf also gets the spec engine changes of pframes-rs 1.3.0 (reverse linker traversal, an axis mapping underflow fix), which pframes-rs-wasip2 already has. Bump runenv-python-3 to 1.16.2, which bundles polars-pf 1.3.1 for ptabler.
+- Updated dependencies [c1869c8]
+  - @milaboratories/pf-spec@1.1.1
+
 ## 1.9.18
 
 ### Patch Changes

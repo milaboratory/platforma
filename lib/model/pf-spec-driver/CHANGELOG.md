@@ -1,5 +1,64 @@
 # @milaboratories/pf-spec-driver
 
+## 1.6.8
+
+### Patch Changes
+
+- Updated dependencies [bf22672]
+  - @milaboratories/pl-model-common@1.61.0
+  - @milaboratories/pf-spec@1.1.8
+
+## 1.6.7
+
+### Patch Changes
+
+- @milaboratories/pf-spec@1.1.7
+
+## 1.6.6
+
+### Patch Changes
+
+- Updated dependencies [6829a2c]
+  - @milaboratories/pl-model-common@1.60.0
+  - @milaboratories/pf-spec@1.1.6
+
+## 1.6.5
+
+### Patch Changes
+
+- Updated dependencies [0f8e73f]
+  - @milaboratories/pl-model-common@1.59.0
+  - @milaboratories/pf-spec@1.1.5
+
+## 1.6.4
+
+### Patch Changes
+
+- Updated dependencies [a8e8cbd]
+  - @milaboratories/pl-model-common@1.58.0
+  - @milaboratories/pf-spec@1.1.4
+
+## 1.6.3
+
+### Patch Changes
+
+- Updated dependencies [067b04b]
+  - @milaboratories/pl-model-common@1.57.0
+  - @milaboratories/pf-spec@1.1.3
+
+## 1.6.2
+
+### Patch Changes
+
+- @milaboratories/pf-spec@1.1.2
+
+## 1.6.1
+
+### Patch Changes
+
+- Updated dependencies [c1869c8]
+  - @milaboratories/pf-spec@1.1.1
+
 ## 1.6.0
 
 ### Minor Changes

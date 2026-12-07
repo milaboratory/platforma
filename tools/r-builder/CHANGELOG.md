@@ -1,5 +1,17 @@
 # @platforma-sdk/r-builder
 
+## 1.1.13
+
+### Patch Changes
+
+- dbcce67: Build the offline package repo from the locked versions only, so renv restores from the cache instead of compiling newer versions.
+
+## 1.1.12
+
+### Patch Changes
+
+- c1869c8: Update undici to 7.30.2, which fixes six security advisories in the cache and redirect interceptors and in Subresource Integrity checks. The `undici` dependency range is now `~7.30.2`.
+
 ## 1.1.11
 
 ### Patch Changes

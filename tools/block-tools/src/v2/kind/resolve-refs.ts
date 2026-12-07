@@ -83,6 +83,8 @@ export interface ResolvedFacadeKind {
   manifest: KindManifest;
   /** Reads the manifest's `files[].name` relative to the kind's `dist/`. */
   fileReader: RelativeContentReader;
+  /** Absolute path of the kind's `dist/`, which holds its built files. */
+  distDir: string;
 }
 
 /**
@@ -120,7 +122,7 @@ export async function resolveFacadeKind(
   const fileReader: RelativeContentReader = async (relativePath) =>
     Buffer.from(await fsp.readFile(path.resolve(distDir, relativePath)));
 
-  return { ref, manifest, fileReader };
+  return { ref, manifest, fileReader, distDir };
 }
 
 /** Resolve the directory of an installed kind npm package from the facade's location. */

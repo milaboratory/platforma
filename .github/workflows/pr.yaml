@@ -2,13 +2,21 @@ name: Pull Request
 
 on:
   pull_request:
-    types: [opened, reopened, synchronize]
+    # `labeled` starts a run when the `test-k8s` label is added.
+    types: [opened, reopened, synchronize, labeled]
     branches:
       - main
 
 permissions:
   id-token: write
   contents: read
+
+# A new push to a PR cancels the run of the previous push. Superseded runs
+# otherwise keep their k8s e2e backends and jobs on the shared CI nodes and
+# slow down every other run there.
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 env:
   BODY_LIMIT: "1048576000"
@@ -39,7 +47,13 @@ jobs:
     uses: ./.github/workflows/_test.yaml
     secrets: inherit
 
+  test-localfs-docker:
+    uses: ./.github/workflows/_test-localfs-docker.yaml
+    secrets: inherit
+
+  # The k8s suites hold shared e2e nodes, so they run only on a PR with the `test-k8s` label.
   test-k8s-s3:
+    if: ${{ contains(github.event.pull_request.labels.*.name, 'test-k8s') }}
     uses: ./.github/workflows/_test-k8s-s3.yaml
     secrets: inherit
 

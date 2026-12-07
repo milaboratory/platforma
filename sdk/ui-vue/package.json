@@ -1,6 +1,6 @@
 {
   "name": "@platforma-sdk/ui-vue",
-  "version": "1.90.2",
+  "version": "1.98.0",
   "type": "module",
   "main": "dist/index.js",
   "exports": {
@@ -27,6 +27,7 @@
     "@milaboratories/pf-spec-driver": "workspace:*",
     "@milaboratories/pl-model-common": "workspace:*",
     "@milaboratories/uikit": "workspace:*",
+    "@milaboratories/web-haptics-polyfill": "workspace:*",
     "@platforma-sdk/model": "workspace:*",
     "@types/d3-format": "catalog:",
     "@types/node": "catalog:",
