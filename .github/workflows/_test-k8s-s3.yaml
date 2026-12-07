@@ -70,38 +70,16 @@ jobs:
           quay-username: ${{ secrets.QUAY_USERNAME }}
           quay-robot-token: ${{ secrets.QUAY_ROBOT_TOKEN }}
 
-      # A test result is cached for the backend image it ran against, as pl keys its suites on its
-      # source tree. The k8s prefix keeps these results apart from the docker-compose results of
-      # `_test.yaml`. Without the digest, the run id makes every test run.
-      - name: Key the test cache on the backend image
-        run: |
-          DIGEST=$(aws ecr describe-images --region eu-central-1 --repository-name pl \
-            --image-ids imageTag="${PL_IMAGE_TAG}" --query 'imageDetails[0].imageDigest' --output text 2>/dev/null || true)
-          case "${DIGEST}" in sha256:*) ;; *) echo "::warning::no digest for pl:${PL_IMAGE_TAG}, tests run uncached"; DIGEST="run-${GITHUB_RUN_ID}" ;; esac
-          echo "TEST_CACHE_CRUTCH=k8s-s3-${DIGEST}" >> "$GITHUB_ENV"
-
-      - name: Check test cache (dry-run)
-        id: dry-run
-        run: |
-          # shellcheck disable=SC2086
-          pnpm test --dry-run=json ${TEST_FILTERS} > ./test-dry-run.json || true
-          SKIP_TESTS=$(sed -n '/^{/,$p' ./test-dry-run.json | jq -r '.tasks | map(select(.task == "test")) | all((.cache.status == "HIT") or (.cache.status == "MISS" and .command == "<NONEXISTENT>"))' 2>/dev/null || echo "false")
-          echo "skip=$SKIP_TESTS" >> "$GITHUB_OUTPUT"
-          echo "Test cache skip: $SKIP_TESTS"
-
       - uses: azure/setup-kubectl@v4.0.0
-        if: steps.dry-run.outputs.skip != 'true'
         with:
           version: v1.35.2
 
       - uses: azure/setup-helm@v4.0.0
-        if: steps.dry-run.outputs.skip != 'true'
         with:
           version: v3.15.2
 
       # A fresh password per run, so no fixed login to the backend lives in this public repo.
       - name: Create htpasswd secret
-        if: steps.dry-run.outputs.skip != 'true'
         run: |
           PW=$(openssl rand -hex 16)
           echo "::add-mask::${PW}"
@@ -118,12 +96,10 @@ jobs:
       # from the CI nodes (FSN). A runner on a CI node keeps the whole run there;
       # anywhere else the overlay is empty and the values file decides.
       - name: Place the release on the runner's node
-        if: steps.dry-run.outputs.skip != 'true'
         id: slot
         uses: milaboratory/github-ci/actions/k8s/platforma-e2e-slot@v4
 
       - name: Helm deploy
-        if: steps.dry-run.outputs.skip != 'true'
         env:
           HELM_DRIVER: configmap
           SLOT_VALUES: ${{ steps.slot.outputs.values-file }}
@@ -141,7 +117,6 @@ jobs:
             --namespace "${NAMESPACE}"
 
       - name: Wait for backend
-        if: steps.dry-run.outputs.skip != 'true'
         run: |
           kubectl wait --for=condition=ready pod -n "${NAMESPACE}" \
             -l app.kubernetes.io/instance="${HELM_RELEASE_NAME}" --timeout=5m
@@ -154,7 +129,6 @@ jobs:
           exit 1
 
       - name: Run tests
-        if: steps.dry-run.outputs.skip != 'true'
         env:
           NPMJS_TOKEN: ${{ secrets.NPMJS_TOKEN }}
           NODE_AUTH_TOKEN: ${{ steps.app-token.outputs.token }}
