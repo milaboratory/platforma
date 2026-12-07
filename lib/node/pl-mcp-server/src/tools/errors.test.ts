@@ -62,6 +62,16 @@ describe("errorMessage", () => {
     ).toBe("column a of block b is missing: block b");
   });
 
+  test("keeps a cause the message ends with only as part of a word", () => {
+    expect(errorMessage(new Error("retry 11", { cause: new Error("1") }))).toBe("retry 11: 1");
+  });
+
+  test("leaves out a cause with the same text as the message", () => {
+    expect(errorMessage(new Error("timed out", { cause: new Error("timed out") }))).toBe(
+      "timed out",
+    );
+  });
+
   test("takes the string cause of a computable's error for the error", () => {
     // What a computable makes of a string its body threw: the string has no message to take.
     // Built here by name: the class is `ComputableError` of

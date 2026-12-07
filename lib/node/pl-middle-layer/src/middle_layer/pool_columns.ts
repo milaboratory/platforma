@@ -1,5 +1,6 @@
 import { Computable, type ComputableCtx } from "@milaboratories/computable";
 import type { PlTreeEntry, PlTreeNodeAccessor } from "@milaboratories/pl-tree";
+import { isPlainObject } from "@milaboratories/helpers";
 import { notEmpty } from "@milaboratories/ts-helpers";
 import {
   asBlockId,
@@ -180,8 +181,11 @@ export function poolColumnsById(
 }
 
 /**
- * Whether every layer of `id`, down to its leaf, is one of the forms of a column id. A caller may
- * check only the top layer of an id it was handed; an id with a layer of no known form is no
+ * Whether `id` has, in every layer down to its leaf, the shape the lookup of a pool column reads:
+ * a leaf object id; a filtered id whose `axisFilters` are `[axis index, value]` pairs; an
+ * overridden id whose `specOverrides` are records of strings (axes patches: objects by axis index);
+ * a discovered id whose `path` is absent or a list of linker steps, each through a well-formed id.
+ * A caller may check only the top layer of an id it was handed; an id of any other shape is no
  * column of the pool.
  */
 function isWellFormedColumnId(id: unknown): boolean {
@@ -190,12 +194,62 @@ function isWellFormedColumnId(id: unknown): boolean {
   if (isColumnFilteredKey(key))
     return (
       Array.isArray(key.axisFilters) &&
-      key.axisFilters.every((filter) => Array.isArray(filter)) &&
+      key.axisFilters.every(isAxisFilterByIdx) &&
       isWellFormedColumnId(key.source)
     );
-  if (isColumnOverriddenKey(key)) return isWellFormedColumnId(key.source);
-  if (isColumnDiscoveredKey(key)) return isWellFormedColumnId(key.column);
+  if (isColumnOverriddenKey(key))
+    return isWellFormedSpecOverrides(key.specOverrides) && isWellFormedColumnId(key.source);
+  if (isColumnDiscoveredKey(key))
+    return (
+      (key.path === undefined || (Array.isArray(key.path) && key.path.every(isLinkerStep))) &&
+      isWellFormedColumnId(key.column)
+    );
   return false;
+}
+
+/** Whether `filter` is an axis filter by index: `[index, value]`, the value a number or a string. */
+function isAxisFilterByIdx(filter: unknown): boolean {
+  return (
+    Array.isArray(filter) &&
+    filter.length === 2 &&
+    Number.isInteger(filter[0]) &&
+    filter[0] >= 0 &&
+    (typeof filter[1] === "number" || typeof filter[1] === "string")
+  );
+}
+
+/** Whether `step` is a step of a discovered id's path: a linker column, by a well-formed id. */
+function isLinkerStep(step: unknown): boolean {
+  return isPlainObject(step) && step.type === "linker" && isWellFormedColumnId(step.column);
+}
+
+/**
+ * Whether `overrides` are spec overrides: an object whose `domain`, `contextDomain` and
+ * `annotations` are absent or records of strings, and whose `axesSpec` is absent or an object of
+ * axis patches by axis index, each with such records.
+ */
+function isWellFormedSpecOverrides(overrides: unknown): boolean {
+  if (!isPlainObject(overrides) || !hasStringRecords(overrides)) return false;
+  const axes = overrides.axesSpec;
+  if (axes === undefined) return true;
+  return (
+    isPlainObject(axes) &&
+    Object.entries(axes).every(
+      ([index, patch]) =>
+        /^(0|[1-9]\d*)$/.test(index) && isPlainObject(patch) && hasStringRecords(patch),
+    )
+  );
+}
+
+/** Whether the `domain`, `contextDomain` and `annotations` of `value` are absent or records of strings. */
+function hasStringRecords(value: Record<string, unknown>): boolean {
+  return (["domain", "contextDomain", "annotations"] as const).every((field) => {
+    const record = value[field];
+    return (
+      record === undefined ||
+      (isPlainObject(record) && Object.values(record).every((item) => typeof item === "string"))
+    );
+  });
 }
 
 /**

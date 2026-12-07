@@ -589,6 +589,44 @@ describe("get_block_outputs", () => {
     ).toMatch(/no outputs nope.*frame, table, broken, empty/s);
   });
 
+  test("a value that is no handle stays as it is; a driver failure is the call's", async () => {
+    const lookalike = "0".repeat(64);
+    const { driver } = fakeDriver();
+    expect(
+      out(
+        await blockOutputsResult({ data: { ok: true, value: lookalike } }, driver, {
+          block,
+          maxColumns: 2,
+        }),
+      ).outputs.data,
+    ).toBe(lookalike);
+
+    const failingSpec: DataQueryDriver = {
+      ...driver,
+      getSpec: async () => {
+        throw new Error("driver crashed");
+      },
+    };
+    await expect(
+      blockOutputsResult({ data: { ok: true, value: lookalike } }, failingSpec, {
+        block,
+        maxColumns: 2,
+      }),
+    ).rejects.toThrow("driver crashed");
+    const failingList: DataQueryDriver = {
+      ...driver,
+      listColumns: async () => {
+        throw new Error("frame read crashed");
+      },
+    };
+    await expect(
+      blockOutputsResult({ data: { ok: true, value: lookalike } }, failingList, {
+        block,
+        maxColumns: 2,
+      }),
+    ).rejects.toThrow("frame read crashed");
+  });
+
   test("keeps `__proto__` and `constructor` keys of an output's value", async () => {
     const { driver } = fakeDriver();
     const value: unknown = JSON.parse('{"__proto__": {"a": 1}, "constructor": 2}');

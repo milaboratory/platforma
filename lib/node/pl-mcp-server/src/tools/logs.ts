@@ -1,12 +1,12 @@
 import { isAnyLogHandle } from "@milaboratories/pl-model-common";
-import type { AnyLogHandle } from "@milaboratories/pl-model-common";
+import type { AnyLogHandle, LogsDriver } from "@milaboratories/pl-model-common";
 import { z } from "zod";
 import { isPlainObject } from "@milaboratories/helpers";
 import type { Tool } from "./define";
 import { defineTool } from "./define";
 import { projectIdInput, blockIdInput } from "./ids";
 import type { ToolContext } from "./types";
-import { hints, refusalResult, refusedResult, textResult } from "./types";
+import { hints, refusalResult, textResult } from "./types";
 import { findBlock } from "./readiness";
 import { errorMessage, requireCallback } from "./errors";
 import { type PageBounds, page, pagingArgs } from "./paging";
@@ -100,6 +100,32 @@ export function cutNote(cutOutputs: string[]): string {
   );
 }
 
+/**
+ * The last `lines` lines of each log of `entries`, by {@link logKey}. A log that cannot be read is
+ * in `readErrors` with the error, not among the logs.
+ */
+export async function readLogs(
+  logDriver: Pick<LogsDriver, "lastLines">,
+  entries: readonly LogEntry[],
+  lines: number,
+): Promise<{ logs: Record<string, string>; readErrors: Record<string, string> }> {
+  const logs: Record<string, string> = {};
+  const readErrors: Record<string, string> = {};
+  for (const entry of entries) {
+    const key = logKey(entry);
+    try {
+      const response = await logDriver.lastLines(entry.handle, lines);
+      logs[key] = response.shouldUpdateHandle
+        ? "[log handle stale — block may still be running, retry later]"
+        : new TextDecoder().decode(response.data);
+    } catch (err: unknown) {
+      // A log that cannot be read is said apart from the logs, not given as one.
+      readErrors[key] = errorMessage(err);
+    }
+  }
+  return { logs, readErrors };
+}
+
 export function logTools(ctx: ToolContext): Tool[] {
   return [
     defineTool({
@@ -127,11 +153,11 @@ export function logTools(ctx: ToolContext): Tool[] {
       }),
       handler: async ({ projectId, blockId, lines, sampleId, limit, offset }) => {
         return await ctx.withProject(projectId, async (project) => {
-          const { refused: notFound } = await findBlock(project, projectId, blockId);
+          const { refusal: notFound } = await findBlock(project, projectId, blockId);
           if (notFound) return refusalResult(notFound);
           const state = await project.getBlockState(blockId).getValue();
           if (!state.outputs)
-            return refusedResult(
+            return refusalResult(
               "no-outputs",
               "Block has no outputs yet.",
               "The block may not have been run. Use get_project_overview to check its calculationStatus, then run_block if needed.",
@@ -141,7 +167,7 @@ export function logTools(ctx: ToolContext): Tool[] {
           const { entries: logEntries, cutOutputs } = collectLogHandles(state.outputs);
 
           if (logEntries.length === 0) {
-            return refusedResult(
+            return refusalResult(
               "no-logs",
               "No log handles found in block outputs." +
                 (cutOutputs.length > 0 ? ` ${cutNote(cutOutputs)}` : ""),
@@ -149,9 +175,6 @@ export function logTools(ctx: ToolContext): Tool[] {
             );
           }
 
-          const logDriver = ctx.requireMl().driverKit.logDriver;
-          const results: Record<string, string> = {};
-          const readErrors: Record<string, string> = {};
           const { items, ...paging } = page(
             sampleId
               ? logEntries.filter((e) => e.path.includes(sampleId) || e.outputKey === sampleId)
@@ -159,21 +182,11 @@ export function logTools(ctx: ToolContext): Tool[] {
             { limit, offset },
             LOGS_PAGE,
           );
-
-          for (const entry of items) {
-            const key = logKey(entry);
-            try {
-              const response = await logDriver.lastLines(entry.handle, lines);
-              if (response.shouldUpdateHandle) {
-                results[key] = "[log handle stale — block may still be running, retry later]";
-              } else {
-                results[key] = new TextDecoder().decode(response.data);
-              }
-            } catch (err: unknown) {
-              // A log that cannot be read is said apart from the logs, not given as one.
-              readErrors[key] = errorMessage(err);
-            }
-          }
+          const { logs: results, readErrors } = await readLogs(
+            ctx.requireMl().driverKit.logDriver,
+            items,
+            lines,
+          );
 
           return textResult(
             {

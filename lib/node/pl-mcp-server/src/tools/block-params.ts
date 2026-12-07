@@ -18,14 +18,7 @@ import { SDK_TYPES } from "./sdk-types";
 import { projectIdInput, blockIdInput } from "./ids";
 import { expressionTimeoutArg, safeEval, transformArgs } from "./sandbox";
 import type { AuthorMarker, ToolContext } from "./types";
-import {
-  hints,
-  refusalResult,
-  refusedResult,
-  textResult,
-  transformFailed,
-  transformFailedResult,
-} from "./types";
+import { hints, refusalResult, textResult, transformFailed, transformFailedResult } from "./types";
 import { findBlock } from "./readiness";
 import {
   type BlockDataProject,
@@ -34,7 +27,7 @@ import {
   settleAfterChange,
   unwritableBlock,
 } from "./block-state";
-import { changed, changeResult, type Refused, refused } from "./change";
+import { changed, changeResult, type RefusedChange, refusedChange } from "./change";
 import { invalidHandles, invalidNewImportHandles } from "./files";
 import { writeWait, writeWaitArgs } from "./settle";
 import { unsupportedBlockApi } from "./block-api";
@@ -90,12 +83,12 @@ export type WriteBlockParamsArgs = {
 };
 
 /** What {@link writeBlockParams} did. */
-export type ParamsWriteOutcome = Refused | { kind: "written"; unchanged: boolean };
+export type ParamsWriteOutcome = RefusedChange | { kind: "written"; unchanged: boolean };
 
 /** A refusal of the tool's own, thrown out of the middle layer's write to stop it. */
 class ToolRefusal extends Error {
-  constructor(readonly refused: Refused) {
-    super("Refused by set_block_params");
+  constructor(readonly outcome: RefusedChange) {
+    super("RefusedChange by set_block_params");
   }
 }
 
@@ -116,7 +109,7 @@ export async function writeBlockParams({
 }: WriteBlockParamsArgs): Promise<ParamsWriteOutcome> {
   const { blockId, params, update, updateTimeout } = input;
   if ((params === undefined) === (update === undefined))
-    return refused(
+    return refusedChange(
       refusal(
         "invalid-arguments",
         "Give either `params` or `update`. Nothing was changed.",
@@ -134,7 +127,7 @@ export async function writeBlockParams({
       ? undefined
       : async (current: unknown, next: unknown) => {
           const invalid = await invalidNewImportHandles(importHandles, current, next);
-          if (invalid.length > 0) throw new ToolRefusal(refused(invalidHandles(invalid)));
+          if (invalid.length > 0) throw new ToolRefusal(refusedChange(invalidHandles(invalid)));
         };
 
   return await oneAtATime(project, blockId, async () => {
@@ -144,12 +137,12 @@ export async function writeBlockParams({
     try {
       result = await project.setBlockParams(blockId, newParams, { author, check });
     } catch (e: unknown) {
-      if (e instanceof ToolRefusal) return e.refused;
+      if (e instanceof ToolRefusal) return e.outcome;
       const unsupported = unsupportedBlockApi(e);
-      if (unsupported) return refused(unsupported);
+      if (unsupported) return refusedChange(unsupported);
       throw e;
     }
-    if (result.kind === "refused") return refused(paramsRefusal(result));
+    if (result.kind === "refused") return refusedChange(paramsRefusal(result));
     return { kind: "written", unchanged: result.unchanged };
   });
 }
@@ -187,7 +180,7 @@ async function evaluateUpdate(
     value = await safeEval(update, { params: current }, updateTimeout);
   } catch (e: unknown) {
     throw new ToolRefusal(
-      refused(
+      refusedChange(
         transformFailed(
           e,
           "Nothing was changed. The expression gets the current params as `params` and must " +
@@ -198,7 +191,7 @@ async function evaluateUpdate(
   }
   if (value === undefined || value === null)
     throw new ToolRefusal(
-      refused(
+      refusedChange(
         refusal(
           "expression-no-value",
           "The `update` expression returned no value. Nothing was changed.",
@@ -256,12 +249,12 @@ export async function getBlockContract(deps: GetBlockContractDeps, input: GetBlo
       );
     } catch (e: unknown) {
       return isRegistryReadError(e)
-        ? refusedResult(
+        ? refusalResult(
             "registry-unreadable",
             `Kind "${spec.kind}" was not resolved: ${errorMessage(e)}`,
             REGISTRY_HINT,
           )
-        : refusedResult(
+        : refusalResult(
             "kind-not-resolved",
             `Kind "${spec.kind}" was not resolved to a block: ${errorMessage(e)}`,
             "Check the kind name and version. Pass allowUnstable: true if the block is not " +
@@ -277,12 +270,12 @@ export async function getBlockContract(deps: GetBlockContractDeps, input: GetBlo
     described = await deps.describeBlockPack(blockPackSpec);
   } catch (e: unknown) {
     return isRegistryReadError(e)
-      ? refusedResult(
+      ? refusalResult(
           "registry-unreadable",
           `The block was not read: ${errorMessage(e)}`,
           REGISTRY_HINT,
         )
-      : refusedResult("block-pack-unreadable", `The block was not read: ${errorMessage(e)}`);
+      : refusalResult("block-pack-unreadable", `The block was not read: ${errorMessage(e)}`);
   }
 
   if (described.kind === undefined)
@@ -397,7 +390,7 @@ export function blockParamsTools(ctx: ToolContext): Tool[] {
       }),
       handler: async ({ projectId, blockId, transform, transformTimeout }) => {
         return await ctx.withProject(projectId, async (project) => {
-          const { refused: notFound } = await findBlock(project, projectId, blockId);
+          const { refusal: notFound } = await findBlock(project, projectId, blockId);
           if (notFound) return refusalResult(notFound);
           return await blockParamsResult(
             await project.getBlockInitializationParams(blockId),
@@ -455,12 +448,12 @@ export function blockParamsTools(ctx: ToolContext): Tool[] {
         "carry an `id` follow their id in the merge. A write equal to the current data is skipped " +
         "(`unchanged: true`). The write re-derives the block's args; the block's results, and " +
         "those of blocks below it, become stale until they run again.\n\n" +
-        "Refused, with nothing changed, when the block is not on the current block API, gives no " +
+        "RefusedChange, with nothing changed, when the block is not on the current block API, gives no " +
         "params, its data waits for a " +
         "migration, the block rejects the params, the new params change a part of the data that " +
         "also holds other changes, the new data would not give the params back (the error " +
         "names the paths), or the model builds data that is not an object from the params " +
-        "while the current data is one. set_block_data writes the data directly then. Refused " +
+        "while the current data is one. set_block_data writes the data directly then. RefusedChange " +
         "too when the block's data was migrated meanwhile: read the params again and send them " +
         "again. " +
         "Keys the kind accepts but its params leave out are written too and do not show in get_block_params " +

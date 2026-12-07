@@ -198,11 +198,11 @@ export async function findBlock<B extends { id: string }>(
   projectId: ProjectId,
   blockId: BlockId,
   options: { nothingChanged?: boolean } = {},
-): Promise<{ block: B; refused?: undefined } | { block?: undefined; refused: Refusal }> {
+): Promise<{ block: B; refusal?: undefined } | { block?: undefined; refusal: Refusal }> {
   const overview = await project.overview.getValue();
-  if (overview === undefined) return { refused: overviewNotReady() };
+  if (overview === undefined) return { refusal: overviewNotReady() };
   const block = overview.blocks.find((b) => b.id === blockId);
   if (block === undefined)
-    return { refused: unknownBlock(projectId, blockId, options.nothingChanged) };
+    return { refusal: unknownBlock(projectId, blockId, options.nothingChanged) };
   return { block };
 }

@@ -42,11 +42,11 @@ const BARE_VALUE = /^[A-Za-z0-9_.:#+\-/@,]+$/;
 export type CallOutcome =
   /** The handler returned a result. */
   | "ok"
-  /** The handler returned a result with `isError: true`. */
+  /** The handler returned a result with `isError: true` that is no refusal. */
   | "error"
   /**
-   * The handler threw a `ToolError`: an expected refusal, with a code, a message and a hint for the
-   * agent.
+   * The handler refused the call: it threw a `ToolError`, or returned a refusal (see
+   * `refusalResult`). An expected refusal, with a code, a message and a hint for the agent.
    */
   | "refused"
   /** The handler threw anything else. */
@@ -290,17 +290,16 @@ export class ServerLog implements CallLog {
     const ms = attempt(() =>
       call.startedAt === undefined ? undefined : Math.round(this.now() - call.startedAt),
     );
-    const refusal = attempt(() =>
-      finish.thrown && finish.error instanceof ToolError ? finish.error : undefined,
-    );
+    const refusal = attempt(() => refusalOf(finish));
     const failure = refusal === undefined ? attempt(() => failureOf(finish)) : undefined;
-    const outcome: CallOutcome = finish.thrown
-      ? refusal !== undefined
+    const outcome: CallOutcome =
+      refusal !== undefined
         ? "refused"
-        : "thrown"
-      : failure === undefined
-        ? "ok"
-        : "error";
+        : finish.thrown
+          ? "thrown"
+          : failure === undefined
+            ? "ok"
+            : "error";
     // A secret is removed before an id is cut, so that no part of it is left.
     const subject = {
       call: call.id,
@@ -332,7 +331,7 @@ export class ServerLog implements CallLog {
       // An expected refusal: what the agent was told, without a stack.
       this.write("warn", () => {
         const secrets = this.secrets.with(secretArgumentValues(call.args));
-        const message = secrets.redact(errorMessage(refusal));
+        const message = secrets.redact(refusal.message);
         const hint = secrets.redact(refusal.hint);
         return `mcp-call-failed ${fields({
           ...subject,
@@ -519,6 +518,24 @@ function failureOf(finish: Finish): string | undefined {
     .map((item: unknown) => stringProperty(item, "text"))
     .filter((text) => text !== undefined)
     .join("\n");
+}
+
+/**
+ * The refusal a call ended with, as the agent was told it: a thrown `ToolError` (its message with
+ * its causes), or an error result that carries its refusal in `structuredContent` (see
+ * `refusalResult`). `undefined` for any other end.
+ */
+function refusalOf(finish: Finish): { code: string; message: string; hint?: string } | undefined {
+  if (finish.thrown)
+    return finish.error instanceof ToolError
+      ? { code: finish.error.code, message: errorMessage(finish.error), hint: finish.error.hint }
+      : undefined;
+  const result = finish.result;
+  if (!isPlainObject(result) || result.isError !== true) return undefined;
+  const code = stringProperty(result.structuredContent, "code");
+  const message = stringProperty(result.structuredContent, "message");
+  if (code === undefined || message === undefined) return undefined;
+  return { code, message, hint: stringProperty(result.structuredContent, "hint") };
 }
 
 /** Whether a handler's result is marked as a wait that ran out of time (see `ToolResult`). */

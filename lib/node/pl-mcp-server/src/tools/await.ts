@@ -24,7 +24,6 @@ import {
   type ErrorResult,
   hints,
   refusalResult,
-  refusedResult,
   textResult,
   timedOutResult,
   transformFailedResult,
@@ -106,7 +105,7 @@ async function stoppedAnswer(
   upstreamHalt?: { waitingOn: BlockId; waitingOnStatus: string | undefined; running: boolean },
 ) {
   const found = await findBlock(project, projectId, blockId);
-  if (found.refused) return refusalResult(found.refused);
+  if (found.refusal) return refusalResult(found.refusal);
   const { block } = found;
   const state = await project.getBlockState(blockId).getValue();
   const pendingOutputs = pendingOutputKeys(state.outputs);
@@ -155,7 +154,7 @@ export async function awaitBlockDone(
   const { projectId, blockId, transform, waitForImports } = input;
   const { call } = options;
   const found = await findBlock(project, projectId, blockId);
-  if (found.refused) return refusalResult(found.refused);
+  if (found.refusal) return refusalResult(found.refusal);
 
   const timeoutMs = waitTimeout(input.timeout, RUN_WAIT);
   const start = Date.now();
@@ -262,7 +261,7 @@ export async function awaitBlockDone(
     | { status?: undefined; result: AwaitResult }
   > => {
     const now = await findBlock(project, projectId, blockId);
-    if (now.refused) return { result: refusalResult(now.refused) };
+    if (now.refusal) return { result: refusalResult(now.refusal) };
     const current = now.block.calculationStatus;
     if (current === "NotCalculated" || current === "Limbo") return { status: current };
     if (current === undefined) return { status };
@@ -277,7 +276,7 @@ export async function awaitBlockDone(
   };
 
   const blockGone = () =>
-    refusedResult(
+    refusalResult(
       "block-not-found",
       `Block ${blockId} was removed from project ${projectId} while waiting.`,
       "Use get_project_overview to list the block ids of the project.",
@@ -321,7 +320,7 @@ export async function awaitBlockDone(
     }
 
     const done = await findBlock(project, projectId, blockId);
-    if (done.refused) return refusalResult(done.refused);
+    if (done.refusal) return refusalResult(done.refusal);
     const { block } = done;
     const info = blockInfo(block);
 

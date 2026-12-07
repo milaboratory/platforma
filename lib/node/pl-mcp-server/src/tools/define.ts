@@ -94,6 +94,8 @@ export function defineTool<Args>(spec: ToolSpec<Args>): Tool {
   const waits = spec.traits?.waits;
   const waitsFor = (args: Args): boolean =>
     typeof waits === "function" ? waits(args) : waits === true;
+  // The arguments each call was sent, by the arguments its handler gets.
+  const sent = new WeakMap<object, unknown>();
   return {
     name: spec.name,
     register: (server, log) => {
@@ -106,7 +108,7 @@ export function defineTool<Args>(spec: ToolSpec<Args>): Tool {
           inputSchema:
             log === undefined
               ? spec.input
-              : reportingRefusals(spec.input, (args, message) =>
+              : reportingArguments(spec.input, sent, (args, message) =>
                   log.refused(spec.name, args, message),
                 ),
         },
@@ -116,7 +118,9 @@ export function defineTool<Args>(spec: ToolSpec<Args>): Tool {
             const result =
               log === undefined
                 ? await execute()
-                : await log.run(spec.name, args, execute, { waits: () => waitsFor(args) });
+                : await log.run(spec.name, sentArguments(sent, args), execute, {
+                    waits: () => waitsFor(args),
+                  });
             return withoutMarks(result);
           } catch (error: unknown) {
             return thrownResult(error);
@@ -153,17 +157,21 @@ function withoutMarks(result: ToolResult): CallToolResult {
 
 /**
  * `input` as it is, but telling `refused` of every value that does not fit it, with the text the
- * SDK answers such a call with. The SDK refuses such a call before any handler runs; this is how
- * the registrar learns of it.
+ * SDK answers such a call with, and keeping in `sent` the value each call was sent, by the value
+ * its handler gets (see {@link sentArguments}). The SDK refuses such a call before any handler
+ * runs; this is how the registrar learns of it.
  */
-function reportingRefusals<Args>(
+function reportingArguments<Args>(
   input: ToolInput<Args>,
+  sent: WeakMap<object, unknown>,
   refused: (args: unknown, message: string) => void,
 ): ToolInput<Args> {
   const standard = input["~standard"];
   const noted = (value: unknown, result: StandardSchemaV1.Result<Args>) => {
-    if (result.issues !== undefined && result.issues.length > 0)
-      refused(value, result.issues.map(issueText).join(", "));
+    if (result.issues !== undefined) {
+      if (result.issues.length > 0) refused(value, result.issues.map(issueText).join(", "));
+    } else if (typeof result.value === "object" && result.value !== null)
+      sent.set(result.value, value);
     return result;
   };
   return {
@@ -175,6 +183,14 @@ function reportingRefusals<Args>(
       },
     },
   };
+}
+
+/**
+ * The arguments a call was sent, before the input schema filled in its defaults: what the log
+ * writes of a call is what the agent asked for. `args` itself when they were not kept.
+ */
+function sentArguments(sent: WeakMap<object, unknown>, args: unknown): unknown {
+  return typeof args === "object" && args !== null && sent.has(args) ? sent.get(args) : args;
 }
 
 /** One issue of a refused value, as the SDK writes it: the path to the value, then the message. */

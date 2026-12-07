@@ -20,7 +20,7 @@ import { clamp, isPlainObject, trimChars } from "@milaboratories/helpers";
 import { childPath, elementPath, namedPath } from "@milaboratories/pl-middle-layer";
 import type { Tool } from "./define";
 import { defineTool } from "./define";
-import { errorMessage, refusal, type Refusal } from "./errors";
+import { errorMessage, isFsError, refusal, type Refusal } from "./errors";
 import { projectIdInput } from "./ids";
 import { isImportHandle } from "./imports";
 import { LIST_PAGE, pageWindow, pagingArgs } from "./paging";
@@ -30,7 +30,7 @@ import {
   type ErrorResult,
   hints,
   readSignal,
-  refusedResult,
+  refusalResult,
   RESULT_CHAR_LIMIT,
   textResult,
   transformFailedResult,
@@ -114,7 +114,7 @@ export function findStorage(storages: StorageEntry[], ref: string): StorageEntry
 }
 
 function unknownStorage(ref: string, storages: StorageEntry[]) {
-  return refusedResult(
+  return refusalResult(
     "storage-not-found",
     `No storage "${ref}".`,
     `Storages: ${storages.map((s) => s.id).join(", ") || "none"}. list_files with no arguments lists them.`,
@@ -127,17 +127,21 @@ function localPath(entry: StorageEntry | undefined, p: string): string {
   return path.join(entry === undefined ? "/" : localStorageRoot(entry), p);
 }
 
-/** Whether `e` is a file system error with one of `codes`. */
-function isFsError(e: unknown, ...codes: string[]): boolean {
-  return e instanceof Error && "code" in e && typeof e.code === "string" && codes.includes(e.code);
-}
-
 // ---------------------------------------------------------------------------------------------
 // list_files
 // ---------------------------------------------------------------------------------------------
 
-/** One entry of a folder. */
-export type ListedEntry = { name: string; type: "file" | "dir"; path: string; size?: number };
+/**
+ * One entry of a folder. A symbolic link whose target cannot be read (no permission, an I/O error)
+ * is a `link` with the `error`; a file whose size cannot be read has the `error` and no size.
+ */
+export type ListedEntry = {
+  name: string;
+  type: "file" | "dir" | "link";
+  path: string;
+  size?: number;
+  error?: string;
+};
 
 /** A page of a folder's entries. */
 export type ListPage = {
@@ -206,13 +210,16 @@ export async function matchNames(
 
 /**
  * Filters entries by `type` and `pattern` (tested against the name), sorts them by name and
- * returns the page `[offset, offset + limit)`.
+ * returns the page `[offset, offset + limit)`. A `link` (a link whose target could not be read,
+ * so whose type is not known) passes any `type`.
  */
-export async function pageEntries<E extends { name: string; type: "file" | "dir" }>(
+export async function pageEntries<E extends { name: string; type: "file" | "dir" | "link" }>(
   entries: E[],
   options: PageOptions,
 ): Promise<{ total: number; page: E[]; hasMore: boolean; nextOffset?: number }> {
-  let matching = entries.filter((e) => options.type === undefined || e.type === options.type);
+  let matching = entries.filter(
+    (e) => options.type === undefined || e.type === options.type || e.type === "link",
+  );
   if (options.pattern !== undefined) {
     const candidates = matching;
     const hits = await matchNames(
@@ -246,8 +253,11 @@ export async function listLocalFolder(dir: string, options: PageOptions): Promis
         const st = await fsp.stat(full);
         type = st.isFile() ? "file" : st.isDirectory() ? "dir" : undefined;
       } catch (e: unknown) {
-        // A dangling link, or one that loops, lists as nothing; any other failure is the listing's.
-        if (!isFsError(e, "ENOENT", "ELOOP")) throw e;
+        // A dangling link, or one that loops, lists as nothing; a target that cannot be read
+        // lists as a link with the error. An error of no file system is the listing's.
+        if (!isFsError(e)) throw e;
+        if (!isFsError(e, "ENOENT", "ELOOP"))
+          entries.push({ name: d.name, type: "link", path: full, error: errorMessage(e) });
         type = undefined;
       }
     }
@@ -260,9 +270,10 @@ export async function listLocalFolder(dir: string, options: PageOptions): Promis
       try {
         return { ...e, size: (await fsp.stat(e.path)).size };
       } catch (error: unknown) {
-        // A file removed since the folder was read lists without its size.
-        if (!isFsError(error, "ENOENT")) throw error;
-        return e;
+        // A file removed since the folder was read lists without its size; one whose size cannot
+        // be read, with the error.
+        if (!isFsError(error)) throw error;
+        return isFsError(error, "ENOENT") ? e : { ...e, error: errorMessage(error) };
       }
     }),
   );
@@ -516,15 +527,15 @@ async function resolveSource(
 ): Promise<ReadSource | ErrorResult> {
   if (input.path !== undefined) {
     const p = input.path;
-    if (!path.isAbsolute(p)) return refusedResult("invalid-path", `Not an absolute path: ${p}`);
+    if (!path.isAbsolute(p)) return refusalResult("invalid-path", `Not an absolute path: ${p}`);
     const st = await fsp.stat(p);
-    if (!st.isFile()) return refusedResult("invalid-path", `Not a file: ${p}`);
+    if (!st.isFile()) return refusalResult("invalid-path", `Not a file: ${p}`);
     return localSource(ls, "local", await ls.getLocalFileHandle(p), st.size, signal);
   }
   const handle = input.handle ?? "";
   if (isImportHandle(handle)) {
     if (isImportFileHandleIndex(handle))
-      return refusedResult("invalid-handle", INDEX_HANDLE_ERROR, INDEX_HANDLE_HINT);
+      return refusalResult("invalid-handle", INDEX_HANDLE_ERROR, INDEX_HANDLE_HINT);
     const upload = handle as LocalImportFileHandle;
     return localSource(ls, "upload", upload, await ls.getLocalFileSize(upload), signal);
   }
@@ -540,7 +551,7 @@ async function resolveSource(
       read: (range) => blob.getContent(parsed.handle, { range, signal }),
     };
   }
-  return refusedResult(
+  return refusalResult(
     "invalid-handle",
     "Not a handle read_file reads.",
     "Give `path` (an absolute local path), an upload:// import handle (get_file_handles), or a " +
@@ -690,8 +701,8 @@ export async function listFilesResult(ls: FileLsDriver, input: ListFilesInput) {
       ...(await listLocalFolder(folder, options)),
     });
   } catch (e: unknown) {
-    if (e instanceof PatternError) return refusedResult("invalid-arguments", e.message, e.hint);
-    return refusedResult(
+    if (e instanceof PatternError) return refusalResult("invalid-arguments", e.message, e.hint);
+    return refusalResult(
       "read-failed",
       `Cannot list ${dir ?? "the folder"}: ${errorMessage(e)}`,
       "Check the path with list_files on its parent folder.",
@@ -705,9 +716,9 @@ export async function fileHandlesResult(
   input: { paths: string[]; storage?: string },
 ) {
   const { paths, storage } = input;
-  if (paths.length === 0) return refusedResult("invalid-arguments", "`paths` is empty.");
+  if (paths.length === 0) return refusalResult("invalid-arguments", "`paths` is empty.");
   if (paths.length > MAX_HANDLES)
-    return refusedResult(
+    return refusalResult(
       "invalid-arguments",
       `${paths.length} paths; at most ${MAX_HANDLES} per call.`,
       "Split the paths over several calls.",
@@ -758,11 +769,11 @@ export async function readFileResult(
   holdProject?: ProjectHold,
 ): Promise<ReturnType<typeof textResult> | ErrorResult> {
   if ((input.path === undefined) === (input.handle === undefined))
-    return refusedResult("invalid-arguments", "Give either `path` or `handle`.");
+    return refusalResult("invalid-arguments", "Give either `path` or `handle`.");
   const isBlob = input.handle !== undefined && parseBlobHandle(input.handle) !== undefined;
   if (isBlob && holdProject !== undefined) {
     if (input.projectId === undefined)
-      return refusedResult(
+      return refusalResult(
         "invalid-arguments",
         "A blob handle is read with `projectId`: the project whose block outputs gave it.",
       );
@@ -773,7 +784,7 @@ export async function readFileResult(
   try {
     source = await resolveSource(ls, blob, input, signal);
   } catch (e: unknown) {
-    return refusedResult(
+    return refusalResult(
       "read-failed",
       `Cannot read ${input.path ?? "the handle"}: ${errorMessage(e)}`,
       input.path === undefined
@@ -793,7 +804,7 @@ export async function readFileResult(
   try {
     bytes = range.to > range.from ? await source.read(range) : new Uint8Array(0);
   } catch (e: unknown) {
-    return refusedResult(
+    return refusalResult(
       signal.aborted ? "read-stopped" : "read-failed",
       `Read failed: ${errorMessage(e)}`,
       signal.aborted
@@ -868,7 +879,10 @@ export function fileTools(ctx: ToolContext): Tool[] {
         "arguments: the storages, `[{ id, name, kind: local|remote, initialPath }]` (local: " +
         "this computer; remote: data libraries of the server). With `storage` (an id) and " +
         "`path`: the folder's entries `{ name, type: file|dir, path, size? }`, sorted by name, " +
-        "a page at a time (`total`, `hasMore`, `nextOffset`). `path` alone lists a folder of " +
+        "a page at a time (`total`, `hasMore`, `nextOffset`). An entry that cannot be read " +
+        "carries `error`: a symbolic link whose target cannot be read is `type: link` (listed " +
+        "whatever `type` asks for), a file whose size cannot be read has no `size`. " +
+        "`path` alone lists a folder of " +
         "this computer. Listing gives no handles: get_file_handles makes them for the files " +
         "you pick, and that is how files are given to a block.",
       input: z.object({

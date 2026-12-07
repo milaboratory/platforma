@@ -4,7 +4,7 @@ import { describe, expect, test } from "vitest";
 import type { Hold, HoldSource } from "../project-holds";
 import { ProjectHolds } from "../project-holds";
 import { deleteProject } from "./projects";
-import { refusalCodeOf } from "./refusal-code.testing";
+import { refusalCodeOf } from "../test/refusal-code";
 
 const P1 = "p1" as ProjectId;
 const HOLDER = "mcp:test" as ProjectHolder;

@@ -30,14 +30,7 @@ import { DETAIL_PAGE, pageWindow, pagingArgs } from "./paging";
 import { findBlock, type BlockLookupProject, overviewNotReady } from "./readiness";
 import { safeEval, transformArgs } from "./sandbox";
 import type { ToolContext } from "./types";
-import {
-  type ErrorResult,
-  hints,
-  refusalResult,
-  refusedResult,
-  textResult,
-  transformFailedResult,
-} from "./types";
+import { type ErrorResult, hints, refusalResult, textResult, transformFailedResult } from "./types";
 
 // Selectors, in the forms block models pass them. Typed against the SDK's types, so a schema that
 // drifts from them does not compile.
@@ -171,8 +164,8 @@ async function blockTitles(
   const overview = await project.overview.getValue();
   if (overview === undefined) return { error: refusalResult(overviewNotReady()) };
   if (blockId !== undefined) {
-    const { refused } = await findBlock(project, projectId, blockId);
-    if (refused) return { error: refusalResult(refused) };
+    const { refusal } = await findBlock(project, projectId, blockId);
+    if (refusal) return { error: refusalResult(refusal) };
   }
   const titles = new Map<string, string>();
   for (const b of overview.blocks) if (b.title !== undefined) titles.set(b.id, b.title);
@@ -206,18 +199,18 @@ async function readPool(
     return {
       error:
         input.anchors !== undefined
-          ? refusedResult(
+          ? refusalResult(
               "invalid-selector",
               `The anchors or the selector were not accepted: ${message}`,
               "An anchor selector must match exactly one column, and two anchors not the same one.",
             )
           : input.selector !== undefined
-            ? refusedResult(
+            ? refusalResult(
                 "invalid-selector",
                 `The selector was not accepted: ${message}`,
                 "Check the selector against the ColumnSelector type of the SDK; a plain string is a regular expression.",
               )
-            : refusedResult("read-failed", `Reading the result pool failed: ${message}`),
+            : refusalResult("read-failed", `Reading the result pool failed: ${message}`),
     };
   }
 }
@@ -312,7 +305,7 @@ export async function poolColumnResult(
   if (error !== undefined) return error;
   const [column] = await project.getPoolColumnsById([input.columnId], input.blockId).getValue();
   if (column === undefined)
-    return refusedResult(
+    return refusalResult(
       "column-not-found",
       `Column ${input.columnId} is not in the result pool of project ${projectId}` +
         (input.blockId !== undefined ? ` as block ${input.blockId} sees it.` : "."),

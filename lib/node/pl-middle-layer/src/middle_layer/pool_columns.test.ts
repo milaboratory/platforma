@@ -223,6 +223,27 @@ describe("poolColumnsById", () => {
     expect(found).toEqual([undefined, undefined, undefined]);
   });
 
+  test("an id whose layers have fields of the wrong shape is no column of the pool", async () => {
+    const prj = project({ one: { description: { spec: DESCRIPTION, cells: ["first"] } } });
+    const leaf = createGlobalPObjectId("one", "description");
+    const raw = (key: object) => JSON.stringify(key) as ColumnUniversalId;
+    const ids = [
+      // A path that is no list: its steps cannot be read.
+      raw({ __isDiscovered: true, column: leaf, path: "x" }),
+      raw({ __isDiscovered: true, column: leaf, path: [{ type: "linker", column: 7 }] }),
+      raw({ __isDiscovered: true, column: leaf, path: [{ column: leaf }] }),
+      raw({ __isOverridden: true, source: leaf, specOverrides: "x" }),
+      raw({ __isOverridden: true, source: leaf, specOverrides: { annotations: "x" } }),
+      raw({ __isOverridden: true, source: leaf, specOverrides: { annotations: { a: 1 } } }),
+      raw({ __isOverridden: true, source: leaf, specOverrides: { axesSpec: { x: {} } } }),
+      raw({ __isOverridden: true, source: leaf, specOverrides: { axesSpec: { 0: "x" } } }),
+      raw({ __isFiltered: true, source: leaf, axisFilters: [["a", "G1"]] }),
+      raw({ __isFiltered: true, source: leaf, axisFilters: [[0]] }),
+    ];
+    const found = await poolColumnsById(prj.tree().entry(), ids, undefined).getValue();
+    expect(found).toEqual(ids.map(() => undefined));
+  });
+
   test("a filtered or overridden leaf id has no linker path", async () => {
     const prj = project({ one: { description: { spec: DESCRIPTION, cells: ["first"] } } });
     const leaf = createGlobalPObjectId("one", "description");

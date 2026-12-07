@@ -8,7 +8,13 @@ import { fields, ServerLog } from "./server-log";
 import { recordingLogger } from "./test/recording-logger";
 import { ToolError } from "./tools/errors";
 import { safeEval } from "./tools/sandbox";
-import { errorResult, textResult, timedOutResult, transformFailedResult } from "./tools/types";
+import {
+  errorResult,
+  refusalResult,
+  textResult,
+  timedOutResult,
+  transformFailedResult,
+} from "./tools/types";
 
 const instanceId = "mcp-1a2b3c4d" as McpInstanceId;
 const P1 = "p-1" as ProjectId;
@@ -286,6 +292,37 @@ describe("a call refused by its handler", () => {
         'code=not-available argKeys=password error="Block listing is not available in this host."\n' +
         "Block listing is not available in this host.\nHint: Use add_block with a kind.",
     );
+  });
+
+  test("is written the same whether the handler threw it or returned it", async () => {
+    const thrown = logOnManualClock();
+    const returned = logOnManualClock();
+    const args = { projectId: "p-1", blockId: "b-9" };
+    const message = "Block b-9 is not in project p-1.";
+    const hint = "Use get_project_overview to list the block ids of the project.";
+
+    await expect(
+      thrown.log.run(
+        "get_block_state",
+        args,
+        thrown.throwing(new ToolError("block-not-found", message, hint)),
+      ),
+    ).rejects.toBeInstanceOf(ToolError);
+    await returned.log.run(
+      "get_block_state",
+      args,
+      returned.returning(refusalResult("block-not-found", message, hint)),
+    );
+
+    const expected =
+      "mcp-call-failed call=mcp-1a2b3c4d#1 tool=get_block_state project=p-1 block=b-9 " +
+      'outcome=refused code=block-not-found argKeys=projectId,blockId error="Block b-9 is not in project p-1."\n' +
+      `${message}\nHint: ${hint}`;
+    expect(thrown.lines.map((line) => line.level)).toEqual(["info", "warn"]);
+    expect(returned.lines.map((line) => line.level)).toEqual(["info", "warn"]);
+    expect(thrown.at("warn")).toEqual([expected]);
+    expect(returned.at("warn")).toEqual([expected]);
+    expect(returned.at("info")[0]).toContain(" outcome=refused ");
   });
 
   test("has its secret arguments removed from the message and the hint", async () => {
@@ -595,7 +632,7 @@ describe("the text of a failure", () => {
     expect(thrown).toContain(`\nError: Block folder ${folder} does not exist\n`);
   });
 
-  test("of a transform is written whole, as the agent gets it", async () => {
+  test("of a transform is written whole, as a refusal, as the agent gets it", async () => {
     const { log, at } = logOnManualClock();
     const transform = "data.samples.sample_a.file";
     let agentText = "";
@@ -611,8 +648,12 @@ describe("the text of a failure", () => {
     });
 
     expect(agentText).toMatch(/^\[expression-failed\] Transform failed: TypeError: .*sample_a/);
-    expect(at("error")[0]).toContain(`\n${agentText}`);
-    expect(parse(at("error")[0] ?? "").error).toBe(agentText.split("\n", 1)[0]);
+    // The agent reads the code first; the log has it in its own field, then the message and hint.
+    const message = agentText.slice("[expression-failed] ".length).split("\n\nHint: ")[0] ?? "";
+    expect(at("error")).toEqual([]);
+    expect(at("warn")[0]).toContain(" outcome=refused code=expression-failed ");
+    expect(at("warn")[0]).toContain(`\n${message}\nHint: Check your JS expression syntax.`);
+    expect(parse(at("warn")[0] ?? "").error).toBe(message);
   });
 });
 

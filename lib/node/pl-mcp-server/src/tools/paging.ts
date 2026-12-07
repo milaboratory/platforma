@@ -1,4 +1,3 @@
-import { clamp } from "@milaboratories/helpers";
 import { z } from "zod";
 
 /** How many items one page of a tool holds: by default, at most, and at least (default 1). */
@@ -20,51 +19,53 @@ export const DETAIL_PAGE: PageBounds = { defaultLimit: 50, maxLimit: 200 };
 export type PagingInput = { limit?: number; offset?: number };
 
 /**
- * The `limit` argument of a tool: the most `what` one call returns. A limit out of `bounds` is
- * taken as the nearest bound, as the description says: the answer's paging fields (`hasMore`,
- * `total`, `overflow`) show what was left out.
+ * The `limit` argument of a tool: the most `what` one call returns. A limit above `bounds` is
+ * taken as the largest, as the description says: the answer's paging fields (`hasMore`, `total`,
+ * `overflow`) show what was left out. A limit below the least, or not a whole number, is refused.
+ * `note`, when given, ends the description.
  */
-export function limitArg(what: string, bounds: PageBounds) {
+export function limitArg(what: string, bounds: PageBounds, note?: string) {
   return z
     .number()
+    .int()
+    .min(bounds.minLimit ?? 1)
     .default(bounds.defaultLimit)
     .describe(
       `The most ${what} to return (default ${bounds.defaultLimit}, at most ${bounds.maxLimit}; ` +
-        `a larger limit is taken as ${bounds.maxLimit}).`,
+        `a larger limit is taken as ${bounds.maxLimit}).${note === undefined ? "" : ` ${note}`}`,
     );
 }
 
 /**
  * The `limit` and `offset` arguments of a tool that lists items page by page, so a caller can
- * always reach every item (and its id), however many there are. {@link pageWindow} reads them.
+ * always reach every item (and its id), however many there are. {@link pageWindow} reads them;
+ * `limitNote` ends the description of `limit` (see {@link limitArg}).
  */
-export function pagingArgs(what: string, bounds: PageBounds) {
+export function pagingArgs(what: string, bounds: PageBounds, limitNote?: string) {
   return {
-    limit: limitArg(what, bounds),
+    limit: limitArg(what, bounds, limitNote),
     offset: z
       .number()
+      .int()
+      .min(0)
       .default(0)
       .describe(`How many ${what} to skip (default 0); with \`limit\`, pages through them.`),
   };
 }
 
 /**
- * The page the paging arguments ask for: `offset` a whole number from 0, `limit` a whole number
- * within `bounds`, the default when not given.
+ * The page the paging arguments ask for: the default limit when none is given, a limit above
+ * `bounds` taken as the largest. The schema of the arguments (see {@link pagingArgs}) refuses the
+ * values below the least and the numbers that are not whole.
  */
 export function pageWindow(
   input: PagingInput,
   bounds: PageBounds,
 ): { offset: number; limit: number } {
   return {
-    offset: wholeWithin(input.offset, 0, 0, Number.MAX_SAFE_INTEGER),
-    limit: wholeWithin(input.limit, bounds.defaultLimit, bounds.minLimit ?? 1, bounds.maxLimit),
+    offset: input.offset ?? 0,
+    limit: Math.min(input.limit ?? bounds.defaultLimit, bounds.maxLimit),
   };
-}
-
-function wholeWithin(value: number | undefined, fallback: number, min: number, max: number) {
-  if (value === undefined || !Number.isFinite(value)) return fallback;
-  return clamp(Math.floor(value), min, max);
 }
 
 /**

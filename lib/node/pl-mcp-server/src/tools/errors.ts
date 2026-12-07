@@ -26,6 +26,19 @@ export function isBlockInitParamsRejectedError(e: unknown): e is Error & { reaso
 }
 
 /**
+ * Whether `e` is an error of the file system (a Node system error, with a string `code`), with one
+ * of `codes` when they are given.
+ */
+export function isFsError(e: unknown, ...codes: string[]): boolean {
+  return (
+    e instanceof Error &&
+    "code" in e &&
+    typeof e.code === "string" &&
+    (codes.length === 0 || codes.includes(e.code))
+  );
+}
+
+/**
  * How many messages of a `cause` chain {@link errorMessage} writes at most. A chain longer by two
  * or more keeps its outermost messages and its root cause, and says how many it skipped between
  * them; a chain longer by one is written whole, since its one skipped message would take the place
@@ -38,10 +51,11 @@ const MAX_LINKS = 100;
 
 /**
  * What an error says, for an agent or a log line: its message, then the message of each error of
- * its `cause` chain, joined with `: `. A cause the message before it ends with adds nothing and is
- * left out; the chain is read to its end, to where it loops or to {@link MAX_LINKS} errors,
- * and cut to {@link MAX_CAUSES} messages. A thrown string is its own message; another thrown value
- * is written as JSON, and so is such a value as a cause.
+ * its `cause` chain, joined with `: `. A cause the message before it already says (the same text,
+ * or the message ends with `: ` and the cause) adds nothing and is left out; the chain is read to
+ * its end, to where it loops or to {@link MAX_LINKS} errors, and cut to {@link MAX_CAUSES}
+ * messages. A thrown string is its own message; another thrown value is written as JSON, and so is
+ * such a value as a cause.
  *
  * A `ComputableError` whose cause is a string stands for that string: a computable wraps what its
  * body threw, taking the thrown value's message, and the engine throws plain strings, which have
@@ -75,11 +89,12 @@ export function errorMessage(error: unknown): string {
 }
 
 /**
- * Adds `text` to the parts of a message, unless it is empty or the part before ends with it: a
- * message that wraps its cause as `"<message>: <cause>"` already says it.
+ * Adds `text` to the parts of a message, unless it is empty or the part before already says it:
+ * is the same text, or wraps it as `"<message>: <text>"`.
  */
 function add(parts: string[], text: string): void {
-  if (text === "" || parts.at(-1)?.endsWith(text) === true) return;
+  const before = parts.at(-1);
+  if (text === "" || before === text || before?.endsWith(`: ${text}`) === true) return;
   parts.push(text);
 }
 
@@ -99,6 +114,12 @@ function describeValue(value: unknown): string {
  * The kinds of refusal a tool answers with: the stable code an agent (and a test) tells refusals
  * apart by, whatever their words. The codes of the middle layer's refusals of new params
  * (set_block_params) are passed on as they are.
+ *
+ * Most codes say what in the request cannot be done. A few say only that an operation failed:
+ * `read-failed`, `table-build-failed` and `block-pack-unreadable` are given to whatever error a
+ * driver, the engine or the block pack reader throws, whose kinds no list closes; the cause is in
+ * the message, and it may be no fault of the agent's request. `write-failed` and a template file
+ * that cannot be read (`invalid-template`) are given to errors of the file system only.
  */
 export type RefusalCode =
   | BlockParamsRefusalCode
@@ -131,7 +152,7 @@ export type RefusalCode =
   | "kind-not-resolved"
   /** A registry did not answer; this says nothing of what was asked for. */
   | "registry-unreadable"
-  /** The block pack could not be read. */
+  /** The block pack could not be read, for whatever reason; the message gives the cause. */
   | "block-pack-unreadable"
   /** The application's check of the registries for updates has not finished. */
   | "update-check-pending"
@@ -148,7 +169,10 @@ export type RefusalCode =
   /** The block has no action context tree. */
   | "no-action-context"
   | "action-context-not-found"
-  /** A read of data, files or the result pool failed. */
+  /**
+   * A read of data, files or the result pool failed, for whatever reason the driver gave; the
+   * message gives the cause.
+   */
   | "read-failed"
   /** A read was stopped: it took too long or the call was cancelled. */
   | "read-stopped"
@@ -158,16 +182,17 @@ export type RefusalCode =
   /** A handle the tool does not read. */
   | "invalid-handle"
   | "template-not-found"
-  /** A file that is not a template, or cannot be read. */
+  /** A file that is not a template, or that the file system does not let be read. */
   | "invalid-template"
   /** Blocks of a template, or of a project to export, cannot be created or written. */
   | "template-blocks-refused"
-  /** A file could not be written. */
+  /** The file system did not let a file be written. */
   | "write-failed"
   /** A column selector or anchors the result pool does not accept. */
   | "invalid-selector"
   /** A create_table request that does not describe a table. */
   | "invalid-table-request"
+  /** The engine could not build the table, for whatever reason; the message gives the cause. */
   | "table-build-failed"
   /** Columns that cannot be read into a table or a frame. */
   | "columns-unreadable"

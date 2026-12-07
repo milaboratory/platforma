@@ -7,7 +7,7 @@ import { defineTool } from "./define";
 import { requireCallback } from "./errors";
 import { projectIdInput } from "./ids";
 import type { ToolContext } from "./types";
-import { hints, refusedResult, textResult } from "./types";
+import { hints, refusalResult, textResult } from "./types";
 import { LIST_PAGE, page, pagingArgs } from "./paging";
 import { exportProjectTemplate, TEMPLATE_HANDLES_PAGE } from "./project-template";
 import {
@@ -40,7 +40,7 @@ export type DeleteProjectDeps = {
 export async function deleteProject(deps: DeleteProjectDeps, projectId: ProjectId) {
   const entry = await deps.resolveProject(projectId);
   const inUse = () =>
-    refusedResult(
+    refusalResult(
       "project-in-use",
       `Project ${projectId} was not deleted: it is still in use by another agent or by the ` +
         "user in the application.",

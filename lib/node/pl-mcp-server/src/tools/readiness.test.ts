@@ -166,8 +166,8 @@ describe("findBlock", () => {
   });
 
   test("an unknown block is a refusal naming it and pointing to the overview", async () => {
-    const { refused } = await findBlock(project, asProjectId("p"), asBlockId("zz"));
-    expect(refused).toEqual({
+    const { refusal } = await findBlock(project, asProjectId("p"), asBlockId("zz"));
+    expect(refusal).toEqual({
       code: "block-not-found",
       message: "Block zz is not in project p.",
       hint: "Use get_project_overview to list the block ids of the project.",
@@ -176,8 +176,8 @@ describe("findBlock", () => {
 
   test("a project whose overview is not computed yet is a refusal to try again", async () => {
     const pending = { overview: { getValue: async () => undefined } };
-    const { refused } = await findBlock(pending, asProjectId("p"), asBlockId("b"));
-    expect(refused?.code).toBe("not-ready");
+    const { refusal } = await findBlock(pending, asProjectId("p"), asBlockId("b"));
+    expect(refusal?.code).toBe("not-ready");
   });
 });
 

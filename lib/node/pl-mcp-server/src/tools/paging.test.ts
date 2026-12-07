@@ -36,11 +36,9 @@ describe("page", () => {
 });
 
 describe("pageWindow", () => {
-  test("takes a limit out of bounds as the nearest bound, and a whole number", () => {
+  test("takes a limit above the bounds as the largest", () => {
     expect(pageWindow({ limit: 1000 }, bounds)).toEqual({ offset: 0, limit: 3 });
-    expect(pageWindow({ limit: 0 }, bounds)).toEqual({ offset: 0, limit: 1 });
-    expect(pageWindow({ limit: 2.7, offset: 1.5 }, bounds)).toEqual({ offset: 1, limit: 2 });
-    expect(pageWindow({ offset: -4 }, bounds)).toEqual({ offset: 0, limit: 2 });
+    expect(pageWindow({ limit: 2, offset: 1 }, bounds)).toEqual({ offset: 1, limit: 2 });
   });
 
   test("takes a limit of 0 where the bounds allow it", () => {
@@ -51,14 +49,30 @@ describe("pageWindow", () => {
 describe("pagingArgs", () => {
   const schema = z.object(pagingArgs("things", bounds));
 
-  test("accepts any number, and fills in the defaults: the page takes it within bounds", () => {
+  test("fills in the defaults and accepts a limit above the bounds: the page takes the largest", () => {
     expect(schema.parse({})).toEqual({ limit: 2, offset: 0 });
-    expect(schema.parse({ limit: 1000, offset: -1 })).toEqual({ limit: 1000, offset: -1 });
+    expect(schema.parse({ limit: 1000, offset: 7 })).toEqual({ limit: 1000, offset: 7 });
   });
 
-  test("says the bounds", () => {
+  test("refuses a limit below the least, a negative offset and numbers that are not whole", () => {
+    expect(schema.safeParse({ limit: 0 }).success).toBe(false);
+    expect(schema.safeParse({ limit: -1 }).success).toBe(false);
+    expect(schema.safeParse({ limit: 2.5 }).success).toBe(false);
+    expect(schema.safeParse({ offset: -1 }).success).toBe(false);
+    expect(schema.safeParse({ offset: 1.5 }).success).toBe(false);
+  });
+
+  test("accepts a limit of 0 where the bounds allow it", () => {
+    const withZero = z.object(pagingArgs("things", { ...bounds, minLimit: 0 }));
+    expect(withZero.parse({ limit: 0 })).toEqual({ limit: 0, offset: 0 });
+  });
+
+  test("says the bounds, and the note", () => {
     expect(schema.shape.limit.description).toBe(
       "The most things to return (default 2, at most 3; a larger limit is taken as 3).",
+    );
+    expect(pagingArgs("things", bounds, "A note.").limit.description).toBe(
+      "The most things to return (default 2, at most 3; a larger limit is taken as 3). A note.",
     );
   });
 });

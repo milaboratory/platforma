@@ -306,19 +306,29 @@ export function errorResult(message: string, hint?: string) {
 }
 
 /**
- * The error result of a refusal: its code in brackets, then its message, then its hint, as
- * `[block-not-found] Block b-1 is not in project p-1.\n\nHint: …`. The code leads the text, since
- * the text is what an agent reads of a result; it is how an agent tells one refusal from another,
- * and an error result without one from a failure nobody expected.
+ * The error result of a refusal, given as a {@link Refusal} or as its code, message and hint.
+ * Its text is the code in brackets, then the message, then the hint, as
+ * `[block-not-found] Block b-1 is not in project p-1.\n\nHint: …`: the text is what an agent
+ * reads of a result, and many clients show nothing else. Its `structuredContent` is the refusal
+ * itself, `{code, message, hint?}`, for a client (and a test, and the server's log) that reads
+ * fields. A failure nobody expected has neither (see {@link errorResult}).
  */
-export function refusalResult(refused: Refusal) {
-  return errorResult(`[${refused.code}] ${refused.message}`, refused.hint);
+export function refusalResult(refusal: Refusal): RefusalResult;
+export function refusalResult(code: RefusalCode, message: string, hint?: string): RefusalResult;
+export function refusalResult(
+  given: Refusal | RefusalCode,
+  message?: string,
+  hint?: string,
+): RefusalResult {
+  const refused = typeof given === "string" ? refusal(given, message ?? "", hint) : given;
+  return {
+    ...errorResult(`[${refused.code}] ${refused.message}`, refused.hint),
+    structuredContent: { ...refused },
+  };
 }
 
-/** The error result of the refusal `code` with `message` and `hint` (see {@link refusalResult}). */
-export function refusedResult(code: RefusalCode, message: string, hint?: string) {
-  return refusalResult(refusal(code, message, hint));
-}
+/** The error result of a refusal (see {@link refusalResult}). */
+export type RefusalResult = ErrorResult & { structuredContent: Refusal };
 
 /** The error result a tool returns; a refusal's is one of them. */
 export type ErrorResult = ReturnType<typeof errorResult>;

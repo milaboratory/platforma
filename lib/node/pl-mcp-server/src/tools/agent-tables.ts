@@ -23,7 +23,7 @@ import type { AgentTables, HeldTable } from "../agent-tables";
 import { columnIdInput, projectIdInput, pTableHandleInput } from "./ids";
 import { regexText } from "./result-pool";
 import type { ToolContext } from "./types";
-import { type ErrorResult, hints, refusedResult, textResult } from "./types";
+import { type ErrorResult, hints, refusalResult, textResult } from "./types";
 
 /** How long a table an agent built is kept after it was built or last read: three minutes. */
 export const AGENT_TABLE_IDLE_MS = 180_000;
@@ -407,14 +407,14 @@ export async function createTableResult(
     // as another is found too.
     await lookUpInto(project, [...request.columns, ...(request.secondary ?? [])], found);
   } catch (err) {
-    return refusedResult("read-failed", `Reading the result pool failed: ${errorMessage(err)}`);
+    return refusalResult("read-failed", `Reading the result pool failed: ${errorMessage(err)}`);
   }
   let table: TableDef;
   try {
     table = createTableDef(request, (id) => found.get(id));
   } catch (err) {
     if (err instanceof TableRequestError)
-      return refusedResult("invalid-table-request", err.message, err.hint);
+      return refusalResult("invalid-table-request", err.message, err.hint);
     throw err;
   }
   const built = await buildTable(project, table.def, table.columns, blockTitle);
@@ -427,7 +427,7 @@ export async function createTableResult(
   try {
     spec = await deps.driver.getSpec(handle);
   } catch (err) {
-    return refusedResult(
+    return refusalResult(
       "read-failed",
       `Reading the columns of the new table failed: ${errorMessage(err)}`,
     );
@@ -444,7 +444,7 @@ export async function createTableResult(
       )
     ).rows;
   } catch (err) {
-    if (signal?.aborted) return refusedResult("cancelled", "Building the table was cancelled.");
+    if (signal?.aborted) return refusalResult("cancelled", "Building the table was cancelled.");
     rowsNote = timeout.aborted
       ? "Counting the rows took too long; the table is built as you read it: query_table " +
         "reads it and gives `totalRows`."
@@ -516,7 +516,7 @@ async function buildTable(
     table.resetState();
     return {
       type: "error",
-      result: refusedResult(
+      result: refusalResult(
         "table-build-failed",
         `The table could not be built: ${errorMessage(err)}`,
         `Check the columns, and the axes the filter and sort name. ${JOIN_HINT}`,
@@ -578,7 +578,7 @@ function columnsRefusedResult(
         break;
     }
   }
-  return refusedResult(
+  return refusalResult(
     "columns-unreadable",
     `No table was built: these columns cannot be read.\n${lines.join("\n")}`,
     [...hints].join(" "),

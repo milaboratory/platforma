@@ -28,7 +28,7 @@ import {
 } from "./project-from-template";
 import type { TemplateFileChecker } from "./project-template";
 import { templateFileHandles, unresolvedTemplateFileHandles } from "./project-template";
-import { refusalCodeOf } from "./refusal-code.testing";
+import { refusalCodeOf } from "../test/refusal-code";
 import type { ReadinessOverviewBlock } from "./readiness";
 import { RESULT_CHAR_LIMIT } from "./types";
 

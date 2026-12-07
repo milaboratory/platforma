@@ -23,7 +23,7 @@ import { progressReporter, type WaitContext } from "./settle";
 import { updateBlockSpecInput } from "./blocks";
 import { oneAtATime } from "./block-state";
 import { changeResult } from "./change";
-import { refusalCodeOf } from "./refusal-code.testing";
+import { refusalCodeOf } from "../test/refusal-code";
 
 const P = asProjectId("p");
 const REGISTRY = "https://registry.test/";

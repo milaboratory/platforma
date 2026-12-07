@@ -10,7 +10,7 @@ import { isPlainObject } from "@milaboratories/helpers";
 import type { Tool } from "./define";
 import { errorMessage, refusal } from "./errors";
 import { defineTool } from "./define";
-import { changed, changeResult, type Refused, refused } from "./change";
+import { changed, changeResult, type RefusedChange, refusedChange } from "./change";
 import { projectIdInput, blockIdInput, pluginHandleInput } from "./ids";
 import type { AuthorMarker, ToolContext } from "./types";
 import {
@@ -140,7 +140,7 @@ export type WriteBlockDataArgs = {
 
 /** What {@link writeBlockData} did. */
 export type WriteOutcome =
-  | Refused
+  | RefusedChange
   | { kind: "written"; unchanged: boolean; changes: ReturnType<typeof diffValues> };
 
 /**
@@ -245,7 +245,7 @@ async function writeNow(
 ): Promise<WriteOutcome> {
   const { blockId, pluginId, data, update } = input;
   if ((data === undefined) === (update === undefined))
-    return refused(
+    return refusedChange(
       refusal(
         "invalid-arguments",
         "Give either `data` or `update`. Nothing was changed.",
@@ -274,7 +274,7 @@ async function writeNow(
     await project.mutateBlockStorage(blockId, payload, author);
   } catch (e: unknown) {
     const unsupported = unsupportedBlockApi(e);
-    if (unsupported) return refused(unsupported);
+    if (unsupported) return refusedChange(unsupported);
     throw e;
   }
   return { kind: "written", unchanged: false, changes: diffValues(current, next) };
@@ -287,12 +287,12 @@ async function writeNow(
 export async function unwritableBlock(
   project: Pick<BlockDataProject, "overview">,
   blockId: BlockId,
-): Promise<Refused | undefined> {
+): Promise<RefusedChange | undefined> {
   const overview = await project.overview.getValue();
-  if (!overview) return refused(overviewNotReady(true));
+  if (!overview) return refusedChange(overviewNotReady(true));
   const block = overview.blocks.find((b) => b.id === blockId);
   if (!block)
-    return refused(
+    return refusedChange(
       refusal(
         "block-not-found",
         `Block ${blockId} not found. Nothing was changed.`,
@@ -300,7 +300,7 @@ export async function unwritableBlock(
       ),
     );
   const otherApi = blockApiGuard(block);
-  return otherApi ? refused(otherApi) : undefined;
+  return otherApi ? refusedChange(otherApi) : undefined;
 }
 
 /**
@@ -311,7 +311,7 @@ async function planWrite(
   rawStorage: unknown,
   input: WriteInput,
   importHandles: ImportHandleChecker | undefined,
-): Promise<Refused | { kind: "write"; current: unknown; next: unknown }> {
+): Promise<RefusedChange | { kind: "write"; current: unknown; next: unknown }> {
   const { blockId, pluginId, data, update, removeKeys, updateTimeout } = input;
   const storage = readStorageView(rawStorage);
   let current: unknown;
@@ -319,7 +319,7 @@ async function planWrite(
     const plugin = pluginOf(storage, pluginId);
     if (plugin === undefined) {
       const known = Object.keys(storage.plugins);
-      return refused(
+      return refusedChange(
         refusal(
           "plugin-not-found",
           `Block ${blockId} has no plugin "${pluginId}". Nothing was changed.`,
@@ -339,7 +339,7 @@ async function planWrite(
     try {
       next = await safeEval(update, { data: current }, updateTimeout);
     } catch (e: unknown) {
-      return refused(
+      return refusedChange(
         transformFailed(
           e,
           "Nothing was changed. The expression gets the current data as `data` and must return " +
@@ -348,7 +348,7 @@ async function planWrite(
       );
     }
     if (next === undefined || next === null)
-      return refused(
+      return refusedChange(
         refusal(
           "expression-no-value",
           "The `update` expression returned no value. Nothing was changed.",
@@ -360,7 +360,7 @@ async function planWrite(
   }
 
   if (isPlainObject(current) && !isPlainObject(next))
-    return refused(
+    return refusedChange(
       refusal(
         "data-not-object",
         "The current data is an object; the new data must be an object too. Nothing was changed.",
@@ -371,7 +371,7 @@ async function planWrite(
   const allowed = new Set(removeKeys ?? []);
   const dropped = missingTopLevelKeys(current, next).filter((k) => !allowed.has(k));
   if (dropped.length > 0)
-    return refused(
+    return refusedChange(
       refusal(
         "data-drops-keys",
         `The new data leaves out top-level keys of the current data: ${dropped.join(", ")}. ` +
@@ -384,7 +384,7 @@ async function planWrite(
   // A value equal to the current one has no new handles: nothing is checked.
   if (importHandles !== undefined) {
     const invalid = await invalidNewImportHandles(importHandles, current, next);
-    if (invalid.length > 0) return refused(invalidHandles(invalid));
+    if (invalid.length > 0) return refusedChange(invalidHandles(invalid));
   }
 
   return { kind: "write", current, next };
@@ -661,7 +661,9 @@ export function blockStateTools(ctx: ToolContext): Tool[] {
         "`readiness`: `{ status, blockers: [{ kind, message, blockId? }], warnings, prerun, " +
         "prerunReason?, modelError? }`, the same as get_block_state gives: why the block can or " +
         "cannot run, in the words of its own model, and whether its pre-run follows the current " +
-        "data; `modelError` says why the model could not tell.\n\n" +
+        "data; `modelError` says why the model could not tell: then `status` and `blockers` " +
+        "rest on the project's stored facts alone, and `ready` does not mean the model accepts " +
+        "the data.\n\n" +
         `Result: \`{ label, blocks, totalBlocks, offset, hasMore, notFound?, readinessClipped?, ` +
         `note? }\`: at most ${DETAIL_PAGE.defaultLimit} blocks unless \`limit\` says otherwise; ` +
         "page with `offset`, or ask for some blocks by id with `blockIds`. When the blocks with " +
@@ -698,7 +700,9 @@ export function blockStateTools(ctx: ToolContext): Tool[] {
         "block can or cannot run, in the words of the block's own model (kind args), or a " +
         "missing reference or a block above that cannot run; `prerun` says whether the pre-run " +
         "outputs follow the current data (staged) or still show an earlier one; `modelError` " +
-        "says why the block's model could not tell its readiness. The options a block offers for " +
+        "says why the block's model could not tell its readiness: then `status` and `blockers` " +
+        "rest on the project's stored facts alone, and `ready` does not mean the model accepts " +
+        "the data. The options a block offers for " +
         "results of blocks above appear only once those results exist, and some blocks publish " +
         "results only from their run: if an option is missing and the block above has not run, " +
         "run it first (run_block, await_block_done). An answer over the size limit is an " +
@@ -720,7 +724,7 @@ export function blockStateTools(ctx: ToolContext): Tool[] {
       }),
       handler: async ({ projectId, blockId, transform, transformTimeout }) => {
         return await ctx.withProject(projectId, async (project) => {
-          const { refused: notFound } = await findBlock(project, projectId, blockId);
+          const { refusal: notFound } = await findBlock(project, projectId, blockId);
           if (notFound) return refusalResult(notFound);
           const state = await project.getBlockState(blockId).getValue();
           if (transform) {

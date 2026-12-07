@@ -129,11 +129,15 @@ export function clampExpressionTimeout(requested: number | undefined): number {
 
 /**
  * The timeout argument of an expression (`transformTimeout`, `updateTimeout`): how long `subject`
- * may run. {@link safeEval} reads it (see {@link clampExpressionTimeout}).
+ * may run, a whole number of milliseconds from 1. {@link safeEval} reads it and takes a longer one
+ * as {@link MAX_EXPRESSION_TIMEOUT_MS} (see {@link clampExpressionTimeout}); the schema refuses a
+ * shorter one, as it refuses a paging limit below its least.
  */
 export function expressionTimeoutArg(subject: string) {
   return z
     .number()
+    .int()
+    .min(1)
     .default(DEFAULT_EXPRESSION_TIMEOUT_MS)
     .describe(
       `Timeout in ms for ${subject} (default ${DEFAULT_EXPRESSION_TIMEOUT_MS}, at most ` +

@@ -1,5 +1,5 @@
 import { writeFile } from "node:fs/promises";
-import { errorMessage } from "./errors";
+import { errorMessage, isFsError } from "./errors";
 import * as path from "node:path";
 import type {
   ProjectId,
@@ -14,7 +14,7 @@ import {
 } from "@milaboratories/pl-model-common";
 import { type FileLsDriver, handleProblem, importHandlesIn } from "./files";
 import { type PageBounds, page } from "./paging";
-import { refusedResult, textResult } from "./types";
+import { refusalResult, textResult } from "./types";
 
 /** What `export_project_template` uses of the middle layer and the server. */
 export type ExportProjectTemplateDeps = {
@@ -133,7 +133,7 @@ export async function exportProjectTemplate(
 ) {
   const { projectId, savePath } = input;
   if (savePath !== undefined && !path.isAbsolute(savePath))
-    return refusedResult(
+    return refusalResult(
       "invalid-path",
       `Not an absolute path: ${savePath}. Nothing was exported.`,
     );
@@ -141,7 +141,7 @@ export async function exportProjectTemplate(
   const outcome = await deps.exportProjectAsTemplate(entry.id);
   if (!outcome.ok) {
     const n = outcome.problems.length;
-    return refusedResult(
+    return refusalResult(
       "template-blocks-refused",
       `Nothing was exported: ${n} block${n === 1 ? "" : "s"} of project ${projectId} cannot be ` +
         `written to a template.\n${outcome.problems.map(problemLine).join("\n")}`,
@@ -155,7 +155,9 @@ export async function exportProjectTemplate(
     try {
       await writeFile(savePath, yaml, { flag: "wx" });
     } catch (e: unknown) {
-      return refusedResult(
+      // The file system's refusals; anything else is a failure nobody expected.
+      if (!isFsError(e)) throw e;
+      return refusalResult(
         "write-failed",
         `Could not write the template: ${errorMessage(e)}`,
         "Check that the folder exists and is writable and that no file exists at the path; a " +

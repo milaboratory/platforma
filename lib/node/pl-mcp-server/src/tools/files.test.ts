@@ -182,6 +182,39 @@ describe("list_files", () => {
     expect(page.entries).toEqual([{ name: "sub", type: "dir", path: path.join(dir, "sub") }]);
   });
 
+  // Root reads a folder without permissions: there is nothing to refuse it.
+  test.skipIf(process.getuid?.() === 0)(
+    "a link whose target cannot be read is listed with the error, under any type",
+    async () => {
+      const own = await fs.mkdtemp(path.join(os.tmpdir(), "mcp-files-locked-"));
+      const locked = path.join(own, "locked");
+      await fs.mkdir(locked);
+      await fs.writeFile(path.join(locked, "inside.txt"), "x");
+      await fs.writeFile(path.join(own, "plain.txt"), "plain");
+      await fs.symlink(path.join(locked, "inside.txt"), path.join(own, "to-locked"));
+      await fs.symlink(path.join(own, "missing.txt"), path.join(own, "dangling"));
+      await fs.chmod(locked, 0o000);
+      try {
+        const all = await listLocalFolder(own, { offset: 0, limit: 10 });
+        expect(all.entries).toEqual([
+          { name: "locked", type: "dir", path: locked },
+          { name: "plain.txt", type: "file", path: path.join(own, "plain.txt"), size: 5 },
+          {
+            name: "to-locked",
+            type: "link",
+            path: path.join(own, "to-locked"),
+            error: expect.stringMatching(/^EACCES: /),
+          },
+        ]);
+        const files = await listLocalFolder(own, { type: "file", offset: 0, limit: 10 });
+        expect(files.entries.map((e) => e.name)).toEqual(["plain.txt", "to-locked"]);
+      } finally {
+        await fs.chmod(locked, 0o700);
+        await fs.rm(own, { recursive: true, force: true });
+      }
+    },
+  );
+
   test("no arguments: the storages", async () => {
     const { ls } = fakeLs();
     expect(out(await listFilesResult(ls, {}))).toEqual({

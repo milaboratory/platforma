@@ -48,7 +48,6 @@ import {
   hints,
   readSignal,
   refusalResult,
-  refusedResult,
   RESULT_CHAR_LIMIT,
   textResult,
   transformFailedResult,
@@ -64,7 +63,7 @@ const HEX_HASH_RE = /^[a-f0-9]{64}$/;
  * call on it.
  */
 function staleHandleResult(kind: "PFrame" | "PTable", handle: string, err: Error) {
-  return refusedResult(
+  return refusalResult(
     "stale-handle",
     `${kind} handle ${handle} is not valid: ${err.message}`,
     "Handles stop working some time after the last call on their project. " +
@@ -385,7 +384,7 @@ export async function columnValuesResult(
   }
   const column = findFrameColumn(listed, input.columnId);
   if (column === undefined)
-    return refusedResult(
+    return refusalResult(
       "column-not-found",
       `Column ${input.columnId} is not in PFrame ${input.pFrameHandle}.`,
       "list_columns on the PFrame gives the ids of its columns; ids can change when a block " +
@@ -399,7 +398,7 @@ export async function columnValuesResult(
     axisSpec =
       typeof input.axis === "number" ? axes[input.axis] : axes.find((a) => a.name === input.axis);
     if (axisSpec === undefined)
-      return refusedResult(
+      return refusalResult(
         "axis-not-found",
         `The column has no axis ${JSON.stringify(input.axis)}.`,
         `Its axes: ${axes.map((a, i) => `${i}: ${a.name}`).join(", ")}.`,
@@ -407,7 +406,7 @@ export async function columnValuesResult(
   }
   const valueType = axisSpec !== undefined ? axisSpec.type : spec.valueType;
   if (input.search !== undefined && valueType !== "String")
-    return refusedResult(
+    return refusalResult(
       "invalid-arguments",
       `\`search\` works on string values; these are ${valueType}.`,
       "Leave out `search`.",
@@ -438,12 +437,12 @@ export async function columnValuesResult(
   } catch (err) {
     if (isUnknownHandleError(err)) return staleHandleResult("PFrame", input.pFrameHandle, err);
     if (signal?.aborted)
-      return refusedResult(
+      return refusalResult(
         "read-stopped",
         "Reading the values was stopped: it took too long or the request was cancelled.",
         "Narrow it with `search`, or ask for a smaller `limit`.",
       );
-    return refusedResult("read-failed", `Reading the values failed: ${errorMessage(err)}`);
+    return refusalResult("read-failed", `Reading the values failed: ${errorMessage(err)}`);
   }
   const values: (string | number)[] = [];
   let naDropped = 0;
@@ -501,7 +500,7 @@ export async function poolColumnValuesResult(
 ) {
   const id = columnIdFromAgent(input.columnId);
   if (id === undefined)
-    return refusedResult(
+    return refusalResult(
       "column-not-found",
       `${input.columnId} is not a column id of the result pool.`,
       "Copy `columnId` whole from list_pool_columns.",
@@ -512,7 +511,7 @@ export async function poolColumnValuesResult(
     try {
       built = await frame.getValue();
     } catch (err) {
-      return refusedResult("read-failed", `Reading column ${id} failed: ${errorMessage(err)}`);
+      return refusalResult("read-failed", `Reading column ${id} failed: ${errorMessage(err)}`);
     }
     if (built.type === "refused") return poolColumnRefusedResult(built.refused, projectId);
     return await columnValuesResult(
@@ -555,7 +554,7 @@ function poolColumnRefusedResult(refused: readonly PoolFrameRefusal[], projectId
         break;
     }
   }
-  return refusedResult(
+  return refusalResult(
     "columns-unreadable",
     `The values cannot be read.\n${lines.join("\n")}`,
     [...hints].join(" "),
@@ -605,7 +604,7 @@ export async function queryTableResult(
   } catch (err) {
     if (isUnknownHandleError(err)) return staleHandleResult("PTable", pTableHandle, err);
     if (signal?.aborted)
-      return refusedResult(
+      return refusalResult(
         "read-stopped",
         `Reading the size of the table failed: ${errorMessage(err)}`,
         "The read took too long or was cancelled: try again, or ask for a smaller table.",
@@ -614,7 +613,7 @@ export async function queryTableResult(
   }
 
   if (columns !== undefined && columns.length === 0)
-    return refusedResult(
+    return refusalResult(
       "invalid-arguments",
       "`columns` is empty: there is nothing to read.",
       "Leave `columns` out to read every column, or name the indices of the ones you need.",
@@ -622,7 +621,7 @@ export async function queryTableResult(
   const columnIndices = columns ?? spec.map((_: PTableColumnSpec, i: number) => i);
   const outOfRange = columnIndices.filter((i) => !Number.isInteger(i) || i < 0 || i >= spec.length);
   if (outOfRange.length > 0)
-    return refusedResult(
+    return refusalResult(
       "column-not-found",
       `No columns ${outOfRange.join(", ")}: the table has columns 0 to ${spec.length - 1}.`,
       isAgentTable
@@ -639,7 +638,7 @@ export async function queryTableResult(
     vectors = length === 0 ? [] : await driver.getData(handle, columnIndices, range, signal);
   } catch (err) {
     if (isUnknownHandleError(err)) return staleHandleResult("PTable", pTableHandle, err);
-    return refusedResult(
+    return refusalResult(
       signal?.aborted ? "read-stopped" : "read-failed",
       `Reading rows ${offset} to ${offset + length} of columns [${columnIndices.join(", ")}] ` +
         `failed: ${errorMessage(err)}`,
@@ -739,7 +738,7 @@ export async function blockOutputsResult(
   if (options.keys !== undefined) {
     const unknown = options.keys.filter((k) => !Object.hasOwn(outputs, k));
     if (unknown.length > 0)
-      return refusedResult(
+      return refusalResult(
         "output-not-found",
         `The block has no outputs ${unknown.join(", ")}.`,
         `Its outputs: ${all.join(", ") || "none"}.`,
@@ -820,11 +819,11 @@ export function dataQueryTools(ctx: ToolContext): Tool[] {
       handler: async ({ projectId, blockId, keys, maxColumns }) => {
         return await ctx.withProject(projectId, async (project) => {
           const found = await findBlock(project, projectId, blockId);
-          if (found.refused) return refusalResult(found.refused);
+          if (found.refusal) return refusalResult(found.refusal);
           const { block } = found;
           const state = await project.getBlockState(blockId).getValue();
           if (!state.outputs)
-            return refusedResult(
+            return refusalResult(
               "no-outputs",
               "Block has no outputs yet.",
               "The block may not have been run. Use get_project_overview to check its calculationStatus, then run_block if needed.",
@@ -948,7 +947,11 @@ export function dataQueryTools(ctx: ToolContext): Tool[] {
               "create_table list column indices. Binary columns give each value's size, " +
               "`{bytes: N}`.",
           ),
-        ...pagingArgs("rows", QUERY_PAGE),
+        ...pagingArgs(
+          "rows",
+          QUERY_PAGE,
+          "A limit of 0 reads only the column headers and `totalRows`.",
+        ),
         ...transformArgs(
           "JS expression evaluated server-side against query results. " +
             "Available variables: `rows` (array of row arrays), `columns` (column headers), " +

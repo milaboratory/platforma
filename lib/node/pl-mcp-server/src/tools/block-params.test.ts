@@ -27,7 +27,7 @@ import type { BlockKindReference } from "@platforma-sdk/model";
 import { writeBlockData, type WriteOutcome } from "./block-state";
 import { UNSUPPORTED_BLOCK_API_TEXT } from "./block-api";
 import type { Refusal } from "./errors";
-import { refusalCodeOf } from "./refusal-code.testing";
+import { refusalCodeOf } from "../test/refusal-code";
 import { DEFAULT_EXPRESSION_TIMEOUT_MS } from "./sandbox";
 import { refusalResult } from "./types";
 

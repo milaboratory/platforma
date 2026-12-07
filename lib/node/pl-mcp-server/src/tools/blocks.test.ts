@@ -10,7 +10,7 @@ import type { AddBlockDeps, AddBlockInput, RunProject, UpdateProject } from "./b
 import { addNewBlock, runBlock, updateBlock } from "./blocks";
 import { changeResult } from "./change";
 import type { Refusal } from "./errors";
-import { refusalCodeOf } from "./refusal-code.testing";
+import { refusalCodeOf } from "../test/refusal-code";
 import type { ReadinessOverviewBlock } from "./readiness";
 import { UNSUPPORTED_BLOCK_API_TEXT } from "./block-api";
 
@@ -243,6 +243,25 @@ describe("run_block", () => {
       JSON.parse((await runBlockResult(failed.project, P, asBlockId("b"))).content[0].text),
     ).toEqual({ ok: true, started: true });
     expect(failed.runs).toEqual(["b"]);
+  });
+
+  test("runs a block whose model failed, and says that the model could not check it", async () => {
+    const { project, runs } = runProject({ started: [asBlockId("b")] });
+    const failing: RunProject = {
+      ...project,
+      getBlockReadiness: () => ({
+        getValue: async () => {
+          throw new Error("model exploded");
+        },
+      }),
+    };
+    const result: Result = await runBlockResult(failing, P, asBlockId("b"));
+    expect(JSON.parse(result.content[0].text)).toEqual({
+      ok: true,
+      started: ["b"],
+      modelError: "model exploded",
+    });
+    expect(runs).toEqual(["b"]);
   });
 
   test("a block that cannot run is refused with its blockers; nothing is started", async () => {

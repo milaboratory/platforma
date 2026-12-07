@@ -11,7 +11,7 @@ import { errorMessage, refusal } from "./errors";
 import { defineTool } from "./define";
 import { readinessOf, type ReadinessProject } from "./block-state";
 import { applyBlockPack, type BlockPackProject, updateBlockSpecInput } from "./blocks";
-import { changed, changeResult, type ChangeOutcome, refused } from "./change";
+import { changed, changeResult, type ChangeOutcome, refusedChange } from "./change";
 import { blockIdInput, projectIdInput } from "./ids";
 import { DETAIL_PAGE, page, pagingArgs } from "./paging";
 import {
@@ -411,7 +411,7 @@ export async function updateBlocks(
   const start = Date.now();
   const { projectId, updates, all } = input;
   if ((updates === undefined) === (all === undefined))
-    return refused(
+    return refusedChange(
       refusal(
         "invalid-arguments",
         "Give either `updates` or `all`, not both and not neither. Nothing was changed.",
@@ -421,7 +421,7 @@ export async function updateBlocks(
     );
   if (updates !== undefined) {
     if (updates.length === 0)
-      return refused(
+      return refusedChange(
         refusal(
           "invalid-arguments",
           "`updates` is empty. Nothing was changed.",
@@ -431,7 +431,7 @@ export async function updateBlocks(
     const seen = new Set<string>();
     for (const { blockId } of updates) {
       if (seen.has(blockId))
-        return refused(
+        return refusedChange(
           refusal(
             "invalid-arguments",
             `Block ${blockId} is named twice in \`updates\`. Nothing was changed.`,
@@ -447,12 +447,12 @@ export async function updateBlocks(
     Math.min(options.updateCheckMs ?? UPDATE_CHECK_WAIT_MS, options.timeoutMs),
     options.signal,
   );
-  if (overview === undefined) return refused(overviewNotReady());
+  if (overview === undefined) return refusedChange(overviewNotReady());
   const known = new Set(overview.blocks.map((b) => b.id));
   const unknown = updates?.find((u) => !known.has(u.blockId));
-  if (unknown !== undefined) return refused(unknownBlock(projectId, unknown.blockId, true));
+  if (unknown !== undefined) return refusedChange(unknownBlock(projectId, unknown.blockId, true));
   if (check.state === "pending" && all !== undefined)
-    return refused(
+    return refusedChange(
       refusal(
         "update-check-pending",
         "The application's check of the registries for updates has not finished, so which " +
@@ -461,7 +461,7 @@ export async function updateBlocks(
       ),
     );
   if (check.state === "failed" && all !== undefined)
-    return refused(
+    return refusedChange(
       refusal(
         "update-check-failed",
         "The application's check of the registries for updates failed, so which blocks have a " +
@@ -512,7 +512,7 @@ export async function updateBlocks(
       continue;
     }
     try {
-      const refusedPack = await applyBlockPack(project, outcome.blockId, spec, {
+      const refused = await applyBlockPack(project, outcome.blockId, spec, {
         resetArgs: false,
         author: options.author(),
         // The block may have waited behind an earlier change of it: check again at its turn.
@@ -521,9 +521,9 @@ export async function updateBlocks(
           if (stop !== undefined) throw new StoppedWhileWaiting(stop);
         },
       });
-      if (refusedPack !== undefined) {
+      if (refused !== undefined) {
         outcome.status = "failed";
-        outcome.reason = refusedPack.message;
+        outcome.reason = refused.message;
       } else {
         outcome.status = "done";
       }

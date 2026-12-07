@@ -10,7 +10,7 @@ import { asProjectId, type BlockKindSelectorReference } from "@milaboratories/pl
 import type { ProjectId } from "@milaboratories/pl-middle-layer";
 import type { ExportProjectTemplateDeps } from "./project-template";
 import { exportProjectTemplate, templateFileHandles } from "./project-template";
-import { refusalCodeOf } from "./refusal-code.testing";
+import { refusalCodeOf } from "../test/refusal-code";
 
 const projectId = asProjectId("project-1");
 const kind = "@platforma-open/org.numbers.kind@^1.0.0" as BlockKindSelectorReference;

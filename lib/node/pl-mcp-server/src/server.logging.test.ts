@@ -1,5 +1,6 @@
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, test } from "vitest";
+import { z } from "zod";
 import type { McpSecret, PlMcpServerCallbacks, PlMcpServerOptions } from "./server";
 import { PlMcpServer } from "./server";
 import type { RecordingLogger } from "./test/recording-logger";
@@ -114,29 +115,36 @@ describe.each(eras)("a tool call of a $era client", (era) => {
     });
     expect(error?.level).toBe("error");
     expect(error?.text).toMatch(
-      /^mcp-call-failed call=mcp-[0-9a-f]{8}#1 tool=get_app_log outcome=thrown argKeys=lines error="The log file is locked\."\nError: The log file is locked\.\n\s+at /,
+      /^mcp-call-failed call=mcp-[0-9a-f]{8}#1 tool=get_app_log outcome=thrown argKeys="" error="The log file is locked\."\nError: The log file is locked\.\n\s+at /,
     );
   });
 
-  test("that returns an error is written with the text of the error", async () => {
+  test("that returns a refusal is written as one, with the code and the text of the refusal", async () => {
     const { connect, lines } = await startLogged({ getBlockInfo: async () => ({}) });
     const client = await connect(era);
 
-    // Without `registryId` the tool answers with an error of its own.
+    // Without `registryId` the tool refuses the call.
     const result = await client.callTool({
       name: "get_block_info",
       arguments: { organization: "o", name: "n", version: "1.0.0" },
     });
 
     expect(result.isError).toBe(true);
-    const text = JSON.stringify(result.content);
-    const [info, error, ...rest] = callLines({ lines });
+    const { code, message } = z
+      .object({ code: z.string(), message: z.string() })
+      .parse(result.structuredContent);
+    expect(onlyText(result)).toMatch(new RegExp(`^\\[${code}\\] `));
+    const [info, warn, ...rest] = callLines({ lines });
     expect(rest).toEqual([]);
-    expect(info?.text).toMatch(/ tool=get_block_info argsBytes=\d+ ms=\d+ outcome=error /);
-    expect(error?.level).toBe("error");
-    const [head, ...details] = (error?.text ?? "").split("\n");
-    expect(head).toMatch(/^mcp-call-failed call=\S+ tool=get_block_info outcome=error argKeys=/);
-    expect(text).toContain(JSON.stringify(details.join("\n")).slice(1, -1));
+    expect(info?.text).toMatch(/ tool=get_block_info argsBytes=\d+ ms=\d+ outcome=refused /);
+    expect(warn?.level).toBe("warn");
+    const [head, ...details] = (warn?.text ?? "").split("\n");
+    expect(head).toMatch(
+      new RegExp(
+        `^mcp-call-failed call=\\S+ tool=get_block_info outcome=refused code=${code} argKeys=`,
+      ),
+    );
+    expect(details[0]).toBe(message);
   });
 });
 

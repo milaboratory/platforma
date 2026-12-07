@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { errorMessage } from "./errors";
+import { errorMessage, isFsError } from "./errors";
 import * as path from "node:path";
 import type {
   AppliedEntry,
@@ -27,7 +27,7 @@ import {
   unresolvedTemplateFileHandles,
 } from "./project-template";
 import type { Readiness, ReadinessOverviewBlock } from "./readiness";
-import { type ErrorResult, refusedResult, textResult } from "./types";
+import { type ErrorResult, refusalResult, textResult } from "./types";
 
 // ---------------------------------------------------------------------------------------------
 // list_templates
@@ -181,7 +181,7 @@ async function fileSource(
 ): Promise<TemplateSource | { result: ErrorResult }> {
   if (!path.isAbsolute(templatePath))
     return {
-      result: refusedResult(
+      result: refusalResult(
         "invalid-path",
         `Not an absolute path: ${templatePath}. ${NOTHING_CREATED}`,
       ),
@@ -190,8 +190,10 @@ async function fileSource(
   try {
     text = await readFile(templatePath, "utf-8");
   } catch (e: unknown) {
+    // The file system's refusals; anything else is a failure nobody expected.
+    if (!isFsError(e)) throw e;
     return {
-      result: refusedResult(
+      result: refusalResult(
         "invalid-template",
         `Could not read the template file: ${errorMessage(e)}. ` + NOTHING_CREATED,
       ),
@@ -200,7 +202,7 @@ async function fileSource(
   const parsed = parseProjectTemplateV1Yaml(text);
   if (!parsed.ok)
     return {
-      result: refusedResult(
+      result: refusalResult(
         "invalid-template",
         `Not a template file: ${parsed.error}. ${NOTHING_CREATED}`,
         "A template file is the `template-v1` YAML export_project_template and the " +
@@ -223,7 +225,7 @@ async function storedSource(
   const entry = (await deps.listTemplates()).find((t) => t.id === templateId);
   if (entry === undefined)
     return {
-      result: refusedResult(
+      result: refusalResult(
         "template-not-found",
         `No template ${templateId}. ${NOTHING_CREATED}`,
         "list_templates lists the templates and their `templateId`.",
@@ -245,7 +247,7 @@ function notCreatedResult(document: ProjectTemplateV1, problems: readonly Templa
     const kind = kindOf.get(p.entryId);
     return `- ${p.entryId}${kind !== undefined ? ` (${kind})` : ""}: ${p.error}`;
   });
-  return refusedResult(
+  return refusalResult(
     "template-blocks-refused",
     `No project was created: ${n} block${n === 1 ? "" : "s"} of the template cannot be ` +
       `created.\n${lines.join("\n")}`,
@@ -291,7 +293,7 @@ export async function createProjectFromTemplate(
         ? await storedSource(deps, templateId)
         : undefined;
   if (source === undefined)
-    return refusedResult(
+    return refusalResult(
       "invalid-arguments",
       `Give one of \`templatePath\` and \`templateId\`. ${NOTHING_CREATED}`,
       "`templatePath`: the absolute path of a template file (export_project_template writes " +
