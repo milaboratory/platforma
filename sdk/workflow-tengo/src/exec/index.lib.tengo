@@ -400,8 +400,9 @@ _planOf := func(st) {
 	resolvedGpu := undefined
 	resolvedScratch := undefined
 	lineCountMapResource := undefined
-	// source key -> { tpl, refs }: the custom metric jobs this plan's formulas read, not yet
-	// rendered (see _withMetricOutputs)
+	// source key -> { tpl, refs } | { content }: what this plan's formulas read. A custom metric
+	// job is not yet rendered (see _withMetricOutputs); an output metric reads the saved output of
+	// an earlier exec (content) and needs no job.
 	metricJobs := {}
 
 	if hasFormula {
@@ -465,11 +466,10 @@ _planOf := func(st) {
 			}
 
 			if len(neededSources) > 0 {
-				outputs := {}
 				for key, need in neededSources {
 					if !is_undefined(need.source.content) {
 						// an output metric reads the saved output of an earlier exec as it is
-						outputs[key] = need.source.content
+						metricJobs[key] = { content: need.source.content }
 						continue
 					}
 					refs := {}
@@ -478,7 +478,6 @@ _planOf := func(st) {
 						ll.assert(!is_undefined(ref), "exec.builder: custom metrics %s read file %q, which they have no resource for", text.join(need.names, ", "), fn)
 						refs[fn] = ref
 					}
-					outputs[key] = _customMetricResource(need.source.tpl, refs)
 					metricJobs[key] = { tpl: need.source.tpl, refs: refs }
 				}
 			}
@@ -606,8 +605,8 @@ _planOf := func(st) {
 }
 
 /**
- * Renders the custom metric jobs of the plan exec.exec runs first and attaches their outputs
- * (__metric_custom__). They ride the META rail: unlike the line counts they are not a function of
+ * Renders the custom metric jobs of the plan exec.exec runs first and attaches their outputs,
+ * with the saved outputs its output metrics read (__metric_custom__). They ride the META rail: unlike the line counts they are not a function of
  * the files alone (the template is the block's own, and which metrics are attached depends on the
  * formula the block picked), so on the regular rail they would change the exec's identity and a
  * finished job would run again. exec.exec passes them on unread; exec-impl, an ephemeral template,
@@ -624,7 +623,7 @@ _withMetricOutputs := func(planned) {
 	}
 	outputs := {}
 	for key, job in planned.metricJobs {
-		outputs[key] = _customMetricResource(job.tpl, job.refs)
+		outputs[key] = is_undefined(job.content) ? _customMetricResource(job.tpl, job.refs) : job.content
 	}
 	planned.meta[execConstants.META_INPUT_CUSTOM_METRICS] = smart.createMapResource(outputs)
 	return planned
@@ -667,11 +666,15 @@ _withFallbacks := func(planned, handlers) {
 			meta: smart.createMapResource(_definedOnly(hp.meta))
 		}
 		// the plan's custom metric jobs, unrendered: the outcome router renders them when it runs
-		// this plan (_withMetricOutputs)
+		// this plan (_withMetricOutputs). Saved outputs of output metrics go as they are.
 		if len(hp.metricJobs) > 0 {
 			jobs := {}
 			for k, job in hp.metricJobs {
-				jobs[k] = smart.createMapResource({ tpl: job.tpl, files: smart.createMapResource(job.refs) })
+				if !is_undefined(job.content) {
+					jobs[k] = smart.createMapResource({ content: job.content })
+				} else {
+					jobs[k] = smart.createMapResource({ tpl: job.tpl, files: smart.createMapResource(job.refs) })
+				}
 			}
 			plan[execConstants.FALLBACK_PLAN_METRIC_JOBS] = smart.createMapResource(jobs)
 		}

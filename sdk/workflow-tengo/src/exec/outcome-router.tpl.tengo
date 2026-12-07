@@ -151,7 +151,8 @@ self.body(func(inputs) {
 			outputs := {}
 			for key, jobField in jobsField.getValue().inputs() {
 				job := jobField.getValue().inputs()
-				outputs[key] = execQuota.renderMetricJob(job.tpl.getValue(), job.files.getValue())
+				// an output metric's saved output is there already; a custom metric's job renders now
+				outputs[key] = is_undefined(job.content) ? execQuota.renderMetricJob(job.tpl.getValue(), job.files.getValue()) : job.content
 			}
 			customMetricsField = smart.createMapResource(outputs)
 		}
