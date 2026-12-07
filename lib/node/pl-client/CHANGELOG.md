@@ -1,5 +1,40 @@
 # @milaboratories/pl-client
 
+## 3.28.4
+
+### Patch Changes
+
+- 6ed24dc: When the backend supports `templateInstall:v1`, it installs block workflows from a platform Blob: registry packs via `BlobImportExternal`, dev packs uploaded via `BlobUpload`. The client-side path stays as a deprecated fallback (also forced by MI_DISABLE_TEMPLATE_INSTALL).
+
+## 3.28.3
+
+### Patch Changes
+
+- 337792c: A streamed transaction response cut off mid-way, by a cancel or a broken stream, now fails its reader instead of leaving it waiting for good, which hung a project close that landed while its tree was being read.
+  - @milaboratories/pl-model-common@1.60.0
+  - @milaboratories/pl-http@1.2.7
+  - @milaboratories/ts-helpers@1.9.1
+
+## 3.28.2
+
+### Patch Changes
+
+- Updated dependencies [6829a2c]
+  - @milaboratories/pl-model-common@1.60.0
+
+## 3.28.1
+
+### Patch Changes
+
+- Updated dependencies [0f8e73f]
+  - @milaboratories/pl-model-common@1.59.0
+
+## 3.28.0
+
+### Minor Changes
+
+- 2bcfded: pl-cli: add `login`, `logout` and `session list|select|remove`. `login` needs `--method <id>` (SSO with the same PKCE flow as the Desktop App, or a password/token method); `login --list-methods` shows the login methods of the Backend. Commands use the stored session of the Backend instance when no credentials are given; sessions are keyed by the instance ID from the ping answer. Without `--address`, commands use the default session (set by `login` and `session select`): its stored address, only if the Backend there has the same instance ID. `pl-cli login` and stored sessions need Backend v3.6.0 or newer; on older Backends give `--user/--password` per command. Library API: `createPlConnection` now uses stored sessions by default; give `sessionStore: null` for the old behaviour (explicit credentials only). pl-client: add `UnauthenticatedPlClient.refreshToken(token)` to renew a stored token without new credentials.
+
 ## 3.27.2
 
 ### Patch Changes

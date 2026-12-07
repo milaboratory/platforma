@@ -55,7 +55,11 @@ import {
 } from "@milaboratories/pl-model-common";
 import { getServiceInjectors } from "./service_injectors";
 import { MainAccessorName, StagingAccessorName } from "@platforma-sdk/model";
-import { buildColumnRegistry, resolvePColumnById } from "./column_registry";
+import {
+  buildColumnRegistry,
+  resolvePColumnById,
+  resolvePFrameColumnById,
+} from "./column_registry";
 import type { ColumnRegistry, PObjectId } from "@milaboratories/pl-model-common";
 import { collapseSpecOverrideNode } from "./spec_override_collapse";
 
@@ -483,7 +487,13 @@ export class ComputableContextHelper implements JsRenderInternal.GlobalCfgRender
     def: PFrameDef<PObjectId | PColumn<string | PColumnValues | DataInfo<string>>>,
   ): PFrameHandle {
     using guard = new PoolEntryGuard(
-      this.env.driverKit.pFrameDriver.createPFrame(def.map((c) => this.resolvePColumn(c))),
+      this.env.driverKit.pFrameDriver.createPFrame(
+        def.map((c) =>
+          typeof c === "string"
+            ? resolvePFrameColumnById(this.getColumnRegistry(), c)
+            : this.resolvePColumn(c),
+        ),
+      ),
     );
     this.requireComputableCtx.addOnDestroy(guard.entry.unref);
     return guard.keep().key;

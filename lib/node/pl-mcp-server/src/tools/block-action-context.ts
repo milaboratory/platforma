@@ -1,8 +1,9 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { BlockActionContextNode } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
-import type { ToolContext } from "./types";
-import { errorResult, textResult } from "./types";
+import { projectIdInput, blockIdInput } from "./ids";
+import type { ToolContext, ToolRegistrar } from "./types";
+import { errorResult, hints, textResult } from "./types";
+import { findBlock } from "./readiness";
 
 /** An action context tree node as the tool returns it: cut to the requested depth and history. */
 export type LimitedBlockActionContextNode = Omit<BlockActionContextNode, "children"> & {
@@ -56,10 +57,12 @@ export function limitBlockActionContextTree(
   return limited;
 }
 
-export function registerBlockActionContextTools(server: McpServer, ctx: ToolContext): void {
+export function registerBlockActionContextTools(server: ToolRegistrar, ctx: ToolContext): void {
   server.registerTool(
     "get_block_action_context",
     {
+      title: "Get Block Action Context",
+      annotations: hints.read,
       description:
         "Get the block action context tree of a block run: one node per template render, each with its baggage " +
         "(name, block-pack, block-id, run-id), the render it belongs to (resource), its action transition in time order " +
@@ -68,9 +71,9 @@ export function registerBlockActionContextTools(server: McpServer, ctx: ToolCont
         "The result is cut to maxDepth levels and the latest maxTransitions per node; a node with " +
         "childrenOmitted or transitionsOmitted has more. Pass its contextId to read below it. " +
         "Reads the current state; call again to refresh.",
-      inputSchema: {
-        projectId: z.string().describe("Project ID (must be opened)"),
-        blockId: z.string().describe("Block ID"),
+      inputSchema: z.object({
+        projectId: projectIdInput.describe("Project ID"),
+        blockId: blockIdInput.describe("Block ID"),
         mode: z
           .enum(["prod", "staging"])
           .optional()
@@ -93,23 +96,26 @@ export function registerBlockActionContextTools(server: McpServer, ctx: ToolCont
           .optional()
           .default(20)
           .describe("Latest transitions to include per node (default 20)"),
-      },
+      }),
     },
     async ({ projectId, blockId, mode, contextId, maxDepth, maxTransitions }) => {
-      const project = await ctx.getOpenedProject(projectId);
-      const tree = await project.getBlockActionContext(blockId, mode ?? "prod");
-      if (tree === undefined)
-        return errorResult(
-          "Block has no action context tree: it was not rendered yet, or the backend does not support block action context.",
-        );
+      return await ctx.withProject(projectId, async (project) => {
+        const { error } = await findBlock(project, projectId, blockId);
+        if (error) return error;
+        const tree = await project.getBlockActionContext(blockId, mode ?? "prod");
+        if (tree === undefined)
+          return errorResult(
+            "Block has no action context tree: it was not rendered yet, or the backend does not support block action context.",
+          );
 
-      const node = contextId === undefined ? tree : findBlockActionContextNode(tree, contextId);
-      if (node === undefined)
-        return errorResult(
-          `Action context ${contextId} is not in the action context tree of the block. Call without contextId to see the tree.`,
-        );
+        const node = contextId === undefined ? tree : findBlockActionContextNode(tree, contextId);
+        if (node === undefined)
+          return errorResult(
+            `Action context ${contextId} is not in the action context tree of the block. Call without contextId to see the tree.`,
+          );
 
-      return textResult(limitBlockActionContextTree(node, { maxDepth, maxTransitions }));
+        return textResult(limitBlockActionContextTree(node, { maxDepth, maxTransitions }));
+      });
     },
   );
 }

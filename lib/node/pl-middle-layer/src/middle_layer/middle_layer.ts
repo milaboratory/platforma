@@ -86,7 +86,7 @@ import type { BlockPackProvider, TemplateResolveOutcome } from "../model/templat
 import { resolveTemplateEntries } from "../model/template_resolve";
 import type { PreparedTemplateEntry } from "../mutator/template_construct";
 import { applyTemplateEntries } from "../mutator/template_construct";
-import { throwIfMissingServerCapabilities } from "./project";
+import { throwIfMissingServerCapabilities } from "../mutator/block-pack/required_capabilities";
 import { cacheBlockPackTemplate } from "../mutator/template/template_cache";
 import { ProjectMetaKey } from "../model/project_model";
 import type { ProjectId } from "../model/project_model";
@@ -128,12 +128,18 @@ import {
   createSharingStateTree,
 } from "./sharing_list";
 import { BlockPackPreparer } from "../mutator/block-pack/block_pack";
+import type { DescribedBlockPack } from "./block_pack_description";
+import { describeBlockPack } from "./block_pack_description";
+import type { BlockPackSpecAny } from "../model";
 import type { MiLogger, Signer } from "@milaboratories/ts-helpers";
 import { BlockEventDispatcher } from "@milaboratories/ts-helpers";
 import { HmacSha256Signer } from "@milaboratories/ts-helpers";
 import type { Computable, ComputableStableDefined } from "@milaboratories/computable";
 import { WatchableValue } from "@milaboratories/computable";
 import { Project } from "./project";
+import type { ProjectHandle, ProjectHolder } from "./project_holds";
+import { asProjectHolder, ProjectSlots } from "./project_holds";
+import { LegacyProjectHolds } from "./legacy_project_holds";
 import type { MiddleLayerOps, MiddleLayerOpsConstructor } from "./ops";
 import { DefaultMiddleLayerOpsPaths, DefaultMiddleLayerOpsSettings } from "./ops";
 import { randomUUID } from "node:crypto";
@@ -176,6 +182,9 @@ import { TreeSnapshotStore } from "./tree_snapshot_store";
  *  enough for a ten-megabyte encode and write on ordinary storage, short enough that a wedged
  *  filesystem does not hold the quit open. */
 const SNAPSHOT_DRAIN_TIMEOUT_MS = 5_000;
+
+/** The holder of the holds {@link MiddleLayer.openProject} takes. */
+const LEGACY_HOLDER = asProjectHolder("legacy");
 
 export interface MiddleLayerEnvironment {
   dispose(): Promise<void>;
@@ -542,7 +551,9 @@ export class MiddleLayer {
       // resource nothing holds any more.
       for (const id of outcome.removal.projects) this.projectIdCache.delete(id);
       for (const id of outcome.removal.templates) this.templateIdCache.delete(id);
+      // The removed projects are taken from whoever holds them.
       await Promise.all([
+        ...outcome.removal.projects.map((id) => this.projectSlots.evict(id, "deleted")),
         this.foldersTree.refreshState(),
         this.projectListTree.refreshState(),
         this.templateListTree.refreshState(),
@@ -705,8 +716,9 @@ export class MiddleLayer {
 
   /**
    * Creates the blocks a `template-v1` document describes in an existing project, in the
-   * order the document lists them — the backing call for a "Create Project from Template
-   * file…" command, which is `createProject` followed by this.
+   * order the document lists them. A new project from a document is
+   * {@link createProjectFromTemplateDocument}, which leaves no project when this would place
+   * nothing.
    *
    * Takes a project id rather than an open {@link Project}, like
    * {@link exportProjectAsTemplate} and for the same reason: applying a template is a
@@ -764,7 +776,7 @@ export class MiddleLayer {
    * block — for a document that may not have a project yet.
    *
    * Neither stage creates anything, which is what lets a caller run them before it decides to
-   * create a project at all: {@link createProjectFromTemplate} does exactly that, so an
+   * create a project at all: {@link createProjectFromTemplateDocument} does exactly that, so an
    * unapplicable template leaves no empty project behind.
    */
   private async prepareTemplateEntries(
@@ -812,7 +824,11 @@ export class MiddleLayer {
         this.env.runtimeCapabilities.throwIfIncompatible(blockCfg.featureFlags);
         throwIfMissingServerCapabilities(this.pl, preparedBp.requiredCapabilities);
 
-        const cachedBp = await cacheBlockPackTemplate(this.pl, preparedBp);
+        const cachedBp = await cacheBlockPackTemplate(this.pl, preparedBp, {
+          preparer: this.env.bpPreparer,
+          signer: this.env.signer,
+          logger: this.env.logger,
+        });
 
         // Offered to the block's kind while nothing has been created yet. Every entry is
         // checked, including one whose file omitted `params` — the parser read that as `{}`,
@@ -1086,9 +1102,8 @@ export class MiddleLayer {
   /**
    * Creates one project holding every block the stored template lists, in the template's order.
    *
-   * Resolution and preparation run before the project exists, so a template with an entry
-   * nothing can supply a block for leaves no empty project in the list. The one write that
-   * follows is all or nothing, and an entry it rejects takes the project with it.
+   * {@link createProjectFromTemplateDocument} over the stored template's document: the same
+   * all-or-nothing rule holds.
    *
    * @param id template to apply
    * @param label label for the new project
@@ -1108,19 +1123,67 @@ export class MiddleLayer {
     } = {},
   ): Promise<CreateProjectFromTemplateOutcome> {
     const stored = await this.getTemplateData(id);
+    return await this.createProjectFromTemplateDocument(stored.document, label, provider, options);
+  }
 
-    const preparation = await this.prepareTemplateEntries(stored.document, provider, {
+  /**
+   * Creates one project holding every block a template document lists, in the document's order:
+   * the "Create Project from Template" of a template file, once its text is parsed.
+   *
+   * All or nothing: either the project is created with every block of the document, or no
+   * project is left at all.
+   *
+   * - Resolution and preparation run before the project exists, so a document with an entry
+   *   nothing can supply a block for creates no project.
+   * - The one write that follows is a single transaction; an entry it rejects means the project
+   *   holds none of the blocks, and the project, created moments ago by this call, is deleted.
+   * - An apply that throws (a registry or the backend failed, not the document) deletes the
+   *   project the same way, and the error propagates.
+   *
+   * @param document a parsed template document
+   * @param label label for the new project
+   * @param provider where each entry's block comes from
+   * @param options `allowUnstable` widens resolution to pre-release implementations; `folder` is
+   *   where the new project lands
+   * @returns the new project and the block each entry became, or every entry that could not be
+   *   created, with nothing left behind
+   */
+  public async createProjectFromTemplateDocument(
+    document: ProjectTemplateV1,
+    label: string,
+    provider: BlockPackProvider,
+    options: {
+      allowUnstable?: boolean;
+      author?: AuthorMarker;
+      /** Where the project lands; the top level when left out. */
+      folder?: FolderId;
+    } = {},
+  ): Promise<CreateProjectFromTemplateOutcome> {
+    const preparation = await this.prepareTemplateEntries(document, provider, {
       allowUnstable: options.allowUnstable ?? false,
     });
     if (preparation.problems.length > 0) return { ok: false, problems: preparation.problems };
 
     const projectId = await this.createProject({ label }, options.folder);
-    const report = await this.applyPreparedEntries(
-      projectId,
-      stored.document,
-      preparation.prepared,
-      options.author,
-    );
+    let report: TemplateApplyReport;
+    try {
+      report = await this.applyPreparedEntries(
+        projectId,
+        document,
+        preparation.prepared,
+        options.author,
+      );
+    } catch (e: unknown) {
+      // Nothing landed: the transaction went with the throw. The error that matters is the
+      // apply's, so a failed delete is logged rather than thrown in its place.
+      await this.deleteProject(projectId).catch((deleteError: unknown) =>
+        this.env.logger.warn(
+          `Project ${projectId}, left empty by a failed template apply, was not deleted: ` +
+            ensureError(deleteError).message,
+        ),
+      );
+      throw e;
+    }
     if (report.problems.length > 0) {
       // The apply is one transaction, so the project holds none of the blocks: it is the empty
       // project this call created moments ago and nothing else, and leaving it in the list would
@@ -1149,15 +1212,33 @@ export class MiddleLayer {
   }
 
   /** Permanently deletes project from the project list, this will result in
-   * destruction of all attached objects, like files, analysis results etc. */
-  public async deleteProject(id: ProjectId): Promise<void> {
-    await this.pl.withWriteTx("MLRemoveProject", async (tx) => {
-      const entry = (await listedById(tx, this.projectListResourceId)).get(id);
-      if (entry === undefined) throw notListedError("Project", id);
-      tx.removeField(field(this.projectListResourceId, entry.fieldName));
-      await tx.commit();
-    });
-    this.projectIdCache.delete(id);
+   * destruction of all attached objects, like files, analysis results etc.
+   *
+   * A loaded project is taken from every holder: each {@link ProjectHandle} ends with `deleted`
+   * and the project is destroyed, with no snapshot. Holds do not prevent the delete unless
+   * `refuseIfHeldBy` is given. Holds taken during the delete end with it too.
+   *
+   * @param options.refuseIfHeldBy refuse the delete when it returns `true` for the label of any
+   *   holder of the project.
+   * @throws {@link ProjectInUseError} when refused; the project is left as it was
+   */
+  public async deleteProject(
+    id: ProjectId,
+    options: { refuseIfHeldBy?: (holder: ProjectHolder) => boolean } = {},
+  ): Promise<void> {
+    await this.projectSlots.delete(
+      id,
+      async () => {
+        await this.pl.withWriteTx("MLRemoveProject", async (tx) => {
+          const entry = (await listedById(tx, this.projectListResourceId)).get(id);
+          if (entry === undefined) throw notListedError("Project", id);
+          tx.removeField(field(this.projectListResourceId, entry.fieldName));
+          await tx.commit();
+        });
+        this.projectIdCache.delete(id);
+      },
+      options.refuseIfHeldBy,
+    );
     await this.projectListTree.refreshState();
   }
 
@@ -1773,9 +1854,25 @@ export class MiddleLayer {
   // Projects
   //
 
-  private readonly openedProjects = new Map<ProjectId, Project>();
+  /** The loaded projects and who holds them. */
+  private readonly projectSlots = new ProjectSlots<Project>({
+    load: async (id, onGone) =>
+      await Project.init(this.env, id, await this.resolveProjectId(id), onGone),
+    trackSnapshotWrite: (write) => this.trackSnapshotWrite(write),
+    publish: (open) => this.openedProjectsList.setValue(open),
+    logger: {
+      info: (msg) => this.env.logger.info(msg),
+      warn: (msg) => this.env.logger.warn(msg),
+    },
+  });
 
-  /** Snapshot writes started by {@link closeProject} and not yet finished. Held only so
+  /** The holds taken by {@link openProject}, one per project, released by {@link closeProject}. */
+  private readonly legacyHolds = new LegacyProjectHolds<ProjectId, ProjectHandle>(
+    (id) => this.projectSlots.acquire(id, LEGACY_HOLDER),
+    (msg) => this.env.logger.info(msg),
+  );
+
+  /** Snapshot writes started by a project close and not yet finished. Held only so
    *  {@link close} can give them a bounded chance to land. */
   private readonly pendingSnapshotWrites = new Set<Promise<void>>();
 
@@ -1805,43 +1902,74 @@ export class MiddleLayer {
     }
   }
 
-  /** Opens a project, and starts corresponding project maintenance loop. */
+  /**
+   * Takes a hold on a project, loading it when nobody holds it yet. The project stays loaded until
+   * every hold is released, and is taken from all holders when it is deleted or the middle layer
+   * closes; the handle's `signal` says when and why.
+   *
+   * Concurrent acquires share one load. An acquire while the project is being destroyed waits for
+   * the destroy and loads the project anew, so there is never more than one {@link Project} per id.
+   *
+   * @param holder label for logs and {@link projectHolders}, e.g. `desktop` or `mcp:<instance>`
+   * @throws when the project is not in the project list, its load fails, or the middle layer is
+   *   closed
+   */
+  public async acquireProject(id: ProjectId, holder: ProjectHolder): Promise<ProjectHandle> {
+    return await this.projectSlots.acquire(id, holder);
+  }
+
+  /**
+   * Reads what a block pack is without adding it to a project: the kind of its model, its block
+   * API version, and the TypeScript declarations of its kind when they can be found.
+   *
+   * @throws when the block pack or a kind file that is there cannot be read
+   */
+  public async describeBlockPack(spec: BlockPackSpecAny): Promise<DescribedBlockPack> {
+    return await describeBlockPack(this.env.bpPreparer, this.blockRegistryProvider, spec);
+  }
+
+  /** Labels of the live holds on a project, one per hold; empty when nobody holds it. */
+  public projectHolders(id: ProjectId): ProjectHolder[] {
+    return this.projectSlots.holders(id);
+  }
+
+  /**
+   * Opens a project, and starts corresponding project maintenance loop: takes a hold labelled
+   * `legacy`, which {@link closeProject} releases. Opening a project this API already holds does
+   * nothing. Opens and closes of one project take effect in the order they are called.
+   *
+   * @deprecated use {@link acquireProject}, and release the handle
+   */
   public async openProject(id: ProjectId): Promise<void> {
-    if (this.openedProjects.has(id)) throw new Error(`Project ${id} already opened`);
-    const rid = await this.resolveProjectId(id);
-    this.openedProjects.set(id, await Project.init(this.env, id, rid));
-    this.openedProjectsList.setValue([...this.openedProjects.keys()]);
+    await this.legacyHolds.open(id);
   }
 
-  /** Closes the project, and deallocate all corresponding resources. */
+  /**
+   * Releases the hold {@link openProject} took. The project is destroyed only when nobody else
+   * holds it. A close while an open is still loading the project waits for it and releases the
+   * hold it took. Closing a project this API does not hold does nothing.
+   *
+   * @deprecated use {@link ProjectHandle.release}
+   */
   public async closeProject(id: ProjectId): Promise<void> {
-    const prj = this.openedProjects.get(id);
-    if (prj === undefined) throw new Error(`Project ${id} not found among opened projects`);
-    this.openedProjects.delete(id);
-
-    // Snapshot before destroy, and here rather than inside destroy(): destroy() is also what
-    // application shutdown runs, and quitting should perform no snapshot work. Terminating the
-    // tree invalidates it, so the state has to be taken first either way.
-    //
-    // Started, not awaited. The capture happens synchronously inside, which is the part that
-    // needs the tree alive; the encode and write are up to ten megabytes of work that closing a
-    // project should not sit behind. Kept so shutdown can drain it.
-    this.trackSnapshotWrite(prj.snapshotOnClose());
-
-    await prj.destroy();
-    this.openedProjectsList.setValue([...this.openedProjects.keys()]);
+    await this.legacyHolds.close(id);
   }
 
-  /** Returns a project access object for an opened project. */
+  /**
+   * Returns a project access object for a loaded project, whoever holds it.
+   *
+   * A caller holding no {@link ProjectHandle} must not keep the result across awaits: the project
+   * can be destroyed meanwhile.
+   */
   public getOpenedProject(id: ProjectId): Project {
-    const prj = this.openedProjects.get(id);
+    const prj = this.projectSlots.get(id);
     if (prj === undefined) throw new Error(`Project ${id} not found among opened projects`);
     return prj;
   }
 
-  /** Returns true if project with given id is currently opened. */
+  /** Returns true if the project is currently loaded, whoever holds it. */
   public isProjectOpened(id: ProjectId): boolean {
-    return this.openedProjects.has(id);
+    return this.projectSlots.get(id) !== undefined;
   }
 
   /** Counters for the persisted project tree mirrors, or undefined when they are switched off.
@@ -1872,7 +2000,7 @@ export class MiddleLayer {
   public async close() {
     if (this.envelopeCleanupTimer !== undefined) clearInterval(this.envelopeCleanupTimer);
     await this.instanceStatsWatch?.terminate();
-    await Promise.all([...this.openedProjects.values()].map((prj) => prj.destroy()));
+    await this.projectSlots.closeAll();
     // this.env.quickJs;
     await Promise.all([
       this.projectListTree.terminate(),

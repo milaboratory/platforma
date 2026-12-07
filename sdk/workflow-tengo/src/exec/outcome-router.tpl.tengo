@@ -58,10 +58,10 @@ self.body(func(inputs) {
 	collections := is_undefined(inputs.streamCollections) ? {} : inputs.streamCollections
 
 	// attempt 0 has no attempt context; fallback attempts and restarts get it from the template
-	// that rendered them
+	// that rendered them. Its plan is the root, or the plan that runs in its place (runPlan).
 	ctx := inputs.attemptCtx
 	if is_undefined(ctx) {
-		ctx = { attempt: 0, plan: fallback.ROOT_PLAN, restart: 0, history: [] }
+		ctx = { attempt: 0, plan: is_undefined(inputs.runPlan) ? fallback.ROOT_PLAN : inputs.runPlan, restart: 0, history: [] }
 	}
 	// guaranteed by the outcome contract; a backend that published RunCommand v3 before it had the
 	// cap allows one attempt, the cautious reading
@@ -106,6 +106,8 @@ self.body(func(inputs) {
 	failure := undefined
 	impl := undefined
 	next := undefined
+	// the name of the plan that runs next: `next`, or the plan that runs in its place (runPlan)
+	nextName := undefined
 	if infraFailure {
 		// the infrastructure failed the launch: the same plan again, with this attempt's own
 		// exec-impl inputs, while the job's infrastructure budget lasts; the backend counts the
@@ -136,6 +138,9 @@ self.body(func(inputs) {
 		planValues := inputs.fallbackPlans[next]
 		planRaw := raw.fallbackPlans.getValue().inputs()[next].getValue()
 		planInputs := maps.merge(planValues.inputs, planValues.meta)
+		if !is_undefined(planValues.inputs.runPlan) {
+			nextName = planValues.inputs.runPlan
+		}
 		// a resource formula of the plan that computes an invalid request ends the job, with the
 		// failed attempt and the history kept in the error
 		impl = prepare.implInputs(planInputs, planRaw.inputs().inputs.getValue().inputs(), func(msg) {
@@ -146,7 +151,7 @@ self.body(func(inputs) {
 	if is_undefined(failure) {
 		impl.pure.attemptCtx = {
 			attempt: ctx.attempt + 1,
-			plan: next,
+			plan: is_undefined(nextName) ? next : nextName,
 			restart: infraFailure ? ctx.restart + 1 : ctx.restart,
 			history: hist
 		}

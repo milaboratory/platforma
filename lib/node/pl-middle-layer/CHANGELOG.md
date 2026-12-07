@@ -1,5 +1,283 @@
 # @milaboratories/pl-middle-layer
 
+## 2.13.1
+
+### Patch Changes
+
+- Updated dependencies [05edf8c]
+  - @platforma-sdk/workflow-tengo@7.2.1
+
+## 2.13.0
+
+### Minor Changes
+
+- fa8c091: New tools `create_project_from_template` and `list_templates`; a project from a template file in the middle layer.
+
+  - `create_project_from_template` creates a project from a template file (`templatePath`, the `template-v1` YAML `export_project_template` writes) or from a template of the application's list (`templateId`), through the middle-layer calls the application's own Create Project from Template makes: `createProjectFromTemplateDocument` for a file, `createProjectFromTemplate` for a stored template. All or nothing: when any block cannot be created no project is left and the error names every entry (id, kind, reason). The result gives `projectId`, `label`, the blocks (`blockId`, `entryId`, `kind`, `label`, `blockPack`, `readiness`) and the import file handles of the params that do not resolve on this computer (a local file of another computer, a storage this connection lacks). Once the project is created the result always has its `projectId`: a step after the create that fails comes back as `blocksError`, `unresolvedFileHandlesError` or `announceError` with a `note`, not as an error.
+  - `list_templates` lists the stored templates with their `templateId`, paged and narrowed by label.
+  - New optional callback `templateBlockPackProvider`: where the blocks of a template come from, the application's registries. Without it, `create_project_from_template` creates nothing and says it is not available.
+  - `MiddleLayer.createProjectFromTemplateDocument(document, label, provider, options)`: creates a project from a parsed template document, all or nothing. Every entry is resolved and prepared before the project exists; when the apply reports a problem or throws, the project it created is deleted again. `createProjectFromTemplate` (a stored template) now goes through it, so an apply that throws no longer leaves an empty project either.
+  - `get_project_overview` gives each block's `readiness`, the same as `get_block_state` gives (it runs the model of each block on the page, a few milliseconds a block). When the page with whole readiness is over the result size limit, readiness messages are cut at 300 characters and `readinessClipped` is true.
+
+## 2.12.0
+
+### Minor Changes
+
+- 6ed24dc: When the backend supports `templateInstall:v1`, it installs block workflows from a platform Blob: registry packs via `BlobImportExternal`, dev packs uploaded via `BlobUpload`. The client-side path stays as a deprecated fallback (also forced by MI_DISABLE_TEMPLATE_INSTALL).
+
+### Patch Changes
+
+- Updated dependencies [6ed24dc]
+  - @milaboratories/pl-client@3.28.4
+  - @milaboratories/pl-model-backend@1.4.60
+  - @milaboratories/pl-drivers@2.2.1
+  - @milaboratories/pl-errors@1.5.2
+  - @milaboratories/pl-tree@1.18.15
+  - @platforma-sdk/block-tools@2.24.1
+  - @platforma-sdk/workflow-tengo@7.2.0
+
+## 2.11.0
+
+### Minor Changes
+
+- 64a1de9: A block may declare `applyParams(data, params) → data` next to `templateParams`, its inverse: the block itself puts its kind's params onto live data and keeps what they do not describe.
+
+  - @platforma-sdk/model: `BlockModelV3.applyParams((data, params) => data)`, typed by the kind's `Params` and the data model's data like `templateParams`. With it, data from params is `applyParams(defaults, params)`, `defaults` being the data model's default data (its `init` called without params), so template apply and creation with params run the block's own code; the data model's `init` is unchanged. The JSDoc states the two laws and shows a careful `applyParams` (list items matched by id, their files and view state kept); a shallow spread `({ ...data, ...params })` is usually wrong. New lifecycle callback `__pl_storage_applyParams` (`BlockStorageFacadeCallbacks.StorageApplyParams`): storage and params in, storage with the params applied out; the readable reference spelling is expanded and the kind's parser checks the params first, data at another version than the data model's current one is refused, plugins are kept. It is registered, and listed in the config's `blockLifecycleCallbacks`, only when the block declares `applyParams`; `BlockStorageFacadeHandles` now holds the callbacks every block registers, `BlockStorageFacadeOptionalHandles` the others. Blocks without `applyParams` behave as before.
+  - pl-middle-layer: `BlockParamsModel.appliesParams` and `BlockParamsModel.applyParams(data, params)` run the callback in the VM and give the data with its version; nothing is written. `ProjectHelper.applyParamsInVM`.
+  - pl-mcp-server: `set_block_params` on a block that declares `applyParams` writes `applyParams(current data, new params)` instead of the three-way merge, and refuses, with nothing changed, when the result does not give back the params the new params alone give (the block's `applyParams` does not give its params back). Other blocks keep the merge.
+
+- 1dc83a7: The params a block kind accepts, readable without the UI.
+
+  Block tools:
+
+  - `RegistryV2Reader.readKindFile(ref, fileName)` reads one file of a published kind version (`kinds/{org}/{name}/{version}/{fileName}`) for an exact `{name}@{version}`; `undefined` when the version has no such file. `kindFileUrl(ref, fileName)` is the URL of that file, without credentials.
+  - `RegistryV2Reader.getBlockHomepage(id)`: the `url` a published block names in its meta.
+  - `getKindOverview` no longer reports every failure as a missing kind: an absent overview is still `undefined` (and `resolveKind` still throws `KindResolutionError`), any other failure throws `RegistryReadError` with the cause's text. An absent overview is no longer retried.
+  - The HTTP folder reader throws `FileNotFoundError` on 404; `isFileNotFound(e)` also recognises `ENOENT` of a local folder.
+  - `KindContractFileName` (`contract.d.ts`): the file of a kind version that declares, for agents to read, the params its blocks accept. `KindDeclarationFileName` (`kind.d.ts`): the declaration versions published before it carry.
+  - `resolveFacadeKind` also returns the kind's `distDir`.
+
+  Drivers:
+
+  - `parseUploadHandle` and `parseIndexHandle` are exported: the local file an upload handle names, the storage and path an index handle names.
+
+  Middle layer:
+
+  - Re-exports `parseUploadHandle` and `parseIndexHandle`.
+  - Re-exports `KindContractFileName`.
+  - `MiddleLayer.describeBlockPack(spec)` reads a block pack without adding it: the kind of its model and its kind's `contract.d.ts` with its URL, from the registry for `from-registry-v2` specs or from the block folder's kind package for `dev-v2` specs. A kind without `contract.d.ts` gives the URL of its `kind.d.ts`, when it has one, and the block's homepage from its meta.
+
+  MCP server:
+
+  - New read-only tool `get_block_contract`: for a block named as `add_block` names it, the kind's `contract.d.ts` whole, whose `kind` type argument is what `params` of `add_block` accepts, with short declarations of the SDK types kinds use (`PlRef`, column ids, `DatasetSelection`, …). The short declarations say which form each column or value id takes and which tool gives it; ids go into params as written. Over 16 KB it returns the file's size and URL instead of its text. A kind version published before kinds carried this declaration returns no declaration: a note says one comes with the next release of the block, with the URL of its published `kind.d.ts` and the block's homepage when it names one.
+  - `add_block` and the server instructions point to `get_block_contract`.
+  - New tool `export_project_template`: writes the project to `savePath`, a new file (an existing one is never overwritten), as the `template-v1` YAML the application's Export Project as Template… writes, unchanged, and lists page by page every import file handle its params hold (block, path in the params, and the local path or storage and path the handle names). All or nothing: when any block cannot be written, nothing is written and the refusal names every such block by id and label, with the reason.
+
+- 634dcbf: Kind files are read more robustly, and fixes from review.
+
+  Block tools:
+
+  - `RegistryV2Reader`: an aborted read of a kind file is not retried. `getKindOverview` retries the read only, not content that does not parse, and an abort is not retried and not reported as a registry error.
+
+  Middle layer:
+
+  - `V2RegistryProvider` keeps the readers of at most 16 registries, the least recently used dropped. Registry URLs can come from agents; a configured registry that is dropped only loses its caches and gets a new reader on its next use.
+  - The deprecated `openProject` and `closeProject` of one project take effect in the order they are called: a `closeProject` while `openProject` is still loading the project waits for it and releases its hold, instead of doing nothing and leaving the project held.
+
+  MCP server:
+
+  - Declares `@milaboratories/pl-model-common`, which it imports at run time, as a dependency (it was a dev dependency).
+
+- 38f3f9c: Write a block's configuration as its kind's params.
+
+  - pl-middle-layer: `Project.getBlockParamsModel(blockId)` returns the block's model as two functions between its kind's params and its data (new `BlockParamsModel`): `dataOf(params)` runs the data model's `init` and gives the data with its version (new `VersionedBlockData`), `paramsOf(data)` runs `templateParams`; `givesParams` says whether the model has both. Each call runs the model in the VM on its own; no block is created and nothing is written. A block not on BlockModelV3 throws `ModelAPIVersionMismatchError`.
+  - pl-mcp-server: new tool `set_block_params` (destructive). It takes the whole new `params`, or `update`, an expression over the current params evaluated in the sandbox. The new data is a three-way merge: base `init` of the current params, theirs `init` of the new params, ours the current data; where theirs differs from base it is taken, elsewhere the current data stays, so view state is kept. Arrays of objects with an `id` merge element by element, by id; other values merge whole. Refused with nothing changed, naming `set_block_data` as the way out: when the block gives no params, its data is at another version than its model builds, the block rejects the params, the merge conflicts (the error names the paths), or the merged data does not give back the params of the new params' data. The write takes `set_block_data`'s path (per-block queue, readiness, waiting for outputs, `unchanged: true`); the answer has no `changes`. Keys the kind accepts and `templateParams` leaves out are written and do not show in `get_block_params`.
+  - The server instructions and the descriptions of `get_block_params` and `set_block_data` order configuration as `get_block_params` → `set_block_params`, with `set_block_data` for what params do not cover (table filters, plot settings, plugin data, blocks whose params are `{}` or that give none).
+
+- 6a06842: Block readiness without changing the stored project.
+
+  - `Project.getBlockReadiness(blockId)`: a lazy computable of what keeps a block on model API version 2 from running or from being staged: the args derivation (`runnable`, `blocked` with the issues of `argsIssues()`, or `absent` with the message of `args()`), the prerun args derivation (`staged`, `skipped`, `blocked`, `failed`, with the issues and the model's message), and the references in the args to blocks the project does not have or that are not above the block. It takes the block id as `BlockId` (pl-model-common), and the references name their blocks as `BlockId`.
+  - `DerivedArgs` carries every issue found (`issues`, warnings included); new `parsePrerunArgsDeriveResult` and `ProjectHelper.derivePrerunArgsDetailedFromStorage` (`derivePrerunArgsFromStorage` is now a wrapper of it).
+  - Args derivations run from the compiled bytecode cache that block outputs already use: a readiness check of a real block takes about 9 ms instead of about 60 ms, and every write of block storage gets faster the same way.
+
+- f7f60e5: `Project.getPoolColumns(query)` returns a computable of the project's result-pool columns (new `PoolColumn`, `PoolColumns`, `PoolColumnsQuery`): column id, ref, export name, producing block (`BlockId`) and spec, no data. It lists the pool as `query.viewAs` sees it, or as the last block does (every block's columns), through the `ColumnsCollection` driver and its `"result_pool"` source, filtered by the `include` / `exclude` selectors of `ColumnsCollection.filter`. With `anchors` (and `mode`, `maxHops`) it discovers from those columns as `ColumnsCollection.discover` does. `PoolColumn.columnId` is a `ColumnUniversalId`, kept as the driver gives it: a discovered id lists with its reconstructed spec and its linker ids in `path`, and `ref` is set only on a column whose id is its `GlobalPObjectId`. Nothing is computed before the value is asked for.
+
+  `Project.getPoolColumnsById(ids, viewAs?)` looks pool columns up by id, so it also finds a column the listing leaves out for having the spec of another. `Project.createPoolFrame(ids)` builds a PFrame over pool columns, to read their values; a column that is unknown, without data, not ready or failed, or whose id filters an axis, is refused, and nothing is built.
+
+- 7e5ac29: `Project.createPoolTable(def)` returns a computable of a table built by the PFrame driver from a `PTableDefV2<ColumnUniversalId>` whose columns are pool column ids (those `getPoolColumns` lists, discovered, filtered and overridden ids included), resolved as a block model's `createPTableV2` resolves them, with no block involved. The query of a rich id is built on the host the way the sdk/model recipes build it, with the qualifications `createPTableDefV3` gives a discovered column (new `richColumnQuery`, `richColumnReferences` and `richTableDef`). A column whose leaf, or a linker it reads, is unknown, or whose data is missing, still being calculated or failed, is refused (new `PoolTable`, `PoolTableRefusal`, `PoolTableIssue`) and nothing is built, where a block would get an empty column. The table is released by the computable's `resetState()`.
+
+### Patch Changes
+
+- 573d788: MCP: fixes from the final review.
+
+  - Expressions (`transform`, `update`) run at most 10 s, whatever timeout is asked for. An expression whose value is `undefined` gives `null`; one that ends in a `//` comment works. The sandbox copies in only what the expression reads, when it reads it: a variable, and of an object variable (`outputs`, `data`, `params`) one key at a time; when the values still do not fit, the error says to read less.
+  - Uploads keep their project loaded wherever they started: the pre-run of a block that never ran counts too. Only uploads in progress or not started count (not failed ones, not files of a data library), and a project whose uploads make no progress for 5 idle times in a row (15 minutes by default) is let go, with a log line saying so.
+  - `await_block_done` with `waitForImports` waits for the uploads of a block that has not run; its progress notifications grow across the run and the uploads. `get_file_handles` says uploads start when the block uses the file, in its pre-run or its run.
+  - Results say when they are out of date: `await_block_done` answers a finished block whose data (or the data of a block above) changed after its run with `stale: true` and a note to run it again. `get_block_outputs` now answers `{ calculationStatus, stale, note?, outputs }`.
+  - After a write, the wait for the outputs ends at once when they wait for a block above that has not run, and says so, instead of waiting out its timeout. When the block cannot be read after a write or an added block, the answer is still `ok` (`settled: false`, `settleError`): the change was made and must not be repeated.
+  - The server's own changes of one block (data writes, `update_block`, `remove_block`) run one at a time. `reorder_blocks` marks its change as the server's.
+  - `delete_project` is refused while another call of the same server works on the project (two agents on one application), with the same message as for other holders.
+  - `get_block_logs` finds a log that is an output's value or sits at any depth, keys each log by its output (`<output key>/<sample id>`) so logs of one sample in two outputs no longer overwrite each other, and no longer fails on outputs whose `data` is not a list.
+  - `run_block` refuses a block that cannot run, naming its blockers, and starts nothing; it answers with the blocks it started, or `nothingToRun: true` when everything is up to date. `Project.runBlock` returns the ids of the blocks it started, as `BlockId` (pl-model-common).
+  - `update_block` refuses a block pack on block API 1 with the error `add_block` and `set_block_data` give; its `resetArgs` says it discards the block's data and its plugins' data. `Project.updateBlockPack` takes `requireModelAPIVersion`.
+  - `query_table` gives the values of a binary column by their size instead of failing, and refuses an empty `columns`.
+  - Texts: the server instructions and `add_block` describe configuring a block from scratch (add it bare, read its options outputs, write its data) and when a reference may be written by hand; `set_block_data` says `data` replaces the stored value whole and `update` edits some fields; a rejected `params` points to `get_block_contract`; `get_block_info` and `list_available_blocks` without the application say why.
+  - `get_block_params` takes `transform` (variables `kind` and `params`) and `transformTimeout`, as `get_block_state` does.
+  - The call log no longer reports as slow a `set_block_data` or `add_block` that was asked to wait.
+  - Block storage is read through the SDK's `normalizeBlockStorage`; a numeric data version of early storage is shown as it is.
+  - A tool call on a known project no longer reads the project list from the backend first.
+
+- Updated dependencies [64a1de9]
+- Updated dependencies [9cc9fd8]
+- Updated dependencies [1dc83a7]
+- Updated dependencies [634dcbf]
+- Updated dependencies [c6a4ba7]
+- Updated dependencies [337792c]
+  - @platforma-sdk/model@1.97.0
+  - @platforma-sdk/block-tools@2.24.0
+  - @milaboratories/pl-drivers@2.2.0
+  - @milaboratories/pl-client@3.28.3
+  - @milaboratories/pl-model-backend@1.4.59
+  - @milaboratories/columns-collection-driver@0.3.4
+  - @milaboratories/pl-model-common@1.60.0
+  - @milaboratories/pl-model-middle-layer@1.41.5
+  - @milaboratories/pf-spec-driver@1.6.7
+  - @milaboratories/computable@2.9.10
+  - @milaboratories/pf-driver@1.9.25
+  - @milaboratories/pl-crash-recorder@0.3.16
+  - @milaboratories/pl-errors@1.5.1
+  - @milaboratories/pl-http@1.2.7
+  - @milaboratories/pl-tree@1.18.14
+  - @milaboratories/ts-helpers@1.9.1
+  - @milaboratories/helpers@1.14.7
+  - @platforma-sdk/workflow-tengo@7.2.0
+
+## 2.10.1
+
+### Patch Changes
+
+- f8700df: Registry v2 and local dev block packs are prepared without parsing the workflow; it is loaded when the template is cached. block-tools adds `RegistryV2Reader.getManifest`.
+- Updated dependencies [f8700df]
+  - @platforma-sdk/block-tools@2.23.0
+
+## 2.10.0
+
+### Minor Changes
+
+- f2c3ab5: Shared project handles: a project stays loaded as long as anyone holds it, and nobody's close takes it from another holder.
+
+  Middle layer:
+
+  - `MiddleLayer.acquireProject(id, holder)` returns a `ProjectHandle` (`project`, `signal`, `ended`, `release()`, `[Symbol.asyncDispose]`). Concurrent acquires share one load; the project is destroyed when the last handle is released; an acquire during a destroy waits for it and loads the project anew. `projectHolders(id)` lists the labels of the live holds. A holder is a `ProjectHolder`, a branded label made once with `asProjectHolder`, e.g. `asProjectHolder("desktop")`; `projectHolders`, `ProjectHandle.holder`, `ProjectInUseError.holders` and the `refuseIfHeldBy` predicate carry the same type.
+  - `deleteProject`, `deleteFolder`, a delete seen by the project's maintenance loop, and `close()` take the project from every holder: the handles end with `signal.reason` `deleted` or `closed`, and a deleted project is not snapshotted. `close()` resolves after the projects of loads in flight are destroyed too. An acquire whose load is cut short by such a delete rejects with `Project <id> not found in the project list.`
+  - `deleteProject(id, { refuseIfHeldBy })` refuses the delete with a `ProjectInUseError` (`projectId`, `holders`; `isProjectInUseError` recognises it) when the predicate is `true` for any holder. Holds taken while the delete runs end with it. Without the option holds do not prevent a delete.
+  - `openProject` and `closeProject` (deprecated) are one `legacy` hold: a second `openProject` is a no-op instead of throwing `already opened`, `closeProject` destroys the project only when nobody else holds it, and closing a project it does not hold does nothing. `getOpenedProject` and `isProjectOpened` answer for a loaded project whoever holds it.
+  - A project write whose transaction committed resolves even when the project is destroyed before the write's refresh of the project tree, instead of failing with `tree synchronization is terminated`.
+
+  MCP server:
+
+  - `open_project` and `close_project` are removed. Every tool that takes a `projectId` loads the project when needed and holds it while it runs, and for `projectIdleReleaseMs` (new option, default 3 minutes) after the last call on it.
+  - `list_projects` no longer returns `opened`.
+  - `delete_project` is refused while another agent (another MCP server included) or the application holds the project. The server's own hold ends with the delete; no snapshot of the deleted project is written.
+  - `query_table` and `list_columns` take the `projectId` the handle came from, hold that project like any other call, and restart its idle time. Only the driver's unknown-handle error reports a handle as not valid; other driver errors are reported as they are.
+  - A call running when the server stops or gets another middle layer gives its hold back when it ends instead of keeping it.
+  - Requires `@milaboratories/pl-middle-layer` 2.9.0 or newer. The `onProjectOpened` and `onProjectClosed` callbacks are removed: no tool opens or closes a project.
+
+  Model: the doc of `ProjectListEntry.opened` says what it now means: the project is loaded in the middle layer, whoever holds it.
+
+### Patch Changes
+
+- Updated dependencies [f2c3ab5]
+  - @milaboratories/pl-model-middle-layer@1.41.5
+  - @milaboratories/pf-driver@1.9.25
+  - @platforma-sdk/model@1.96.4
+  - @platforma-sdk/block-tools@2.22.6
+  - @milaboratories/pf-spec-driver@1.6.7
+
+## 2.9.1
+
+### Patch Changes
+
+- Updated dependencies [1b914cb]
+  - @platforma-sdk/workflow-tengo@7.2.0
+
+## 2.9.0
+
+### Minor Changes
+
+- d71bf58: MCP: create a block from initialization params.
+
+  - `add_block` takes `params` (the initialization params of the block's kind), `blockIds` (ids used inside the params mapped to block ids of the project) and `before`, and accepts a block kind reference as `spec`. It adds only blocks on the current block API; a refused block creates nothing. The record-typed arguments `params` and `blockIds` carry `propertyNames: {"type":"string"}` in their advertised schema.
+  - New tool `get_block_params` returns a block's configuration as its kind's initialization params.
+  - `Project.addBlock` takes `AddBlockOps` (`init`, `requireModelAPIVersion`); new `Project.getBlockInitializationParams`. Both take block ids as `BlockId` (pl-model-common): `init.blockIds` maps to `BlockId` values.
+  - New error `BlockInitParamsRejectedError`.
+
+### Patch Changes
+
+- Updated dependencies [d71bf58]
+  - @milaboratories/pl-errors@1.5.0
+  - @milaboratories/pl-tree@1.18.13
+  - @milaboratories/pl-drivers@2.1.4
+
+## 2.8.10
+
+### Patch Changes
+
+- Updated dependencies [6829a2c]
+  - @milaboratories/pl-model-common@1.60.0
+  - @milaboratories/columns-collection-driver@0.3.4
+  - @milaboratories/pl-model-middle-layer@1.41.4
+  - @milaboratories/pf-spec-driver@1.6.6
+  - @milaboratories/pf-driver@1.9.24
+  - @milaboratories/pl-client@3.28.2
+  - @milaboratories/pl-crash-recorder@0.3.16
+  - @milaboratories/pl-drivers@2.1.3
+  - @platforma-sdk/model@1.96.1
+  - @platforma-sdk/block-tools@2.22.5
+  - @milaboratories/pl-model-backend@1.4.58
+  - @milaboratories/pl-errors@1.4.73
+  - @milaboratories/pl-tree@1.18.12
+  - @platforma-sdk/workflow-tengo@7.1.0
+
+## 2.8.9
+
+### Patch Changes
+
+- Updated dependencies [0f8e73f]
+  - @milaboratories/pl-model-common@1.59.0
+  - @platforma-sdk/model@1.95.0
+  - @platforma-sdk/workflow-tengo@7.1.0
+  - @milaboratories/columns-collection-driver@0.3.3
+  - @milaboratories/pl-model-middle-layer@1.41.3
+  - @milaboratories/pf-spec-driver@1.6.5
+  - @milaboratories/pf-driver@1.9.23
+  - @milaboratories/pl-client@3.28.1
+  - @milaboratories/pl-crash-recorder@0.3.15
+  - @milaboratories/pl-drivers@2.1.2
+  - @platforma-sdk/block-tools@2.22.4
+  - @milaboratories/pl-model-backend@1.4.57
+  - @milaboratories/pl-errors@1.4.72
+  - @milaboratories/pl-tree@1.18.11
+
+## 2.8.8
+
+### Patch Changes
+
+- Updated dependencies [2bcfded]
+  - @milaboratories/pl-client@3.28.0
+  - @milaboratories/pl-model-backend@1.4.56
+  - @milaboratories/pl-drivers@2.1.1
+  - @milaboratories/pl-errors@1.4.71
+  - @milaboratories/pl-tree@1.18.10
+  - @platforma-sdk/block-tools@2.22.3
+  - @platforma-sdk/workflow-tengo@7.0.0
+
+## 2.8.7
+
+### Patch Changes
+
+- 8e66bd2: `createPFrame` registers a column passed by an overridden id with the spec that id describes, not the bare leaf spec. A PFrame has no query nodes to apply the overrides with, so two overridden views of one column used to register with identical specs. Ids carrying an axis filter keep the leaf spec, since the frame cannot slice the data to match. `createPTable` and `createPTableV2` are unchanged.
+
 ## 2.8.6
 
 ### Patch Changes
