@@ -21,8 +21,6 @@ jobs:
     env:
       PL_ADDRESS: http://127.0.0.1:6345
       PL_ROOT: ${{ github.workspace }}/../pl-localfs-docker
-      # Gives this job its own turbo test cache, so a hit of the local runner job in `_test.yaml` does not skip the docker runner.
-      TEST_CACHE_CRUTCH: localfs-docker
     steps:
       - name: Generate GitHub App token
         id: app-token
@@ -50,23 +48,13 @@ jobs:
           quay-username: ${{ secrets.QUAY_USERNAME }}
           quay-robot-token: ${{ secrets.QUAY_ROBOT_TOKEN }}
 
-      - name: Check test cache (dry-run)
-        id: dry-run
-        run: |
-          pnpm run test:local+dry-run > ./test-dry-run.json || true
-          SKIP_TESTS=$(sed -n '/^{/,$p' ./test-dry-run.json | jq -r '.tasks | map(select(.task == "test")) | all((.cache.status == "HIT") or (.cache.status == "MISS" and .command == "<NONEXISTENT>"))' 2>/dev/null || echo "false")
-          echo "skip=$SKIP_TESTS" >> "$GITHUB_OUTPUT"
-          echo "Test cache skip: $SKIP_TESTS"
-
       - name: Login to ECR
-        if: steps.dry-run.outputs.skip != 'true'
         id: ecr-login
         uses: aws-actions/amazon-ecr-login@v2
         with:
           mask-password: "true"
 
       - name: Extract backend binaries from the image
-        if: steps.dry-run.outputs.skip != 'true'
         env:
           PL_IMAGE: ${{ steps.ecr-login.outputs.registry }}/pl:main
         run: |
@@ -79,7 +67,6 @@ jobs:
 
       # A fresh password per run, so no fixed login to the backend lives in this public repo.
       - name: Create htpasswd
-        if: steps.dry-run.outputs.skip != 'true'
         run: |
           PW=$(openssl rand -hex 16)
           echo "::add-mask::${PW}"
@@ -88,7 +75,6 @@ jobs:
           echo "testuser1:$(openssl passwd -apr1 "${PW}")" > "${PL_ROOT}/htpasswd"
 
       - name: Start backend
-        if: steps.dry-run.outputs.skip != 'true'
         env:
           MI_LICENSE: ${{ secrets.MI_LICENSE }}
           PL_LICENSE: ${{ secrets.MI_LICENSE }}
@@ -121,7 +107,6 @@ jobs:
           exit 1
 
       - name: Run tests
-        if: steps.dry-run.outputs.skip != 'true'
         env:
           NPMJS_TOKEN: ${{ secrets.NPMJS_TOKEN }}
           NODE_AUTH_TOKEN: ${{ steps.app-token.outputs.token }}
@@ -139,7 +124,7 @@ jobs:
           PL_DOCKER_REGISTRY: containers.pl-open.science/milaboratories/pl-containers
           PL_DOCKER_REGISTRY_PUSH_TO: quay.io/milaboratories/pl-containers
         run: |
-          pnpm run pl_team:test \
+          pnpm run pl_team:test --force \
             --filter=@platforma-sdk/workflow-tengo-tests \
             --filter=@platforma-sdk/workflow-tengo-exec-tests \
             --filter=@platforma-sdk/workflow-tengo-ptabler-tests \
