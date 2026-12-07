@@ -11,7 +11,21 @@ env:
 
 jobs:
   test-k8s-s3:
-    name: monorepo tests (k8s)
+    name: monorepo tests (k8s, ${{ matrix.lane.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        lane:
+          - name: main
+            filters: >-
+              --filter=@platforma-sdk/workflow-tengo-tests
+              --filter=@platforma-sdk/workflow-tengo-ptabler-tests
+              --filter=@milaboratories/pl-client
+              --filter=@milaboratories/pl-tree
+              --filter=@milaboratories/drivers-ml-blocks-integration
+              --filter=@platforma-sdk/test
+          - name: exec
+            filters: --filter=@platforma-sdk/workflow-tengo-exec-tests
     # Runner pool on the dedicated e2e nodes, next to the backend.
     runs-on: hz-ubuntu-dind-e2e
     timeout-minutes: 120
@@ -20,11 +34,12 @@ jobs:
       contents: read
     env:
       NAMESPACE: platforma-e2e-ci
-      HELM_RELEASE_NAME: pl-sdk-k8s-${{ github.run_id }}
-      HTPASSWD_SECRET: pl-sdk-k8s-${{ github.run_id }}-htpasswd
+      # The k8s job names start with the release name and must fit 63 characters: keep a lane name at most 7 letters.
+      HELM_RELEASE_NAME: pl-sdk-k8s-${{ github.run_id }}-${{ matrix.lane.name }}
+      HTPASSWD_SECRET: pl-sdk-k8s-${{ github.run_id }}-${{ matrix.lane.name }}-htpasswd
       PL_IMAGE_REPOSITORY: 511903394050.dkr.ecr.eu-central-1.amazonaws.com/pl
       PL_IMAGE_TAG: main
-      PL_ADDRESS: http://pl-sdk-k8s-${{ github.run_id }}-platforma.platforma-e2e-ci.svc.cluster.local:6345?request-timeout=3000
+      PL_ADDRESS: http://pl-sdk-k8s-${{ github.run_id }}-${{ matrix.lane.name }}-platforma.platforma-e2e-ci.svc.cluster.local:6345?request-timeout=3000
     steps:
       - name: Generate GitHub App token
         id: app-token
@@ -141,15 +156,10 @@ jobs:
           PL_DOCKER_AUTOPUSH: "1"
           PL_DOCKER_REGISTRY: containers.pl-open.science/milaboratories/pl-containers
           PL_DOCKER_REGISTRY_PUSH_TO: quay.io/milaboratories/pl-containers
+          TEST_FILTERS: ${{ matrix.lane.filters }}
         run: |
-          pnpm run pl_team:test \
-            --filter=@platforma-sdk/workflow-tengo-tests \
-            --filter=@platforma-sdk/workflow-tengo-ptabler-tests \
-            --filter=@platforma-sdk/workflow-tengo-exec-tests \
-            --filter=@milaboratories/pl-client \
-            --filter=@milaboratories/pl-tree \
-            --filter=@milaboratories/drivers-ml-blocks-integration \
-            --filter=@platforma-sdk/test
+          # shellcheck disable=SC2086
+          pnpm run pl_team:test ${TEST_FILTERS}
 
       - name: Collect diagnostics
         if: failure()
@@ -187,7 +197,7 @@ jobs:
         if: failure() && steps.redact.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
-          name: k8s-diagnostics-${{ github.run_id }}
+          name: k8s-diagnostics-${{ github.run_id }}-${{ matrix.lane.name }}
           path: ${{ runner.temp }}/k8s-diagnostics/
           retention-days: 7
 
@@ -201,6 +211,6 @@ jobs:
         if: always()
         run: |
           kubectl get pvc -n "${NAMESPACE}" --no-headers -o custom-columns=N:.metadata.name 2>/dev/null \
-            | grep "^${HELM_RELEASE_NAME}" \
+            | grep "^${HELM_RELEASE_NAME}-" \
             | xargs -r kubectl delete pvc -n "${NAMESPACE}" --wait=false --ignore-not-found || true
           kubectl delete secret "${HTPASSWD_SECRET}" --namespace "${NAMESPACE}" --ignore-not-found
