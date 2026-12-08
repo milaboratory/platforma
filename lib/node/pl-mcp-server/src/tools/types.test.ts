@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { McpInstanceId } from "../server";
-import { authorMarkerSource, RESULT_CHAR_LIMIT, textResult } from "./types";
+import { authorMarkerSource, RESULT_CHAR_LIMIT, refusalResult, textResult } from "./types";
 
 test("author markers keep the id and count the version up from 1", () => {
   const next = authorMarkerSource("mcp-1a2b3c4d" as McpInstanceId);
@@ -65,5 +65,37 @@ describe("an over-limit answer with long kept fields", () => {
     expect(answer).not.toHaveProperty("announceError");
     expect(answer.note).toContain("label, announceError are too long to give whole");
     expect(answer.hint).toContain("[cut:");
+  });
+});
+
+describe("a refusal over the limit", () => {
+  const long = "m".repeat(RESULT_CHAR_LIMIT + 5000);
+
+  test("is cut once: the text and the structured refusal carry the same cut message", () => {
+    const result = refusalResult("expression-failed", long, "Fix the expression.");
+    const text = result.content[0].text;
+    expect(text.length).toBeLessThanOrEqual(RESULT_CHAR_LIMIT);
+    const { code, message, hint } = result.structuredContent;
+    expect(code).toBe("expression-failed");
+    expect(hint).toBe("Fix the expression.");
+    expect(message).toContain(`[cut: ${long.length} chars in all]`);
+    expect(text).toBe(`[${code}] ${message}\n\nHint: ${hint}`);
+  });
+
+  test("keeps half the room for a long hint, and fits with no hint", () => {
+    const both = refusalResult("expression-failed", long, "h".repeat(RESULT_CHAR_LIMIT));
+    expect(both.content[0].text.length).toBeLessThanOrEqual(RESULT_CHAR_LIMIT);
+    expect(both.structuredContent.hint?.length).toBeGreaterThanOrEqual(RESULT_CHAR_LIMIT / 2 - 20);
+    const alone = refusalResult("expression-failed", long);
+    expect(alone.content[0].text).toBe(`[expression-failed] ${alone.structuredContent.message}`);
+    expect(alone.content[0].text.length).toBeLessThanOrEqual(RESULT_CHAR_LIMIT);
+  });
+
+  test("a refusal that fits is given whole", () => {
+    const result = refusalResult("block-not-found", "Block b-1 is not in project p-1.");
+    expect(result.structuredContent).toEqual({
+      code: "block-not-found",
+      message: "Block b-1 is not in project p-1.",
+    });
   });
 });

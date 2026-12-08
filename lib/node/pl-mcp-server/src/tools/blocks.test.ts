@@ -7,7 +7,7 @@ import {
 } from "@milaboratories/pl-errors";
 import type { BlockReadiness } from "@milaboratories/pl-middle-layer";
 import type { AddBlockDeps, AddBlockInput, RunProject, UpdateProject } from "./blocks";
-import { addNewBlock, runBlock, updateBlock } from "./blocks";
+import { addNewBlock, RUN_MODEL_ERROR_CHARS, runBlock, updateBlock } from "./blocks";
 import { changeResult } from "./change";
 import type { Refusal } from "./errors";
 import { refusalCodeOf } from "../test/refusal-code";
@@ -262,6 +262,22 @@ describe("run_block", () => {
       modelError: "model exploded",
     });
     expect(runs).toEqual(["b"]);
+  });
+
+  test("cuts a long model error", async () => {
+    const { project } = runProject({ started: [asBlockId("b")] });
+    const failing: RunProject = {
+      ...project,
+      getBlockReadiness: () => ({
+        getValue: async () => {
+          throw new Error("m".repeat(RUN_MODEL_ERROR_CHARS * 3));
+        },
+      }),
+    };
+    const result: Result = await runBlockResult(failing, P, asBlockId("b"));
+    const { modelError } = JSON.parse(result.content[0].text);
+    expect(modelError).toHaveLength(RUN_MODEL_ERROR_CHARS);
+    expect(modelError.endsWith("…")).toBe(true);
   });
 
   test("a block that cannot run is refused with its blockers; nothing is started", async () => {

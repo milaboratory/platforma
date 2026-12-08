@@ -88,7 +88,7 @@ export type ParamsWriteOutcome = RefusedChange | { kind: "written"; unchanged: b
 /** A refusal of the tool's own, thrown out of the middle layer's write to stop it. */
 class ToolRefusal extends Error {
   constructor(readonly outcome: RefusedChange) {
-    super("RefusedChange by set_block_params");
+    super("Refused by set_block_params");
   }
 }
 
@@ -448,12 +448,12 @@ export function blockParamsTools(ctx: ToolContext): Tool[] {
         "carry an `id` follow their id in the merge. A write equal to the current data is skipped " +
         "(`unchanged: true`). The write re-derives the block's args; the block's results, and " +
         "those of blocks below it, become stale until they run again.\n\n" +
-        "RefusedChange, with nothing changed, when the block is not on the current block API, gives no " +
+        "Refused, with nothing changed, when the block is not on the current block API, gives no " +
         "params, its data waits for a " +
         "migration, the block rejects the params, the new params change a part of the data that " +
         "also holds other changes, the new data would not give the params back (the error " +
         "names the paths), or the model builds data that is not an object from the params " +
-        "while the current data is one. set_block_data writes the data directly then. RefusedChange " +
+        "while the current data is one. set_block_data writes the data directly then. Refused " +
         "too when the block's data was migrated meanwhile: read the params again and send them " +
         "again. " +
         "Keys the kind accepts but its params leave out are written too and do not show in get_block_params " +

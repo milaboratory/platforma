@@ -253,10 +253,12 @@ export async function listLocalFolder(dir: string, options: PageOptions): Promis
         const st = await fsp.stat(full);
         type = st.isFile() ? "file" : st.isDirectory() ? "dir" : undefined;
       } catch (e: unknown) {
-        // A dangling link, or one that loops, lists as nothing; a target that cannot be read
-        // lists as a link with the error. An error of no file system is the listing's.
+        // A dangling link (its target, or a folder on the way to it, is missing or is no
+        // folder, or its path is too long), or one that loops, lists as nothing; a target that
+        // cannot be read lists as a link with the error. An error of no file system is the
+        // listing's.
         if (!isFsError(e)) throw e;
-        if (!isFsError(e, "ENOENT", "ELOOP"))
+        if (!isFsError(e, "ENOENT", "ENOTDIR", "ENAMETOOLONG", "ELOOP"))
           entries.push({ name: d.name, type: "link", path: full, error: errorMessage(e) });
         type = undefined;
       }

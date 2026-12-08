@@ -69,10 +69,10 @@ describe("pagingArgs", () => {
 
   test("says the bounds, and the note", () => {
     expect(schema.shape.limit.description).toBe(
-      "The most things to return (default 2, at most 3; a larger limit is taken as 3).",
+      "The most things to return (default 2, at most 3; an integer above the maximum is taken as 3).",
     );
     expect(pagingArgs("things", bounds, "A note.").limit.description).toBe(
-      "The most things to return (default 2, at most 3; a larger limit is taken as 3). A note.",
+      "The most things to return (default 2, at most 3; an integer above the maximum is taken as 3). A note.",
     );
   });
 });

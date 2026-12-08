@@ -331,13 +331,17 @@ export const RUN_WAIT: WaitBounds = { defaultMs: 50_000, minMs: 1_000, maxMs: 60
 
 /**
  * The `timeout` argument of a tool that waits: `what` (by default, the longest wait) in ms, within
- * `bounds`. {@link waitTimeout} reads it.
+ * `bounds`; a value out of them is taken as the nearest bound, as the description says.
+ * {@link waitTimeout} reads it.
  */
 export function timeoutArg(bounds: WaitBounds, what = "The longest wait in ms") {
   return z
     .number()
     .default(bounds.defaultMs)
-    .describe(`${what} (default ${bounds.defaultMs}, from ${bounds.minMs} to ${bounds.maxMs}).`);
+    .describe(
+      `${what} (default ${bounds.defaultMs}, from ${bounds.minMs} to ${bounds.maxMs}; a value out ` +
+        "of that range is taken as the nearest bound).",
+    );
 }
 
 /** The wait a `timeout` argument asks for, within `bounds` (see {@link clampWait}). */

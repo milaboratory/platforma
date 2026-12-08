@@ -320,11 +320,36 @@ export function refusalResult(
   message?: string,
   hint?: string,
 ): RefusalResult {
-  const refused = typeof given === "string" ? refusal(given, message ?? "", hint) : given;
+  const refused = cutRefusal(
+    typeof given === "string" ? refusal(given, message ?? "", hint) : given,
+  );
   return {
     ...errorResult(`[${refused.code}] ${refused.message}`, refused.hint),
     structuredContent: { ...refused },
   };
+}
+
+/**
+ * `refused` with its message and hint cut so that its text (see {@link refusalResult}) is at most
+ * {@link RESULT_CHAR_LIMIT} characters, each part with a mark saying how long it was. The hint
+ * keeps at least half of what is left when both are long. The text and `structuredContent` are
+ * built from it, so neither is over the limit.
+ */
+function cutRefusal(refused: Refusal): Refusal {
+  const { code, message, hint } = refused;
+  const room =
+    RESULT_CHAR_LIMIT - `[${code}] `.length - (hint === undefined ? 0 : "\n\nHint: ".length);
+  if (message.length + (hint?.length ?? 0) <= room) return refused;
+  if (hint === undefined) return refusal(code, cutText(message, room));
+  const cutHint = cutText(hint, Math.max(room - message.length, Math.floor(room / 2)));
+  return refusal(code, cutText(message, room - cutHint.length), cutHint);
+}
+
+/** `text` cut to at most `max` characters, with a mark saying how long it was. */
+function cutText(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const mark = `… [cut: ${text.length} chars in all]`;
+  return text.slice(0, Math.max(0, max - mark.length)) + mark;
 }
 
 /** The error result of a refusal (see {@link refusalResult}). */

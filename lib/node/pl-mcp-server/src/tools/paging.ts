@@ -19,9 +19,10 @@ export const DETAIL_PAGE: PageBounds = { defaultLimit: 50, maxLimit: 200 };
 export type PagingInput = { limit?: number; offset?: number };
 
 /**
- * The `limit` argument of a tool: the most `what` one call returns. A limit above `bounds` is
+ * The `limit` argument of a tool: the most `what` one call returns. An integer above `bounds` is
  * taken as the largest, as the description says: the answer's paging fields (`hasMore`, `total`,
- * `overflow`) show what was left out. A limit below the least, or not a whole number, is refused.
+ * `overflow`) show what was left out. A limit below the least, or not a whole number, is refused;
+ * so is one above 2^53 − 1, which zod's `.int()` does not count as an integer.
  * `note`, when given, ends the description.
  */
 export function limitArg(what: string, bounds: PageBounds, note?: string) {
@@ -32,7 +33,7 @@ export function limitArg(what: string, bounds: PageBounds, note?: string) {
     .default(bounds.defaultLimit)
     .describe(
       `The most ${what} to return (default ${bounds.defaultLimit}, at most ${bounds.maxLimit}; ` +
-        `a larger limit is taken as ${bounds.maxLimit}).${note === undefined ? "" : ` ${note}`}`,
+        `an integer above the maximum is taken as ${bounds.maxLimit}).${note === undefined ? "" : ` ${note}`}`,
     );
 }
 

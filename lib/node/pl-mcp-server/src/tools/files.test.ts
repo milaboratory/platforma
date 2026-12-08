@@ -193,6 +193,7 @@ describe("list_files", () => {
       await fs.writeFile(path.join(own, "plain.txt"), "plain");
       await fs.symlink(path.join(locked, "inside.txt"), path.join(own, "to-locked"));
       await fs.symlink(path.join(own, "missing.txt"), path.join(own, "dangling"));
+      await fs.symlink(path.join(own, "plain.txt", "below"), path.join(own, "through-a-file"));
       await fs.chmod(locked, 0o000);
       try {
         const all = await listLocalFolder(own, { offset: 0, limit: 10 });
@@ -210,6 +211,33 @@ describe("list_files", () => {
         expect(files.entries.map((e) => e.name)).toEqual(["plain.txt", "to-locked"]);
       } finally {
         await fs.chmod(locked, 0o700);
+        await fs.rm(own, { recursive: true, force: true });
+      }
+    },
+  );
+
+  // Root reads a folder without permissions: there is nothing to refuse it.
+  test.skipIf(process.getuid?.() === 0)(
+    "a file whose size cannot be read is listed with the error",
+    async () => {
+      const own = await fs.mkdtemp(path.join(os.tmpdir(), "mcp-files-unsearchable-"));
+      const shut = path.join(own, "shut");
+      await fs.mkdir(shut);
+      await fs.writeFile(path.join(shut, "inside.txt"), "x");
+      // Read without search: the names and types list, a `stat` of an entry fails.
+      await fs.chmod(shut, 0o400);
+      try {
+        const page = await listLocalFolder(shut, { offset: 0, limit: 10 });
+        expect(page.entries).toEqual([
+          {
+            name: "inside.txt",
+            type: "file",
+            path: path.join(shut, "inside.txt"),
+            error: expect.stringMatching(/^EACCES: /),
+          },
+        ]);
+      } finally {
+        await fs.chmod(shut, 0o700);
         await fs.rm(own, { recursive: true, force: true });
       }
     },

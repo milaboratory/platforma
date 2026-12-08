@@ -17,6 +17,7 @@ import {
   unknownBlock,
 } from "./readiness";
 import { writeWait, writeWaitArgs } from "./settle";
+import { clip } from "./tokens";
 import { LIST_PAGE, page, pagingArgs } from "./paging";
 import {
   errorMessage,
@@ -186,9 +187,13 @@ export type RunProject = ReadinessProject & {
   runBlock(blockId: BlockId): Promise<readonly BlockId[] | void>;
 };
 
+/** The most characters of `modelError` run_block gives; get_block_state gives it whole. */
+export const RUN_MODEL_ERROR_CHARS = 300;
+
 /**
  * What run_block did: the blocks it started, or nothing to run; `modelError` when the block's
- * model could not tell its readiness, so the block was run without the model's check.
+ * model could not tell its readiness, so the block was run without the model's check, cut at
+ * {@link RUN_MODEL_ERROR_CHARS} characters.
  */
 export type RunChange = (
   | { ok: true; started: readonly BlockId[] | true }
@@ -227,7 +232,9 @@ export async function runBlock(
     ? started.length === 0
     : blockStatus(block) === "up-to-date";
   const modelError =
-    readiness?.modelError !== undefined ? { modelError: readiness.modelError } : {};
+    readiness?.modelError !== undefined
+      ? { modelError: clip(readiness.modelError, RUN_MODEL_ERROR_CHARS) }
+      : {};
   if (nothingToRun)
     return changed({
       ok: true,
@@ -490,7 +497,8 @@ export function blockTools(ctx: ToolContext): Tool[] {
         "`true` when the application does not say which), or `{ ok, nothingToRun: true }` when " +
         "the block and the blocks above it are up to date. await_block_done waits for the run. " +
         "`modelError`, when present, says why the block's model could not check its data: the " +
-        "block was run without that check.",
+        `block was run without that check. It is cut at ${RUN_MODEL_ERROR_CHARS} characters; ` +
+        "get_block_state gives it whole.",
       input: z.object({
         projectId: projectIdInput.describe("Project ID"),
         blockId: blockIdInput.describe("Block ID to run"),
