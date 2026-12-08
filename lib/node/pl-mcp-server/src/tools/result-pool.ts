@@ -25,7 +25,14 @@ import { z } from "zod";
 import type { Tool } from "./define";
 import { errorMessage } from "./errors";
 import { defineTool } from "./define";
-import { blockIdInput, columnIdFromAgent, columnIdInput, plRefObject, projectIdInput } from "./ids";
+import {
+  blockIdInput,
+  columnIdFromAgent,
+  columnIdInput,
+  plRefObject,
+  projectIdInput,
+  regexText,
+} from "./ids";
 import { DETAIL_PAGE, pageWindow, pagingArgs } from "./paging";
 import { findBlock, type BlockLookupProject, overviewNotReady } from "./block-lookup";
 import { safeEval, transformArgs } from "./sandbox";
@@ -39,20 +46,6 @@ import { hints } from "./hints";
 // The schemas used more than once carry an `id`: the JSON Schema a client is sent then defines each
 // once under `$defs` and refers to it, instead of repeating it at every use (40 kB of arguments for
 // list_pool_columns otherwise). The id is the name of the SDK type the schema stands for.
-
-/** A regular expression the pattern of a selector must compile to. */
-export function regexText(what: string) {
-  return z.string().superRefine((value, ctx) => {
-    try {
-      new RegExp(value);
-    } catch (err) {
-      ctx.addIssue({
-        code: "custom",
-        message: `${what} is not a valid regular expression: ${errorMessage(err)}`,
-      });
-    }
-  });
-}
 
 const stringMatcher: z.ZodType<StringMatcher> = z
   .union([

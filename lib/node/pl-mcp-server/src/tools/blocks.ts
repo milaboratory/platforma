@@ -289,7 +289,8 @@ export type RemoveProject = BlockActionProject & Pick<Project, "deleteBlock">;
 
 /**
  * Removes a block from the project, in the block's turn among this server's changes of it
- * ({@link oneAtATime}). Nothing is changed when the project has no such block.
+ * ({@link oneAtATime}). Nothing is changed when the project has no such block. `author` gives the
+ * marker of the write, taken just before the block is deleted.
  */
 export async function removeBlock(
   project: RemoveProject,
@@ -319,7 +320,8 @@ export type ReorderProject = BlockLookupProject<{ id: string }> & Pick<Project, 
 
 /**
  * Puts the blocks of the project in the order of `blockIds`. Nothing is changed while the project
- * overview is not computed, or when an id is not a block of the project.
+ * overview is not computed, or when an id is not a block of the project. `author` gives the marker
+ * of the write, taken just before the blocks are reordered.
  */
 export async function reorderBlocks(
   project: ReorderProject,

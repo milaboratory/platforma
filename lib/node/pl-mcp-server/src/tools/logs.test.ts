@@ -1,5 +1,8 @@
-import { describe, expect, test } from "vitest";
-import { collectLogHandles, cutNote, logKey, MAX_NODES, readLogs } from "./logs";
+import { asBlockId, asProjectId, type LogsDriver } from "@milaboratories/pl-model-common";
+import { describe, expect, test, vi } from "vitest";
+import type { BlockLogsProject } from "./logs";
+import { blockLogsResult, collectLogHandles, cutNote, logKey, MAX_NODES, readLogs } from "./logs";
+import { refusalCodeOf } from "../test/refusal-code";
 
 const READY = (name: string) => `log+ready://log/${name}`;
 const LIVE = (name: string) => `log+live://log/${name}`;
@@ -108,5 +111,43 @@ describe("readLogs", () => {
       },
       readErrors: { "logs/s2": "log read failed: stream closed" },
     });
+  });
+});
+
+describe("blockLogsResult", () => {
+  /** A project of block `b` whose outputs are `outputs`. */
+  function logsProject(outputs: Record<string, unknown> | undefined): BlockLogsProject {
+    return {
+      overview: { getValue: async () => ({ blocks: [{ id: "b" }] }) },
+      getBlockState: () => ({ getValue: async () => ({ outputs }) }),
+    };
+  }
+  const input = { blockId: asBlockId("b"), lines: 10 };
+  const driver: Pick<LogsDriver, "lastLines"> = {
+    lastLines: async () => ({ shouldUpdateHandle: true }),
+  };
+
+  test("a block without outputs is refused with no-outputs; no log is read", async () => {
+    const logDriver = vi.fn(() => driver);
+    const result = await blockLogsResult(
+      logsProject(undefined),
+      asProjectId("p"),
+      input,
+      logDriver,
+    );
+    expect(refusalCodeOf(result)).toBe("no-outputs");
+    expect(logDriver).not.toHaveBeenCalled();
+  });
+
+  test("outputs without a log handle are refused with no-logs; no log is read", async () => {
+    const logDriver = vi.fn(() => driver);
+    const result = await blockLogsResult(
+      logsProject({ table: { ok: true, value: { rows: 3 } } }),
+      asProjectId("p"),
+      input,
+      logDriver,
+    );
+    expect(refusalCodeOf(result)).toBe("no-logs");
+    expect(logDriver).not.toHaveBeenCalled();
   });
 });

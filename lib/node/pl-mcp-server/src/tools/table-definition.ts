@@ -10,8 +10,7 @@ import {
 } from "@milaboratories/pl-model-common";
 import { filterSpecToSpecQueryExpr, type QueryColumnId } from "@platforma-sdk/model";
 import { z } from "zod";
-import { columnIdInput } from "./ids";
-import { regexText } from "./result-pool";
+import { columnIdInput, regexText } from "./ids";
 
 /** The most nodes (leaves and `and`/`or`/`not`) one filter has. */
 export const MAX_FILTER_NODES = 200;

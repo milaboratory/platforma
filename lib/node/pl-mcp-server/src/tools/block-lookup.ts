@@ -10,6 +10,15 @@ export function unknownBlock(projectId: ProjectId, blockId: BlockId, nothingChan
   );
 }
 
+/** The refusal of a write to a block id the project does not have (see `unwritableBlock`). */
+export function unknownBlockToWrite(blockId: BlockId): Refusal {
+  return refusal(
+    "block-not-found",
+    `Block ${blockId} not found. Nothing was changed.`,
+    "Use get_project_overview to list the block IDs of the project.",
+  );
+}
+
 /** The refusal of a tool that needs the project overview while it is not computed yet. */
 export function overviewNotReady(nothingChanged = false): Refusal {
   return refusal(

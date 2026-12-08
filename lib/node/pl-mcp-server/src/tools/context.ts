@@ -6,7 +6,7 @@ import type {
   ProjectId,
   ProjectListEntry,
 } from "@milaboratories/pl-middle-layer";
-import type { AgentTables } from "../agent-tables";
+import type { AgentTables } from "../agent-table-registry";
 import type { PlMcpServerCallbacks } from "../host";
 import type { McpInstanceId } from "../instance-id";
 

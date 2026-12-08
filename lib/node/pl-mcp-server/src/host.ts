@@ -1,7 +1,10 @@
 import type { BlockPackProvider } from "@milaboratories/pl-middle-layer";
 import type { BlockId, ProjectId } from "@milaboratories/pl-model-common";
 
-/** What the application hosting the server does for it: the work the server cannot do itself. */
+/**
+ * What the application hosting the server does for it: the work the server cannot do itself. The
+ * server calls each callback unbound, as a plain function: `this` is not the object given.
+ */
 export interface PlMcpServerCallbacks {
   onProjectCreated?: (projectId: ProjectId) => void | Promise<void>;
   onProjectDeleted?: (projectId: ProjectId) => void | Promise<void>;

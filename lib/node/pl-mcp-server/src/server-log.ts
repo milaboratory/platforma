@@ -5,6 +5,7 @@ import { isPromise } from "es-toolkit";
 import type { McpInstanceId } from "./instance-id";
 import type { CallLog } from "./tools/define";
 import { errorMessage, ToolError } from "./tools/errors";
+import { refusalResult } from "./tools/results";
 
 /**
  * A call taking longer than this many milliseconds is reported as slow, unless it waits by design
@@ -521,14 +522,14 @@ function failureOf(finish: Finish): string | undefined {
 }
 
 /**
- * The refusal a call ended with, as the agent was told it: a thrown `ToolError` (its message with
- * its causes), or an error result that carries its refusal in `structuredContent` (see
- * `refusalResult`). `undefined` for any other end.
+ * The refusal a call ended with, as the agent was told it: of a thrown `ToolError`, the refusal its
+ * answer carries (see `refusalResult`: its message and hint, cut at the result limit); of an error
+ * result, the refusal it carries in `structuredContent`. `undefined` for any other end.
  */
 function refusalOf(finish: Finish): { code: string; message: string; hint?: string } | undefined {
   if (finish.thrown)
     return finish.error instanceof ToolError
-      ? { code: finish.error.code, message: errorMessage(finish.error), hint: finish.error.hint }
+      ? refusalResult(finish.error.refusal).structuredContent
       : undefined;
   const result = finish.result;
   if (!isPlainObject(result) || result.isError !== true) return undefined;

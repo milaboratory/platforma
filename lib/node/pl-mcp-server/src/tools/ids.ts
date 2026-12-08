@@ -12,6 +12,7 @@ import {
 } from "@milaboratories/pl-model-common";
 import type { PluginHandle, PluginName } from "@platforma-sdk/model";
 import { z } from "zod";
+import { errorMessage } from "./errors";
 
 /**
  * A column id an agent handed back, as a `ColumnUniversalId`, or `undefined` when it is not one.
@@ -97,3 +98,17 @@ export const frameColumnIdInput = z
 
 /** A PTable handle argument of a tool, as get_block_outputs gave it. */
 export const pTableHandleInput = z.string().transform(asPTableHandle);
+
+/** A regular expression the pattern of a selector must compile to. */
+export function regexText(what: string) {
+  return z.string().superRefine((value, ctx) => {
+    try {
+      new RegExp(value);
+    } catch (err) {
+      ctx.addIssue({
+        code: "custom",
+        message: `${what} is not a valid regular expression: ${errorMessage(err)}`,
+      });
+    }
+  });
+}

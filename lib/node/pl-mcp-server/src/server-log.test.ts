@@ -10,6 +10,7 @@ import { ToolError } from "./tools/errors";
 import { safeEval } from "./tools/sandbox";
 import {
   errorResult,
+  RESULT_CHAR_LIMIT,
   refusalResult,
   textResult,
   timedOutResult,
@@ -323,6 +324,34 @@ describe("a call refused by its handler", () => {
     expect(thrown.at("warn")).toEqual([expected]);
     expect(returned.at("warn")).toEqual([expected]);
     expect(returned.at("info")[0]).toContain(" outcome=refused ");
+  });
+
+  test("is written cut at the result limit, as the agent was told it, whether thrown or returned", async () => {
+    const thrown = logOnManualClock();
+    const returned = logOnManualClock();
+    const args = { projectId: "p-1", blockId: "b-9" };
+    const message = "m".repeat(RESULT_CHAR_LIMIT + 10);
+    const hint = "Use get_project_overview to list the block ids of the project.";
+    const told = refusalResult("block-not-found", message, hint).structuredContent;
+
+    await expect(
+      thrown.log.run(
+        "get_block_state",
+        args,
+        thrown.throwing(new ToolError("block-not-found", message, hint)),
+      ),
+    ).rejects.toBeInstanceOf(ToolError);
+    await returned.log.run(
+      "get_block_state",
+      args,
+      returned.returning(refusalResult("block-not-found", message, hint)),
+    );
+
+    expect(told.message.length).toBeLessThan(message.length);
+    expect(told.message).toContain("[cut: ");
+    expect(thrown.at("warn")).toEqual(returned.at("warn"));
+    expect(thrown.at("warn")[0]).toContain(`\n${told.message}\nHint: ${hint}`);
+    expect(thrown.at("warn")[0]).not.toContain(message);
   });
 
   test("has its secret arguments removed from the message and the hint", async () => {

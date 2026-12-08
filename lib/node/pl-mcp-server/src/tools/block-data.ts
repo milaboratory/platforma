@@ -13,6 +13,7 @@ import {
   type ImportHandleChecker,
   settleAfterChange,
   writeBlockData,
+  type WriteInput,
   type WriteOutcome,
 } from "./block-write";
 
@@ -56,6 +57,18 @@ const setBlockDataInput = z.object({
 
 /** Input of the `set_block_data` tool. */
 export type SetBlockDataInput = z.infer<typeof setBlockDataInput>;
+
+/** Whether `A` and `B` have the same keys. */
+type SameKeys<A, B> = [keyof A] extends [keyof B]
+  ? [keyof B] extends [keyof A]
+    ? true
+    : false
+  : false;
+
+// `WriteInput` is written by hand: it must name every field of the input but the project and the
+// wait, so that a field added to the schema is not dropped on the way to the write. Its fields
+// may be optional where the schema gives a default.
+true satisfies SameKeys<WriteInput, Omit<SetBlockDataInput, "projectId" | "wait" | "timeout">>;
 
 /**
  * The `set_block_data` tool on one project: {@link writeBlockData}, then the wait for the block's

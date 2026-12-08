@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import type { AddBlockOps, BlockPackSpecAny } from "@milaboratories/pl-middle-layer";
 import { asBlockId, asProjectId, type BlockId } from "@milaboratories/pl-model-common";
 import {
@@ -9,11 +9,24 @@ import type { BlockReadiness } from "@milaboratories/pl-middle-layer";
 import type {
   AddBlockDeps,
   AddBlockInput,
+  AddBlockProject,
+  RemoveProject,
   ReorderProject,
   RunProject,
+  StopProject,
   UpdateProject,
 } from "./blocks";
-import { addNewBlock, reorderBlocks, RUN_MODEL_ERROR_CHARS, runBlock, updateBlock } from "./blocks";
+import {
+  addBlock,
+  addNewBlock,
+  removeBlock,
+  reorderBlocks,
+  RUN_MODEL_ERROR_CHARS,
+  runBlock,
+  stopBlock,
+  updateBlock,
+} from "./blocks";
+import type { KindResolver } from "./block-packs";
 import { changeResult } from "./change";
 import type { Refusal } from "./errors";
 import { refusalCodeOf } from "../test/refusal-code";
@@ -160,6 +173,54 @@ describe("add_block", () => {
     });
 
     await expect(addNewBlock(deps, input())).rejects.toThrow("backend is down");
+  });
+});
+
+describe("add_block on a project", () => {
+  test("an unknown `before` is refused before the marker is taken, the kind resolved or the block added", async () => {
+    const block: ReadinessOverviewBlock = {
+      id: "a",
+      title: "A",
+      calculationStatus: "NotCalculated",
+      stale: true,
+      canRun: true,
+      outputErrors: false,
+      missingReference: false,
+      upstreams: [],
+    };
+    const addProjectBlock = vi.fn<AddBlockProject["addBlock"]>(async () => "new-block");
+    const project: AddBlockProject = {
+      overview: { getValue: async () => ({ blocks: [block] }) },
+      getBlockState: () => ({
+        getFullValue: async () => ({ value: {}, uTag: "t" }),
+        awaitChange: async () => {},
+      }),
+      getBlockReadiness: () => ({ getValue: async () => undefined }),
+      addBlock: addProjectBlock,
+    };
+    const resolveKind = vi.fn<KindResolver>(async () => resolvedSpec);
+    const author = vi.fn(() => ({ authorId: "test", localVersion: 1 }));
+
+    const outcome = await addBlock(
+      { project, resolveKind, author },
+      {
+        ...input({ spec: { type: "kind", kind: "@org/block.kind@1.0.0" } }),
+        before: asBlockId("x"),
+        wait: false,
+        timeout: 1000,
+      },
+    );
+
+    expect(outcome).toMatchObject({
+      kind: "refused",
+      refusal: {
+        code: "block-not-found",
+        message: expect.stringContaining("Nothing was changed."),
+      },
+    });
+    expect(author).not.toHaveBeenCalled();
+    expect(resolveKind).not.toHaveBeenCalled();
+    expect(addProjectBlock).not.toHaveBeenCalled();
   });
 });
 
@@ -346,6 +407,41 @@ describe("update_block", () => {
   });
 });
 
+describe("remove_block and stop_block", () => {
+  const overview = { getValue: async () => ({ blocks: [{ id: "b" }] }) };
+
+  test("remove_block on an unknown block takes no marker and deletes nothing", async () => {
+    const deleteBlock = vi.fn<RemoveProject["deleteBlock"]>(async () => {});
+    const author = vi.fn(() => ({ authorId: "test", localVersion: 1 }));
+    const outcome = await removeBlock({ overview, deleteBlock }, P, asBlockId("x"), author);
+    expect(outcome).toMatchObject({ kind: "refused", refusal: { code: "block-not-found" } });
+    expect(author).not.toHaveBeenCalled();
+    expect(deleteBlock).not.toHaveBeenCalled();
+  });
+
+  test("remove_block deletes a block of the project with the marker of the call", async () => {
+    const deleteBlock = vi.fn<RemoveProject["deleteBlock"]>(async () => {});
+    const marker = { authorId: "test", localVersion: 1 };
+    const outcome = await removeBlock({ overview, deleteBlock }, P, asBlockId("b"), () => marker);
+    expect(outcome).toEqual({ kind: "changed", change: { ok: true } });
+    expect(deleteBlock).toHaveBeenCalledWith("b", marker);
+  });
+
+  test("stop_block on an unknown block is refused; nothing is stopped", async () => {
+    const stop = vi.fn<StopProject["stopBlock"]>(async () => {});
+    const outcome = await stopBlock({ overview, stopBlock: stop }, P, asBlockId("x"));
+    expect(outcome).toMatchObject({ kind: "refused", refusal: { code: "block-not-found" } });
+    expect(stop).not.toHaveBeenCalled();
+  });
+
+  test("stop_block stops a block of the project", async () => {
+    const stop = vi.fn<StopProject["stopBlock"]>(async () => {});
+    const outcome = await stopBlock({ overview, stopBlock: stop }, P, asBlockId("b"));
+    expect(outcome).toEqual({ kind: "changed", change: { ok: true } });
+    expect(stop).toHaveBeenCalledWith("b");
+  });
+});
+
 describe("reorder_blocks", () => {
   const author = { authorId: "test", localVersion: 1 };
 
@@ -373,19 +469,26 @@ describe("reorder_blocks", () => {
 
   test("a project whose overview is not computed yet is refused; nothing is changed", async () => {
     const { project, calls } = reorderProject({ overviewReady: false });
-    const outcome = await reorderBlocks(project, P, [asBlockId("a")], () => author);
-    expect(outcome).toMatchObject({ kind: "refused", refusal: { code: "not-ready" } });
+    const marker = vi.fn(() => author);
+    const outcome = await reorderBlocks(project, P, [asBlockId("a")], marker);
+    expect(outcome).toMatchObject({
+      kind: "refused",
+      refusal: { code: "not-ready", message: expect.stringContaining("Nothing was changed.") },
+    });
     expect(refusalCodeOf(changeResult(outcome))).toBe("not-ready");
     expect(calls).toEqual([]);
+    expect(marker).not.toHaveBeenCalled();
   });
 
   test("an id that is no block of the project is refused; nothing is changed", async () => {
     const { project, calls } = reorderProject();
-    const outcome = await reorderBlocks(project, P, [asBlockId("a"), asBlockId("x")], () => author);
+    const marker = vi.fn(() => author);
+    const outcome = await reorderBlocks(project, P, [asBlockId("a"), asBlockId("x")], marker);
     expect(outcome).toMatchObject({
       kind: "refused",
       refusal: { code: "block-not-found", message: expect.stringContaining("Block x") },
     });
     expect(calls).toEqual([]);
+    expect(marker).not.toHaveBeenCalled();
   });
 });

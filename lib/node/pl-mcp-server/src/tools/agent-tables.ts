@@ -13,7 +13,7 @@ import { z } from "zod";
 import type { Tool } from "./define";
 import { defineTool } from "./define";
 import { errorMessage } from "./errors";
-import type { AgentTables, HeldTable } from "../agent-tables";
+import type { AgentTables, HeldTable } from "../agent-table-registry";
 import { projectIdInput, pTableHandleInput } from "./ids";
 import type { ToolContext } from "./context";
 import { type ErrorResult, refusalResult, textResult } from "./results";

@@ -2,7 +2,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport, McpServer } from "@modelcontextprotocol/server";
 import { asProjectHolder } from "@milaboratories/pl-middle-layer";
 import { afterEach, expect, test } from "vitest";
-import { AgentTables } from "./agent-tables";
+import { AgentTables } from "./agent-table-registry";
 import type { McpInstanceId } from "./instance-id";
 import { allTools } from "./server";
 import type { CallLog } from "./tools/define";

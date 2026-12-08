@@ -1,7 +1,7 @@
 import type { ProjectHolder } from "@milaboratories/pl-middle-layer";
 import type { PTableHandle, ProjectId } from "@milaboratories/pl-model-common";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { AgentTables, projectHoldsWithTables, type HeldTable } from "./agent-tables";
+import { AgentTables, projectHoldsWithTables, type HeldTable } from "./agent-table-registry";
 import type { Hold, HoldSource, KeptHoldRelease } from "./project-holds";
 
 const P1 = "p1" as ProjectId;

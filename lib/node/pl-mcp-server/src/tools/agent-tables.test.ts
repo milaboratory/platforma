@@ -6,7 +6,7 @@ import {
   type ProjectId,
 } from "@milaboratories/pl-model-common";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { AgentTables } from "../agent-tables";
+import { AgentTables } from "../agent-table-registry";
 import {
   createTableResult,
   type PoolTableComputable,

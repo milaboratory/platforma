@@ -8,7 +8,7 @@ import type { Branded, ProjectId } from "@milaboratories/pl-model-common";
 import { version } from "../package.json";
 import type { PlMcpServerCallbacks } from "./host";
 import { newMcpInstanceId } from "./instance-id";
-import { AgentTables, projectHoldsWithTables } from "./agent-tables";
+import { AgentTables, projectHoldsWithTables } from "./agent-table-registry";
 import { SERVER_INSTRUCTIONS } from "./instructions";
 import type { ProjectHolds } from "./project-holds";
 import { findListedProject } from "./project-list";

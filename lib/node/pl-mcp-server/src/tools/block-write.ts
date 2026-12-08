@@ -9,7 +9,7 @@ import type { AuthorMarker } from "./context";
 import { diffValues, missingTopLevelKeys, pluginOf, readStorageView } from "./block-storage";
 import { outputsView } from "./tokens";
 import { readinessOf, type ReadinessProject } from "./readiness";
-import { overviewNotReady } from "./block-lookup";
+import { overviewNotReady, unknownBlockToWrite } from "./block-lookup";
 import {
   awaitBlockSettled,
   progressReporter,
@@ -190,14 +190,7 @@ export async function unwritableBlock(
   const overview = await project.overview.getValue();
   if (!overview) return refusedChange(overviewNotReady(true));
   const block = overview.blocks.find((b) => b.id === blockId);
-  if (!block)
-    return refusedChange(
-      refusal(
-        "block-not-found",
-        `Block ${blockId} not found. Nothing was changed.`,
-        "Use get_project_overview to list the block IDs of the project.",
-      ),
-    );
+  if (!block) return refusedChange(unknownBlockToWrite(blockId));
   const otherApi = blockApiGuard(block);
   return otherApi ? refusedChange(otherApi) : undefined;
 }
