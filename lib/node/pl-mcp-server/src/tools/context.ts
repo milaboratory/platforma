@@ -57,11 +57,13 @@ export interface ToolContext {
    * while `fn` runs, so neither the application nor anyone else can unload it under the call.
    * `fn` is also given the middle layer the project is of, which the server took when the call
    * started: its drivers are the ones that know the project's handles. A reconnect while `fn`
-   * runs does not change it.
+   * runs does not change it. A tool that already took the middle layer gives it as `ml`, and
+   * the project is of that one.
    */
   withProject: <T>(
     projectId: ProjectId,
     fn: (project: ToolProject, ml: ProjectMiddleLayer) => Promise<T>,
+    ml?: MiddleLayer,
   ) => Promise<T>;
   /**
    * The tables agents built with create_table, by handle: reads find their project here, and

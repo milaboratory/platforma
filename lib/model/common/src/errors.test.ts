@@ -9,6 +9,8 @@ import {
   isPFrameUnknownHandleError,
   PFrameDriverError,
   PFrameUnknownHandleError,
+  deserializeError,
+  serializeError,
 } from "./errors";
 
 describe("Full error handling cycle example", () => {
@@ -64,5 +66,24 @@ describe("PFrameUnknownHandleError", () => {
     expect(isPFrameUnknownHandleError(new PFrameUnknownHandleError("PTable"))).toBe(true);
     expect(isPFrameUnknownHandleError(new PFrameDriverError("Invalid PTable handle"))).toBe(false);
     expect(isPFrameUnknownHandleError(new Error("Invalid PFrame handle"))).toBe(false);
+  });
+
+  test("is still recognised after a serialize/deserialize round trip", () => {
+    const serialized = serializeError(new PFrameUnknownHandleError("PTable"));
+    expect(serialized.code).toBe("UnknownHandle");
+    const restored = deserializeError(serialized);
+    expect(isPFrameUnknownHandleError(restored)).toBe(true);
+    expect(restored.name).toBe("PFrameError.Driver");
+    expect(restored.message).toBe("Invalid PTable handle");
+  });
+
+  test("an error without a code round-trips without one", () => {
+    const serialized = serializeError(new PFrameDriverError("boom"));
+    expect("code" in serialized).toBe(false);
+    const restored = deserializeError(serialized);
+    expect("code" in restored).toBe(false);
+    expect(isPFrameDriverError(restored)).toBe(true);
+    expect(isPFrameUnknownHandleError(restored)).toBe(false);
+    expect(restored.message).toBe("boom");
   });
 });

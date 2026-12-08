@@ -156,15 +156,22 @@ export type SerializedError = {
   name: string;
   message: string;
   stack: string | undefined;
+  /** The error's `code`, when it has a string one (it tells some errors apart, e.g. {@link isPFrameUnknownHandleError}). */
+  code?: string;
   cause?: SerializedError;
 };
 
 export function deserializeError(obj: SerializedError): Error {
   const cause = obj.cause ? deserializeError(obj.cause) : undefined;
 
-  const error = new Error(obj.message, cause !== undefined ? { cause } : undefined);
+  // The class does not survive the trip: the error is a plain Error, recognised by its `name` and `code`.
+  const error: Error & { code?: string } = new Error(
+    obj.message,
+    cause !== undefined ? { cause } : undefined,
+  );
   error.name = obj.name || "Error";
   error.stack = obj.stack;
+  if (obj.code !== undefined) error.code = obj.code;
 
   return error;
 }
@@ -177,6 +184,7 @@ export function serializeError(e: unknown): SerializedError {
     name: error.name,
     message: error.message,
     stack: error.stack,
+    ...("code" in error && typeof error.code === "string" && { code: error.code }),
     ...(error.cause !== undefined && { cause }),
   };
 }

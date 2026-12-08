@@ -689,6 +689,7 @@ describe("ColumnRecipe(id).getQuery() equals columnIdQuery of the recipe's id", 
   const local = createLocalPObjectId(["main", "out"], "local");
   const linkerA = createGlobalPObjectId("blk", "linkerA");
   const linkerB = createLocalPObjectId(["main"], "linkerB");
+  const mixed = createGlobalPObjectId("blk", "mixed");
   const axes = (...names: string[]): PColumnSpec["axesSpec"] =>
     names.map((name) => ({ name, type: "String", domain: { "pl7.app/chain": "IGH" } }));
   const spec = (axesSpec: PColumnSpec["axesSpec"]): PColumnSpec => ({
@@ -703,6 +704,12 @@ describe("ColumnRecipe(id).getQuery() equals columnIdQuery of the recipe's id", 
     [local]: spec(axes("sampleId", "cluster")),
     [linkerA]: spec(axes("clonotypeKey", "cluster")),
     [linkerB]: spec(axes("cluster", "group")),
+    // Two axes told apart only by their contextDomain, and one axis with no domain at all.
+    [mixed]: spec([
+      { name: "gene", type: "String", domain: { d: "x" }, contextDomain: { block: "A" } },
+      { name: "gene", type: "String", domain: { d: "x" }, contextDomain: { block: "B" } },
+      { name: "sampleId", type: "String" },
+    ]),
   };
   const specOf: LeafSpecOf = (leaf) => specs[leaf];
 
@@ -773,6 +780,14 @@ describe("ColumnRecipe(id).getQuery() equals columnIdQuery of the recipe's id", 
       column: discovered,
       path: [{ type: "linker", column: linkerB }],
     }),
+    "filtered on an axis with a contextDomain": createColumnFilteredId({
+      source: mixed,
+      axisFilters: [[1, "TRB"]],
+    }),
+    "filtered on an axis with no domain": createColumnFilteredId({
+      source: mixed,
+      axisFilters: [[2, "s1"]],
+    }),
   };
 
   test.each(Object.entries(ids))("%s", (_name, id) => {
@@ -780,5 +795,35 @@ describe("ColumnRecipe(id).getQuery() equals columnIdQuery of the recipe's id", 
     const recipe = ColumnRecipe(id) ?? throwError(`no recipe for ${id}`);
     expect(recipe.id).toBe(id);
     expect(recipe.getQuery()).toEqual(columnIdQuery(recipe.id, specOf));
+  });
+
+  test("a recipe wrapped with filters out of axis order slices in the order given", () => {
+    setupCtx(specs);
+    const inner = ColumnRecipe(hit) ?? throwError(`no recipe for ${hit}`);
+    const recipe = ColumnFilteredRecipe.wrap(inner, [
+      [2, "IGH"],
+      [0, "s1"],
+    ]);
+    const chain = { name: "chain", type: "String", domain: { "pl7.app/chain": "IGH" } };
+    const sampleId = { name: "sampleId", type: "String", domain: { "pl7.app/chain": "IGH" } };
+    const input = { type: "column", column: recipe.id };
+    // The recipe keeps the order it was given.
+    expect(recipe.getQuery()).toEqual({
+      type: "sliceAxes",
+      input,
+      axisFilters: [
+        { axisSelector: chain, constant: "IGH" },
+        { axisSelector: sampleId, constant: "s1" },
+      ],
+    });
+    // Its id sorts the filters by axis, so the query built from the id slices in axis order.
+    expect(columnIdQuery(recipe.id, specOf)).toEqual({
+      type: "sliceAxes",
+      input,
+      axisFilters: [
+        { axisSelector: sampleId, constant: "s1" },
+        { axisSelector: chain, constant: "IGH" },
+      ],
+    });
   });
 });

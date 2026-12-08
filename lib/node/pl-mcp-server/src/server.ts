@@ -136,7 +136,7 @@ export class PlMcpServer {
       getMl: () => this.ml,
       requireMl: () => this.requireMl(),
       resolveProject: (id, ml) => this.resolveProject(id, ml),
-      withProject: (id, fn) => this.withProject(id, fn),
+      withProject: (id, fn, ml) => this.withProject(id, fn, ml),
       agentTables: this.agentTables,
       projectHolder,
       callsInFlight: (projectId) => this.holds.callsInFlight(projectId),
@@ -324,14 +324,16 @@ export class PlMcpServer {
   /**
    * Runs `fn` on the project, loading it when nobody holds it. The project is held while `fn`
    * runs, so nothing else can destroy it under the call, and for the idle time after. `fn` is
-   * also given the middle layer the project is of.
+   * also given the middle layer the project is of: `callMl` when the call already took one, the
+   * server's current one otherwise.
    */
   private async withProject<T>(
     projectId: ProjectId,
     fn: (project: Project, ml: MiddleLayer) => Promise<T>,
+    callMl?: MiddleLayer,
   ): Promise<T> {
     // The project and what `fn` is given of the middle layer come from the same one.
-    const ml = this.requireMl();
+    const ml = callMl ?? this.requireMl();
     const entry = await this.resolveProject(projectId, ml);
     return await this.holds.use(ml, entry.id, (project) => fn(project, ml));
   }

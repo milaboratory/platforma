@@ -254,9 +254,10 @@ export function projectTools(ctx: ToolContext): Tool[] {
             createProjectFromTemplate: (id, label, provider, options) =>
               ml.createProjectFromTemplate(id, label, provider, { ...options, author }),
             onProjectCreated: ctx.callbacks.onProjectCreated,
-            // Read under a hold of this server, as any call on the project.
+            // Read under a hold of this server, as any call on the project, in the middle layer
+            // the project was created in.
             createdBlocks: (projectId, entries) =>
-              ctx.withProject(projectId, (project) => createdBlocks(project, entries)),
+              ctx.withProject(projectId, (project) => createdBlocks(project, entries), ml),
             files: ml.internalDriverKit.lsDriver,
           },
           input,

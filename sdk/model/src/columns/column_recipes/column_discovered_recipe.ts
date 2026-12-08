@@ -207,13 +207,20 @@ export class ColumnDiscoveredRecipe implements ColumnRecipe<ColumnDiscoveredId> 
     const hitRecipe =
       this.columns[this.key.column] ??
       throwError(`ColumnDiscoveredRecipe.buildSpecQuery: missing column ${this.key.column}`);
-    const linkers = (this.key.path ?? []).map((step) => {
+    const hitQuery = hitRecipe.getQuery();
+    // The linkers are read from the hit outwards (last to first), so the first missing column
+    // reported is the one closest to the hit.
+    const path = this.key.path ?? [];
+    const linkers = new Array<SpecQuery>(path.length);
+    for (let i = path.length - 1; i >= 0; i--) {
       const linker =
-        this.columns[step.column] ??
-        throwError(`ColumnDiscoveredRecipe.buildSpecQuery: missing linker column ${step.column}`);
-      return linker.getQuery();
-    });
-    return discoveredColumnQuery(hitRecipe.getQuery(), hitRecipe.id, this.id, linkers);
+        this.columns[path[i].column] ??
+        throwError(
+          `ColumnDiscoveredRecipe.buildSpecQuery: missing linker column ${path[i].column}`,
+        );
+      linkers[i] = linker.getQuery();
+    }
+    return discoveredColumnQuery(hitQuery, hitRecipe.id, this.id, linkers);
   }
 }
 
