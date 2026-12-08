@@ -4,11 +4,12 @@ import { z } from "zod";
 import type { Tool } from "./define";
 import { defineTool } from "./define";
 import { blockIdInput, projectIdInput } from "./ids";
-import type { ToolContext } from "./types";
+import type { ToolContext } from "./context";
 import { blockView, readStorageView } from "./block-storage";
-import { readinessOf } from "./block-state";
+import { readinessOf } from "./readiness";
 import { awaitImportsDone } from "./imports";
-import { findBlock, staleResults } from "./readiness";
+import { findBlock } from "./block-lookup";
+import { staleResults } from "./readiness";
 import { safeEval, transformArgs } from "./sandbox";
 import {
   awaitBlockSettled,
@@ -22,12 +23,12 @@ import {
 } from "./settle";
 import {
   type ErrorResult,
-  hints,
   refusalResult,
   textResult,
   timedOutResult,
   transformFailedResult,
-} from "./types";
+} from "./results";
+import { hints } from "./hints";
 
 /** What a block in limbo means, and what brings it back. */
 export const LIMBO_NOTE =

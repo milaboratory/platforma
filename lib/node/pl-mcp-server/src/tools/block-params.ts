@@ -1,4 +1,4 @@
-import type { BlockId } from "@milaboratories/pl-model-common";
+import type { BlockId, ProjectId } from "@milaboratories/pl-model-common";
 import type {
   BlockPackSpecAny,
   BlockParamsRefusal,
@@ -13,23 +13,25 @@ import { z } from "zod";
 import type { Tool } from "./define";
 import { defineTool } from "./define";
 import { errorMessage, refusal, type Refusal } from "./errors";
-import { blockSpecInput, centralBlockRegistryUrl } from "./blocks";
+import { blockSpecInput, kindResolver, type KindResolver } from "./block-packs";
 import { SDK_TYPES } from "./sdk-types";
 import { projectIdInput, blockIdInput } from "./ids";
 import { expressionTimeoutArg, safeEval, transformArgs } from "./sandbox";
-import type { AuthorMarker, ToolContext } from "./types";
-import { hints, refusalResult, textResult, transformFailed, transformFailedResult } from "./types";
-import { findBlock } from "./readiness";
+import type { AuthorMarker, ToolContext } from "./context";
+import { hints } from "./hints";
+import { refusalResult, textResult, transformFailed, transformFailedResult } from "./results";
+import { type BlockLookupProject, findBlock } from "./block-lookup";
 import {
   type BlockDataProject,
+  type ChangeProject,
   type ImportHandleChecker,
   oneAtATime,
   settleAfterChange,
   unwritableBlock,
-} from "./block-state";
+} from "./block-write";
 import { changed, changeResult, type RefusedChange, refusedChange } from "./change";
-import { invalidHandles, invalidNewImportHandles } from "./files";
-import { writeWait, writeWaitArgs } from "./settle";
+import { invalidHandles, invalidNewImportHandles } from "./files/handles";
+import { type WaitContext, writeWait, writeWaitArgs } from "./settle";
 import { unsupportedBlockApi } from "./block-api";
 
 /** Where a refusal of set_block_params sends the agent. */
@@ -212,11 +214,7 @@ export type GetBlockContractInput = z.infer<typeof getBlockContractInput>;
 /** What `get_block_contract` needs from the application. */
 export type GetBlockContractDeps = {
   /** Resolves a kind reference to the block implementing it; throws when there is none. */
-  resolveKind: (
-    kind: BlockKindReference,
-    registryUrl: string | undefined,
-    allowUnstable: boolean,
-  ) => Promise<BlockPackSpecAny>;
+  resolveKind: KindResolver;
   describeBlockPack: (spec: BlockPackSpecAny) => Promise<DescribedBlockPack>;
 };
 
@@ -364,6 +362,55 @@ export async function blockParamsResult(
   }
 }
 
+/** What get_block_params reads of a project; a middle-layer `Project` has it. */
+export type BlockParamsReadProject = BlockLookupProject<{ id: string }> & {
+  getBlockInitializationParams(
+    blockId: BlockId,
+  ): Promise<{ kind: BlockKindReference | undefined; params: unknown }>;
+};
+
+/** get_block_params on one project: the block must be in it (see {@link blockParamsResult}). */
+export async function blockParams(
+  project: BlockParamsReadProject,
+  projectId: ProjectId,
+  blockId: BlockId,
+  expression: { transform?: string; transformTimeout?: number },
+) {
+  const { refusal: notFound } = await findBlock(project, projectId, blockId);
+  if (notFound) return refusalResult(notFound);
+  return await blockParamsResult(
+    await project.getBlockInitializationParams(blockId),
+    expression.transform,
+    expression.transformTimeout,
+  );
+}
+
+/**
+ * The `set_block_params` tool on one project: {@link writeBlockParams}, then the wait for the
+ * block's outputs to settle on the new data ({@link settleAfterChange}). Once the params are
+ * written the change is `ok`, whatever the wait finds.
+ */
+export async function writeParamsAndSettle(
+  project: BlockParamsProject & ChangeProject,
+  author: AuthorMarker,
+  input: Omit<SetBlockParamsInput, "projectId">,
+  importHandles?: ImportHandleChecker,
+  call?: WaitContext,
+) {
+  const { wait, timeout, ...write } = input;
+  const outcome = await writeBlockParams({ project, author, input: write, importHandles });
+  if (outcome.kind === "refused") return outcome;
+  return changed({
+    ok: true as const,
+    ...(outcome.unchanged ? { unchanged: true } : {}),
+    ...(await settleAfterChange(project, input.blockId, {
+      ...writeWait({ wait, timeout }, true),
+      call,
+      notePrerun: true,
+    })),
+  });
+}
+
 export function blockParamsTools(ctx: ToolContext): Tool[] {
   return [
     defineTool({
@@ -388,17 +435,10 @@ export function blockParamsTools(ctx: ToolContext): Tool[] {
             "`kind` (the block's kind), `params` (its params). Omit for `{ kind, params }`.",
         ),
       }),
-      handler: async ({ projectId, blockId, transform, transformTimeout }) => {
-        return await ctx.withProject(projectId, async (project) => {
-          const { refusal: notFound } = await findBlock(project, projectId, blockId);
-          if (notFound) return refusalResult(notFound);
-          return await blockParamsResult(
-            await project.getBlockInitializationParams(blockId),
-            transform,
-            transformTimeout,
-          );
-        });
-      },
+      handler: async ({ projectId, blockId, ...expression }) =>
+        await ctx.withProject(projectId, (project) =>
+          blockParams(project, projectId, blockId, expression),
+        ),
     }),
     defineTool({
       name: "get_block_contract",
@@ -424,10 +464,7 @@ export function blockParamsTools(ctx: ToolContext): Tool[] {
         const ml = ctx.requireMl();
         return await getBlockContract(
           {
-            resolveKind: (kind, registryUrl, allowUnstable) =>
-              ml.blockRegistryProvider
-                .getRegistry(registryUrl ?? centralBlockRegistryUrl())
-                .resolveKind(kind, { allowUnstable }),
+            resolveKind: kindResolver(ml),
             describeBlockPack: (spec) => ml.describeBlockPack(spec),
           },
           input,
@@ -469,29 +506,18 @@ export function blockParamsTools(ctx: ToolContext): Tool[] {
       input: setBlockParamsInput,
       // Waits for the outputs to settle, unless asked not to.
       traits: { waits: (input) => writeWait(input, true).wait },
-      handler: async ({ projectId, wait, timeout, ...input }, call) => {
-        return await ctx.withProject(projectId, async (project) => {
-          const author = ctx.getAuthorMarker();
-          const outcome = await writeBlockParams({
-            project,
-            author,
-            input,
-            importHandles: ctx.requireMl().internalDriverKit.lsDriver,
-          });
-          if (outcome.kind === "refused") return changeResult(outcome);
-          return changeResult(
-            changed({
-              ok: true,
-              ...(outcome.unchanged ? { unchanged: true } : {}),
-              ...(await settleAfterChange(project, input.blockId, {
-                ...writeWait({ wait, timeout }, true),
-                call,
-                notePrerun: true,
-              })),
-            }),
-          );
-        });
-      },
+      handler: async ({ projectId, ...input }, call) =>
+        await ctx.withProject(projectId, async (project) =>
+          changeResult(
+            await writeParamsAndSettle(
+              project,
+              ctx.getAuthorMarker(),
+              input,
+              ctx.requireMl().internalDriverKit.lsDriver,
+              call,
+            ),
+          ),
+        ),
     }),
   ];
 }

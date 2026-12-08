@@ -18,7 +18,7 @@ import {
   type BlockId,
   type BlockKindSelectorReference,
 } from "@milaboratories/pl-model-common";
-import { readinessOf, type ReadinessProject } from "./block-state";
+import { readinessOf, type ReadinessProject } from "./readiness";
 import { LIST_PAGE, page } from "./paging";
 import {
   type TemplateFileChecker,
@@ -27,7 +27,7 @@ import {
   unresolvedTemplateFileHandles,
 } from "./project-template";
 import type { Readiness, ReadinessOverviewBlock } from "./readiness";
-import { type ErrorResult, refusalResult, textResult } from "./types";
+import { type ErrorResult, refusalResult, textResult } from "./results";
 
 // ---------------------------------------------------------------------------------------------
 // list_templates

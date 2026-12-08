@@ -1,7 +1,8 @@
 import type { Tool } from "./define";
 import { defineTool, noInput } from "./define";
-import type { ToolContext } from "./types";
-import { hints, textResult } from "./types";
+import type { ToolContext } from "./context";
+import { hints } from "./hints";
+import { textResult } from "./results";
 
 export function pingTools(ctx: ToolContext): Tool[] {
   return [

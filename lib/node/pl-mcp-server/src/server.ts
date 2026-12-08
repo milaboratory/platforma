@@ -1,104 +1,47 @@
 import { toNodeHandler } from "@modelcontextprotocol/node";
 import { createMcpHandler, McpServer, type McpHttpHandler } from "@modelcontextprotocol/server";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { randomUUID } from "node:crypto";
 import type { MiLogger } from "@milaboratories/helpers";
 import { asProjectHolder } from "@milaboratories/pl-middle-layer";
-import type { BlockPackProvider, MiddleLayer, Project } from "@milaboratories/pl-middle-layer";
-import type { BlockId, Branded, ProjectId } from "@milaboratories/pl-model-common";
+import type { MiddleLayer, Project } from "@milaboratories/pl-middle-layer";
+import type { Branded, ProjectId } from "@milaboratories/pl-model-common";
 import { version } from "../package.json";
+import type { PlMcpServerCallbacks } from "./host";
+import { newMcpInstanceId } from "./instance-id";
 import { AgentTables, projectHoldsWithTables } from "./agent-tables";
 import { SERVER_INSTRUCTIONS } from "./instructions";
 import type { ProjectHolds } from "./project-holds";
 import { findListedProject } from "./project-list";
 import type { TxCounters } from "./server-log";
 import { ServerLog } from "./server-log";
-import type { ToolContext } from "./tools/types";
+import type { ToolContext } from "./tools/context";
 import { ToolError } from "./tools/errors";
 import type { Tool } from "./tools/define";
 import { registerTools } from "./tools/define";
-import { authorMarkerSource } from "./tools/types";
+import { authorMarkerSource } from "./tools/context";
 import { pingTools } from "./tools/ping";
 import { connectionTools } from "./tools/connection";
 import { projectTools } from "./tools/projects";
 import { blockTools } from "./tools/blocks";
+import { hostBlockTools } from "./tools/host-blocks";
 import { blockUpdateTools } from "./tools/block-updates";
 import { blockParamsTools } from "./tools/block-params";
+import { projectOverviewTools } from "./tools/project-overview";
 import { blockStateTools } from "./tools/block-state";
+import { blockDataTools } from "./tools/block-data";
 import { blockActionContextTools } from "./tools/block-action-context";
 import { awaitTools } from "./tools/await";
 import { logTools } from "./tools/logs";
-import { dataQueryTools } from "./tools/data-query";
-import { fileTools } from "./tools/files";
+import { dataQueryTools } from "./tools/data-query/tools";
+import { fileTools } from "./tools/files/tools";
 import { resultPoolTools } from "./tools/result-pool";
 import { AGENT_TABLE_IDLE_MS, MAX_AGENT_TABLES, agentTableTools } from "./tools/agent-tables";
 import { pendingUploadsOfProject } from "./tools/imports";
 
-export interface PlMcpServerCallbacks {
-  onProjectCreated?: (projectId: ProjectId) => void | Promise<void>;
-  onProjectDeleted?: (projectId: ProjectId) => void | Promise<void>;
-  /** List available blocks from all configured registries. */
-  listAvailableBlocks?: (query?: string) => Promise<unknown[]>;
-  /** Show a block to the user: the application's window navigates to it. */
-  selectBlock?: (projectId: ProjectId, blockId: BlockId) => Promise<void>;
-  /** Read recent lines from the application log. */
-  readAppLog?: (lines: number, search?: string) => Promise<string>;
-  /** List saved server connections. */
-  listConnections?: () => Promise<ServerConnection[]>;
-  /** Connect to a server. */
-  connectToServer?: (
-    addr: string,
-    login: string,
-    password?: string,
-  ) => Promise<{ status: string; message: string }>;
-  /** Get current connection status. */
-  getConnectionStatus?: () => Promise<{
-    connected: boolean;
-    type?: string;
-    addr?: string;
-    login?: string;
-  }>;
-  /** Disconnect from current server. */
-  disconnect?: () => Promise<void>;
-  /**
-   * Get detailed info about a specific block package. `registry` is what the agent gave: the
-   * `registryId` list_available_blocks returns, or the address of a remote registry.
-   */
-  getBlockInfo?: (
-    registry: string,
-    organization: string,
-    name: string,
-    version: string,
-  ) => Promise<unknown>;
-  /**
-   * Where the blocks of a template come from (create_project_from_template): the block registries
-   * the application reads, the provider its own Create Project from Template uses. Asked once per
-   * call, so a change of the application's registries counts from the next call. Without it,
-   * create_project_from_template creates nothing and says it is not available.
-   */
-  templateBlockPackProvider?: () => Promise<BlockPackProvider>;
-}
-
-export interface ServerConnection {
-  addr: string;
-  login: string;
-  coreVersion?: string;
-  lastConnected?: string;
-}
+export type { PlMcpServerCallbacks, ServerConnection } from "./host";
 
 /** Branded type for the MCP server URL secret path segment. */
 export type McpSecret = Branded<string, "McpSecret">;
-
-/**
- * Id of one server instance, `mcp-<8 hex>`: the author id of every write the instance makes and the
- * first part of every call id in its log.
- */
-export type McpInstanceId = Branded<string, "McpInstanceId">;
-
-/** Makes the id of a new server instance. */
-function newMcpInstanceId(): McpInstanceId {
-  return `mcp-${randomUUID().slice(0, 8)}` as McpInstanceId;
-}
 
 export interface PlMcpServerOptions {
   /** MiddleLayer instance providing access to projects, blocks, etc. Optional — server can start without it. */
@@ -401,9 +344,12 @@ export function allTools(ctx: ToolContext): Tool[] {
     ...connectionTools(ctx),
     ...projectTools(ctx),
     ...blockTools(ctx),
+    ...hostBlockTools(ctx),
     ...blockUpdateTools(ctx),
     ...blockParamsTools(ctx),
+    ...projectOverviewTools(ctx),
     ...blockStateTools(ctx),
+    ...blockDataTools(ctx),
     ...blockActionContextTools(ctx),
     ...awaitTools(ctx),
     ...logTools(ctx),

@@ -1,9 +1,30 @@
 import { z } from "zod";
+import type { PlMcpServerCallbacks } from "../host";
 import type { Tool } from "./define";
 import { defineTool, noInput } from "./define";
-import type { ToolContext } from "./types";
+import type { ToolContext } from "./context";
 import { requireCallback } from "./errors";
-import { hints, textResult } from "./types";
+import { hints } from "./hints";
+import { textResult } from "./results";
+
+/**
+ * The connection status the application reports (get_connection_status); without its callback,
+ * only whether the server has a backend to work with, and a note saying so.
+ */
+export async function connectionStatusResult(
+  getConnectionStatus: PlMcpServerCallbacks["getConnectionStatus"],
+  hasBackend: () => boolean,
+) {
+  if (getConnectionStatus === undefined)
+    return textResult({
+      connected: hasBackend(),
+      note:
+        "The application running this MCP server does not report its connection: " +
+        "`connected` says only whether the server has a backend to work with, and the " +
+        "address and user are not known.",
+    });
+  return textResult(await getConnectionStatus());
+}
 
 export function connectionTools(ctx: ToolContext): Tool[] {
   return [
@@ -14,17 +35,8 @@ export function connectionTools(ctx: ToolContext): Tool[] {
       description:
         "Get the connection status of the application: whether it is connected to a backend server, and to which address and user.",
       input: noInput,
-      handler: async () => {
-        if (ctx.callbacks.getConnectionStatus === undefined)
-          return textResult({
-            connected: ctx.getMl() !== null,
-            note:
-              "The application running this MCP server does not report its connection: " +
-              "`connected` says only whether the server has a backend to work with, and the " +
-              "address and user are not known.",
-          });
-        return textResult(await ctx.callbacks.getConnectionStatus());
-      },
+      handler: async () =>
+        await connectionStatusResult(ctx.callbacks.getConnectionStatus, () => ctx.getMl() !== null),
     }),
     defineTool({
       name: "list_connections",

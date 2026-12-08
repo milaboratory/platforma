@@ -1,13 +1,14 @@
 import { isAnyLogHandle } from "@milaboratories/pl-model-common";
-import type { AnyLogHandle, LogsDriver } from "@milaboratories/pl-model-common";
+import type { AnyLogHandle, BlockId, LogsDriver, ProjectId } from "@milaboratories/pl-model-common";
 import { z } from "zod";
 import { isPlainObject } from "@milaboratories/helpers";
 import type { Tool } from "./define";
 import { defineTool } from "./define";
 import { projectIdInput, blockIdInput } from "./ids";
-import type { ToolContext } from "./types";
-import { hints, refusalResult, textResult } from "./types";
-import { findBlock } from "./readiness";
+import type { ToolContext } from "./context";
+import { hints } from "./hints";
+import { refusalResult, textResult } from "./results";
+import { type BlockLookupProject, findBlock } from "./block-lookup";
 import { errorMessage, requireCallback } from "./errors";
 import { type PageBounds, page, pagingArgs } from "./paging";
 
@@ -126,6 +127,78 @@ export async function readLogs(
   return { logs, readErrors };
 }
 
+/** What get_block_logs reads of a project; a middle-layer `Project` has it. */
+export type BlockLogsProject = BlockLookupProject<{ id: string }> & {
+  getBlockState(blockId: BlockId): { getValue(): Promise<{ outputs?: Record<string, unknown> }> };
+};
+
+/** The input of get_block_logs, without the project. */
+export type BlockLogsInput = {
+  blockId: BlockId;
+  lines: number;
+  sampleId?: string;
+  limit?: number;
+  offset?: number;
+};
+
+/**
+ * get_block_logs on one project: the log handles of the block's outputs (see
+ * {@link collectLogHandles}), those of `sampleId` when given, one page of them read with
+ * `logDriver` (see {@link readLogs}).
+ */
+export async function blockLogsResult(
+  project: BlockLogsProject,
+  projectId: ProjectId,
+  input: BlockLogsInput,
+  logDriver: () => Pick<LogsDriver, "lastLines">,
+) {
+  const { blockId, lines, sampleId, limit, offset } = input;
+  const { refusal: notFound } = await findBlock(project, projectId, blockId);
+  if (notFound) return refusalResult(notFound);
+  const state = await project.getBlockState(blockId).getValue();
+  if (!state.outputs)
+    return refusalResult(
+      "no-outputs",
+      "Block has no outputs yet.",
+      "The block may not have been run. Use get_project_overview to check its calculationStatus, then run_block if needed.",
+    );
+
+  // Scan all outputs for log handles (log+ready:// or log+live://)
+  const { entries: logEntries, cutOutputs } = collectLogHandles(state.outputs);
+
+  if (logEntries.length === 0) {
+    return refusalResult(
+      "no-logs",
+      "No log handles found in block outputs." +
+        (cutOutputs.length > 0 ? ` ${cutNote(cutOutputs)}` : ""),
+      "This block may not produce logs, or it hasn't run yet. Use get_block_outputs to inspect available output types.",
+    );
+  }
+
+  const { items, ...paging } = page(
+    sampleId
+      ? logEntries.filter((e) => e.path.includes(sampleId) || e.outputKey === sampleId)
+      : logEntries,
+    { limit, offset },
+    LOGS_PAGE,
+  );
+  const { logs: results, readErrors } = await readLogs(logDriver(), items, lines);
+
+  return textResult(
+    {
+      logs: results,
+      ...(Object.keys(readErrors).length > 0 ? { readErrors } : {}),
+      ...paging,
+      ...(cutOutputs.length > 0 ? { note: cutNote(cutOutputs) } : {}),
+    },
+    {
+      hint:
+        "Ask for less: fewer `lines`, a smaller `limit` with `offset` to page, or " +
+        "`sampleId` for one sample's log.",
+    },
+  );
+}
+
 export function logTools(ctx: ToolContext): Tool[] {
   return [
     defineTool({
@@ -151,58 +224,10 @@ export function logTools(ctx: ToolContext): Tool[] {
           ),
         ...pagingArgs("logs", LOGS_PAGE),
       }),
-      handler: async ({ projectId, blockId, lines, sampleId, limit, offset }) => {
-        return await ctx.withProject(projectId, async (project) => {
-          const { refusal: notFound } = await findBlock(project, projectId, blockId);
-          if (notFound) return refusalResult(notFound);
-          const state = await project.getBlockState(blockId).getValue();
-          if (!state.outputs)
-            return refusalResult(
-              "no-outputs",
-              "Block has no outputs yet.",
-              "The block may not have been run. Use get_project_overview to check its calculationStatus, then run_block if needed.",
-            );
-
-          // Scan all outputs for log handles (log+ready:// or log+live://)
-          const { entries: logEntries, cutOutputs } = collectLogHandles(state.outputs);
-
-          if (logEntries.length === 0) {
-            return refusalResult(
-              "no-logs",
-              "No log handles found in block outputs." +
-                (cutOutputs.length > 0 ? ` ${cutNote(cutOutputs)}` : ""),
-              "This block may not produce logs, or it hasn't run yet. Use get_block_outputs to inspect available output types.",
-            );
-          }
-
-          const { items, ...paging } = page(
-            sampleId
-              ? logEntries.filter((e) => e.path.includes(sampleId) || e.outputKey === sampleId)
-              : logEntries,
-            { limit, offset },
-            LOGS_PAGE,
-          );
-          const { logs: results, readErrors } = await readLogs(
-            ctx.requireMl().driverKit.logDriver,
-            items,
-            lines,
-          );
-
-          return textResult(
-            {
-              logs: results,
-              ...(Object.keys(readErrors).length > 0 ? { readErrors } : {}),
-              ...paging,
-              ...(cutOutputs.length > 0 ? { note: cutNote(cutOutputs) } : {}),
-            },
-            {
-              hint:
-                "Ask for less: fewer `lines`, a smaller `limit` with `offset` to page, or " +
-                "`sampleId` for one sample's log.",
-            },
-          );
-        });
-      },
+      handler: async ({ projectId, ...input }) =>
+        await ctx.withProject(projectId, (project) =>
+          blockLogsResult(project, projectId, input, () => ctx.requireMl().driverKit.logDriver),
+        ),
     }),
     defineTool({
       name: "get_app_log",

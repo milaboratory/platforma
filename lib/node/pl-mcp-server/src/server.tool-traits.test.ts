@@ -3,11 +3,11 @@ import { InMemoryTransport, McpServer } from "@modelcontextprotocol/server";
 import { asProjectHolder } from "@milaboratories/pl-middle-layer";
 import { afterEach, expect, test } from "vitest";
 import { AgentTables } from "./agent-tables";
-import type { McpInstanceId } from "./server";
+import type { McpInstanceId } from "./instance-id";
 import { allTools } from "./server";
 import type { CallLog } from "./tools/define";
 import { registerTools } from "./tools/define";
-import { authorMarkerSource } from "./tools/types";
+import { authorMarkerSource } from "./tools/context";
 
 const clients: Client[] = [];
 

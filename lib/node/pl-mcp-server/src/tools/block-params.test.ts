@@ -24,12 +24,12 @@ import {
 } from "./block-params";
 import { SDK_TYPES } from "./sdk-types";
 import type { BlockKindReference } from "@platforma-sdk/model";
-import { writeBlockData, type WriteOutcome } from "./block-state";
+import { writeBlockData, type WriteOutcome } from "./block-write";
 import { UNSUPPORTED_BLOCK_API_TEXT } from "./block-api";
 import type { Refusal } from "./errors";
 import { refusalCodeOf } from "../test/refusal-code";
 import { DEFAULT_EXPRESSION_TIMEOUT_MS } from "./sandbox";
-import { refusalResult } from "./types";
+import { refusalResult } from "./results";
 
 const kind = "@platforma-open/org.numbers.kind@1.0.0" as BlockKindReference;
 const resolvedSpec: BlockPackSpecAny = {

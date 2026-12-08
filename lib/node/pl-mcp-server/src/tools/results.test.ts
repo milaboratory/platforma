@@ -1,23 +1,5 @@
 import { describe, expect, test } from "vitest";
-import type { McpInstanceId } from "../server";
-import { authorMarkerSource, RESULT_CHAR_LIMIT, refusalResult, textResult } from "./types";
-
-test("author markers keep the id and count the version up from 1", () => {
-  const next = authorMarkerSource("mcp-1a2b3c4d" as McpInstanceId);
-  expect([next(), next(), next()]).toEqual([
-    { authorId: "mcp-1a2b3c4d", localVersion: 1 },
-    { authorId: "mcp-1a2b3c4d", localVersion: 2 },
-    { authorId: "mcp-1a2b3c4d", localVersion: 3 },
-  ]);
-});
-
-test("two sources count separately", () => {
-  const first = authorMarkerSource("mcp-aaaaaaaa" as McpInstanceId);
-  const second = authorMarkerSource("mcp-bbbbbbbb" as McpInstanceId);
-  first();
-  expect(second()).toEqual({ authorId: "mcp-bbbbbbbb", localVersion: 1 });
-  expect(first()).toEqual({ authorId: "mcp-aaaaaaaa", localVersion: 2 });
-});
+import { RESULT_CHAR_LIMIT, refusalResult, textResult } from "./results";
 
 describe("an over-limit answer with long kept fields", () => {
   const rows = Array.from({ length: 20000 }, (_, i) => `row-${i}`);
@@ -97,5 +79,59 @@ describe("a refusal over the limit", () => {
       code: "block-not-found",
       message: "Block b-1 is not in project p-1.",
     });
+  });
+});
+
+describe("tool results", () => {
+  test("binary data is replaced by its size", () => {
+    const result = textResult({
+      organization: { logo: { content: new Uint8Array(24439), mimeType: "image/png" } },
+    });
+    expect(JSON.parse(result.content[0].text)).toEqual({
+      organization: { logo: { content: { bytes: 24439 }, mimeType: "image/png" } },
+    });
+  });
+
+  test("a result over the limit is an outline with a hint, not an error", () => {
+    const big = { small: 1, rows: Array.from({ length: 20000 }, (_, i) => `row-${i}`) };
+    const result = textResult(big, { hint: "Use transform." });
+    const text = result.content[0].text;
+    expect(text.length).toBeLessThanOrEqual(RESULT_CHAR_LIMIT);
+    expect("isError" in result).toBe(false);
+    const parsed: unknown = JSON.parse(text);
+    expect(parsed).toMatchObject({
+      resultTooLarge: true,
+      limit: RESULT_CHAR_LIMIT,
+      hint: "Use transform.",
+      outline: {
+        type: "object",
+        fields: { small: { type: "number" }, rows: { type: "array", length: 20000 } },
+      },
+    });
+  });
+
+  test("a result under the limit is the JSON itself", () => {
+    expect(textResult({ a: 1 }).content[0].text).toBe('{"a":1}');
+  });
+
+  test("a result over the limit keeps the named top-level fields whole", () => {
+    const big = {
+      status: { ok: false, blockers: ["no input"] },
+      rows: Array.from({ length: 20000 }, (_, i) => `row-${i}`),
+      chars: "a field named like the outline's own",
+    };
+    const parsed: unknown = JSON.parse(
+      textResult(big, { keep: ["status", "chars", "absent"] }).content[0].text,
+    );
+    expect(parsed).toMatchObject({
+      resultTooLarge: true,
+      status: { ok: false, blockers: ["no input"] },
+      outline: { type: "object", fields: { rows: { type: "array", length: 20000 } } },
+    });
+    const outlined = parsed as { chars: unknown; note: string; outline: { fields: object } };
+    // `chars` of the outline's head is not replaced by the field of that name.
+    expect(typeof outlined.chars).toBe("number");
+    expect(outlined.note).toContain("status are given whole");
+    expect(Object.keys(outlined.outline.fields)).toEqual(["rows", "chars"]);
   });
 });

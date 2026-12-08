@@ -2,13 +2,14 @@ import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport, McpServer } from "@modelcontextprotocol/server";
 import { afterEach, describe, expect, test } from "vitest";
 import { z } from "zod";
-import type { McpInstanceId } from "../server";
+import type { McpInstanceId } from "../instance-id";
 import { ServerLog } from "../server-log";
 import { recordingLogger } from "../test/recording-logger";
 import type { Tool, ToolResult, ToolTraits } from "./define";
 import { defineTool, noInput, registerTools } from "./define";
 import { ToolError } from "./errors";
-import { hints, RESULT_CHAR_LIMIT, textResult, timedOutResult } from "./types";
+import { hints } from "./hints";
+import { RESULT_CHAR_LIMIT, textResult, timedOutResult } from "./results";
 
 const instanceId = "mcp-1a2b3c4d" as McpInstanceId;
 

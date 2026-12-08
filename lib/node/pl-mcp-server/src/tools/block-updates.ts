@@ -9,22 +9,19 @@ import { z } from "zod";
 import type { Tool } from "./define";
 import { errorMessage, refusal } from "./errors";
 import { defineTool } from "./define";
-import { readinessOf, type ReadinessProject } from "./block-state";
-import { applyBlockPack, type BlockPackProject, updateBlockSpecInput } from "./blocks";
+import { readinessOf, type ReadinessProject } from "./readiness";
+import { applyBlockPack, type BlockPackProject } from "./block-write";
+import { updateBlockSpecInput } from "./block-packs";
 import { changed, changeResult, type ChangeOutcome, refusedChange } from "./change";
 import { blockIdInput, projectIdInput } from "./ids";
 import { DETAIL_PAGE, page, pagingArgs } from "./paging";
-import {
-  type BlockStatus,
-  overviewNotReady,
-  type Readiness,
-  type ReadinessBlocker,
-  unknownBlock,
-} from "./readiness";
+import { type BlockStatus, type Readiness, type ReadinessBlocker } from "./readiness";
+import { overviewNotReady, unknownBlock } from "./block-lookup";
 import { progressReporter, RUN_WAIT, timeoutArg, waitTimeout, withDeadline } from "./settle";
 import { clip } from "./tokens";
-import type { AuthorMarker, ToolContext } from "./types";
-import { hints, refusalResult, textResult } from "./types";
+import type { AuthorMarker, ToolContext } from "./context";
+import { hints } from "./hints";
+import { refusalResult, textResult } from "./results";
 
 /** The most characters of the reason of a block's outcome in the answer of update_blocks. */
 export const UPDATE_REASON_CHARS = 300;

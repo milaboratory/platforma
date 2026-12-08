@@ -1,6 +1,6 @@
-import { asBlockId, type BlockId, type ProjectId } from "@milaboratories/pl-model-common";
+import { asBlockId, type BlockId } from "@milaboratories/pl-model-common";
 import type { BlockReadiness, BlockStateOverview } from "@milaboratories/pl-middle-layer";
-import { refusal, type Refusal } from "./errors";
+import { errorMessage } from "./errors";
 
 /**
  * Where a block stands, from the stored fields of its overview entry only (nothing is run):
@@ -167,42 +167,42 @@ export function buildReadiness(
   return readiness;
 }
 
-/** The refusal of a tool given a block id the project does not have. */
-export function unknownBlock(projectId: ProjectId, blockId: BlockId, nothingChanged = false) {
-  return refusal(
-    "block-not-found",
-    `Block ${blockId} is not in project ${projectId}.${nothingChanged ? " Nothing was changed." : ""}`,
-    "Use get_project_overview to list the block ids of the project.",
-  );
-}
-
-/** The refusal of a tool that needs the project overview while it is not computed yet. */
-export function overviewNotReady(nothingChanged = false): Refusal {
-  return refusal(
-    "not-ready",
-    `Project overview not available yet.${nothingChanged ? " Nothing was changed." : " Try again."}`,
-  );
-}
-
-/** What {@link findBlock} needs of a project. */
-export type BlockLookupProject<B extends { id: string }> = {
-  overview: { getValue(): Promise<{ blocks: B[] } | undefined> };
+/** What {@link readinessOf} reads of a project; a middle-layer `Project` has it. */
+export type ReadinessProject = {
+  overview: { getValue(): Promise<{ blocks: ReadinessOverviewBlock[] } | undefined> };
+  getBlockReadiness(blockId: BlockId): { getValue(): Promise<BlockReadiness | undefined> };
 };
 
 /**
- * Finds a block in the project overview. A block the project does not have, or a project whose
- * overview is not ready, comes back as the refusal to answer with.
+ * The readiness of a block (see {@link Readiness}): the block's overview entry, those of the blocks
+ * above, and what its model makes of its current data. `undefined` when the project has no such
+ * block. A model that cannot be run leaves out what only the model says, and `modelError` says why.
  */
-export async function findBlock<B extends { id: string }>(
-  project: BlockLookupProject<B>,
-  projectId: ProjectId,
+export async function readinessOf(
+  project: ReadinessProject,
   blockId: BlockId,
-  options: { nothingChanged?: boolean } = {},
-): Promise<{ block: B; refusal?: undefined } | { block?: undefined; refusal: Refusal }> {
+): Promise<Readiness | undefined> {
   const overview = await project.overview.getValue();
-  if (overview === undefined) return { refusal: overviewNotReady() };
-  const block = overview.blocks.find((b) => b.id === blockId);
-  if (block === undefined)
-    return { refusal: unknownBlock(projectId, blockId, options.nothingChanged) };
-  return { block };
+  const block = overview?.blocks.find((b) => b.id === blockId);
+  if (overview === undefined || block === undefined) return undefined;
+  return buildReadiness(block, overview.blocks, await modelReadinessOf(project, blockId));
+}
+
+/**
+ * What the block's model makes of its current data, or the error of the model's run when it cannot
+ * be run. The model runs on the first ask and again only after the project changed.
+ */
+export async function modelReadinessOf(
+  project: Pick<ReadinessProject, "getBlockReadiness">,
+  blockId: BlockId,
+): Promise<ModelReadiness> {
+  let model: BlockReadiness | undefined;
+  try {
+    model = await project.getBlockReadiness(blockId).getValue();
+  } catch (e: unknown) {
+    // The readiness is read alongside what a tool answers: the error goes into it, the answer
+    // stands.
+    return { modelError: errorMessage(e) };
+  }
+  return { model };
 }

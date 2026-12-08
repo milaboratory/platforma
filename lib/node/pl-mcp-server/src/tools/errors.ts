@@ -1,5 +1,5 @@
 import type { BlockParamsRefusalCode } from "@milaboratories/pl-middle-layer";
-import type { PlMcpServerCallbacks } from "../server";
+import type { PlMcpServerCallbacks } from "../host";
 
 /**
  * Guards for the errors of the middle layer the tools answer in their own words. They go by the

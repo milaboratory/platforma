@@ -30,7 +30,7 @@ import type { TemplateFileChecker } from "./project-template";
 import { templateFileHandles, unresolvedTemplateFileHandles } from "./project-template";
 import { refusalCodeOf } from "../test/refusal-code";
 import type { ReadinessOverviewBlock } from "./readiness";
-import { RESULT_CHAR_LIMIT } from "./types";
+import { RESULT_CHAR_LIMIT } from "./results";
 
 const kind = "@platforma-open/org.numbers.kind@^1.0.0" as BlockKindSelectorReference;
 const projectId = asProjectId("project-new");

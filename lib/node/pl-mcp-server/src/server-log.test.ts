@@ -2,7 +2,7 @@ import type { MiLogger } from "@milaboratories/helpers";
 import type { ProjectId } from "@milaboratories/pl-model-common";
 import { inspect } from "node:util";
 import { describe, expect, test } from "vitest";
-import type { McpInstanceId } from "./server";
+import type { McpInstanceId } from "./instance-id";
 import type { ServerLogOptions, TxCounters } from "./server-log";
 import { fields, ServerLog } from "./server-log";
 import { recordingLogger } from "./test/recording-logger";
@@ -14,7 +14,7 @@ import {
   textResult,
   timedOutResult,
   transformFailedResult,
-} from "./tools/types";
+} from "./tools/results";
 
 const instanceId = "mcp-1a2b3c4d" as McpInstanceId;
 const P1 = "p-1" as ProjectId;

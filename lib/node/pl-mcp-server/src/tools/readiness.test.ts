@@ -1,9 +1,8 @@
 import { describe, expect, test } from "vitest";
 import type { BlockReadiness } from "@milaboratories/pl-middle-layer";
-import { asBlockId, asProjectId } from "@milaboratories/pl-model-common";
+import { asBlockId } from "@milaboratories/pl-model-common";
 import type { ModelReadiness, ReadinessOverviewBlock } from "./readiness";
-import { buildReadiness, findBlock } from "./readiness";
-import { dedupeHandleSummaries } from "./data-query";
+import { blockStatus, buildReadiness } from "./readiness";
 
 function overviewBlock(
   overrides: Partial<ReadinessOverviewBlock> & { id: string },
@@ -156,62 +155,39 @@ describe("buildReadiness", () => {
   });
 });
 
-describe("findBlock", () => {
-  const project = { overview: { getValue: async () => ({ blocks: [{ id: "b", x: 1 }] }) } };
-
-  test("finds a block of the project", async () => {
-    expect(await findBlock(project, asProjectId("p"), asBlockId("b"))).toEqual({
-      block: { id: "b", x: 1 },
-    });
+describe("blockStatus", () => {
+  test("derives the status from stored fields", () => {
+    const base = {
+      calculationStatus: "NotCalculated",
+      stale: true,
+      canRun: true,
+      outputErrors: false,
+    } as const;
+    expect(blockStatus(base)).toBe("ready");
+    expect(blockStatus({ ...base, canRun: false })).toBe("blocked");
+    expect(blockStatus({ ...base, calculationStatus: "Running" })).toBe("running");
+    expect(blockStatus({ ...base, calculationStatus: "Limbo" })).toBe("limbo");
+    expect(blockStatus({ ...base, calculationStatus: "Done", stale: false })).toBe("up-to-date");
+    expect(blockStatus({ ...base, calculationStatus: "Done", stale: true })).toBe("ready");
   });
 
-  test("an unknown block is a refusal naming it and pointing to the overview", async () => {
-    const { refusal } = await findBlock(project, asProjectId("p"), asBlockId("zz"));
-    expect(refusal).toEqual({
-      code: "block-not-found",
-      message: "Block zz is not in project p.",
-      hint: "Use get_project_overview to list the block ids of the project.",
-    });
-  });
+  test.each([
+    { stale: false, outputErrors: false, canRun: false, status: "up-to-date" },
+    { stale: false, outputErrors: true, canRun: true, status: "failed" },
+    { stale: false, outputErrors: true, canRun: false, status: "failed" },
+    { stale: true, outputErrors: false, canRun: true, status: "ready" },
+    { stale: true, outputErrors: true, canRun: true, status: "ready" },
+    { stale: true, outputErrors: true, canRun: false, status: "blocked" },
+  ] as const)(
+    "a Done block, stale $stale, outputErrors $outputErrors, canRun $canRun, is $status",
+    ({ status, ...fields }) => {
+      expect(blockStatus({ calculationStatus: "Done", ...fields })).toBe(status);
+    },
+  );
 
-  test("a project whose overview is not computed yet is a refusal to try again", async () => {
-    const pending = { overview: { getValue: async () => undefined } };
-    const { refusal } = await findBlock(pending, asProjectId("p"), asBlockId("b"));
-    expect(refusal?.code).toBe("not-ready");
-  });
-});
-
-describe("dedupeHandleSummaries", () => {
-  const table = (handle: string) => ({ _type: "PTable", handle, columns: [{ index: 0 }] });
-
-  test("a repeated handle is given by the path to its first summary", () => {
-    expect(
-      dedupeHandleSummaries({
-        main: { table: table("h1") },
-        alsoMain: table("h1"),
-        list: [table("h2"), table("h1"), table("h2")],
-        plain: "h1",
-      }),
-    ).toEqual({
-      main: { table: table("h1") },
-      alsoMain: { sameAs: "main.table" },
-      list: [table("h2"), { sameAs: "main.table" }, { sameAs: "list[0]" }],
-      plain: "h1",
-    });
-  });
-
-  test("two tables of one output, each repeated, stay told apart", () => {
-    expect(
-      dedupeHandleSummaries({
-        "the tables": { counts: table("h1"), "per sample": [table("h2")] },
-        again: [table("h2"), { nested: table("h1") }],
-      }),
-    ).toEqual({
-      "the tables": { counts: table("h1"), "per sample": [table("h2")] },
-      again: [
-        { sameAs: '["the tables"]["per sample"][0]' },
-        { nested: { sameAs: '["the tables"].counts' } },
-      ],
-    });
+  test("outputErrors of a running block or one in limbo does not change its status", () => {
+    const failed = { stale: false, canRun: true, outputErrors: true } as const;
+    expect(blockStatus({ ...failed, calculationStatus: "Running" })).toBe("running");
+    expect(blockStatus({ ...failed, calculationStatus: "Limbo" })).toBe("limbo");
   });
 });

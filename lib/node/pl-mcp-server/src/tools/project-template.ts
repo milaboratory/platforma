@@ -12,9 +12,10 @@ import {
   isImportFileHandleIndex,
   isImportFileHandleUpload,
 } from "@milaboratories/pl-model-common";
-import { type FileLsDriver, handleProblem, importHandlesIn } from "./files";
+import { type FileLsDriver } from "./files/storages";
+import { handleProblem, importHandlesIn } from "./files/handles";
 import { type PageBounds, page } from "./paging";
-import { refusalResult, textResult } from "./types";
+import { refusalResult, textResult } from "./results";
 
 /** What `export_project_template` uses of the middle layer and the server. */
 export type ExportProjectTemplateDeps = {

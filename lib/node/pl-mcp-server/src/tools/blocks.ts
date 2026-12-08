@@ -1,31 +1,24 @@
 import { asBlockId, type BlockId, type ProjectId } from "@milaboratories/pl-model-common";
 import type { BlockPackSpecAny, Project } from "@milaboratories/pl-middle-layer";
-import { BlockKindRef, CentralBlockRegistry } from "@milaboratories/pl-middle-layer";
-import type { BlockKindReference } from "@platforma-sdk/model";
+import { BlockKindRef } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
 import type { Tool } from "./define";
 import { defineTool } from "./define";
-import { projectIdInput, blockIdInput } from "./ids";
-import type { AuthorMarker, ToolContext } from "./types";
-import { hints, refusalResult, textResult } from "./types";
-import { oneAtATime, readinessOf, type ReadinessProject, settleAfterChange } from "./block-state";
+import { blockIdInput, projectIdInput } from "./ids";
+import type { AuthorMarker, ToolContext } from "./context";
+import { hints } from "./hints";
 import {
-  blockStatus,
-  type BlockLookupProject,
-  findBlock,
-  overviewNotReady,
-  unknownBlock,
-} from "./readiness";
-import { writeWait, writeWaitArgs } from "./settle";
+  applyBlockPack,
+  type BlockPackProject,
+  type ChangeProject,
+  oneAtATime,
+  settleAfterChange,
+} from "./block-write";
+import { blockStatus, readinessOf, type ReadinessProject } from "./readiness";
+import { type BlockLookupProject, findBlock, overviewNotReady, unknownBlock } from "./block-lookup";
+import { type WaitContext, writeWait, writeWaitArgs } from "./settle";
 import { clip } from "./tokens";
-import { LIST_PAGE, page, pagingArgs } from "./paging";
-import {
-  errorMessage,
-  isBlockInitParamsRejectedError,
-  type Refusal,
-  refusal,
-  requireCallback,
-} from "./errors";
+import { errorMessage, isBlockInitParamsRejectedError, refusal } from "./errors";
 import { SUPPORTED_BLOCK_API, unsupportedBlockApi } from "./block-api";
 import {
   changed,
@@ -34,52 +27,15 @@ import {
   type RefusedChange,
   refusedChange,
 } from "./change";
+import {
+  blockSpecInput,
+  kindResolver,
+  type KindResolver,
+  updateBlockSpecInput,
+} from "./block-packs";
 
-/** Where a kind is resolved when the caller names no registry. */
-export function centralBlockRegistryUrl(): string {
-  if (CentralBlockRegistry.type !== "remote-v2")
-    throw new Error("The central block registry is expected to be a v2 remote registry.");
-  return CentralBlockRegistry.url;
-}
-
-/** Where an agent turns when the application gives no block listing or block info. */
-const REGISTRY_FREE_HINT =
-  "The block list and block info come from the registries of the desktop application. " +
-  "add_block with a `kind` spec, and get_block_contract, resolve blocks without them.";
-
-/** The ways a tool input names a block: by kind, as an exact registry block, or a dev folder. */
-export const blockSpecInput = z.union([
-  z.object({
-    type: z.literal("kind"),
-    kind: z
-      .string()
-      .describe(
-        'Block kind reference "<package name>@<version or range>", ' +
-          'e.g. "@platforma-open/milaboratories.samples-and-data.kind@1.2.0"',
-      ),
-    registryUrl: z
-      .string()
-      .optional()
-      .describe("Registry to resolve the kind in (default: the central block registry)"),
-    allowUnstable: z
-      .boolean()
-      .optional()
-      .describe("Also consider blocks not published to the stable channel"),
-  }),
-  z.object({
-    type: z.literal("from-registry-v2"),
-    registryUrl: z.string().describe("Registry URL"),
-    id: z.object({
-      organization: z.string(),
-      name: z.string(),
-      version: z.string(),
-    }),
-  }),
-  z.object({
-    type: z.literal("dev-v2"),
-    folder: z.string().describe("Path to block folder"),
-  }),
-]);
+/** What a change of a block adds to its answer: how its outputs settled (see {@link settleAfterChange}). */
+type SettledChange = Awaited<ReturnType<typeof settleAfterChange>>;
 
 const addBlockInput = z.object({
   projectId: projectIdInput.describe("Project ID"),
@@ -109,11 +65,7 @@ export type AddBlockInput = z.infer<typeof addBlockInput>;
 export type AddBlockDeps = {
   project: Pick<Project, "addBlock">;
   /** Resolves a kind reference to the block implementing it; throws when there is none. */
-  resolveKind: (
-    kind: BlockKindReference,
-    registryUrl: string | undefined,
-    allowUnstable: boolean,
-  ) => Promise<BlockPackSpecAny>;
+  resolveKind: KindResolver;
   author: AuthorMarker;
 };
 
@@ -176,6 +128,50 @@ export async function addNewBlock(
       );
     throw e;
   }
+}
+
+/** What add_block needs of a project; a middle-layer `Project` has it. */
+export type AddBlockProject = AddBlockDeps["project"] & ChangeProject;
+
+/** What {@link addBlock} needs: the project, the kinds' resolver, and the marker of the write. */
+export type AddBlockToProjectDeps = Omit<AddBlockDeps, "project" | "author"> & {
+  project: AddBlockProject;
+  /** The marker of the write, taken once the block is to be added. */
+  author: () => AuthorMarker;
+};
+
+/**
+ * add_block on one project: the block `before` names must be in the project; the new block is
+ * added ({@link addNewBlock}) and its outputs are given time to settle ({@link settleAfterChange}),
+ * or looked at once.
+ */
+export async function addBlock(
+  deps: AddBlockToProjectDeps,
+  input: AddBlockInput,
+  call?: WaitContext,
+): Promise<ChangeOutcome<{ blockId: BlockId } & SettledChange>> {
+  const { wait, timeout, ...block } = input;
+  const { project } = deps;
+  if (block.before !== undefined) {
+    const found = await findBlock(project, block.projectId, block.before, {
+      nothingChanged: true,
+    });
+    if (found.refusal) return refusedChange(found.refusal);
+  }
+  const added = await addNewBlock(
+    { project, resolveKind: deps.resolveKind, author: deps.author() },
+    block,
+  );
+  if (added.kind === "refused") return added;
+  return changed({
+    blockId: added.blockId,
+    // No marker to wait for: the block's storage was created, not written by a call.
+    ...(await settleAfterChange(project, added.blockId, {
+      ...writeWait({ wait, timeout }, false),
+      call,
+      notePrerun: false,
+    })),
+  });
 }
 
 /** What `run_block` needs of a project; a middle-layer `Project` has it. */
@@ -247,65 +243,6 @@ export async function runBlock(
   return changed({ ok: true, started: Array.isArray(started) ? started : true, ...modelError });
 }
 
-/** The block packs `update_block` and `update_blocks` move a block to: a registry block or a dev folder. */
-export const updateBlockSpecInput = z.union([
-  z.object({
-    type: z.literal("from-registry-v2"),
-    registryUrl: z.string().describe("Registry URL"),
-    id: z.object({
-      organization: z.string(),
-      name: z.string(),
-      version: z.string(),
-    }),
-    channel: z
-      .string()
-      .optional()
-      .describe(
-        "The registry channel the block follows for its updates; keep the one of the spec " +
-          "list_block_updates gives.",
-      ),
-  }),
-  z.object({
-    type: z.literal("dev-v2"),
-    folder: z.string().describe("Path to block folder"),
-  }),
-]);
-
-/** What {@link applyBlockPack} needs of a project; a middle-layer `Project` has it. */
-export type BlockPackProject = Pick<Project, "updateBlockPack">;
-
-/**
- * The one way this server moves a block to another block pack (`update_block`, `update_blocks`):
- * in the block's turn among this server's changes of it ({@link oneAtATime}), asking the middle layer for a pack on the
- * current block API. Answers the refusal of the shared block API guard when the pack is refused
- * for its block API (nothing is changed), `undefined` when the block was moved; any other failure
- * is thrown.
- *
- * `beforeWrite` runs when the block's turn starts, right before the write: what it throws is
- * thrown here and nothing is changed. A caller that waited for its turn checks there whether it
- * still wants the write.
- */
-export async function applyBlockPack(
-  project: BlockPackProject,
-  blockId: BlockId,
-  spec: BlockPackSpecAny,
-  options: { resetArgs: boolean; author: AuthorMarker; beforeWrite?: () => void },
-): Promise<Refusal | undefined> {
-  try {
-    await oneAtATime(project, blockId, async () => {
-      options.beforeWrite?.();
-      await project.updateBlockPack(blockId, spec, options.resetArgs, options.author, {
-        requireModelAPIVersion: SUPPORTED_BLOCK_API,
-      });
-    });
-  } catch (e: unknown) {
-    const unsupported = unsupportedBlockApi(e);
-    if (unsupported) return unsupported;
-    throw e;
-  }
-  return undefined;
-}
-
 /** What `update_block` needs of a project; a middle-layer `Project` has it. */
 export type UpdateProject = BlockLookupProject<{ id: string }> & BlockPackProject;
 
@@ -344,6 +281,58 @@ async function onBlock(
   const found = await findBlock(project, projectId, blockId, { nothingChanged: true });
   if (found.refusal) return refusedChange(found.refusal);
   await act();
+  return changed({ ok: true });
+}
+
+/** What remove_block needs of a project; a middle-layer `Project` has it. */
+export type RemoveProject = BlockActionProject & Pick<Project, "deleteBlock">;
+
+/**
+ * Removes a block from the project, in the block's turn among this server's changes of it
+ * ({@link oneAtATime}). Nothing is changed when the project has no such block.
+ */
+export async function removeBlock(
+  project: RemoveProject,
+  projectId: ProjectId,
+  blockId: BlockId,
+  author: () => AuthorMarker,
+): Promise<ChangeOutcome<{ ok: true }>> {
+  return await onBlock(project, projectId, blockId, () =>
+    oneAtATime(project, blockId, () => project.deleteBlock(blockId, author())),
+  );
+}
+
+/** What stop_block needs of a project; a middle-layer `Project` has it. */
+export type StopProject = BlockActionProject & Pick<Project, "stopBlock">;
+
+/** Stops the computation of a block. Nothing is changed when the project has no such block. */
+export async function stopBlock(
+  project: StopProject,
+  projectId: ProjectId,
+  blockId: BlockId,
+): Promise<ChangeOutcome<{ ok: true }>> {
+  return await onBlock(project, projectId, blockId, () => project.stopBlock(blockId));
+}
+
+/** What reorder_blocks needs of a project; a middle-layer `Project` has it. */
+export type ReorderProject = BlockLookupProject<{ id: string }> & Pick<Project, "reorderBlocks">;
+
+/**
+ * Puts the blocks of the project in the order of `blockIds`. Nothing is changed while the project
+ * overview is not computed, or when an id is not a block of the project.
+ */
+export async function reorderBlocks(
+  project: ReorderProject,
+  projectId: ProjectId,
+  blockIds: BlockId[],
+  author: () => AuthorMarker,
+): Promise<ChangeOutcome<{ ok: true }>> {
+  const overview = await project.overview.getValue();
+  if (overview === undefined) return refusedChange(overviewNotReady(true));
+  const known = new Set(overview.blocks.map((b) => b.id));
+  const unknown = blockIds.find((id) => !known.has(id));
+  if (unknown !== undefined) return refusedChange(unknownBlock(projectId, unknown, true));
+  await project.reorderBlocks(blockIds, author());
   return changed({ ok: true });
 }
 
@@ -387,45 +376,23 @@ export function blockTools(ctx: ToolContext): Tool[] {
       input: addBlockInput,
       // Waits for the outputs to settle only when asked to.
       traits: { waits: (input) => writeWait(input, false).wait },
-      handler: async ({ wait, timeout, ...input }, call) => {
+      handler: async (input, call) => {
         const ml = ctx.requireMl();
-        return await ctx.withProject(input.projectId, async (project) => {
-          if (input.before !== undefined) {
-            const found = await findBlock(project, input.projectId, input.before, {
-              nothingChanged: true,
-            });
-            if (found.refusal) return changeResult(refusedChange(found.refusal));
-          }
-          const added = await addNewBlock(
-            {
-              project,
-              resolveKind: (kind, registryUrl, allowUnstable) =>
-                ml.blockRegistryProvider
-                  .getRegistry(registryUrl ?? centralBlockRegistryUrl())
-                  .resolveKind(kind, { allowUnstable }),
-              author: ctx.getAuthorMarker(),
-            },
-            input,
-          );
-          if (added.kind === "refused") return changeResult(added);
-          return changeResult(
-            changed({
-              blockId: added.blockId,
-              // No marker to wait for: the block's storage was created, not written by a call.
-              ...(await settleAfterChange(project, added.blockId, {
-                ...writeWait({ wait, timeout }, false),
-                call,
-                notePrerun: false,
-              })),
-            }),
+        return await ctx.withProject(input.projectId, async (project) =>
+          changeResult(
+            await addBlock(
+              { project, resolveKind: kindResolver(ml), author: ctx.getAuthorMarker },
+              input,
+              call,
+            ),
             {
               keep: ADDED_BLOCK_KEPT_FIELDS,
               hint:
                 "The block was added, `blockId` names it: do not add it again. get_block_state " +
                 "reads it; its `transform` asks for a part.",
             },
-          );
-        });
+          ),
+        );
       },
     }),
     defineTool({
@@ -471,17 +438,10 @@ export function blockTools(ctx: ToolContext): Tool[] {
         projectId: projectIdInput.describe("Project ID"),
         blockId: blockIdInput.describe("Block ID to remove"),
       }),
-      handler: async ({ projectId, blockId }) => {
-        return await ctx.withProject(projectId, async (project) =>
-          changeResult(
-            await onBlock(project, projectId, blockId, () =>
-              oneAtATime(project, blockId, () =>
-                project.deleteBlock(blockId, ctx.getAuthorMarker()),
-              ),
-            ),
-          ),
-        );
-      },
+      handler: async ({ projectId, blockId }) =>
+        await ctx.withProject(projectId, async (project) =>
+          changeResult(await removeBlock(project, projectId, blockId, ctx.getAuthorMarker)),
+        ),
     }),
     defineTool({
       name: "run_block",
@@ -518,13 +478,10 @@ export function blockTools(ctx: ToolContext): Tool[] {
         projectId: projectIdInput.describe("Project ID"),
         blockId: blockIdInput.describe("Block ID to stop"),
       }),
-      handler: async ({ projectId, blockId }) => {
-        return await ctx.withProject(projectId, async (project) =>
-          changeResult(
-            await onBlock(project, projectId, blockId, () => project.stopBlock(blockId)),
-          ),
-        );
-      },
+      handler: async ({ projectId, blockId }) =>
+        await ctx.withProject(projectId, async (project) =>
+          changeResult(await stopBlock(project, projectId, blockId)),
+        ),
     }),
     defineTool({
       name: "reorder_blocks",
@@ -535,115 +492,10 @@ export function blockTools(ctx: ToolContext): Tool[] {
         projectId: projectIdInput.describe("Project ID"),
         blockIds: z.array(blockIdInput).describe("All block IDs in the desired order"),
       }),
-      handler: async ({ projectId, blockIds }) => {
-        return await ctx.withProject(projectId, async (project) => {
-          const overview = await project.overview.getValue();
-          if (overview === undefined) return changeResult(refusedChange(overviewNotReady(true)));
-          const known = new Set(overview.blocks.map((b) => b.id));
-          const unknown = blockIds.find((id) => !known.has(id));
-          if (unknown !== undefined)
-            return changeResult(refusedChange(unknownBlock(projectId, unknown, true)));
-          await project.reorderBlocks(blockIds, ctx.getAuthorMarker());
-          return changeResult(changed({ ok: true }));
-        });
-      },
-    }),
-    defineTool({
-      name: "list_available_blocks",
-      title: "List Available Blocks",
-      hints: hints.read,
-      description:
-        "List available blocks from configured registries, " +
-        `${LIST_PAGE.defaultLimit} at a time. Optional query to filter by name. ` +
-        "Result: `{ blocks, total, offset, hasMore }`; page with `offset` and `limit`.",
-      input: z.object({
-        query: z
-          .string()
-          .optional()
-          .describe("Filter blocks by name (case-insensitive substring match)"),
-        ...pagingArgs("blocks", LIST_PAGE),
-      }),
-      handler: async ({ query, ...paging }) => {
-        const listAvailableBlocks = requireCallback(
-          ctx.callbacks,
-          "listAvailableBlocks",
-          "Block listing",
-          REGISTRY_FREE_HINT,
-        );
-        const blocks = await listAvailableBlocks(query);
-        const { items, ...listed } = page(blocks, paging, LIST_PAGE);
-        return textResult(
-          { blocks: items, ...listed },
-          {
-            hint:
-              "Ask for fewer blocks: a smaller `limit` with `offset` to page, or `query` to narrow " +
-              "by name.",
-          },
-        );
-      },
-    }),
-    defineTool({
-      name: "get_block_info",
-      title: "Get Block Info",
-      hints: hints.read,
-      description:
-        "Get detailed info about a specific block package from the registry. Use list_available_blocks first to find the block.",
-      input: z.object({
-        registryId: z
-          .string()
-          .optional()
-          .describe("The registry id of the block, `registryId` from list_available_blocks"),
-        registryUrl: z
-          .string()
-          .optional()
-          .describe(
-            "Deprecated, accepted for one release: the old name of `registryId`. " +
-              "When both are given, `registryId` is used.",
-          ),
-        organization: z.string().describe("Organization name"),
-        name: z.string().describe("Block package name"),
-        version: z.string().describe("Block version"),
-      }),
-      handler: async ({ registryId, registryUrl, organization, name, version }) => {
-        const getBlockInfo = requireCallback(
-          ctx.callbacks,
-          "getBlockInfo",
-          "Block info",
-          REGISTRY_FREE_HINT,
-        );
-        const registry = registryId ?? registryUrl;
-        if (registry === undefined) {
-          return refusalResult(
-            "invalid-arguments",
-            "Give `registryId`: the registry of the block.",
-            "list_available_blocks gives each block's `registryId`.",
-          );
-        }
-        const info = await getBlockInfo(registry, organization, name, version);
-        return textResult(info);
-      },
-    }),
-    defineTool({
-      name: "select_block",
-      title: "Show Block in the Application",
-      hints: hints.idempotent,
-      description:
-        "Show a block to the user in the application: the application's window opens the block. " +
-        "Use it only when the user asks to be shown something; working with blocks does not need it.",
-      input: z.object({
-        projectId: projectIdInput.describe("Project ID"),
-        blockId: blockIdInput.describe("Block ID to display"),
-      }),
-      handler: async ({ projectId, blockId }) => {
-        const selectBlock = requireCallback(ctx.callbacks, "selectBlock", "Showing a block");
-        const found = await ctx.withProject(
-          projectId,
-          async (project) => await findBlock(project, projectId, blockId),
-        );
-        if (found.refusal) return refusalResult(found.refusal);
-        await selectBlock(projectId, blockId);
-        return textResult({ ok: true });
-      },
+      handler: async ({ projectId, blockIds }) =>
+        await ctx.withProject(projectId, async (project) =>
+          changeResult(await reorderBlocks(project, projectId, blockIds, ctx.getAuthorMarker)),
+        ),
     }),
   ];
 }

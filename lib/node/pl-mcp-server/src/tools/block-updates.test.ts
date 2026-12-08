@@ -20,8 +20,8 @@ import {
 } from "./block-updates";
 import type { ReadinessOverviewBlock } from "./readiness";
 import { progressReporter, type WaitContext } from "./settle";
-import { updateBlockSpecInput } from "./blocks";
-import { oneAtATime } from "./block-state";
+import { updateBlockSpecInput } from "./block-packs";
+import { oneAtATime } from "./block-write";
 import { changeResult } from "./change";
 import { refusalCodeOf } from "../test/refusal-code";
 

@@ -2,7 +2,7 @@ import { isPlainObject, type MiLogger } from "@milaboratories/helpers";
 import type { ProjectId } from "@milaboratories/pl-model-common";
 import { inspect } from "node:util";
 import { isPromise } from "es-toolkit";
-import type { McpInstanceId } from "./server";
+import type { McpInstanceId } from "./instance-id";
 import type { CallLog } from "./tools/define";
 import { errorMessage, ToolError } from "./tools/errors";
 

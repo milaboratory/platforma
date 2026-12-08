@@ -1,4 +1,9 @@
-import type { ProjectHolder, ProjectId } from "@milaboratories/pl-middle-layer";
+import type {
+  ProjectHolder,
+  ProjectId,
+  ProjectListEntry,
+  TemplateListEntry,
+} from "@milaboratories/pl-middle-layer";
 import { isProjectInUseError } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
 import { asTemplateId } from "@milaboratories/pl-model-common";
@@ -6,8 +11,9 @@ import type { Tool } from "./define";
 import { defineTool } from "./define";
 import { requireCallback } from "./errors";
 import { projectIdInput } from "./ids";
-import type { ToolContext } from "./types";
-import { hints, refusalResult, textResult } from "./types";
+import type { ToolContext } from "./context";
+import { hints } from "./hints";
+import { refusalResult, textResult } from "./results";
 import { LIST_PAGE, page, pagingArgs } from "./paging";
 import { exportProjectTemplate, TEMPLATE_HANDLES_PAGE } from "./project-template";
 import {
@@ -58,6 +64,70 @@ export async function deleteProject(deps: DeleteProjectDeps, projectId: ProjectI
   return textResult({ ok: true });
 }
 
+/** A list the middle layer keeps: read again, then given once it is stable. */
+export type FreshList<T> = {
+  refreshState(): Promise<void>;
+  awaitStableValue(): Promise<T[]>;
+};
+
+/** One page of the projects (list_projects), those whose label contains `nameContains`. */
+export async function listProjectsResult(
+  projectList: FreshList<ProjectListEntry>,
+  input: { nameContains?: string; limit?: number; offset?: number },
+) {
+  const { nameContains, ...paging } = input;
+  await projectList.refreshState();
+  const projects = await projectList.awaitStableValue();
+  const needle = nameContains?.toLowerCase();
+  const matching =
+    needle === undefined
+      ? projects
+      : projects.filter((p) => p.meta.label.toLowerCase().includes(needle));
+  const { items, ...listed } = page(matching, paging, LIST_PAGE);
+  return textResult(
+    {
+      projects: items.map((p) => ({
+        projectId: p.id,
+        label: p.meta.label,
+        created: p.created.toISOString(),
+        lastModified: p.lastModified.toISOString(),
+      })),
+      ...listed,
+    },
+    {
+      hint:
+        "Ask for fewer projects: a smaller `limit` with `offset` to page, or `nameContains` " +
+        "to narrow by label.",
+    },
+  );
+}
+
+/** What create_project needs: the middle layer's create and the application's callback. */
+export type CreateProjectDeps = {
+  createProject: (meta: { label: string }) => Promise<ProjectId>;
+  onProjectCreated?: (projectId: ProjectId) => void | Promise<void>;
+};
+
+/** Creates an empty project (create_project) and tells the application of it. */
+export async function createProject(deps: CreateProjectDeps, label: string) {
+  const projectId = await deps.createProject({ label });
+  await deps.onProjectCreated?.(projectId);
+  return textResult({ projectId });
+}
+
+/** One page of the stored templates (list_templates), read again first. */
+export async function listTemplatesResult(
+  templateList: FreshList<TemplateListEntry>,
+  input: { nameContains?: string; limit?: number; offset?: number },
+) {
+  await templateList.refreshState();
+  return textResult(templateListPage(await templateList.awaitStableValue(), input), {
+    hint:
+      "Ask for fewer templates: a smaller `limit` with `offset` to page, or `nameContains` " +
+      "to narrow by label.",
+  });
+}
+
 export function projectTools(ctx: ToolContext): Tool[] {
   return [
     defineTool({
@@ -75,33 +145,7 @@ export function projectTools(ctx: ToolContext): Tool[] {
           .optional()
           .describe("Only projects whose label contains this text (case-insensitive)."),
       }),
-      handler: async ({ nameContains, ...paging }) => {
-        const ml = ctx.requireMl();
-        await ml.projectList.refreshState();
-        const projects = await ml.projectList.awaitStableValue();
-        const needle = nameContains?.toLowerCase();
-        const matching =
-          needle === undefined
-            ? projects
-            : projects.filter((p) => p.meta.label.toLowerCase().includes(needle));
-        const { items, ...listed } = page(matching, paging, LIST_PAGE);
-        return textResult(
-          {
-            projects: items.map((p) => ({
-              projectId: p.id,
-              label: p.meta.label,
-              created: p.created.toISOString(),
-              lastModified: p.lastModified.toISOString(),
-            })),
-            ...listed,
-          },
-          {
-            hint:
-              "Ask for fewer projects: a smaller `limit` with `offset` to page, or `nameContains` " +
-              "to narrow by label.",
-          },
-        );
-      },
+      handler: async (input) => await listProjectsResult(ctx.requireMl().projectList, input),
     }),
     defineTool({
       name: "create_project",
@@ -109,11 +153,14 @@ export function projectTools(ctx: ToolContext): Tool[] {
       hints: hints.additive,
       description: "Create a new, empty project and return its ID.",
       input: z.object({ label: z.string().describe("Project name") }),
-      handler: async ({ label }) => {
-        const projectId = await ctx.requireMl().createProject({ label });
-        await ctx.callbacks.onProjectCreated?.(projectId);
-        return textResult({ projectId });
-      },
+      handler: async ({ label }) =>
+        await createProject(
+          {
+            createProject: (meta) => ctx.requireMl().createProject(meta),
+            onProjectCreated: ctx.callbacks.onProjectCreated,
+          },
+          label,
+        ),
     }),
     defineTool({
       name: "list_templates",
@@ -133,15 +180,7 @@ export function projectTools(ctx: ToolContext): Tool[] {
           .optional()
           .describe("Only templates whose label contains this text (case-insensitive)."),
       }),
-      handler: async (input) => {
-        const ml = ctx.requireMl();
-        await ml.templateList.refreshState();
-        return textResult(templateListPage(await ml.templateList.awaitStableValue(), input), {
-          hint:
-            "Ask for fewer templates: a smaller `limit` with `offset` to page, or `nameContains` " +
-            "to narrow by label.",
-        });
-      },
+      handler: async (input) => await listTemplatesResult(ctx.requireMl().templateList, input),
     }),
     defineTool({
       name: "create_project_from_template",

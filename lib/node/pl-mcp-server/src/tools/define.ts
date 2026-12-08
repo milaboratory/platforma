@@ -7,8 +7,8 @@ import type {
 } from "@modelcontextprotocol/server";
 import { isPromise } from "es-toolkit";
 import { errorMessage, ToolError } from "./errors";
-import type { ToolHints } from "./types";
-import { errorResult, refusalResult } from "./types";
+import type { ToolHints } from "./hints";
+import { errorResult, refusalResult } from "./results";
 
 /** The schema of a tool's arguments; the SDK checks a call against it before the handler runs. */
 export type ToolInput<Args> = StandardSchemaWithJSON<unknown, Args>;

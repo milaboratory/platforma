@@ -1,11 +1,13 @@
-import type { BlockActionContextNode } from "@milaboratories/pl-middle-layer";
+import type { BlockId, ProjectId } from "@milaboratories/pl-model-common";
+import type { BlockActionContextNode, Project } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
 import type { Tool } from "./define";
 import { defineTool } from "./define";
 import { projectIdInput, blockIdInput } from "./ids";
-import type { ToolContext } from "./types";
-import { refusalResult, hints, textResult } from "./types";
-import { findBlock } from "./readiness";
+import type { ToolContext } from "./context";
+import { refusalResult, textResult } from "./results";
+import { hints } from "./hints";
+import { type BlockLookupProject, findBlock } from "./block-lookup";
 
 /** An action context tree node as the tool returns it: cut to the requested depth and history. */
 export type LimitedBlockActionContextNode = Omit<BlockActionContextNode, "children"> & {
@@ -59,6 +61,45 @@ export function limitBlockActionContextTree(
   return limited;
 }
 
+/** What get_block_action_context reads of a project; a middle-layer `Project` has it. */
+export type BlockActionContextProject = BlockLookupProject<{ id: string }> &
+  Pick<Project, "getBlockActionContext">;
+
+/**
+ * get_block_action_context on one project: the block's action context tree, or the subtree of
+ * `contextId`, cut to `maxDepth` levels and `maxTransitions` per node.
+ */
+export async function blockActionContextResult(
+  project: BlockActionContextProject,
+  projectId: ProjectId,
+  input: {
+    blockId: BlockId;
+    mode?: "prod" | "staging";
+    contextId?: string;
+    maxDepth: number;
+    maxTransitions: number;
+  },
+) {
+  const { blockId, mode, contextId, maxDepth, maxTransitions } = input;
+  const { refusal } = await findBlock(project, projectId, blockId);
+  if (refusal) return refusalResult(refusal);
+  const tree = await project.getBlockActionContext(blockId, mode ?? "prod");
+  if (tree === undefined)
+    return refusalResult(
+      "no-action-context",
+      "Block has no action context tree: it was not rendered yet, or the backend does not support block action context.",
+    );
+
+  const node = contextId === undefined ? tree : findBlockActionContextNode(tree, contextId);
+  if (node === undefined)
+    return refusalResult(
+      "action-context-not-found",
+      `Action context ${contextId} is not in the action context tree of the block. Call without contextId to see the tree.`,
+    );
+
+  return textResult(limitBlockActionContextTree(node, { maxDepth, maxTransitions }));
+}
+
 export function blockActionContextTools(ctx: ToolContext): Tool[] {
   return [
     defineTool({
@@ -99,27 +140,10 @@ export function blockActionContextTools(ctx: ToolContext): Tool[] {
           .default(20)
           .describe("Latest transitions to include per node (default 20)"),
       }),
-      handler: async ({ projectId, blockId, mode, contextId, maxDepth, maxTransitions }) => {
-        return await ctx.withProject(projectId, async (project) => {
-          const { refusal } = await findBlock(project, projectId, blockId);
-          if (refusal) return refusalResult(refusal);
-          const tree = await project.getBlockActionContext(blockId, mode ?? "prod");
-          if (tree === undefined)
-            return refusalResult(
-              "no-action-context",
-              "Block has no action context tree: it was not rendered yet, or the backend does not support block action context.",
-            );
-
-          const node = contextId === undefined ? tree : findBlockActionContextNode(tree, contextId);
-          if (node === undefined)
-            return refusalResult(
-              "action-context-not-found",
-              `Action context ${contextId} is not in the action context tree of the block. Call without contextId to see the tree.`,
-            );
-
-          return textResult(limitBlockActionContextTree(node, { maxDepth, maxTransitions }));
-        });
-      },
+      handler: async ({ projectId, ...input }) =>
+        await ctx.withProject(projectId, (project) =>
+          blockActionContextResult(project, projectId, input),
+        ),
     }),
   ];
 }

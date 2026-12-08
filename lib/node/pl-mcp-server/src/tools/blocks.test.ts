@@ -6,8 +6,14 @@ import {
   ModelAPIVersionMismatchError,
 } from "@milaboratories/pl-errors";
 import type { BlockReadiness } from "@milaboratories/pl-middle-layer";
-import type { AddBlockDeps, AddBlockInput, RunProject, UpdateProject } from "./blocks";
-import { addNewBlock, RUN_MODEL_ERROR_CHARS, runBlock, updateBlock } from "./blocks";
+import type {
+  AddBlockDeps,
+  AddBlockInput,
+  ReorderProject,
+  RunProject,
+  UpdateProject,
+} from "./blocks";
+import { addNewBlock, reorderBlocks, RUN_MODEL_ERROR_CHARS, runBlock, updateBlock } from "./blocks";
 import { changeResult } from "./change";
 import type { Refusal } from "./errors";
 import { refusalCodeOf } from "../test/refusal-code";
@@ -337,5 +343,49 @@ describe("update_block", () => {
     });
     const result = await updateBlock(project, update, author);
     expect(result).toMatchObject({ kind: "refused", refusal: { code: "unsupported-block-api" } });
+  });
+});
+
+describe("reorder_blocks", () => {
+  const author = { authorId: "test", localVersion: 1 };
+
+  /** A project of blocks `a` and `b`, or one whose overview is not computed yet. */
+  function reorderProject(options: { overviewReady?: boolean } = {}) {
+    const calls: { blocks: string[]; author: unknown }[] = [];
+    const project: ReorderProject = {
+      overview: {
+        getValue: async () =>
+          options.overviewReady === false ? undefined : { blocks: [{ id: "a" }, { id: "b" }] },
+      },
+      reorderBlocks: async (blocks, author) => {
+        calls.push({ blocks, author });
+      },
+    };
+    return { project, calls };
+  }
+
+  test("puts the blocks in the order given, with the author marker of the call", async () => {
+    const { project, calls } = reorderProject();
+    const outcome = await reorderBlocks(project, P, [asBlockId("b"), asBlockId("a")], () => author);
+    expect(outcome).toEqual({ kind: "changed", change: { ok: true } });
+    expect(calls).toEqual([{ blocks: ["b", "a"], author }]);
+  });
+
+  test("a project whose overview is not computed yet is refused; nothing is changed", async () => {
+    const { project, calls } = reorderProject({ overviewReady: false });
+    const outcome = await reorderBlocks(project, P, [asBlockId("a")], () => author);
+    expect(outcome).toMatchObject({ kind: "refused", refusal: { code: "not-ready" } });
+    expect(refusalCodeOf(changeResult(outcome))).toBe("not-ready");
+    expect(calls).toEqual([]);
+  });
+
+  test("an id that is no block of the project is refused; nothing is changed", async () => {
+    const { project, calls } = reorderProject();
+    const outcome = await reorderBlocks(project, P, [asBlockId("a"), asBlockId("x")], () => author);
+    expect(outcome).toMatchObject({
+      kind: "refused",
+      refusal: { code: "block-not-found", message: expect.stringContaining("Block x") },
+    });
+    expect(calls).toEqual([]);
   });
 });

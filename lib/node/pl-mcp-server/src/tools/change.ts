@@ -1,5 +1,5 @@
 import type { Refusal } from "./errors";
-import { refusalResult, textResult, type TextResultOptions } from "./types";
+import { refusalResult, textResult, type TextResultOptions } from "./results";
 
 /** A change that was refused: nothing was changed, `refusal` says why. */
 export type RefusedChange = { kind: "refused"; refusal: Refusal };
