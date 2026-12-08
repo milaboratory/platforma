@@ -507,13 +507,13 @@ export function blockParamsTools(ctx: ToolContext): Tool[] {
       // Waits for the outputs to settle, unless asked not to.
       traits: { waits: (input) => writeWait(input, true).wait },
       handler: async ({ projectId, ...input }, call) =>
-        await ctx.withProject(projectId, async (project) =>
+        await ctx.withProject(projectId, async (project, ml) =>
           changeResult(
             await writeParamsAndSettle(
               project,
               ctx.getAuthorMarker(),
               input,
-              ctx.requireMl().internalDriverKit.lsDriver,
+              ml.internalDriverKit.lsDriver,
               call,
             ),
           ),

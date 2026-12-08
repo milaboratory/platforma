@@ -1,6 +1,7 @@
 import type { PTableColumnSpec, PTableHandle, PTableVector } from "@milaboratories/pl-middle-layer";
 import {
   Annotation,
+  isPFrameUnknownHandleError,
   isValueNA,
   pTableValue,
   readAnnotation,
@@ -10,7 +11,7 @@ import { errorMessage } from "../errors";
 import { type PageBounds, pageWindow } from "../paging";
 import { refusalResult, textResult, transformFailedResult } from "../results";
 import { safeEval } from "../sandbox";
-import { type DataQueryDriver, isUnknownHandleError, staleHandleResult } from "./driver";
+import { type DataQueryDriver, staleHandleResult } from "./driver";
 
 /**
  * Converts a PTableVector column to a JSON-serializable array using the SDK helper. Binary values,
@@ -78,7 +79,7 @@ export async function queryTableResult(
     spec = await driver.getSpec(handle);
     totalRows = (await driver.getShape(handle, signal)).rows;
   } catch (err) {
-    if (isUnknownHandleError(err)) return staleHandleResult("PTable", pTableHandle, err);
+    if (isPFrameUnknownHandleError(err)) return staleHandleResult("PTable", pTableHandle, err);
     if (signal?.aborted)
       return refusalResult(
         "read-stopped",
@@ -113,7 +114,7 @@ export async function queryTableResult(
   try {
     vectors = length === 0 ? [] : await driver.getData(handle, columnIndices, range, signal);
   } catch (err) {
-    if (isUnknownHandleError(err)) return staleHandleResult("PTable", pTableHandle, err);
+    if (isPFrameUnknownHandleError(err)) return staleHandleResult("PTable", pTableHandle, err);
     return refusalResult(
       signal?.aborted ? "read-stopped" : "read-failed",
       `Reading rows ${offset} to ${offset + length} of columns [${columnIndices.join(", ")}] ` +

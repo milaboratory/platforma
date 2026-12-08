@@ -1,22 +1,21 @@
 import type { PFrameHandle, PTableColumnSpec, PTableHandle } from "@milaboratories/pl-middle-layer";
 import {
   Annotation,
+  isPFrameUnknownHandleError,
   readAnnotation,
   type BlockId,
   type ProjectId,
 } from "@milaboratories/pl-model-common";
 import { isPlainObject } from "@milaboratories/helpers";
-import { childPath, elementPath } from "@milaboratories/pl-middle-layer";
+import { childPath, elementPath, hasPFrameHandleForm } from "@milaboratories/pl-middle-layer";
 import { RESULT_CHAR_LIMIT, refusalResult, textResult } from "../results";
 import { type BlockLookupProject, findBlock } from "../block-lookup";
 import { STALE_RESULTS_NOTE } from "../readiness";
 import { clipMiddle, failedOutputsNote, outputErrorText, summarizeOutputs } from "../tokens";
-import { isUnknownHandleError, type OutputsDriver } from "./driver";
-
-const HEX_HASH_RE = /^[a-f0-9]{64}$/;
+import type { OutputsDriver } from "./driver";
 
 /**
- * Try to resolve a 64-char hex handle as PTable, then PFrame.
+ * Try to resolve a value of the handle form as PTable, then PFrame.
  * Returns a summary object or the original string if neither works.
  */
 async function resolveHandle(
@@ -51,7 +50,7 @@ async function resolveHandle(
     return summary;
   } catch (err: unknown) {
     // Not a PTable; any other failure of the driver is the call's.
-    if (!isUnknownHandleError(err)) throw err;
+    if (!isPFrameUnknownHandleError(err)) throw err;
   }
 
   // Try PFrame
@@ -76,7 +75,7 @@ async function resolveHandle(
     return summary;
   } catch (err: unknown) {
     // Not a PFrame either: a value that only looks like a handle.
-    if (!isUnknownHandleError(err)) throw err;
+    if (!isPFrameUnknownHandleError(err)) throw err;
   }
 
   cache.set(handle, handle);
@@ -84,7 +83,7 @@ async function resolveHandle(
 }
 
 /**
- * Recursively walk a value tree, replacing 64-char hex handles
+ * Recursively walk a value tree, replacing PFrame/PTable handles
  * with PFrame/PTable summaries (column specs).
  */
 async function resolveHandlesInValue(
@@ -95,7 +94,7 @@ async function resolveHandlesInValue(
 ): Promise<unknown> {
   if (value === null || value === undefined) return value;
   if (typeof value === "string") {
-    return HEX_HASH_RE.test(value) ? resolveHandle(value, driver, maxColumns, cache) : value;
+    return hasPFrameHandleForm(value) ? resolveHandle(value, driver, maxColumns, cache) : value;
   }
   if (typeof value !== "object") return value;
   if (Array.isArray(value)) {

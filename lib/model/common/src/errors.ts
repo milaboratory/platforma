@@ -97,6 +97,26 @@ export function isPFrameDriverError(error: unknown): error is PFrameDriverError 
   return error instanceof Error && error.name === "PFrameError.Driver";
 }
 
+/** The `code` of a {@link PFrameUnknownHandleError}. */
+const PFRAME_UNKNOWN_HANDLE = "UnknownHandle";
+
+/**
+ * The PFrame driver's error for a PFrame or PTable handle it does not know: one it never made, or
+ * one it has released. It is a {@link PFrameDriverError}, with the same `name`; its `code` tells it
+ * apart ({@link isPFrameUnknownHandleError}).
+ */
+export class PFrameUnknownHandleError extends PFrameDriverError {
+  readonly code = PFRAME_UNKNOWN_HANDLE;
+
+  constructor(kind: "PFrame" | "PTable") {
+    super(`Invalid ${kind} handle`);
+  }
+}
+
+export function isPFrameUnknownHandleError(error: unknown): error is PFrameUnknownHandleError {
+  return isPFrameDriverError(error) && "code" in error && error.code === PFRAME_UNKNOWN_HANDLE;
+}
+
 export class PFrameSpecDriverError extends PFrameError {
   name = "PFrameError.SpecDriver";
 }

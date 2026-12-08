@@ -12,19 +12,56 @@ import type { McpInstanceId } from "../instance-id";
 
 export type { AuthorMarker };
 
+/** What the tools use of a project they work on; the server gives them the middle layer's `Project`. */
+export type ToolProject = Pick<
+  Project,
+  | "id"
+  | "overview"
+  | "getBlockState"
+  | "getBlockReadiness"
+  | "getBlockInitializationParams"
+  | "getBlockActionContext"
+  | "mutateBlockStorage"
+  | "setBlockParams"
+  | "addBlock"
+  | "updateBlockPack"
+  | "deleteBlock"
+  | "runBlock"
+  | "stopBlock"
+  | "reorderBlocks"
+  | "getPoolColumns"
+  | "getPoolColumnsById"
+  | "createPoolTable"
+  | "createPoolFrame"
+>;
+
+/** What the tools working on a project use of the middle layer the project is of. */
+export type ProjectMiddleLayer = Pick<
+  MiddleLayer,
+  "driverKit" | "internalDriverKit" | "blockRegistryProvider"
+>;
+
 export interface ToolContext {
+  /** The middle layer the server has now; `null` when not connected. */
   getMl: () => MiddleLayer | null;
+  /**
+   * The middle layer the server has now, for the tools that work without a project; refuses the
+   * call when not connected. A tool working on a project uses the middle layer `withProject`
+   * gives it instead.
+   */
   requireMl: () => MiddleLayer;
-  resolveProject: (projectId: ProjectId) => Promise<ProjectListEntry>;
+  /** The project's entry in the project list of `ml`; refuses the call when there is none. */
+  resolveProject: (projectId: ProjectId, ml: MiddleLayer) => Promise<ProjectListEntry>;
   /**
    * Runs `fn` on the project, loading it when it is not loaded. The server holds the project
    * while `fn` runs, so neither the application nor anyone else can unload it under the call.
    * `fn` is also given the middle layer the project is of, which the server took when the call
-   * started: its drivers are the ones that know the project's handles.
+   * started: its drivers are the ones that know the project's handles. A reconnect while `fn`
+   * runs does not change it.
    */
   withProject: <T>(
     projectId: ProjectId,
-    fn: (project: Project, ml: MiddleLayer) => Promise<T>,
+    fn: (project: ToolProject, ml: ProjectMiddleLayer) => Promise<T>,
   ) => Promise<T>;
   /**
    * The tables agents built with create_table, by handle: reads find their project here, and

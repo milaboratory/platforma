@@ -5,6 +5,10 @@ import {
   AbortError,
   hasAbortError,
   wrapAndSerializeAsync,
+  isPFrameDriverError,
+  isPFrameUnknownHandleError,
+  PFrameDriverError,
+  PFrameUnknownHandleError,
 } from "./errors";
 
 describe("Full error handling cycle example", () => {
@@ -44,5 +48,21 @@ describe("Full error handling cycle example", () => {
 
     expect(() => unwrapResult(deserialized)).toThrow("Top level operation failed");
     expect(hasAbortError(deserialized.error)).toBe(true);
+  });
+});
+
+describe("PFrameUnknownHandleError", () => {
+  test("is a PFrame driver error with the text the driver has always given", () => {
+    const frame = new PFrameUnknownHandleError("PFrame");
+    expect(isPFrameDriverError(frame)).toBe(true);
+    expect(frame.name).toBe("PFrameError.Driver");
+    expect(frame.message).toBe("Invalid PFrame handle");
+    expect(new PFrameUnknownHandleError("PTable").message).toBe("Invalid PTable handle");
+  });
+
+  test("is told apart from other driver errors by its code, not its text", () => {
+    expect(isPFrameUnknownHandleError(new PFrameUnknownHandleError("PTable"))).toBe(true);
+    expect(isPFrameUnknownHandleError(new PFrameDriverError("Invalid PTable handle"))).toBe(false);
+    expect(isPFrameUnknownHandleError(new Error("Invalid PFrame handle"))).toBe(false);
   });
 });

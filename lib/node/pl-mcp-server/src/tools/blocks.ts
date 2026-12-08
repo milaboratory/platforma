@@ -379,8 +379,7 @@ export function blockTools(ctx: ToolContext): Tool[] {
       // Waits for the outputs to settle only when asked to.
       traits: { waits: (input) => writeWait(input, false).wait },
       handler: async (input, call) => {
-        const ml = ctx.requireMl();
-        return await ctx.withProject(input.projectId, async (project) =>
+        return await ctx.withProject(input.projectId, async (project, ml) =>
           changeResult(
             await addBlock(
               { project, resolveKind: kindResolver(ml), author: ctx.getAuthorMarker },

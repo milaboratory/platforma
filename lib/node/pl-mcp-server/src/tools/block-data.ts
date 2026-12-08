@@ -143,13 +143,13 @@ export function blockDataTools(ctx: ToolContext): Tool[] {
       // Waits for the outputs to settle, unless asked not to.
       traits: { waits: (input) => writeWait(input, true).wait },
       handler: async ({ projectId, ...input }, call) => {
-        return await ctx.withProject(projectId, async (project) =>
+        return await ctx.withProject(projectId, async (project, ml) =>
           changeResult(
             await writeAndSettle(
               project,
               ctx.getAuthorMarker(),
               input,
-              ctx.requireMl().internalDriverKit.lsDriver,
+              ml.internalDriverKit.lsDriver,
               call,
             ),
           ),

@@ -1,4 +1,5 @@
 import {
+  discoveredColumnQuery,
   distillColumnDiscoveredKey,
   extractPObjectId,
   stringifyColumnDiscoveredId,
@@ -16,7 +17,6 @@ import type { ColumnFieldStatus, ColumnResolutionStatus } from "./types";
 import { ColumnRecipe } from "./index";
 import { ColumnOverriddenRecipe } from "./column_overrided_recipe";
 import { Column } from "../column";
-import { rebrandLeafId } from "./leaf_rebrand";
 import { throwError } from "@milaboratories/helpers";
 
 /**
@@ -207,22 +207,13 @@ export class ColumnDiscoveredRecipe implements ColumnRecipe<ColumnDiscoveredId> 
     const hitRecipe =
       this.columns[this.key.column] ??
       throwError(`ColumnDiscoveredRecipe.buildSpecQuery: missing column ${this.key.column}`);
-    let query: SpecQuery = rebrandLeafId(hitRecipe.getQuery(), hitRecipe.id, this.id);
-    const path = this.key.path ?? [];
-
-    for (let i = path.length - 1; i >= 0; i--) {
+    const linkers = (this.key.path ?? []).map((step) => {
       const linker =
-        this.columns[path[i].column] ??
-        throwError(
-          `ColumnDiscoveredRecipe.buildSpecQuery: missing linker column ${path[i].column}`,
-        );
-      query = {
-        type: "linkerJoin",
-        linker: linker.getQuery(),
-        secondary: [{ entry: query }],
-      };
-    }
-    return query;
+        this.columns[step.column] ??
+        throwError(`ColumnDiscoveredRecipe.buildSpecQuery: missing linker column ${step.column}`);
+      return linker.getQuery();
+    });
+    return discoveredColumnQuery(hitRecipe.getQuery(), hitRecipe.id, this.id, linkers);
   }
 }
 

@@ -5,6 +5,11 @@ import type {
   RemoteBlobHandle,
 } from "@milaboratories/pl-model-common";
 import { isImportFileHandleIndex } from "@milaboratories/pl-model-common";
+import {
+  isLocalBlobHandle,
+  isRemoteBlobHandle,
+  remoteBlobHandleSize,
+} from "@milaboratories/pl-middle-layer";
 import * as fsp from "node:fs/promises";
 import * as path from "node:path";
 import { clamp } from "@milaboratories/helpers";
@@ -13,7 +18,7 @@ import { isImportHandle } from "../imports";
 import { safeEval } from "../sandbox";
 import { type ErrorResult, refusalResult, textResult, transformFailedResult } from "../results";
 import { decodeContent, fitToResult, UTF8_MAX_BYTES } from "./decoding";
-import type { FileBlobDriver, FileLsDriver } from "./storages";
+import type { FileBlobDriver, FileDrivers, FileLsDriver } from "./storages";
 
 /** Bytes `read_file` reads by default. */
 export const READ_DEFAULT_BYTES = 16_384;
@@ -22,9 +27,6 @@ export const READ_MAX_BYTES = 65_536;
 /** The most bytes `read_file` reads for a `transform`. */
 export const READ_MAX_TRANSFORM_BYTES = 4 * 1024 * 1024;
 
-const LOCAL_BLOB_RE = /^blob\+local:\/\/download\/.*#.*$/;
-const REMOTE_BLOB_RE = /^blob\+remote:\/\/download\/.+\/(\d+)#.*$/;
-
 /** A blob handle of a block output, with the size a remote one carries. */
 export type ParsedBlobHandle =
   | { kind: "local"; handle: LocalBlobHandle }
@@ -32,10 +34,8 @@ export type ParsedBlobHandle =
 
 /** Parses a block-output blob handle (`blob+local://` or `blob+remote://`); else `undefined`. */
 export function parseBlobHandle(s: string): ParsedBlobHandle | undefined {
-  if (LOCAL_BLOB_RE.test(s)) return { kind: "local", handle: s as LocalBlobHandle };
-  const remote = REMOTE_BLOB_RE.exec(s);
-  if (remote !== null)
-    return { kind: "remote", handle: s as RemoteBlobHandle, size: Number(remote[1]) };
+  if (isLocalBlobHandle(s)) return { kind: "local", handle: s };
+  if (isRemoteBlobHandle(s)) return { kind: "remote", handle: s, size: remoteBlobHandleSize(s) };
   return undefined;
 }
 
@@ -158,17 +158,23 @@ export type ReadFileInput = {
   transformTimeout?: number;
 };
 
-/** Runs `read` holding the project `projectId` (the server's `withProject`). */
-export type ProjectHold = <T>(projectId: ProjectId, read: () => Promise<T>) => Promise<T>;
+/**
+ * Runs `read` holding the project `projectId` (the server's `withProject`), with the drivers of
+ * the middle layer the project is of: the ones that downloaded the project's blobs.
+ */
+export type ProjectHold = <T>(
+  projectId: ProjectId,
+  read: (drivers: FileDrivers) => Promise<T>,
+) => Promise<T>;
 
 /**
  * A bounded read of a file (`read_file`). A blob handle is read inside `holdProject` on the
  * project that gave it: while that project is held, it is not unloaded, so the block's downloaded
- * file keeps its owner and is not deleted from the cache between two pages of a read.
+ * file keeps its owner and is not deleted from the cache between two pages of a read, and with
+ * the drivers the hold gives; any other read takes `drivers()`.
  */
 export async function readFileResult(
-  ls: FileLsDriver,
-  blob: FileBlobDriver,
+  drivers: () => FileDrivers,
   input: ReadFileInput,
   signal: AbortSignal,
   holdProject?: ProjectHold,
@@ -182,9 +188,10 @@ export async function readFileResult(
         "invalid-arguments",
         "A blob handle is read with `projectId`: the project whose block outputs gave it.",
       );
-    return await holdProject(input.projectId, () => readFileResult(ls, blob, input, signal));
+    return await holdProject(input.projectId, (held) => readFileResult(() => held, input, signal));
   }
 
+  const { ls, blob } = drivers();
   let source: ReadSource | ErrorResult;
   try {
     source = await resolveSource(ls, blob, input, signal);

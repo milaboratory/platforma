@@ -1,6 +1,6 @@
 import {
   bigintReplacer,
-  PFrameDriverError,
+  PFrameUnknownHandleError,
   type PFrameHandle,
   type PTableDef,
   type PTableHandle,
@@ -102,7 +102,7 @@ export class PTablePool<TreeEntry extends JsonSerializable> extends RefCountPool
   public getByKey(key: PTableHandle): PTableHolder {
     const resource = super.tryGetByKey(key);
     if (!resource) {
-      const error = new PFrameDriverError(`Invalid PTable handle`);
+      const error = new PFrameUnknownHandleError("PTable");
       error.cause = new Error(`PTable with handle ${key} not found`);
       throw error;
     }

@@ -1,11 +1,10 @@
 import type { PFrameHandle, PTableHandle, PTableVector } from "@milaboratories/pl-middle-layer";
-import {
-  isPFrameDriverError,
-  type PFrameDriver,
-  type PTableShape,
-  type TableRange,
-  type UniqueValuesRequest,
-  type UniqueValuesResponse,
+import type {
+  PFrameDriver,
+  PTableShape,
+  TableRange,
+  UniqueValuesRequest,
+  UniqueValuesResponse,
 } from "@milaboratories/pl-model-common";
 import { refusalResult } from "../results";
 
@@ -46,9 +45,4 @@ export function staleHandleResult(kind: "PFrame" | "PTable", handle: string, err
           "of your own (those also go when dropped or not read for a while)."
         : "Call get_block_outputs again for a fresh handle."),
   );
-}
-
-/** Whether `err` is the driver's answer to a handle it does not know (any more). */
-export function isUnknownHandleError(err: unknown): err is Error {
-  return isPFrameDriverError(err) && /^Invalid P(Frame|Table) handle/.test(err.message);
 }

@@ -36,6 +36,9 @@ export type FileBlobDriver = {
   ): Promise<Uint8Array>;
 };
 
+/** The drivers the file tools use, of one middle layer. */
+export type FileDrivers = { ls: FileLsDriver; blob: FileBlobDriver };
+
 /** Whether a storage is on this computer (`local://` handle) or a remote data library. */
 export function storageKind(entry: StorageEntry): "local" | "remote" {
   return entry.handle.startsWith("local://") ? "local" : "remote";

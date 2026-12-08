@@ -225,8 +225,8 @@ export function logTools(ctx: ToolContext): Tool[] {
         ...pagingArgs("logs", LOGS_PAGE),
       }),
       handler: async ({ projectId, ...input }) =>
-        await ctx.withProject(projectId, (project) =>
-          blockLogsResult(project, projectId, input, () => ctx.requireMl().driverKit.logDriver),
+        await ctx.withProject(projectId, (project, ml) =>
+          blockLogsResult(project, projectId, input, () => ml.driverKit.logDriver),
         ),
     }),
     defineTool({

@@ -1,6 +1,7 @@
 import type { PoolFrame, PoolFrameRefusal, PTableVector } from "@milaboratories/pl-middle-layer";
 import {
   Annotation,
+  isPFrameUnknownHandleError,
   getAxisId,
   isValueNA,
   pTableValue,
@@ -20,7 +21,7 @@ import { errorMessage } from "../errors";
 import { columnIdFromAgent } from "../ids";
 import { type PageBounds, pageWindow } from "../paging";
 import { refusalResult, textResult } from "../results";
-import { type DataQueryDriver, isUnknownHandleError, staleHandleResult } from "./driver";
+import { type DataQueryDriver, staleHandleResult } from "./driver";
 
 /** The columns of a `list_columns` page: a brief column is small, so more fit than in a list. */
 export const LIST_COLUMNS_PAGE: PageBounds = { defaultLimit: 100, maxLimit: 1000 };
@@ -63,7 +64,7 @@ export async function listColumnsResult(
   try {
     columns = await driver.listColumns(pFrameHandle);
   } catch (err) {
-    if (isUnknownHandleError(err)) return staleHandleResult("PFrame", pFrameHandle, err);
+    if (isPFrameUnknownHandleError(err)) return staleHandleResult("PFrame", pFrameHandle, err);
     throw err;
   }
   const needle = options.name?.toLowerCase();
@@ -153,7 +154,8 @@ export async function columnValuesResult(
   try {
     listed = await driver.listColumns(handle);
   } catch (err) {
-    if (isUnknownHandleError(err)) return staleHandleResult("PFrame", input.pFrameHandle, err);
+    if (isPFrameUnknownHandleError(err))
+      return staleHandleResult("PFrame", input.pFrameHandle, err);
     throw err;
   }
   const column = findFrameColumn(listed, input.columnId);
@@ -209,7 +211,8 @@ export async function columnValuesResult(
       signal,
     );
   } catch (err) {
-    if (isUnknownHandleError(err)) return staleHandleResult("PFrame", input.pFrameHandle, err);
+    if (isPFrameUnknownHandleError(err))
+      return staleHandleResult("PFrame", input.pFrameHandle, err);
     if (signal?.aborted)
       return refusalResult(
         "read-stopped",

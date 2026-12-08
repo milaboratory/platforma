@@ -4,7 +4,7 @@ import { defineTool } from "../define";
 import { projectIdInput } from "../ids";
 import { LIST_PAGE, pagingArgs } from "../paging";
 import { transformArgs } from "../sandbox";
-import type { ToolContext } from "../context";
+import type { ProjectMiddleLayer, ToolContext } from "../context";
 import { hints } from "../hints";
 import { readSignal } from "../read-signal";
 import { fileHandlesResult, MAX_HANDLES } from "./handles";
@@ -15,15 +15,17 @@ import {
   READ_MAX_TRANSFORM_BYTES,
   readFileResult,
 } from "./reading";
-import type { FileBlobDriver, FileLsDriver } from "./storages";
+import type { FileDrivers } from "./storages";
+
+/** The file drivers of a middle layer. */
+function driversOf(ml: ProjectMiddleLayer): FileDrivers {
+  const kit = ml.internalDriverKit;
+  return { ls: kit.lsDriver, blob: kit.blobDriver };
+}
 
 export function fileTools(ctx: ToolContext): Tool[] {
-  const drivers = () => {
-    const kit = ctx.requireMl().internalDriverKit;
-    const ls: FileLsDriver = kit.lsDriver;
-    const blob: FileBlobDriver = kit.blobDriver;
-    return { ls, blob };
-  };
+  // The drivers of the middle layer the server has now: for files that are not of a project.
+  const drivers = () => driversOf(ctx.requireMl());
 
   return [
     defineTool({
@@ -138,11 +140,11 @@ export function fileTools(ctx: ToolContext): Tool[] {
       }),
       handler: async (input, call) =>
         readFileResult(
-          drivers().ls,
-          drivers().blob,
+          drivers,
           input,
           readSignal(call?.mcpReq.signal),
-          (projectId, read) => ctx.withProject(projectId, () => read()),
+          // A blob is read with the drivers of the middle layer its project is of.
+          (projectId, read) => ctx.withProject(projectId, (_project, ml) => read(driversOf(ml))),
         ),
     }),
   ];

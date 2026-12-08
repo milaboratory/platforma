@@ -276,7 +276,7 @@ export function projectTools(ctx: ToolContext): Tool[] {
         const ml = ctx.requireMl();
         return await deleteProject(
           {
-            resolveProject: (id) => ctx.resolveProject(id),
+            resolveProject: (id) => ctx.resolveProject(id, ml),
             deleteProject: (id, ops) => ml.deleteProject(id, ops),
             projectHolder: ctx.projectHolder,
             callsInFlight: (id) => ctx.callsInFlight(id),
@@ -313,7 +313,7 @@ export function projectTools(ctx: ToolContext): Tool[] {
         const ml = ctx.requireMl();
         return await exportProjectTemplate(
           {
-            resolveProject: (id) => ctx.resolveProject(id),
+            resolveProject: (id) => ctx.resolveProject(id, ml),
             exportProjectAsTemplate: (id) => ml.exportProjectAsTemplate(id),
           },
           input,

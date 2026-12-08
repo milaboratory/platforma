@@ -8,7 +8,7 @@ import {
   projectIdInput,
   pTableHandleInput,
 } from "../ids";
-import type { ToolContext } from "../context";
+import type { ProjectMiddleLayer, ToolContext } from "../context";
 import { hints } from "../hints";
 import { readSignal } from "../read-signal";
 import { transformArgs } from "../sandbox";
@@ -25,7 +25,8 @@ import type { DataQueryDriver } from "./driver";
 import { QUERY_MAX_ROWS, QUERY_PAGE, queryTableResult } from "./table-rows";
 
 export function dataQueryTools(ctx: ToolContext): Tool[] {
-  const driver = (): DataQueryDriver => ctx.requireMl().internalDriverKit.pFrameDriver;
+  // The driver of the middle layer the project is of, not of the one the server has now.
+  const driver = (ml: ProjectMiddleLayer): DataQueryDriver => ml.internalDriverKit.pFrameDriver;
 
   return [
     defineTool({
@@ -57,8 +58,8 @@ export function dataQueryTools(ctx: ToolContext): Tool[] {
           .describe("Max columns to show per PFrame/PTable summary (default 30)."),
       }),
       handler: async ({ projectId, ...input }) =>
-        await ctx.withProject(projectId, (project) =>
-          blockOutputs(project, projectId, input, driver),
+        await ctx.withProject(projectId, (project, ml) =>
+          blockOutputs(project, projectId, input, () => driver(ml)),
         ),
     }),
     defineTool({
@@ -99,8 +100,8 @@ export function dataQueryTools(ctx: ToolContext): Tool[] {
       }),
       handler: async ({ projectId, pFrameHandle, ...options }) => {
         // The handle lives as long as its project stays loaded: the read holds it.
-        return await ctx.withProject(projectId, () =>
-          listColumnsResult(driver(), pFrameHandle, options),
+        return await ctx.withProject(projectId, (_project, ml) =>
+          listColumnsResult(driver(ml), pFrameHandle, options),
         );
       },
     }),
@@ -144,10 +145,10 @@ export function dataQueryTools(ctx: ToolContext): Tool[] {
       }),
       handler: async ({ pFrameHandle, projectId, ...input }, call) => {
         const signal = readSignal(call?.mcpReq.signal);
-        return await ctx.withProject(projectId, (project) =>
+        return await ctx.withProject(projectId, (project, ml) =>
           pFrameHandle === undefined
-            ? poolColumnValuesResult(project, projectId, driver(), input, signal)
-            : columnValuesResult(driver(), { ...input, pFrameHandle }, signal),
+            ? poolColumnValuesResult(project, projectId, driver(ml), input, signal)
+            : columnValuesResult(driver(ml), { ...input, pFrameHandle }, signal),
         );
       },
     }),
@@ -194,7 +195,7 @@ export function dataQueryTools(ctx: ToolContext): Tool[] {
         await ctx.withProject(input.projectId, async (_project, ml) => {
           const table = ctx.agentTables.use(input.pTableHandle);
           return await queryTableResult(
-            ml.internalDriverKit.pFrameDriver,
+            driver(ml),
             input,
             readSignal(call?.mcpReq.signal),
             table === undefined ? undefined : { stale: table.stale },

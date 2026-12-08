@@ -19,6 +19,10 @@ import {
   type SpecOverrides,
   type SpecQuery,
   type ColumnUniversalId,
+  columnIdQuery,
+  createColumnDiscoveredId,
+  createColumnFilteredId,
+  type LeafSpecOf,
 } from "@milaboratories/pl-model-common";
 import { ColumnDiscoveredRecipe } from "./column_discovered_recipe";
 import { ColumnOverriddenRecipe } from "./column_overrided_recipe";
@@ -673,5 +677,108 @@ describe("ColumnDiscoveredRecipe.getQuery (local assembly)", () => {
       linker: { type: "column", column: linkerId },
       secondary: [{ entry: { type: "column", column: r.id } }],
     });
+  });
+});
+
+// ════════════════════════════════════════════════════════════════════════════
+// The query of a recipe built from an id is the query the host builds from that id
+// ════════════════════════════════════════════════════════════════════════════
+
+describe("ColumnRecipe(id).getQuery() equals columnIdQuery of the recipe's id", () => {
+  const hit = createGlobalPObjectId("blk", "hit");
+  const local = createLocalPObjectId(["main", "out"], "local");
+  const linkerA = createGlobalPObjectId("blk", "linkerA");
+  const linkerB = createLocalPObjectId(["main"], "linkerB");
+  const axes = (...names: string[]): PColumnSpec["axesSpec"] =>
+    names.map((name) => ({ name, type: "String", domain: { "pl7.app/chain": "IGH" } }));
+  const spec = (axesSpec: PColumnSpec["axesSpec"]): PColumnSpec => ({
+    kind: "PColumn",
+    name: "column",
+    valueType: "Int",
+    axesSpec,
+    annotations: {},
+  });
+  const specs: Record<PObjectId, PColumnSpec> = {
+    [hit]: spec(axes("sampleId", "clonotypeKey", "chain")),
+    [local]: spec(axes("sampleId", "cluster")),
+    [linkerA]: spec(axes("clonotypeKey", "cluster")),
+    [linkerB]: spec(axes("cluster", "group")),
+  };
+  const specOf: LeafSpecOf = (leaf) => specs[leaf];
+
+  const filtered = createColumnFilteredId({ source: hit, axisFilters: [[2, "IGH"]] });
+  const twoFilters = createColumnFilteredId({
+    source: hit,
+    axisFilters: [
+      [0, "s1"],
+      [2, "IGH"],
+    ],
+  });
+  const overridden = createColumnOverriddenId({
+    source: hit,
+    specOverrides: overrides({
+      annotations: { "pl7.app/label": "Renamed" },
+      axesSpec: { 1: { domain: { "pl7.app/alphabet": "aminoacid" } } },
+    }),
+  });
+  const filteredOverridden = createColumnFilteredId({
+    source: overridden,
+    axisFilters: [[1, "c"]],
+  });
+  const overriddenFiltered = createColumnOverriddenId({
+    source: filtered,
+    specOverrides: overrides({ domain: { "pl7.app/variant": "x" } }),
+  });
+  const qualification = {
+    axis: { name: "clonotypeKey", type: "String" as const },
+    contextDomain: { "pl7.app/side": "left" },
+  };
+  const discovered = createColumnDiscoveredId({
+    column: hit,
+    path: [
+      { type: "linker", column: linkerB },
+      { type: "linker", column: linkerA },
+    ],
+    columnQualifications: [qualification],
+    queriesQualifications: { [local]: [qualification] },
+  });
+  const discoveredOverWrapped = createColumnDiscoveredId({
+    column: filteredOverridden,
+    path: [
+      {
+        type: "linker",
+        column: createColumnFilteredId({ source: linkerB, axisFilters: [[1, "g"]] }),
+      },
+    ],
+  });
+  const ids: Record<string, ColumnUniversalId> = {
+    "global leaf": hit,
+    "local leaf": local,
+    filtered,
+    "filtered on two axes": twoFilters,
+    overridden,
+    "filtered over overridden": filteredOverridden,
+    "overridden over filtered": overriddenFiltered,
+    "discovered with a linker path and qualifications": discovered,
+    "discovered over a filtered, overridden hit through a filtered linker": discoveredOverWrapped,
+    "filtered over discovered": createColumnFilteredId({
+      source: discovered,
+      axisFilters: [[0, "s1"]],
+    }),
+    "overridden over discovered": createColumnOverriddenId({
+      source: discovered,
+      specOverrides: overrides({ annotations: { "pl7.app/label": "Found" } }),
+    }),
+    "discovered over discovered": createColumnDiscoveredId({
+      column: discovered,
+      path: [{ type: "linker", column: linkerB }],
+    }),
+  };
+
+  test.each(Object.entries(ids))("%s", (_name, id) => {
+    setupCtx(specs);
+    const recipe = ColumnRecipe(id) ?? throwError(`no recipe for ${id}`);
+    expect(recipe.id).toBe(id);
+    expect(recipe.getQuery()).toEqual(columnIdQuery(recipe.id, specOf));
   });
 });

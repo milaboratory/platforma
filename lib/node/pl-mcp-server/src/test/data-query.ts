@@ -2,7 +2,7 @@ import {
   createColumnFilteredId,
   createGlobalPObjectId,
   createLocalPObjectId,
-  PFrameDriverError,
+  PFrameUnknownHandleError,
   type PColumnIdAndSpec,
   type PColumnSpec,
   type PObjectId,
@@ -97,7 +97,7 @@ export function fakeDriver(
     getData: [] as { columns: number[]; range: TableRange | undefined }[],
     getShape: 0,
   };
-  const unknownHandle = () => new PFrameDriverError("Invalid PFrame handle");
+  const unknownHandle = () => new PFrameUnknownHandleError("PFrame");
   const driver: DataQueryDriver = {
     listColumns: async (h) => {
       if (h !== FRAME) throw unknownHandle();
@@ -108,7 +108,7 @@ export function fakeDriver(
       return { values: strings(["IGHV1", null, "IGHV3"]), overflow: true };
     },
     getSpec: async (h) => {
-      if (h !== TABLE) throw new PFrameDriverError("Invalid PTable handle");
+      if (h !== TABLE) throw new PFrameUnknownHandleError("PTable");
       return TABLE_SPEC;
     },
     getShape: async (_h, signal) => {

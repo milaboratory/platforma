@@ -135,7 +135,7 @@ export class PlMcpServer {
     this.toolContext = {
       getMl: () => this.ml,
       requireMl: () => this.requireMl(),
-      resolveProject: (id) => this.resolveProject(id),
+      resolveProject: (id, ml) => this.resolveProject(id, ml),
       withProject: (id, fn) => this.withProject(id, fn),
       agentTables: this.agentTables,
       projectHolder,
@@ -310,7 +310,7 @@ export class PlMcpServer {
    * Resolves a project from the list by its projectId: the list as the middle layer last read it,
    * read again from the backend only when the project is not in it (see {@link findListedProject}).
    */
-  private async resolveProject(projectId: ProjectId, ml: MiddleLayer = this.requireMl()) {
+  private async resolveProject(projectId: ProjectId, ml: MiddleLayer) {
     const entry = await findListedProject(ml.projectList, projectId);
     if (!entry)
       throw new ToolError(
