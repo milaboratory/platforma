@@ -1,5 +1,11 @@
 # @milaboratories/pl-client
 
+## 3.28.6
+
+### Patch Changes
+
+- 2fa2d1f: Add `TEST_TIMEOUT`, the base test budget from `PL_TEST_TIMEOUT`. A slow test sets a multiple of it, so one env var retunes the test budgets of one backend.
+
 ## 3.28.5
 
 ### Patch Changes

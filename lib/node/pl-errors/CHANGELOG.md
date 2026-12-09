@@ -1,5 +1,12 @@
 # @milaboratories/pl-errors
 
+## 1.5.4
+
+### Patch Changes
+
+- Updated dependencies [2fa2d1f]
+  - @milaboratories/pl-client@3.28.6
+
 ## 1.5.3
 
 ### Patch Changes

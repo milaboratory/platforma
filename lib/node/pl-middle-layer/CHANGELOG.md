@@ -1,5 +1,18 @@
 # @milaboratories/pl-middle-layer
 
+## 2.14.4
+
+### Patch Changes
+
+- Updated dependencies [2fa2d1f]
+  - @milaboratories/pl-client@3.28.6
+  - @milaboratories/pl-drivers@2.2.3
+  - @milaboratories/pl-model-backend@1.4.62
+  - @milaboratories/pl-errors@1.5.4
+  - @milaboratories/pl-tree@1.18.17
+  - @platforma-sdk/block-tools@2.24.4
+  - @platforma-sdk/workflow-tengo@7.4.0
+
 ## 2.14.3
 
 ### Patch Changes

@@ -1,5 +1,16 @@
 # @platforma-sdk/test
 
+## 1.98.4
+
+### Patch Changes
+
+- 28b975c: Add the `testCancel` fixture to `plTest`. It aborts when one attempt of the test runs out of its budget. A retry gets a new signal, so it does not fail at once on the signal of the attempt that timed out.
+- Updated dependencies [2fa2d1f]
+  - @milaboratories/test-helpers@1.2.9
+  - @milaboratories/pl-client@3.28.6
+  - @milaboratories/pl-middle-layer@2.14.4
+  - @milaboratories/pl-tree@1.18.17
+
 ## 1.98.3
 
 ### Patch Changes
