@@ -89,7 +89,7 @@ export ll.toStrict({
 	// how a block tells "understood" from "not understood at all".
 	supportsScratchSpaceRequests: _isEnabled("supportsScratchSpaceRequests"),
 
-	// true when the backend enforces a run's time limit: it reads 'timeLimit' (whole seconds) in a
+	// true when the backend enforces a run's time limit: it reads 'timeLimitSeconds' in a
 	// compute quota, kills a run that goes over it and reports the failure as TimeIsUp. A backend
 	// without it ignores the field and runs the command without a bound.
 	runTimeLimit:             _isEnabled("runTimeLimit"),

@@ -280,7 +280,7 @@ quotaBuilder := func() {
 			}
 			if !is_undefined(time_limit) {
 				// whole seconds, a JSON integer: the backend reads it as such
-				data.timeLimit = time_limit
+				data.timeLimitSeconds = time_limit
 			}
 
 			return smart.ephemeralBuilder(_RTYPE_QUOTA, json.encode(data)).lockAndBuild()
