@@ -257,17 +257,11 @@ Test_oomRetry_doublesStaticRam := func() {
 	test.isEqual("oomRetry2", fallback.planKey("OOM", 0, r2[0]))
 	test.isEqual(string(32 * 1073741824) + "b", r2[0].builder._ramRequest())
 
-	test.isTrue(is_undefined(r2[0].builder._fallbackEntries()), "two retries by default")
+	test.isTrue(is_undefined(r2[0].builder._fallbackEntries()), "two retries")
 
 	// without oomFailReason or RunCommand v3 the biggest retry runs as the root
 	test.isEqual("oomRetry2", root._biggestOomFallback().plan)
 	test.isEqual([], root._verifyErrors())
-}
-
-Test_oomRetry_count := func() {
-	r1 := _shell("x").mem(1073741824).oomRetry(1)._fallbackEntries().OOM
-	test.isEqual(string(2 * 1073741824) + "b", r1[0].builder._ramRequest())
-	test.isTrue(is_undefined(r1[0].builder._fallbackEntries()), "one retry")
 }
 
 // The handlers of other reasons stay on every retry.
@@ -314,7 +308,7 @@ Test_oomRetryMultiplier := func() {
 
 	f := exec.formula
 	tripled := exec.builder().cmd("sh").saveFile("out.tsv").saveStdoutStream().
-		resources({ onCPU: { cpu: 1, ram: f.size().staticFallback("4GiB") } }).oomRetryMultiplier(3).oomRetry(1)
+		resources({ onCPU: { cpu: 1, ram: f.size().staticFallback("4GiB") } }).oomRetryMultiplier(3).oomRetry()
 	test.isEqual(string(12 * 1073741824) + "b", tripled._fallbackEntries().OOM[0].builder._ramRequest())
 }
 

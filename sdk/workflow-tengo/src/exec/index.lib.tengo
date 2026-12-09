@@ -1974,21 +1974,17 @@ _makeBuilder := func(st) {
 		},
 
 		/**
-		 * Retries an OOM with twice the RAM, then twice that again (see oomRetryMultiplier()),
-		 * up to `retries` times (default 2): OOM fallbacks "oomRetry1", "oomRetry2", ... made at
-		 * run() from this builder as it then stands. A RAM formula scales as a formula, its static
-		 * fallback with it. The
-		 * other fallbacks stay on every retry; OOM ones cannot be combined with it. Where the
-		 * backend reports no OOM, or the queue has no RunCommand v3, the last retry runs in place
-		 * of the root, as for any OOM fallback (see fallbacks()).
+		 * Retries an OOM twice: with twice the RAM, then twice that again (see
+		 * oomRetryMultiplier()). The retries are OOM fallbacks "oomRetry1" and "oomRetry2", made
+		 * at run() from this builder as it then stands. A RAM formula scales as a formula, its
+		 * static fallback with it. The other fallbacks stay on every retry; OOM ones cannot be
+		 * combined with it. Where the backend reports no OOM, or the queue has no RunCommand v3,
+		 * the last retry runs in place of the root, as for any OOM fallback (see fallbacks()).
 		 *
-		 * @param retries: int - optional, at least 1
 		 * @return builder
 		 */
-		oomRetry: func(...retries) {
-			n := len(retries) > 0 ? retries[0] : 2
-			ll.assert(is_int(n) && n >= 1, "exec.builder.oomRetry: retries must be an int of at least 1, got %v", n)
-			st.oomRetries = n
+		oomRetry: func() {
+			st.oomRetries = 2
 			return self
 		},
 
