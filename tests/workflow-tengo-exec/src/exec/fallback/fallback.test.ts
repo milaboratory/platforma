@@ -119,10 +119,53 @@ tplTest.concurrent.for([
   120_000,
 );
 
+// .oomRetry() on a backend without RunCommand v3: its last, biggest copy runs in place of the root
+tplTest.concurrent(
+  "exec fallbacks: oomRetry() without RunCommand v3 runs its biggest retry",
+  async ({ helper, expect }) => {
+    const result = await helper.renderTemplate(
+      false,
+      "exec.fallback.old_backend",
+      ["out", "attempts"],
+      (tx) => ({ nonce: json(tx, randomUUID()), policy: json(tx, "oomRetry") }),
+    );
+    expect(await result.computeOutput("out", (a) => a?.getDataAsString()).awaitStableValue()).toBe(
+      "root\n",
+    );
+    expect(
+      await result
+        .computeOutput("attempts", (a) => a?.getDataAsJson<Attempt[]>())
+        .awaitStableValue(),
+    ).toEqual([{ attempt: 0, plan: "oomRetry2", result: "success" }]);
+  },
+  120_000,
+);
+
+// .oomRetry() on a backend that reports OOM: the root plan names oomRetry1 for OOM, and nothing else
+tplTest.concurrent(
+  "exec fallbacks: oomRetry() plans an OOM handler oomRetry1",
+  async ({ helper, expect, skip }) => {
+    const result = await helper.renderTemplate(
+      false,
+      "exec.fallback.oom_retry_plan",
+      ["v3", "policy"],
+      () => ({}),
+    );
+    const v3 = await result
+      .computeOutput("v3", (a) => a?.getDataAsJson<boolean>())
+      .awaitStableValue();
+    if (!v3) return skip("the light queue has no RunCommand v3");
+    expect(
+      await result.computeOutput("policy", (a) => a?.getDataAsJson<unknown>()).awaitStableValue(),
+    ).toEqual({ handlers: { OOM: [{ plan: "oomRetry1" }] } });
+  },
+  120_000,
+);
+
 // A backend with RunCommand v3 that does not report OOM (the seam stands in for it): an OOM would
 // read as UnknownError there, so the OOM plan with the most RAM runs in place of the root, and the
 // other reasons' handlers still fire; without OOM handlers the root runs as usual.
-tplTest.concurrent.for([
+tplTest.concurrent.for<{ policy: string; out?: string; attempts: Attempt[] }>([
   { policy: "oom", attempts: [{ attempt: 0, plan: "most", result: "success", exitCode: 0 }] },
   {
     policy: "softwareError",
@@ -132,6 +175,20 @@ tplTest.concurrent.for([
     ],
   },
   { policy: "noOom", attempts: [{ attempt: 0, plan: "root", result: "success", exitCode: 0 }] },
+  // .oomRetry(): its copies write "root" too, so the out check reads the root's name
+  {
+    policy: "oomRetry",
+    out: "root",
+    attempts: [{ attempt: 0, plan: "oomRetry2", result: "success", exitCode: 0 }],
+  },
+  // the root's other handlers stay on the retry that runs
+  {
+    policy: "oomRetrySoftwareError",
+    attempts: [
+      { attempt: 0, plan: "oomRetry2", result: "fail", reason: "SoftwareError", exitCode: 3 },
+      { attempt: 1, plan: "fix", result: "success", exitCode: 0 },
+    ],
+  },
   // the root's "recover" and the OOM plan's own "recover" are two builders: the root's is left out
   { policy: "clash", attempts: [{ attempt: 0, plan: "more", result: "success", exitCode: 0 }] },
   // a fallback plan with OOM handlers also starts from its biggest OOM plan, and is named after it
@@ -144,7 +201,7 @@ tplTest.concurrent.for([
   },
 ])(
   "exec fallbacks: without the OOM fail reason the biggest OOM plan runs ($policy)",
-  async ({ policy, attempts }, { helper, expect }) => {
+  async ({ policy, attempts, out: expectedOut }, { helper, expect }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.oom_not_reported",
@@ -156,7 +213,7 @@ tplTest.concurrent.for([
     );
 
     const out = await result.computeOutput("out", (a) => a?.getDataAsString()).awaitStableValue();
-    expect(out).toBe(`${attempts[attempts.length - 1].plan}\n`);
+    expect(out).toBe(`${expectedOut ?? attempts[attempts.length - 1].plan}\n`);
 
     expect(
       await result
