@@ -8,6 +8,8 @@
  *   cpu: reads 3 - 1 = 2
  *
  * inputs.nonce: string - keeps the jobs of one test run apart from the others
+ * inputs.fallback: bool, optional - the third job is the SoftwareError fallback of a root that
+ *   exits 2, so only the fallback plan reads the outputs
  */
 
 self := import("@platforma-sdk/workflow-tengo:tpl")
@@ -16,7 +18,7 @@ assets := import("@platforma-sdk/workflow-tengo:assets")
 
 f := exec.formula
 
-self.defineOutputs(["limits"])
+self.defineOutputs(["limits", "attempts"])
 
 shellSw := assets.importSoftware("@platforma-open/milaboratories.software-test-utils:shell")
 
@@ -47,7 +49,7 @@ self.body(func(inputs) {
 	ram := clones.plus(extra).times(f.mib(1)).times(1.5).plus(f.mib(512))
 	cpu := report.stdoutMetric("reads").minus(1)
 
-	run := exec.builder().
+	sized := exec.builder().
 		inLightQueue().
 		software(shellSw).
 		arg("-c").
@@ -55,8 +57,21 @@ self.body(func(inputs) {
 		envWithVar("RAM", "{system.ram.bytes}").
 		envWithVar("CPU", "{system.cpu}").
 		resources({ onCPU: { ram: ram, cpu: cpu } }).
-		saveFileContent("limits.txt").
-		run()
+		saveFileContent("limits.txt")
 
-	return { limits: run.getFileContent("limits.txt") }
+	job := sized
+	if inputs.fallback == true {
+		job = exec.builder().
+			inLightQueue().
+			software(shellSw).
+			cpu(1).
+			mem("64MiB").
+			arg("-c").
+			arg("echo root > limits.txt; exit 2 # " + inputs.nonce).
+			saveFileContent("limits.txt").
+			fallbacks({ SoftwareError: [{ exitCode: 2, name: "sized", builder: sized }] })
+	}
+
+	run := job.run()
+	return { limits: run.getFileContent("limits.txt"), attempts: run.getAttempts() }
 })

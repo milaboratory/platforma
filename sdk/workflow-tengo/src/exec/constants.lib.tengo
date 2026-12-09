@@ -38,6 +38,11 @@ META_INPUT_CUSTOM_METRICS := "__metric_custom__"
 // Meta input of exec-impl: { ram?, cpu?, gpu?, scratch? } resolved formulas that read custom
 // metrics, their built-in metrics already bound (exec.formula.bindBuiltinMetrics).
 META_INPUT_PENDING_FORMULAS := "__pendingFormulas__"
+// Field of a fallback plan (exec.exec's fallbackPlans): source key -> { tpl, files }, the custom
+// metric jobs the plan's formulas read, unrendered, or { content }, the saved output an output
+// metric reads. The outcome router renders them when it runs
+// the plan, so a metric only a fallback reads runs only when that fallback does.
+FALLBACK_PLAN_METRIC_JOBS := "metricJobs"
 // Meta input of exec.exec / exec-impl set by the exec builder's _forceRunCommandV2() test seam:
 // render as on a backend without RunCommand v3.
 META_INPUT_FORCE_RUN_COMMAND_V2 := "__forceRunCommandV2__"
@@ -83,6 +88,7 @@ export ll.toStrict({
 	REGULAR_INPUT_LINE_COUNT: REGULAR_INPUT_LINE_COUNT,
 	META_INPUT_CUSTOM_METRICS: META_INPUT_CUSTOM_METRICS,
 	META_INPUT_PENDING_FORMULAS: META_INPUT_PENDING_FORMULAS,
+	FALLBACK_PLAN_METRIC_JOBS: FALLBACK_PLAN_METRIC_JOBS,
 	META_INPUT_FORCE_RUN_COMMAND_V2: META_INPUT_FORCE_RUN_COMMAND_V2,
 	META_INPUT_FORCE_WORKDIR_SAVE_V1: META_INPUT_FORCE_WORKDIR_SAVE_V1,
 

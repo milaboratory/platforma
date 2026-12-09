@@ -13,6 +13,8 @@
  *   "single"   - one metric whose template writes a bare integer
  *   "invalid"  - the template writes a negative number; the run fails naming the metric
  *   "fallback" - the root exits 2; its SoftwareError plan is the one sized by the metrics
+ *   "fallbackOnly" - the root succeeds; only its OOM plan reads a metric, whose template fails.
+ *                  The metric must not run, nor hold up the root.
  * inputs.nonce: string - keeps the renders from deduplicating against earlier runs
  */
 
@@ -30,6 +32,7 @@ shellSw := assets.importSoftware("@platforma-open/milaboratories.software-test-u
 statsMetricTpl := assets.importTemplate(":exec.metrics.custom_metric_stats")
 linesTpl := assets.importTemplate(":exec.metrics.custom_metric_lines")
 invalidTpl := assets.importTemplate(":exec.metrics.custom_metric_invalid")
+brokenTpl := assets.importTemplate(":exec.metrics.custom_metric_broken")
 
 self.body(func(inputs) {
 	inputFile := file.importFile(inputs.file).file
@@ -80,6 +83,11 @@ self.body(func(inputs) {
 			addFile("input.txt", inputFile, { tag: "reads" }).
 			saveFileContent("limits.txt").
 			fallbacks({ SoftwareError: [{ exitCode: 2, name: "sized", builder: sized }] })
+	} else if mode == "fallbackOnly" {
+		broken := f.customMetric("lines", "reads", brokenTpl)
+		sized := echo().resources({ onCPU: { ram: broken.times(f.mib(1)).plus(f.mib(512)), cpu: 1 } })
+		job = echo().cpu(1).mem("256MiB").
+			fallbacks({ OOM: [{ name: "sized", builder: sized }] })
 	} else if mode == "tag" || mode == "explicit" || mode == "single" || mode == "invalid" {
 		job = echo().resources(resources)
 	} else {

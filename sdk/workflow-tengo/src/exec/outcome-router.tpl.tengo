@@ -31,6 +31,7 @@ maps := import(":maps")
 fmt := import("fmt")
 fallback := import(":exec.fallback")
 prepare := import(":exec.prepare")
+execQuota := import(":exec.quota")
 saveChain := import(":exec.save-chain")
 wave2 := import(":exec.wave2")
 wdSave := import(":workdir.save")
@@ -141,6 +142,20 @@ self.body(func(inputs) {
 		if !is_undefined(planValues.inputs.runPlan) {
 			nextName = planValues.inputs.runPlan
 		}
+		// the plan's custom metric jobs run now that the plan runs, not with the first attempt
+		// (exec.builder _withMetricOutputs). Their outputs go to exec-impl as a meta input, which
+		// waits for them and evaluates the formulas that read them, as for attempt 0.
+		customMetricsField := undefined
+		jobsField := planRaw.inputs()[execConstants.FALLBACK_PLAN_METRIC_JOBS]
+		if !is_undefined(jobsField) {
+			outputs := {}
+			for key, jobField in jobsField.getValue().inputs() {
+				job := jobField.getValue().inputs()
+				// an output metric's saved output is there already; a custom metric's job renders now
+				outputs[key] = is_undefined(job.content) ? execQuota.renderMetricJob(job.tpl.getValue(), job.files.getValue()) : job.content
+			}
+			customMetricsField = smart.createMapResource(outputs)
+		}
 		// a resource formula of the plan that computes an invalid request ends the job, with the
 		// failed attempt and the history kept in the error. The first failure is the cause: a bad
 		// metric is followed by the invalid request it computes.
@@ -149,7 +164,7 @@ self.body(func(inputs) {
 				failure = fallback.exhaustedMessage(oc, hist,
 					fmt.sprintf("fallback %q not started: %s", next, msg), attemptLimit)
 			}
-		})
+		}, customMetricsField)
 	}
 	if is_undefined(failure) {
 		impl.pure.attemptCtx = {
