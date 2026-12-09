@@ -67,6 +67,13 @@ const cases = [
     cpu: 1,
     plans: ["root", "sized"],
   },
+  {
+    mode: "fallbackOnly",
+    desc: "a metric only a fallback plan reads, whose template fails, does not run when the root succeeds",
+    ram: 256 * MIB,
+    cpu: 1,
+    plans: ["root"],
+  },
 ] as const;
 
 for (const tc of cases) {
@@ -174,17 +181,21 @@ tplTest.concurrent(
 );
 
 /**
- * Output metrics: a later job's RAM and CPU read the saved JSON outputs of an earlier one. See
- * exec.metrics.output_metric.
+ * Output metrics: a later job's RAM and CPU read the saved JSON outputs of an earlier one, in its
+ * root plan or in a fallback plan only. See exec.metrics.output_metric.
  */
-tplTest.concurrent(
-  "output metric: a job's resources read the saved JSON outputs of an earlier job",
-  async ({ helper, expect, signal: testCancel }) => {
+tplTest.concurrent.for([
+  { fallback: false, plans: ["root"] },
+  { fallback: true, plans: ["root", "sized"] },
+])(
+  "output metric: a job's resources read the saved JSON outputs of an earlier job (fallback: $fallback)",
+  async ({ fallback, plans }, { helper, expect, skip, signal: testCancel }) => {
+    if (fallback && ON_LEGACY_BACKEND) return skip("pl 1.45.3 has no exec fallbacks");
     const result = await helper.renderTemplate(
       false,
       "exec.metrics.output_metric",
-      ["limits"],
-      (tx) => ({ nonce: json(tx, randomUUID()) }),
+      ["limits", "attempts"],
+      (tx) => ({ nonce: json(tx, randomUUID()), fallback: json(tx, fallback) }),
     );
     const limits = await result
       .computeOutput("limits", (a) => a?.getDataAsString())
@@ -192,6 +203,11 @@ tplTest.concurrent(
     const [ram, cpu] = limits!.split(",").map(Number);
     expect(ram).toBe(587 * MIB);
     expect(cpu).toBe(2);
+
+    const attempts = await result
+      .computeOutput("attempts", (a) => a?.getDataAsJson<Attempt[]>())
+      .awaitStableValue(testCancel);
+    expect(attempts?.map((a) => a.plan)).toEqual(plans);
   },
   60 * TEST_TIMEOUT,
 );

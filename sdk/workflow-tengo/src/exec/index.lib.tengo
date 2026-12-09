@@ -21,6 +21,7 @@ monetization := import(":exec.monetization_internal")
 execConstants := import(":exec.constants")
 tmpdirCompat := import(":exec.tmpdir-compat")
 execFormula := import(":exec.formula")
+execQuota := import(":exec.quota")
 units := import(":units")
 feats := import(":feats")
 limits := import(":exec.limits")
@@ -399,7 +400,10 @@ _planOf := func(st) {
 	resolvedGpu := undefined
 	resolvedScratch := undefined
 	lineCountMapResource := undefined
-	customMetricsMapResource := undefined
+	// source key -> { tpl, refs } | { content }: what this plan's formulas read. A custom metric
+	// job is not yet rendered (see _withMetricOutputs); an output metric reads the saved output of
+	// an earlier exec (content) and needs no job.
+	metricJobs := {}
 
 	if hasFormula {
 		// Live evaluation needs getBlobSize: the pure exec.tpl reads input-file
@@ -462,11 +466,10 @@ _planOf := func(st) {
 			}
 
 			if len(neededSources) > 0 {
-				outputs := {}
 				for key, need in neededSources {
 					if !is_undefined(need.source.content) {
 						// an output metric reads the saved output of an earlier exec as it is
-						outputs[key] = need.source.content
+						metricJobs[key] = { content: need.source.content }
 						continue
 					}
 					refs := {}
@@ -475,9 +478,8 @@ _planOf := func(st) {
 						ll.assert(!is_undefined(ref), "exec.builder: custom metrics %s read file %q, which they have no resource for", text.join(need.names, ", "), fn)
 						refs[fn] = ref
 					}
-					outputs[key] = _customMetricResource(need.source.tpl, refs)
+					metricJobs[key] = { tpl: need.source.tpl, refs: refs }
 				}
-				customMetricsMapResource = smart.createMapResource(outputs)
 			}
 
 			if len(neededLineCount) > 0 {
@@ -560,14 +562,6 @@ _planOf := func(st) {
 	if !is_undefined(resolvedGpu) { metaExecInputs[execConstants.META_INPUT_GPU_FORMULA] = smart.createJsonResource(resolvedGpu) }
 	if !is_undefined(resolvedScratch) { metaExecInputs[execConstants.META_INPUT_SCRATCH_FORMULA] = smart.createJsonResource(resolvedScratch) }
 	if !is_undefined(lineCountMapResource) { pureExecInputs[execConstants.REGULAR_INPUT_LINE_COUNT] = lineCountMapResource }
-	// The custom metric template outputs (__metric_custom__) ride the META rail: unlike the line
-	// counts they are not a function of the files alone (the template is the block's own, and which
-	// metrics are attached depends on the formula the block picked), so on the regular rail they
-	// would change the exec's identity and a finished job would run again. exec.exec passes them on
-	// unread; exec-impl, an ephemeral template, waits for them and evaluates the formulas that read
-	// them (exec.prepare). On a backend without service fields render.lib attaches them as regular
-	// inputs, as it does the formula ASTs.
-	if !is_undefined(customMetricsMapResource) { metaExecInputs[execConstants.META_INPUT_CUSTOM_METRICS] = customMetricsMapResource }
 
 	// We add monetization only if it's enabled
 	// to not break a deduplication of exec's
@@ -607,7 +601,32 @@ _planOf := func(st) {
 		renderOpts.inputCache = st.inputCache
 	}
 
-	return { inputs: pureExecInputs, meta: metaExecInputs, renderOpts: renderOpts }
+	return { inputs: pureExecInputs, meta: metaExecInputs, renderOpts: renderOpts, metricJobs: metricJobs }
+}
+
+/**
+ * Renders the custom metric jobs of the plan exec.exec runs first and attaches their outputs,
+ * with the saved outputs its output metrics read (__metric_custom__). They ride the META rail: unlike the line counts they are not a function of
+ * the files alone (the template is the block's own, and which metrics are attached depends on the
+ * formula the block picked), so on the regular rail they would change the exec's identity and a
+ * finished job would run again. exec.exec passes them on unread; exec-impl, an ephemeral template,
+ * waits for them and evaluates the formulas that read them (exec.prepare). On a backend without
+ * service fields render.lib attaches them as regular inputs, as it does the formula ASTs.
+ *
+ * Only that plan's jobs are rendered here. A fallback plan's jobs go with the plan unrendered
+ * (_withFallbacks), and the outcome router renders them when it runs that plan: a metric only a
+ * fallback reads does not run, nor hold up the first attempt, when that attempt succeeds.
+ */
+_withMetricOutputs := func(planned) {
+	if len(planned.metricJobs) == 0 {
+		return planned
+	}
+	outputs := {}
+	for key, job in planned.metricJobs {
+		outputs[key] = is_undefined(job.content) ? _customMetricResource(job.tpl, job.refs) : job.content
+	}
+	planned.meta[execConstants.META_INPUT_CUSTOM_METRICS] = smart.createMapResource(outputs)
+	return planned
 }
 
 _definedOnly := func(m) {
@@ -642,10 +661,24 @@ _withFallbacks := func(planned, handlers) {
 	plans := {}
 	for key, b in flat.plans {
 		hp := b._plan()
-		plans[key] = smart.createMapResource({
+		plan := {
 			inputs: smart.createMapResource(_definedOnly(hp.inputs)),
 			meta: smart.createMapResource(_definedOnly(hp.meta))
-		})
+		}
+		// the plan's custom metric jobs, unrendered: the outcome router renders them when it runs
+		// this plan (_withMetricOutputs). Saved outputs of output metrics go as they are.
+		if len(hp.metricJobs) > 0 {
+			jobs := {}
+			for k, job in hp.metricJobs {
+				if !is_undefined(job.content) {
+					jobs[k] = smart.createMapResource({ content: job.content })
+				} else {
+					jobs[k] = smart.createMapResource({ tpl: job.tpl, files: smart.createMapResource(job.refs) })
+				}
+			}
+			plan[execConstants.FALLBACK_PLAN_METRIC_JOBS] = smart.createMapResource(jobs)
+		}
+		plans[key] = smart.createMapResource(plan)
 	}
 	planned.inputs.fallbackPlans = smart.createMapResource(plans)
 	planned.inputs.fallbackPolicy = flat.policy
@@ -2029,7 +2062,7 @@ _makeBuilder := func(st) {
 		 */
 		plan: func() {
 			self.verify()
-			return self._plan()
+			return _withMetricOutputs(self._plan())
 		},
 
 		_plan: func() {
@@ -2269,7 +2302,7 @@ _makeBuilder := func(st) {
 		run: func() {
 			self.verify()
 
-			planned := self._plan()
+			planned := _withMetricOutputs(self._plan())
 			fin := planned.st
 
 			tpl := render.create(assets.importTemplate(":exec.exec"), planned.inputs, planned.renderOpts)
@@ -2476,8 +2509,7 @@ _lineCountResource = func(fileName, fileRef) {
 // _customMetricResource renders the template of a custom metric over its files and returns
 // its `output`: the content resource the formula's metrics are parsed from at run time.
 _customMetricResource = func(tpl, refs) {
-	r := render.create(tpl, { files: smart.createMapResource(refs) })
-	return r.output("output")
+	return execQuota.renderMetricJob(tpl, smart.createMapResource(refs))
 }
 
 export ll.toStrict({
