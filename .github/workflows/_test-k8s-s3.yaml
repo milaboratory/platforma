@@ -127,8 +127,7 @@ jobs:
           kubectl get svc,endpoints,pods -n "${NAMESPACE}" -l app.kubernetes.io/instance="${HELM_RELEASE_NAME}" -o wide
           exit 1
 
-      # The files stay outside the diagnostics folder, so redaction works on a static copy.
-      # `kubectl logs` returns only the current log file, about a minute at debug level, so stream it.
+      # Outside the diagnostics folder, so redaction works on a static copy.
       - name: Record namespace events and backend log
         run: |
           COLS="LAST:.lastTimestamp,EVENT:.eventTime,FIRST:.metadata.creationTimestamp,COUNT:.count,TYPE:.type,REASON:.reason,OBJECT:.involvedObject.name,MESSAGE:.message"
