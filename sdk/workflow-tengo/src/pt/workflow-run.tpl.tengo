@@ -80,13 +80,6 @@ self.body(func(inputs) {
     if is_undefined(scratchReq) {
         scratchReq = sizing.scratchFormula(readFrames, writeFrames)
     }
-    ptCmd.resources({
-        onCPU: {
-            cpu: cpuReq,
-            ram: ramReq,
-            scratchFreeSpace: scratchReq
-        }
-    })
     if !is_undefined(inputCache) {
         ptCmd.cacheInputs(inputCache)
     }
@@ -129,6 +122,7 @@ self.body(func(inputs) {
         ptCmd.processWorkdir(workdirProcessorName, ptImportFrameTpl, outFrames)
     }
 
+    sizing.setResourcesWithOomRetries(ptCmd, { cpu: cpuReq, ram: ramReq, scratchFreeSpace: scratchReq })
     ptRun := ptCmd.run()
 
     outFilesMap := {}

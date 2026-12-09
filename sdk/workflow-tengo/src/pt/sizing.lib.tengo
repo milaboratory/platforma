@@ -59,6 +59,7 @@
 // error. Use pt.workflow().scratchFreeSpace() to set the size by hand.
 
 f := import(":exec.formula")
+fallback := import(":exec.fallback")
 ll := import(":ll")
 units := import(":units")
 
@@ -307,7 +308,28 @@ countFrameSteps := func(steps) {
 	return { readFrames: readFrames, writeFrames: writeFrames }
 }
 
+/**
+ * Sets the resources of a ptabler exec with an OOM retry ladder: the first attempt asks for
+ * half of onCPU.ram, each OOM retry for twice the last (ram1x, then ram2x). The backend caps
+ * the attempts of a job, 3 by default. Call it after the exec's outputs are set: every plan
+ * must save what the root saves.
+ *
+ * @param cmd: exec builder
+ * @param onCPU: { cpu, ram, scratchFreeSpace } - ram a formula, a byte count or a size string
+ * @return cmd
+ */
+setResourcesWithOomRetries := func(cmd, onCPU) {
+	at := func(k) {
+		ram := is_map(onCPU.ram) ? onCPU.ram.times(k) : int(fallback.ramBytes(onCPU.ram) * k)
+		return { onCPU: { cpu: onCPU.cpu, ram: ram, scratchFreeSpace: onCPU.scratchFreeSpace } }
+	}
+	cmd.resources({ onCPU: onCPU })
+	ram1x := cmd.copy().fallbacks({ OOM: [{ name: "ram2x", builder: cmd.copy().resources(at(2)) }] })
+	return cmd.resources(at(0.5)).fallbacks({ OOM: [{ name: "ram1x", builder: ram1x }] })
+}
+
 export {
+	setResourcesWithOomRetries: setResourcesWithOomRetries,
 	ramFormula: ramFormula,
 	assertRamSlope: assertRamSlope,
 	assertRamIntercept: assertRamIntercept,

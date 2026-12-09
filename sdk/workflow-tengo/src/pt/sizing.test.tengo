@@ -1,4 +1,5 @@
 test := import(":test")
+exec := import(":exec")
 f := import(":exec.formula")
 units := import(":units")
 sizing := import(":pt.sizing")
@@ -293,4 +294,51 @@ TestCountFrameStepsCountsEachKind := func() {
 	]
 	// import_parquet_frame counts as one read and one write.
 	test.isEqual({ readFrames: 3, writeFrames: 2 }, sizing.countFrameSteps(steps))
+}
+
+// ---- OOM retry ladder: 0.5x, then 1x, then 2x --------------------------------
+
+_ladder := func(ram) {
+	cmd := exec.builder().cmd("ptabler").saveFile("out.tsv")
+	sizing.setResourcesWithOomRetries(cmd, { cpu: 2, ram: ram, scratchFreeSpace: "10GiB" })
+	cmd.verify()
+	ram1x := cmd._fallbackEntries().OOM[0]
+	ram2x := ram1x.builder._fallbackEntries().OOM[0]
+	return { root: cmd, ram1x: ram1x, ram2x: ram2x }
+}
+
+TestOomRetriesLadderStaticRam := func() {
+	l := _ladder("8GiB")
+	test.isEqual(4 * GiB, l.root._ramRequest())
+	test.isEqual("ram1x", l.ram1x.name)
+	test.isEqual("8GiB", l.ram1x.builder._ramRequest())
+	test.isEqual("ram2x", l.ram2x.name)
+	test.isEqual(16 * GiB, l.ram2x.builder._ramRequest())
+	test.isTrue(is_undefined(l.ram2x.builder._fallbackEntries()), "the ladder ends at 2x")
+
+	test.isEqual(3 * GiB, _ladder(6 * GiB).root._ramRequest())
+}
+
+// The builder keeps a RAM formula out of reach, so a stub records what each plan was given.
+_stubBuilder := undefined
+_stubBuilder = func(res) {
+	s := { res: res, policy: undefined }
+	s.copy = func() { return _stubBuilder(s.res) }
+	s.resources = func(r) { s.res = r; return s }
+	s.fallbacks = func(p) { s.policy = p; return s }
+	return s
+}
+
+TestOomRetriesLadderRamFormula := func() {
+	root := _stubBuilder(undefined)
+	sizing.setResourcesWithOomRetries(root, { cpu: 2, ram: sizing.ramFormula({}), scratchFreeSpace: "10GiB" })
+	ram1x := root.policy.OOM[0].builder
+	ram2x := ram1x.policy.OOM[0].builder
+	ramAt := func(b) { return _evalAt(b.res.onCPU.ram, 1 * GiB) }
+	test.isEqual(7 * GiB, ramAt(root))  // (4 + 10*1) / 2
+	test.isEqual(14 * GiB, ramAt(ram1x))
+	test.isEqual(28 * GiB, ramAt(ram2x))
+	test.isEqual({ cpu: 2, scratchFreeSpace: "10GiB" }, { cpu: ram2x.res.onCPU.cpu, scratchFreeSpace: ram2x.res.onCPU.scratchFreeSpace })
+	// a backend that cannot evaluate formulas gets the unscaled static fallback on every attempt
+	test.isEqual(4 * GiB, f.fallbackOf(root.res.onCPU.ram))
 }
