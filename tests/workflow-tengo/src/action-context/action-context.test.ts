@@ -12,7 +12,12 @@ type ActionContextNode = {
 /** Block action context needs the backend primitives: optional service fields and async KV sets. */
 function hasActionContextPrimitives(pl: PlClient): boolean {
   const capabilities = (pl.serverInfo.capabilities ?? []) as readonly string[];
-  return capabilities.includes("optionalServiceField:v1") && capabilities.includes("kvAsync:v1");
+  // "optionalServiceField:v1" is the former name of "optionalFieldsInSchemas:v1" (see feats.lib.tengo)
+  return (
+    (capabilities.includes("optionalFieldsInSchemas:v1") ||
+      capabilities.includes("optionalServiceField:v1")) &&
+    capabilities.includes("kvAsync:v1")
+  );
 }
 
 async function readActionContextNode(
@@ -313,5 +318,33 @@ tplTest.concurrent(
       expect(attempt, `exec states so far: ${states.join(",")}`).toBeLessThan(100);
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
+  },
+);
+
+tplTest.concurrent(
+  "an exec label does not change the dedup key of the exec",
+  async ({ helper, expect }) => {
+    //
+    // Scenario: the same command, which prints random bytes, runs with no label, label "a", label "b",
+    // name "a" and name "b", under an action context. Runs that dedup share one output.
+    //  - The labelled runs dedup to the unlabelled run.
+    //  - The named runs do not (control: the test can see a re-run).
+    //
+    const outputs = ["plain", "labelA", "labelB", "nameA", "nameB"];
+    const result = await helper.renderTemplate(
+      true,
+      "action-context.label-dedup-root",
+      outputs,
+      () => ({}),
+    );
+    const out: Record<string, string | undefined> = {};
+    for (const o of outputs)
+      out[o] = await result.computeOutput(o, (a) => a?.getDataAsString()).awaitStableValue();
+
+    expect(out.plain).toMatch(/^[0-9a-f]{16}$/);
+    expect(out.labelA).toEqual(out.plain);
+    expect(out.labelB).toEqual(out.plain);
+    expect(out.nameA).not.toEqual(out.plain);
+    expect(out.nameB).not.toEqual(out.nameA);
   },
 );

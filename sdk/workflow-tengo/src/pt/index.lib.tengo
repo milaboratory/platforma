@@ -425,7 +425,6 @@ workflow := func() {
 	inputCache := undefined
 	queue := execConstants.MEDIUM_QUEUE
 	runName := undefined
-	runLabel := undefined
 
 	self := undefined
 
@@ -1071,19 +1070,6 @@ workflow := func() {
 		},
 
 		/**
-		 * Labels the ptabler run for telemetry and job listings. Unlike `.name()`, the label is
-		 * not a deduplication input: adding or changing it never re-runs the exec.
-		 *
-		 * @param l: string - the run label, e.g. "aggregate-by-clonotype-key"
-		 * @return builder
-		 */
-		label: func(l) {
-			validation.assertType(l, "string", "pt.workflow.label: label must be a string")
-			runLabel = l
-			return self
-		},
-
-		/**
 		 * Sets the floor of the auto-sized RAM request (see `.mem()`). Default 4 GiB.
 		 * Above the floor, the request still follows input volume.
 		 *
@@ -1288,8 +1274,7 @@ workflow := func() {
 				inputCache: inputCache
 			}
 			ptResult := render.create(workflowRunTpl, runInputs, {
-				metaInputs: runMetaInputs,
-				baggage: is_undefined(runLabel) ? {} : { "exec-label": runLabel }
+				metaInputs: runMetaInputs
 			});
 
 			self := undefined

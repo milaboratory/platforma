@@ -1,0 +1,21 @@
+// label-dedup-root: renders label-dedup with a new action context, as the middle layer does for a block
+
+self := import("@platforma-sdk/workflow-tengo:tpl")
+assets := import("@platforma-sdk/workflow-tengo:assets")
+render := import("@platforma-sdk/workflow-tengo:render")
+
+outputs := ["plain", "labelA", "labelB", "nameA", "nameB"]
+self.defineOutputs(outputs)
+
+self.body(func(inputs) {
+	inner := render.createEphemeral(
+		assets.importTemplate(":action-context.label-dedup"),
+		{},
+		{ actionContext: { "name": "root", "run-id": "run-label-dedup" } }
+	)
+	result := {}
+	for o in outputs {
+		result[o] = inner.output(o)
+	}
+	return result
+})
