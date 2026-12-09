@@ -348,6 +348,31 @@ tplTest.concurrent.for([
   },
 );
 
+// oomRetry() misuse is refused: with OOM fallbacks when the second call is made, a GPU request
+// when oomRetry() is called or, set after it, at run()
+tplTest.concurrent.for([
+  { case: "oomRetryAfterOom", expected: "oomRetry() cannot be combined with OOM fallbacks" },
+  { case: "oomAfterOomRetry", expected: "oomRetry() cannot be combined with OOM fallbacks" },
+  { case: "oomRetryGpu", expected: "oomRetry() cannot be used on an exec that requests a GPU" },
+  {
+    case: "gpuAfterOomRetry",
+    expected: "oomRetry() cannot be used on an exec that requests a GPU",
+  },
+])(
+  "exec fallbacks: oomRetry() misuse is refused ($case)",
+  async ({ case: c, expected }, { helper, expect }) => {
+    const result = await helper.renderTemplate(false, "exec.fallback.verify", ["out"], (tx) => ({
+      case: json(tx, c),
+    }));
+    const error = await result
+      .computeOutput("out", (a) => a?.getDataAsString())
+      .awaitStableValue()
+      .catch((e: Error) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain(expected);
+  },
+);
+
 // AC2.3 on the test backend itself: a chain of 4 plans is longer than the default attempt cap of 3
 // and ends at the cap; a backend with a cap of 4 or more skips it.
 tplTest.concurrent(

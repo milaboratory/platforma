@@ -1967,6 +1967,7 @@ _makeBuilder := func(st) {
 		 */
 		fallbacks: func(policy) {
 			normalized := fallback.validate(policy)
+			ll.assert(st.oomRetries == 0 || is_undefined(normalized.OOM), "exec.builder: oomRetry() cannot be combined with OOM fallbacks")
 			// plan keys must be unique per policy: checked here, at the call site
 			fallback.flatten(normalized)
 			st.fallbacks = normalized
@@ -1978,12 +1979,14 @@ _makeBuilder := func(st) {
 		 * oomRetryMultiplier()). The retries are OOM fallbacks "oomRetry1" and "oomRetry2", made
 		 * at run() from this builder as it then stands. A RAM formula scales as a formula, its
 		 * static fallback with it. The other fallbacks stay on every retry; OOM ones cannot be
-		 * combined with it. Where the backend reports no OOM, or the queue has no RunCommand v3,
+		 * combined with it, nor can a GPU request: more RAM does not help a GPU out of memory. Where the backend reports no OOM, or the queue has no RunCommand v3,
 		 * the last retry runs in place of the root, as for any OOM fallback (see fallbacks()).
 		 *
 		 * @return builder
 		 */
 		oomRetry: func() {
+			ll.assert(is_undefined(st.fallbacks) || is_undefined(st.fallbacks.OOM), "exec.builder: oomRetry() cannot be combined with OOM fallbacks")
+			ll.assert(!self._requestsGpu(), "exec.builder: oomRetry() cannot be used on an exec that requests a GPU: more RAM does not help a GPU out of memory")
 			st.oomRetries = 2
 			return self
 		},
@@ -2253,8 +2256,8 @@ _makeBuilder := func(st) {
 			if st.oomRetries == 0 {
 				return st.fallbacks
 			}
-			ll.assert(is_undefined(st.fallbacks) || is_undefined(st.fallbacks.OOM),
-				"exec.builder: oomRetry() cannot be combined with OOM fallbacks")
+			// a GPU request made after oomRetry()
+			ll.assert(!self._requestsGpu(), "exec.builder: oomRetry() cannot be used on an exec that requests a GPU: more RAM does not help a GPU out of memory")
 			r := _cloneState(st)
 			_lastBuilderId += 1
 			r.id = _lastBuilderId
