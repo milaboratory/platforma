@@ -1,11 +1,11 @@
-// label-dedup: runs the same random command with no label, two labels and two names; a run that
+// label-dedup: runs the same random command twice with no label, with two labels and with two names; a run that
 // dedups to another one returns the same random output
 
 self := import("@platforma-sdk/workflow-tengo:tpl")
 exec := import("@platforma-sdk/workflow-tengo:exec")
 assets := import("@platforma-sdk/workflow-tengo:assets")
 
-self.defineOutputs(["plain", "labelA", "labelB", "nameA", "nameB"])
+self.defineOutputs(["plain", "plain2", "labelA", "labelB", "nameA", "nameB"])
 
 shellSw := assets.importSoftware("@platforma-open/milaboratories.software-test-utils:shell")
 
@@ -23,6 +23,7 @@ self.body(func(inputs) {
 
 	return {
 		plain: random(func(b) { return b }),
+		plain2: random(func(b) { return b }),
 		labelA: random(func(b) { return b.label("a") }),
 		labelB: random(func(b) { return b.label("b") }),
 		nameA: random(func(b) { return b.name("a") }),

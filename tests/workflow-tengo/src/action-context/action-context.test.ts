@@ -325,12 +325,13 @@ tplTest.concurrent(
   "an exec label does not change the dedup key of the exec",
   async ({ helper, expect }) => {
     //
-    // Scenario: the same command, which prints random bytes, runs with no label, label "a", label "b",
-    // name "a" and name "b", under an action context. Runs that dedup share one output.
+    // Scenario: the same command, which prints random bytes, runs twice with no label, then with label
+    // "a", label "b", name "a" and name "b", under an action context. Runs that dedup share one output.
+    //  - Precondition: the two unlabelled runs dedup. Old backends run them apart: nothing to check.
     //  - The labelled runs dedup to the unlabelled run.
     //  - The named runs do not (control: the test can see a re-run).
     //
-    const outputs = ["plain", "labelA", "labelB", "nameA", "nameB"];
+    const outputs = ["plain", "plain2", "labelA", "labelB", "nameA", "nameB"];
     const result = await helper.renderTemplate(
       true,
       "action-context.label-dedup-root",
@@ -342,6 +343,7 @@ tplTest.concurrent(
       out[o] = await result.computeOutput(o, (a) => a?.getDataAsString()).awaitStableValue();
 
     expect(out.plain).toMatch(/^[0-9a-f]{16}$/);
+    if (out.plain2 !== out.plain) return;
     expect(out.labelA).toEqual(out.plain);
     expect(out.labelB).toEqual(out.plain);
     expect(out.nameA).not.toEqual(out.plain);

@@ -4,7 +4,7 @@ self := import("@platforma-sdk/workflow-tengo:tpl")
 assets := import("@platforma-sdk/workflow-tengo:assets")
 render := import("@platforma-sdk/workflow-tengo:render")
 
-outputs := ["plain", "labelA", "labelB", "nameA", "nameB"]
+outputs := ["plain", "plain2", "labelA", "labelB", "nameA", "nameB"]
 self.defineOutputs(outputs)
 
 self.body(func(inputs) {
