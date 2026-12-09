@@ -126,10 +126,103 @@ tplTest.concurrent.for([
   24 * TEST_TIMEOUT,
 );
 
+// .oomRetry() on a backend without RunCommand v3: its last, biggest copy runs in place of the root
+tplTest.concurrent(
+  "exec fallbacks: oomRetry() without RunCommand v3 runs its biggest retry",
+  async ({ helper, expect, signal: testCancel }) => {
+    const result = await helper.renderTemplate(
+      false,
+      "exec.fallback.old_backend",
+      ["out", "attempts"],
+      (tx) => ({ nonce: json(tx, randomUUID()), policy: json(tx, "oomRetry") }),
+    );
+    expect(
+      await result.computeOutput("out", (a) => a?.getDataAsString()).awaitStableValue(testCancel),
+    ).toBe("root\n");
+    expect(
+      await result
+        .computeOutput("attempts", (a) => a?.getDataAsJson<Attempt[]>())
+        .awaitStableValue(testCancel),
+    ).toEqual([{ attempt: 0, plan: "oomRetry2", result: "success" }]);
+  },
+  24 * TEST_TIMEOUT,
+);
+
+// The SoftwareError handlers .oomRetry() adds for out-of-memory errors a program reports itself
+const memoryErrors = (plan: string) => [
+  { exitCode: 2, messageMatch: "Not enough memory", plan },
+  { messageMatch: "java\\.lang\\.OutOfMemoryError", plan },
+  { exitCode: 1, messageMatch: "(?m)^\\S*MemoryError\\b", plan },
+];
+
+// .oomRetry(): on a backend that reports OOM the root plan names oomRetry1 for OOM and for the
+// memory errors; on one that does not, the biggest retry runs as the root and the memory errors
+// are left out, as they would lead to less RAM; the exec's own handlers stay
+tplTest.concurrent.for<{ case: string; policy: unknown }>([
+  {
+    case: "reported",
+    policy: {
+      handlers: { OOM: [{ plan: "oomRetry1" }], SoftwareError: memoryErrors("oomRetry1") },
+    },
+  },
+  { case: "notReported", policy: {} },
+  {
+    case: "notReportedSoftwareError",
+    policy: { handlers: { SoftwareError: [{ exitCode: 3, plan: "fix" }] } },
+  },
+])(
+  "exec fallbacks: oomRetry() plans its handlers ($case)",
+  async ({ case: c, policy }, { helper, expect, skip, signal: testCancel }) => {
+    const result = await helper.renderTemplate(
+      false,
+      "exec.fallback.oom_retry_plan",
+      ["v3", "policy"],
+      (tx) => ({ case: json(tx, c) }),
+    );
+    const v3 = await result
+      .computeOutput("v3", (a) => a?.getDataAsJson<boolean>())
+      .awaitStableValue(testCancel);
+    if (!v3) return skip("the light queue has no RunCommand v3");
+    expect(
+      await result
+        .computeOutput("policy", (a) => a?.getDataAsJson<unknown>())
+        .awaitStableValue(testCancel),
+    ).toEqual(policy);
+  },
+  24 * TEST_TIMEOUT,
+);
+
+// .oomRetry() end to end on a memory error the program reports: the root exits 2 with "Not enough
+// memory" on stderr, the retry with twice the RAM succeeds
+tplTest.concurrent(
+  "exec fallbacks: oomRetry() retries a reported memory error with more RAM",
+  async ({ helper, expect, skip, signal: testCancel }) => {
+    if (ON_K8S) return skip("the Kubernetes log tail is unverified for stderr output");
+    const result = await helper.renderTemplate(
+      false,
+      "exec.fallback.oom_retry_memory_error",
+      ["out", "attempts"],
+      (tx) => ({ nonce: json(tx, randomUUID()) }),
+    );
+    const out = await result
+      .computeOutput("out", (a) => a?.getDataAsString())
+      .awaitStableValue(testCancel);
+    expect(Number(out)).toBeGreaterThanOrEqual(100_000_000);
+    const attempts = await result
+      .computeOutput("attempts", (a) => a?.getDataAsJson<Attempt[]>())
+      .awaitStableValue(testCancel);
+    expect(attempts?.map((a) => [a.plan, a.result, a.reason, a.exitCode])).toEqual([
+      ["root", "fail", "SoftwareError", 2],
+      ["oomRetry1", "success", undefined, 0],
+    ]);
+  },
+  24 * TEST_TIMEOUT,
+);
+
 // A backend with RunCommand v3 that does not report OOM (the seam stands in for it): an OOM would
 // read as UnknownError there, so the OOM plan with the most RAM runs in place of the root, and the
 // other reasons' handlers still fire; without OOM handlers the root runs as usual.
-tplTest.concurrent.for([
+tplTest.concurrent.for<{ policy: string; out?: string; attempts: Attempt[] }>([
   { policy: "oom", attempts: [{ attempt: 0, plan: "most", result: "success", exitCode: 0 }] },
   {
     policy: "softwareError",
@@ -139,6 +232,20 @@ tplTest.concurrent.for([
     ],
   },
   { policy: "noOom", attempts: [{ attempt: 0, plan: "root", result: "success", exitCode: 0 }] },
+  // .oomRetry(): its copies write "root" too, so the out check reads the root's name
+  {
+    policy: "oomRetry",
+    out: "root",
+    attempts: [{ attempt: 0, plan: "oomRetry2", result: "success", exitCode: 0 }],
+  },
+  // the root's other handlers stay on the retry that runs
+  {
+    policy: "oomRetrySoftwareError",
+    attempts: [
+      { attempt: 0, plan: "oomRetry2", result: "fail", reason: "SoftwareError", exitCode: 3 },
+      { attempt: 1, plan: "fix", result: "success", exitCode: 0 },
+    ],
+  },
   // the root's "recover" and the OOM plan's own "recover" are two builders: the root's is left out
   { policy: "clash", attempts: [{ attempt: 0, plan: "more", result: "success", exitCode: 0 }] },
   // a fallback plan with OOM handlers also starts from its biggest OOM plan, and is named after it
@@ -151,7 +258,7 @@ tplTest.concurrent.for([
   },
 ])(
   "exec fallbacks: without the OOM fail reason the biggest OOM plan runs ($policy)",
-  async ({ policy, attempts }, { helper, expect, signal: testCancel }) => {
+  async ({ policy, attempts, out: expectedOut }, { helper, expect, signal: testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.oom_not_reported",
@@ -165,7 +272,7 @@ tplTest.concurrent.for([
     const out = await result
       .computeOutput("out", (a) => a?.getDataAsString())
       .awaitStableValue(testCancel);
-    expect(out).toBe(`${attempts[attempts.length - 1].plan}\n`);
+    expect(out).toBe(`${expectedOut ?? attempts[attempts.length - 1].plan}\n`);
 
     expect(
       await result
@@ -298,6 +405,31 @@ tplTest.concurrent.for([
       .catch((e: Error) => e);
     expect(error).toBeInstanceOf(Error);
     expect((error as Error).message).toContain("exec.builder: invalid fallbacks:");
+    expect((error as Error).message).toContain(expected);
+  },
+);
+
+// oomRetry() misuse is refused: with OOM fallbacks when the second call is made, a GPU request
+// when oomRetry() is called or, set after it, at run()
+tplTest.concurrent.for([
+  { case: "oomRetryAfterOom", expected: "oomRetry() cannot be combined with OOM fallbacks" },
+  { case: "oomAfterOomRetry", expected: "oomRetry() cannot be combined with OOM fallbacks" },
+  { case: "oomRetryGpu", expected: "oomRetry() cannot be used on an exec that requests a GPU" },
+  {
+    case: "gpuAfterOomRetry",
+    expected: "oomRetry() cannot be used on an exec that requests a GPU",
+  },
+])(
+  "exec fallbacks: oomRetry() misuse is refused ($case)",
+  async ({ case: c, expected }, { helper, expect, signal: testCancel }) => {
+    const result = await helper.renderTemplate(false, "exec.fallback.verify", ["out"], (tx) => ({
+      case: json(tx, c),
+    }));
+    const error = await result
+      .computeOutput("out", (a) => a?.getDataAsString())
+      .awaitStableValue(testCancel)
+      .catch((e: Error) => e);
+    expect(error).toBeInstanceOf(Error);
     expect((error as Error).message).toContain(expected);
   },
 );

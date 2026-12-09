@@ -1,7 +1,9 @@
 /**
  * Fallback trees that verify() refuses (exec fallbacks, AC2.4); run() fails before any render.
  *
- * inputs.case: string - "cycle" | "missingFile" | "extraFile" | "extraStream" | "processor"
+ * inputs.case: string - "cycle" | "missingFile" | "extraFile" | "extraStream" | "processor";
+ *        oomRetry() misuse, refused when called or at run(): "oomRetryAfterOom",
+ *        "oomAfterOomRetry", "oomRetryGpu", "gpuAfterOomRetry"
  */
 
 self := import("@platforma-sdk/workflow-tengo:tpl")
@@ -38,6 +40,17 @@ self.body(func(inputs) {
 	} else if inputs.case == "processor" {
 		root.processWorkdir("p", procTpl, { mode: "a" })
 		root.fallbacks({ OOM: base().processWorkdir("p", procTpl, { mode: "b" }) })
+	} else if inputs.case == "oomRetryAfterOom" {
+		root.fallbacks({ OOM: base() }).oomRetry()
+		ll.panic("not refused when called")
+	} else if inputs.case == "oomAfterOomRetry" {
+		root.oomRetry().fallbacks({ OOM: base() })
+		ll.panic("not refused when called")
+	} else if inputs.case == "oomRetryGpu" {
+		root.gpuMemory("1GiB").oomRetry()
+		ll.panic("not refused when called")
+	} else if inputs.case == "gpuAfterOomRetry" {
+		root.oomRetry().gpuMemory("1GiB")
 	} else {
 		ll.panic("unknown case %q", inputs.case)
 	}

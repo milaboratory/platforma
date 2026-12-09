@@ -1,5 +1,16 @@
 # @platforma-sdk/test
 
+## 1.98.3
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.14.3
+- @milaboratories/computable@2.9.10
+- @milaboratories/pl-client@3.28.5
+- @milaboratories/pl-tree@1.18.16
+- @milaboratories/test-helpers@1.2.8
+- @platforma-sdk/model@1.98.0
+
 ## 1.98.2
 
 ### Patch Changes
