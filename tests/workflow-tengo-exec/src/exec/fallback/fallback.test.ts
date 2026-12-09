@@ -4,6 +4,7 @@
 import { Pl } from "@milaboratories/pl-middle-layer";
 import { tplTest } from "@platforma-sdk/test";
 import { randomUUID } from "node:crypto";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 
 type Attempt = {
   attempt: number;
@@ -22,18 +23,20 @@ const ON_K8S = process.env.PL_TEST_K8S === "1";
 // Whether the backend has WorkdirSave v3. Without it an exec without fallbacks runs on the
 // RunCommand v2 path: its error has no attempt history, and its outputs fail as before.
 type Helper = Parameters<Parameters<typeof tplTest>[1]>[0]["helper"];
-const hasWorkdirSaveV3 = async (helper: Helper) =>
+const hasWorkdirSaveV3 = async (helper: Helper, testCancel: AbortSignal) =>
   (await helper
     .renderTemplate(false, "exec.fallback.capability", ["workdirSaveV3"], () => ({}))
     .then((r) =>
-      r.computeOutput("workdirSaveV3", (a) => a?.getDataAsJson<boolean>()).awaitStableValue(),
+      r
+        .computeOutput("workdirSaveV3", (a) => a?.getDataAsJson<boolean>())
+        .awaitStableValue(testCancel),
     )) === true;
 
 // forceSaveV1: a backend with RunCommand v3 but without WorkdirSave v3 (the _forceWorkdirSaveV1
 // seam): fallbacks work the same, the success path saves with WorkdirSave v1.
 tplTest.concurrent.for([{ forceSaveV1: false }, { forceSaveV1: true }])(
   "AC2.1 exec fallbacks: an exit-code handler runs, getAttempts() lists root then the handler (forceSaveV1: $forceSaveV1)",
-  async ({ forceSaveV1 }, { helper, expect }) => {
+  async ({ forceSaveV1 }, { helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.exit_code",
@@ -45,24 +48,26 @@ tplTest.concurrent.for([{ forceSaveV1: false }, { forceSaveV1: true }])(
       }),
     );
 
-    const out = await result.computeOutput("out", (a) => a?.getDataAsString()).awaitStableValue();
+    const out = await result
+      .computeOutput("out", (a) => a?.getDataAsString())
+      .awaitStableValue(testCancel);
     expect(out).toBe("ok\n");
 
     const attempts = await result
       .computeOutput("attempts", (a) => a?.getDataAsJson<Attempt[]>())
-      .awaitStableValue();
+      .awaitStableValue(testCancel);
     expect(attempts).toEqual([
       { attempt: 0, plan: "root", result: "fail", reason: "SoftwareError", exitCode: 2 },
       { attempt: 1, plan: "ok", result: "success", exitCode: 0 },
     ]);
   },
-  120_000,
+  24 * TEST_TIMEOUT,
 );
 
 // messageMatch end to end: the root exits 1, its output matches, the handler runs
 tplTest.concurrent(
   "exec fallbacks: a messageMatch handler runs on the matching output",
-  async ({ helper, expect, skip }) => {
+  async ({ helper, expect, skip, testCancel }) => {
     if (ON_K8S) return skip("the Kubernetes log tail carries no process output");
     const result = await helper.renderTemplate(
       false,
@@ -74,18 +79,18 @@ tplTest.concurrent(
         policy: json(tx, "messageMatch"),
       }),
     );
-    expect(await result.computeOutput("out", (a) => a?.getDataAsString()).awaitStableValue()).toBe(
-      "ok\n",
-    );
+    expect(
+      await result.computeOutput("out", (a) => a?.getDataAsString()).awaitStableValue(testCancel),
+    ).toBe("ok\n");
     const attempts = await result
       .computeOutput("attempts", (a) => a?.getDataAsJson<Attempt[]>())
-      .awaitStableValue();
+      .awaitStableValue(testCancel);
     expect(attempts?.map((a) => [a.plan, a.result, a.exitCode])).toEqual([
       ["root", "fail", 1],
       ["ok", "success", 0],
     ]);
   },
-  120_000,
+  24 * TEST_TIMEOUT,
 );
 
 // A backend without RunCommand v3 (the seam stands in for it) sees no failure: a GPU plan gives
@@ -97,7 +102,7 @@ tplTest.concurrent.for([
   { policy: "gpu", plan: "cpuMore" },
 ])(
   "exec fallbacks: without RunCommand v3 the biggest OOM plan runs ($policy -> $plan)",
-  async ({ policy, plan }, { helper, expect }) => {
+  async ({ policy, plan }, { helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.old_backend",
@@ -108,37 +113,39 @@ tplTest.concurrent.for([
       }),
     );
 
-    const out = await result.computeOutput("out", (a) => a?.getDataAsString()).awaitStableValue();
+    const out = await result
+      .computeOutput("out", (a) => a?.getDataAsString())
+      .awaitStableValue(testCancel);
     expect(out).toBe(`${plan}\n`);
 
     const attempts = await result
       .computeOutput("attempts", (a) => a?.getDataAsJson<Attempt[]>())
-      .awaitStableValue();
+      .awaitStableValue(testCancel);
     expect(attempts).toEqual([{ attempt: 0, plan, result: "success" }]);
   },
-  120_000,
+  24 * TEST_TIMEOUT,
 );
 
 // .oomRetry() on a backend without RunCommand v3: its last, biggest copy runs in place of the root
 tplTest.concurrent(
   "exec fallbacks: oomRetry() without RunCommand v3 runs its biggest retry",
-  async ({ helper, expect }) => {
+  async ({ helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.old_backend",
       ["out", "attempts"],
       (tx) => ({ nonce: json(tx, randomUUID()), policy: json(tx, "oomRetry") }),
     );
-    expect(await result.computeOutput("out", (a) => a?.getDataAsString()).awaitStableValue()).toBe(
-      "root\n",
-    );
+    expect(
+      await result.computeOutput("out", (a) => a?.getDataAsString()).awaitStableValue(testCancel),
+    ).toBe("root\n");
     expect(
       await result
         .computeOutput("attempts", (a) => a?.getDataAsJson<Attempt[]>())
-        .awaitStableValue(),
+        .awaitStableValue(testCancel),
     ).toEqual([{ attempt: 0, plan: "oomRetry2", result: "success" }]);
   },
-  120_000,
+  24 * TEST_TIMEOUT,
 );
 
 // The SoftwareError handlers .oomRetry() adds for out-of-memory errors a program reports itself
@@ -165,7 +172,7 @@ tplTest.concurrent.for<{ case: string; policy: unknown }>([
   },
 ])(
   "exec fallbacks: oomRetry() plans its handlers ($case)",
-  async ({ case: c, policy }, { helper, expect, skip }) => {
+  async ({ case: c, policy }, { helper, expect, skip, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.oom_retry_plan",
@@ -174,20 +181,22 @@ tplTest.concurrent.for<{ case: string; policy: unknown }>([
     );
     const v3 = await result
       .computeOutput("v3", (a) => a?.getDataAsJson<boolean>())
-      .awaitStableValue();
+      .awaitStableValue(testCancel);
     if (!v3) return skip("the light queue has no RunCommand v3");
     expect(
-      await result.computeOutput("policy", (a) => a?.getDataAsJson<unknown>()).awaitStableValue(),
+      await result
+        .computeOutput("policy", (a) => a?.getDataAsJson<unknown>())
+        .awaitStableValue(testCancel),
     ).toEqual(policy);
   },
-  120_000,
+  24 * TEST_TIMEOUT,
 );
 
 // .oomRetry() end to end on a memory error the program reports: the root exits 2 with "Not enough
 // memory" on stderr, the retry with twice the RAM succeeds
 tplTest.concurrent(
   "exec fallbacks: oomRetry() retries a reported memory error with more RAM",
-  async ({ helper, expect, skip }) => {
+  async ({ helper, expect, skip, testCancel }) => {
     if (ON_K8S) return skip("the Kubernetes log tail is unverified for stderr output");
     const result = await helper.renderTemplate(
       false,
@@ -195,17 +204,19 @@ tplTest.concurrent(
       ["out", "attempts"],
       (tx) => ({ nonce: json(tx, randomUUID()) }),
     );
-    const out = await result.computeOutput("out", (a) => a?.getDataAsString()).awaitStableValue();
+    const out = await result
+      .computeOutput("out", (a) => a?.getDataAsString())
+      .awaitStableValue(testCancel);
     expect(Number(out)).toBeGreaterThanOrEqual(100_000_000);
     const attempts = await result
       .computeOutput("attempts", (a) => a?.getDataAsJson<Attempt[]>())
-      .awaitStableValue();
+      .awaitStableValue(testCancel);
     expect(attempts?.map((a) => [a.plan, a.result, a.reason, a.exitCode])).toEqual([
       ["root", "fail", "SoftwareError", 2],
       ["oomRetry1", "success", undefined, 0],
     ]);
   },
-  120_000,
+  24 * TEST_TIMEOUT,
 );
 
 // A backend with RunCommand v3 that does not report OOM (the seam stands in for it): an OOM would
@@ -247,7 +258,7 @@ tplTest.concurrent.for<{ policy: string; out?: string; attempts: Attempt[] }>([
   },
 ])(
   "exec fallbacks: without the OOM fail reason the biggest OOM plan runs ($policy)",
-  async ({ policy, attempts, out: expectedOut }, { helper, expect }) => {
+  async ({ policy, attempts, out: expectedOut }, { helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.oom_not_reported",
@@ -258,23 +269,25 @@ tplTest.concurrent.for<{ policy: string; out?: string; attempts: Attempt[] }>([
       }),
     );
 
-    const out = await result.computeOutput("out", (a) => a?.getDataAsString()).awaitStableValue();
+    const out = await result
+      .computeOutput("out", (a) => a?.getDataAsString())
+      .awaitStableValue(testCancel);
     expect(out).toBe(`${expectedOut ?? attempts[attempts.length - 1].plan}\n`);
 
     expect(
       await result
         .computeOutput("attempts", (a) => a?.getDataAsJson<Attempt[]>())
-        .awaitStableValue(),
+        .awaitStableValue(testCancel),
     ).toEqual(attempts);
   },
-  120_000,
+  24 * TEST_TIMEOUT,
 );
 
 // A handler in a queue without RunCommand v3 (the seam stands in for it): the exec runs without
 // fallbacks, with a notice, instead of failing to render (spec §5)
 tplTest.concurrent(
   "exec fallbacks: a handler without RunCommand v3 drops the fallbacks, the run stays",
-  async ({ helper, expect }) => {
+  async ({ helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(false, "exec.fallback.exit_code", ["out"], (tx) => ({
       rootExit: json(tx, "2"),
       nonce: json(tx, randomUUID()),
@@ -282,21 +295,21 @@ tplTest.concurrent(
     }));
     const error = await result
       .computeOutput("out", (a) => a?.getDataAsString())
-      .awaitStableValue()
+      .awaitStableValue(testCancel)
       .catch((e: Error) => e);
     expect(error).toBeInstanceOf(Error);
     expect((error as Error).message).toContain("Exited with code 2.");
-    if (await hasWorkdirSaveV3(helper))
+    if (await hasWorkdirSaveV3(helper, testCancel))
       expect((error as Error).message).toContain(
         "#0 root fail SoftwareError (exit 2) → no fallback for this failure",
       );
   },
-  120_000,
+  24 * TEST_TIMEOUT,
 );
 
 tplTest.concurrent(
   "AC2.2 exec fallbacks: nothing applies, the error is today's message plus the history",
-  async ({ helper, expect }) => {
+  async ({ helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(false, "exec.fallback.exit_code", ["out"], (tx) => ({
       rootExit: json(tx, "1"),
       nonce: json(tx, randomUUID()),
@@ -304,7 +317,7 @@ tplTest.concurrent(
 
     const error = await result
       .computeOutput("out", (a) => a?.getDataAsString())
-      .awaitStableValue()
+      .awaitStableValue(testCancel)
       .catch((e: Error) => e);
     expect(error).toBeInstanceOf(Error);
     const msg = (error as Error).message;
@@ -315,12 +328,12 @@ tplTest.concurrent(
     expect(msg).toMatch(/Attempts \(1, backend cap \d+\):/);
     expect(msg).toContain("#0 root fail SoftwareError (exit 1) → no fallback for this failure");
   },
-  120_000,
+  24 * TEST_TIMEOUT,
 );
 
 tplTest.concurrent(
   "AC2.5 exec fallbacks: two jobs sharing a handler keep separate histories",
-  async ({ helper, expect }) => {
+  async ({ helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.two_jobs",
@@ -331,25 +344,25 @@ tplTest.concurrent(
     for (const job of ["A", "B"] as const) {
       const out = await result
         .computeOutput(`out${job}`, (a) => a?.getDataAsString())
-        .awaitStableValue();
+        .awaitStableValue(testCancel);
       expect(out).toBe("ok\n");
       const attempts = await result
         .computeOutput(`attempts${job}`, (a) => a?.getDataAsJson<Attempt[]>())
-        .awaitStableValue();
+        .awaitStableValue(testCancel);
       expect(attempts?.map((a) => [a.attempt, a.plan, a.result])).toEqual([
         [0, "root", "fail"],
         [1, "ok", "success"],
       ]);
     }
   },
-  120_000,
+  24 * TEST_TIMEOUT,
 );
 
 // The local backend has no GPU execution: a GPU request finishes as GPUMissed with
 // backendHasGPU false, the outcome a k8s runner reports after its schedule timeout.
 tplTest.concurrent(
   "exec fallbacks: a GPUMissed handler runs the CPU plan",
-  async ({ helper, expect }) => {
+  async ({ helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.gpu_missed",
@@ -359,17 +372,19 @@ tplTest.concurrent(
       }),
     );
 
-    const out = await result.computeOutput("out", (a) => a?.getDataAsString()).awaitStableValue();
+    const out = await result
+      .computeOutput("out", (a) => a?.getDataAsString())
+      .awaitStableValue(testCancel);
     expect(out).toBe("cpu\n");
     const attempts = await result
       .computeOutput("attempts", (a) => a?.getDataAsJson<Attempt[]>())
-      .awaitStableValue();
+      .awaitStableValue(testCancel);
     expect(attempts).toEqual([
       { attempt: 0, plan: "root", result: "fail", reason: "GPUMissed" },
       { attempt: 1, plan: "cpuOnly", result: "success", exitCode: 0 },
     ]);
   },
-  120_000,
+  24 * TEST_TIMEOUT,
 );
 
 tplTest.concurrent.for([
@@ -380,13 +395,13 @@ tplTest.concurrent.for([
   { case: "processor", expected: 'root → OOM[0]: processWorkdir: "p" differs from the root' },
 ])(
   "AC2.4 exec fallbacks: verify() refuses an invalid tree ($case)",
-  async ({ case: c, expected }, { helper, expect }) => {
+  async ({ case: c, expected }, { helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(false, "exec.fallback.verify", ["out"], (tx) => ({
       case: json(tx, c),
     }));
     const error = await result
       .computeOutput("out", (a) => a?.getDataAsString())
-      .awaitStableValue()
+      .awaitStableValue(testCancel)
       .catch((e: Error) => e);
     expect(error).toBeInstanceOf(Error);
     expect((error as Error).message).toContain("exec.builder: invalid fallbacks:");
@@ -406,13 +421,13 @@ tplTest.concurrent.for([
   },
 ])(
   "exec fallbacks: oomRetry() misuse is refused ($case)",
-  async ({ case: c, expected }, { helper, expect }) => {
+  async ({ case: c, expected }, { helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(false, "exec.fallback.verify", ["out"], (tx) => ({
       case: json(tx, c),
     }));
     const error = await result
       .computeOutput("out", (a) => a?.getDataAsString())
-      .awaitStableValue()
+      .awaitStableValue(testCancel)
       .catch((e: Error) => e);
     expect(error).toBeInstanceOf(Error);
     expect((error as Error).message).toContain(expected);
@@ -423,7 +438,7 @@ tplTest.concurrent.for([
 // and ends at the cap; a backend with a cap of 4 or more skips it.
 tplTest.concurrent(
   "AC2.3 exec fallbacks: a chain longer than the backend's attempt cap ends at the cap",
-  async ({ helper, expect, skip }) => {
+  async ({ helper, expect, skip, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.cap_chain",
@@ -434,19 +449,19 @@ tplTest.concurrent(
     );
     const out = await result
       .computeOutput("out", (a) => a?.getDataAsString())
-      .awaitStableValue()
+      .awaitStableValue(testCancel)
       .catch((e: Error) => e);
     if (!(out instanceof Error)) return skip("the backend allows 4 attempts or more");
     const cap = Number(/backend cap (\d+)\)/.exec(out.message)?.[1]);
     expect(out.message).toContain(`Attempts (${cap}, backend cap ${cap}):`);
     expect(out.message).toMatch(/→ backend attempt limit reached/);
   },
-  180_000,
+  36 * TEST_TIMEOUT,
 );
 
 tplTest.concurrent(
   "exec with a file named workdir saves it as before",
-  async ({ helper, expect }) => {
+  async ({ helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.workdir_file",
@@ -455,12 +470,12 @@ tplTest.concurrent(
         nonce: json(tx, randomUUID()),
       }),
     );
-    expect(await result.computeOutput("out", (a) => a?.getDataAsString()).awaitStableValue()).toBe(
-      "named\n",
-    );
+    expect(
+      await result.computeOutput("out", (a) => a?.getDataAsString()).awaitStableValue(testCancel),
+    ).toBe("named\n");
   },
   // two execs: on Kubernetes each one is a pod to schedule
-  120_000,
+  24 * TEST_TIMEOUT,
 );
 
 // Review 2 M1, review 3 T1/T2: a saved file the software never wrote. It is that file's error,
@@ -477,9 +492,9 @@ const partialSaveCases = [
 ];
 tplTest.concurrent.for(partialSaveCases)(
   "exec: a saved file never written (v2: $forceV2, file set: $withFileSet)",
-  async ({ forceV2, withFileSet }, { helper, expect }) => {
+  async ({ forceV2, withFileSet }, { helper, expect, testCancel }) => {
     const ok =
-      forceV2 || !(await hasWorkdirSaveV3(helper))
+      forceV2 || !(await hasWorkdirSaveV3(helper, testCancel))
         ? ["stdout", "attempts", ...(withFileSet ? ["set"] : [])]
         : [];
     const nonce = randomUUID();
@@ -505,7 +520,7 @@ tplTest.concurrent.for(partialSaveCases)(
         );
         const out = await result
           .computeOutput("out", (a) => a?.resourceType.name)
-          .awaitStableValue()
+          .awaitStableValue(testCancel)
           .then(
             () => "ok",
             (e: Error) => e,
@@ -519,13 +534,13 @@ tplTest.concurrent.for(partialSaveCases)(
       }
     }
   },
-  300_000,
+  60 * TEST_TIMEOUT,
 );
 
 // Review 2, m4: a file set matching a file named workdir, the key WorkdirSave v3 reserves
 tplTest.concurrent(
   "exec: a file set with a file named workdir is saved",
-  async ({ helper, expect }) => {
+  async ({ helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.workdir_file",
@@ -534,28 +549,28 @@ tplTest.concurrent(
         nonce: json(tx, randomUUID()),
       }),
     );
-    expect(await result.computeOutput("out", (a) => a?.getDataAsString()).awaitStableValue()).toBe(
-      "named\n",
-    );
+    expect(
+      await result.computeOutput("out", (a) => a?.getDataAsString()).awaitStableValue(testCancel),
+    ).toBe("named\n");
     const set = await result
       .computeOutput("set", (a) => ({
         fields: a?.listInputFields().sort(),
         workdir: a?.traverse("workdir")?.resourceType.name,
         other: a?.traverse("a.txt")?.resourceType.name,
       }))
-      .awaitStableValue();
+      .awaitStableValue(testCancel);
     expect(set?.fields).toEqual(["a.txt", "workdir"]);
     expect(set?.workdir).toMatch(/^Blob/);
     expect(set?.other).toMatch(/^Blob/);
   },
-  120_000,
+  24 * TEST_TIMEOUT,
 );
 
 // Review 3, T6: nested handlers succeeding two levels deep. Plan keys are per policy, so entries
 // without names repeat SoftwareError[0] at every level; the attempt index tells them apart.
 tplTest.concurrent(
   "exec fallbacks: nested handlers, the deepest succeeds",
-  async ({ helper, expect }) => {
+  async ({ helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.cap_chain",
@@ -565,25 +580,25 @@ tplTest.concurrent(
         unnamed: json(tx, true),
       }),
     );
-    expect(await result.computeOutput("out", (a) => a?.getDataAsString()).awaitStableValue()).toBe(
-      "h2\n",
-    );
+    expect(
+      await result.computeOutput("out", (a) => a?.getDataAsString()).awaitStableValue(testCancel),
+    ).toBe("h2\n");
     const attempts = await result
       .computeOutput("attempts", (a) => a?.getDataAsJson<Attempt[]>())
-      .awaitStableValue();
+      .awaitStableValue(testCancel);
     expect(attempts?.map((a) => [a.attempt, a.plan, a.result])).toEqual([
       [0, "root", "fail"],
       [1, "SoftwareError[0]", "fail"],
       [2, "SoftwareError[0]", "success"],
     ]);
   },
-  180_000,
+  36 * TEST_TIMEOUT,
 );
 
 // Review 4, m2: getAttempts() follows the save, also without WorkdirSave v3
 tplTest.concurrent.for([{ forceSaveV1: false }, { forceSaveV1: true }])(
   "exec: a failed save fails getAttempts() too (forceSaveV1: $forceSaveV1)",
-  async ({ forceSaveV1 }, { helper, expect }) => {
+  async ({ forceSaveV1 }, { helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(false, "exec.fallback.misc", ["out"], (tx) => ({
       case: json(tx, "failedSave"),
       nonce: json(tx, randomUUID()),
@@ -591,18 +606,18 @@ tplTest.concurrent.for([{ forceSaveV1: false }, { forceSaveV1: true }])(
     }));
     const out = await result
       .computeOutput("out", (a) => a?.getDataAsString())
-      .awaitStableValue()
+      .awaitStableValue(testCancel)
       .catch((e: Error) => e);
     expect(out).toBeInstanceOf(Error);
     expect((out as Error).message).toContain("the processor failed on purpose");
   },
-  120_000,
+  24 * TEST_TIMEOUT,
 );
 
 // Review 4, m6: saveFileSetContent() saves the set under its name
 tplTest.concurrent(
   "exec: saveFileSetContent saves the matching files' contents",
-  async ({ helper, expect }) => {
+  async ({ helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(false, "exec.fallback.misc", ["out"], (tx) => ({
       case: json(tx, "fileSetContent"),
       nonce: json(tx, randomUUID()),
@@ -613,7 +628,7 @@ tplTest.concurrent(
         a: a?.traverse("a.txt")?.getDataAsString(),
         b: a?.traverse("b.txt")?.getDataAsString(),
       }))
-      .awaitStableValue();
+      .awaitStableValue(testCancel);
     expect(set).toEqual({ fields: ["a.txt", "b.txt"], a: "a\n", b: "b\n" });
   },
 );
@@ -621,13 +636,15 @@ tplTest.concurrent(
 // Review 4: a handler whose RAM is a resource formula, evaluated by the router for the handler
 tplTest.concurrent(
   "exec fallbacks: a handler with a resource formula gets its RAM",
-  async ({ helper, expect }) => {
+  async ({ helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(false, "exec.fallback.misc", ["out"], (tx) => ({
       case: json(tx, "formulaHandler"),
       nonce: json(tx, randomUUID()),
     }));
-    const out = await result.computeOutput("out", (a) => a?.getDataAsString()).awaitStableValue();
+    const out = await result
+      .computeOutput("out", (a) => a?.getDataAsString())
+      .awaitStableValue(testCancel);
     expect(Number(out?.trim())).toBe(96 * 1024 * 1024);
   },
-  120_000,
+  24 * TEST_TIMEOUT,
 );

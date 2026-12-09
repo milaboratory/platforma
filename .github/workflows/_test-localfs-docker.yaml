@@ -116,6 +116,8 @@ jobs:
           PL_TEST_USE_DOCKER: "true"
           # Each command with an image pulls it before it runs.
           LONG_TEST_TIMEOUT: "300000"
+          # The base test budget, 4x the local 5000: the first run of a software pulls its image.
+          PL_TEST_TIMEOUT: "20000"
           DOCKER_BUILD_SUMMARY: "false"
           # The docker runner reads in-repo software as images, as the k8s runner does in `_test-k8s-s3.yaml`.
           PL_PKG_DEV: local

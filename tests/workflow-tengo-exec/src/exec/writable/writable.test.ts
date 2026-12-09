@@ -1,6 +1,7 @@
 import { Pl } from "@milaboratories/pl-middle-layer";
 import { tplTest } from "@platforma-sdk/test";
 import dedent from "dedent";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 
 const tsv = dedent`
   a	b
@@ -27,7 +28,7 @@ tplTest.concurrent.for([
   { mode: "add" as const, writable: false },
 ])(
   "exec.builder.$mode { writable: $writable } — pt overwrites input.tsv",
-  async ({ mode, writable }, { helper, pl, expect, skip }) => {
+  async ({ mode, writable }, { helper, pl, expect, skip, testCancel }) => {
     if (!pl.supportsWritableWorkdirFiles) {
       skip(
         `backend ${pl.serverInfo.coreVersion} predates workdir fill perm honoring (pl #1830); needs >3.5.0`,
@@ -46,7 +47,7 @@ tplTest.concurrent.for([
     );
 
     const out = result.computeOutput("result", (a) => a?.getDataAsString());
-    const settled = await out.awaitStableValue().catch((e: Error) => e);
+    const settled = await out.awaitStableValue(testCancel).catch((e: Error) => e);
 
     if (writable) {
       // RW: backend lands data.tsv as 0o600, pt opens for write, no error.
@@ -73,5 +74,5 @@ tplTest.concurrent.for([
   // run to completion, twice over in 'add' mode. The budget is set above that so a slow
   // run reports whatever the command actually did; at 15s, and then at 60s, every such
   // case came back as a bare timeout and hid its own error.
-  300_000,
+  60 * TEST_TIMEOUT,
 );

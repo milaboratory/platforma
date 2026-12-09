@@ -2,9 +2,9 @@ import { Annotation, Pl, stringifyJson } from "@milaboratories/pl-middle-layer";
 import { awaitStableState, getFileContent, tplTest } from "@platforma-sdk/test";
 import { vi } from "vitest";
 import dedent from "dedent";
-import { LONG_TEST_TIMEOUT } from "@milaboratories/test-helpers";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 
-vi.setConfig({ testTimeout: LONG_TEST_TIMEOUT });
+vi.setConfig({ testTimeout: 15 * TEST_TIMEOUT });
 
 // Primary data: 3 rows, 1 axis (id) + 1 value column (score)
 const primaryCsv = dedent`
@@ -83,6 +83,7 @@ async function runEphemeralBuilder(
   helper: Parameters<Parameters<typeof tplTest>[1]>[0]["helper"],
   driverKit: Parameters<Parameters<typeof tplTest>[1]>[0]["driverKit"],
   spec: Record<string, unknown>,
+  testCancel: AbortSignal,
 ): Promise<string> {
   const result = await helper.renderTemplate(false, "pframes.table-builder", ["result"], (tx) => {
     const args: Record<string, ReturnType<typeof tx.createValue>> = {};
@@ -91,17 +92,22 @@ async function runEphemeralBuilder(
     }
     return args;
   });
-  return getFileContent(result, "result", driverKit);
+  return getFileContent(result, "result", driverKit, testCancel);
 }
 
 tplTest.concurrent(
   "tableBuilder: build produces TSV with correct rows",
-  async ({ helper, expect, driverKit }) => {
-    const content = await runEphemeralBuilder(helper, driverKit, {
-      format: "tsv",
-      imports: { main: { csv: primaryCsv, spec: primarySpec } },
-      primaries: [{ name: "main", sourceImport: "main" }],
-    });
+  async ({ helper, expect, driverKit, testCancel }) => {
+    const content = await runEphemeralBuilder(
+      helper,
+      driverKit,
+      {
+        format: "tsv",
+        imports: { main: { csv: primaryCsv, spec: primarySpec } },
+        primaries: [{ name: "main", sourceImport: "main" }],
+      },
+      testCancel,
+    );
     const lines = content.trim().split("\n");
 
     // Exact header (axis label + value column label, derived from pl7.app/label).
@@ -113,15 +119,20 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "tableBuilder: inner-join with filter reduces key space",
-  async ({ helper, expect, driverKit }) => {
-    const content = await runEphemeralBuilder(helper, driverKit, {
-      format: "tsv",
-      imports: {
-        main: { csv: primaryCsv, spec: primarySpec },
-        subset: { csv: filterCsv, spec: filterSpec },
+  async ({ helper, expect, driverKit, testCancel }) => {
+    const content = await runEphemeralBuilder(
+      helper,
+      driverKit,
+      {
+        format: "tsv",
+        imports: {
+          main: { csv: primaryCsv, spec: primarySpec },
+          subset: { csv: filterCsv, spec: filterSpec },
+        },
+        primaries: [{ name: "main", sourceImport: "main", filterImport: "subset" }],
       },
-      primaries: [{ name: "main", sourceImport: "main", filterImport: "subset" }],
-    });
+      testCancel,
+    );
     const lines = content.trim().split("\n");
 
     // Filter is a subset column — output drops rows missing from it (B filtered).
@@ -176,19 +187,24 @@ const ySpec = specWithLong("yVal", "pl7.app/y", "Y");
 
 tplTest.concurrent(
   "tableBuilder: multi-primary inner join keeps only shared keys",
-  async ({ helper, expect, driverKit }) => {
-    const content = await runEphemeralBuilder(helper, driverKit, {
-      format: "tsv",
-      imports: {
-        x: { csv: xCsv, spec: xSpec },
-        y: { csv: yCsv, spec: ySpec },
+  async ({ helper, expect, driverKit, testCancel }) => {
+    const content = await runEphemeralBuilder(
+      helper,
+      driverKit,
+      {
+        format: "tsv",
+        imports: {
+          x: { csv: xCsv, spec: xSpec },
+          y: { csv: yCsv, spec: ySpec },
+        },
+        primaries: [
+          { name: "x", sourceImport: "x" },
+          { name: "y", sourceImport: "y" },
+        ],
+        joinMode: "inner",
       },
-      primaries: [
-        { name: "x", sourceImport: "x" },
-        { name: "y", sourceImport: "y" },
-      ],
-      joinMode: "inner",
-    });
+      testCancel,
+    );
     const lines = content.trim().split("\n");
 
     expect(lines[0]).toBe("ID\tX\tY");
@@ -198,19 +214,24 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "tableBuilder: multi-primary full join keeps the union of keys",
-  async ({ helper, expect, driverKit }) => {
-    const content = await runEphemeralBuilder(helper, driverKit, {
-      format: "tsv",
-      imports: {
-        x: { csv: xCsv, spec: xSpec },
-        y: { csv: yCsv, spec: ySpec },
+  async ({ helper, expect, driverKit, testCancel }) => {
+    const content = await runEphemeralBuilder(
+      helper,
+      driverKit,
+      {
+        format: "tsv",
+        imports: {
+          x: { csv: xCsv, spec: xSpec },
+          y: { csv: yCsv, spec: ySpec },
+        },
+        primaries: [
+          { name: "x", sourceImport: "x" },
+          { name: "y", sourceImport: "y" },
+        ],
+        joinMode: "full",
       },
-      primaries: [
-        { name: "x", sourceImport: "x" },
-        { name: "y", sourceImport: "y" },
-      ],
-      joinMode: "full",
-    });
+      testCancel,
+    );
     const lines = content.trim().split("\n");
 
     // Union: A (in both), B (only in x), C (only in y). Missing → empty cell.
@@ -240,12 +261,17 @@ const filteredPrimaryWithColumn = {
 
 tplTest.concurrent(
   "tableBuilder: setColumnJoin('left') keeps added columns to the filtered keys",
-  async ({ helper, expect, driverKit }) => {
-    const content = await runEphemeralBuilder(helper, driverKit, {
-      ...filteredPrimaryWithColumn,
-      columns: [{ mode: "single", sourceImport: "extra" }],
-      columnJoin: "left",
-    });
+  async ({ helper, expect, driverKit, testCancel }) => {
+    const content = await runEphemeralBuilder(
+      helper,
+      driverKit,
+      {
+        ...filteredPrimaryWithColumn,
+        columns: [{ mode: "single", sourceImport: "extra" }],
+        columnJoin: "left",
+      },
+      testCancel,
+    );
     const lines = content.trim().split("\n");
 
     expect(lines[0]).toBe("ID\tScore\tExtra");
@@ -255,11 +281,16 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "tableBuilder: by default (full) added columns bring back filtered-out keys",
-  async ({ helper, expect, driverKit }) => {
-    const content = await runEphemeralBuilder(helper, driverKit, {
-      ...filteredPrimaryWithColumn,
-      columns: [{ mode: "single", sourceImport: "extra" }],
-    });
+  async ({ helper, expect, driverKit, testCancel }) => {
+    const content = await runEphemeralBuilder(
+      helper,
+      driverKit,
+      {
+        ...filteredPrimaryWithColumn,
+        columns: [{ mode: "single", sourceImport: "extra" }],
+      },
+      testCancel,
+    );
     const lines = content.trim().split("\n");
 
     // B comes back from the added column, with no primary value.
@@ -270,12 +301,17 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "tableBuilder: a column's own join overrides setColumnJoin",
-  async ({ helper, expect, driverKit }) => {
-    const content = await runEphemeralBuilder(helper, driverKit, {
-      ...filteredPrimaryWithColumn,
-      columns: [{ mode: "single", sourceImport: "extra", opts: { join: "full" } }],
-      columnJoin: "left",
-    });
+  async ({ helper, expect, driverKit, testCancel }) => {
+    const content = await runEphemeralBuilder(
+      helper,
+      driverKit,
+      {
+        ...filteredPrimaryWithColumn,
+        columns: [{ mode: "single", sourceImport: "extra", opts: { join: "full" } }],
+        columnJoin: "left",
+      },
+      testCancel,
+    );
     const lines = content.trim().split("\n");
 
     expect(lines.slice(1).sort()).toEqual(["A\t10\t100", "B\t\t200", "C\t30\t300"]);
@@ -284,20 +320,25 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "tableBuilder: an inner-joined column keeps only keys it shares with the trunk",
-  async ({ helper, expect, driverKit }) => {
+  async ({ helper, expect, driverKit, testCancel }) => {
     // The inner-joined column has A only; the left-joined one has A,B,C.
-    const content = await runEphemeralBuilder(helper, driverKit, {
-      ...filteredPrimaryWithColumn,
-      imports: {
-        ...filteredPrimaryWithColumn.imports,
-        onlyA: { csv: "id,onlyA\nA,5", spec: specWithLong("onlyA", "pl7.app/onlyA", "OnlyA") },
+    const content = await runEphemeralBuilder(
+      helper,
+      driverKit,
+      {
+        ...filteredPrimaryWithColumn,
+        imports: {
+          ...filteredPrimaryWithColumn.imports,
+          onlyA: { csv: "id,onlyA\nA,5", spec: specWithLong("onlyA", "pl7.app/onlyA", "OnlyA") },
+        },
+        columns: [
+          { mode: "single", sourceImport: "extra" },
+          { mode: "single", sourceImport: "onlyA", opts: { join: "inner" } },
+        ],
+        columnJoin: "left",
       },
-      columns: [
-        { mode: "single", sourceImport: "extra" },
-        { mode: "single", sourceImport: "onlyA", opts: { join: "inner" } },
-      ],
-      columnJoin: "left",
-    });
+      testCancel,
+    );
     const lines = content.trim().split("\n");
 
     expect(lines.slice(1)).toEqual(["A\t10\t100\t5"]);
@@ -306,27 +347,32 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "tableBuilder: mixed column joins apply inner, then left, then full",
-  async ({ helper, expect, driverKit }) => {
+  async ({ helper, expect, driverKit, testCancel }) => {
     // Trunk after the filter: A, C. Columns, added full first to show that call order
     // does not matter: "extra" (A,B,C) full, "onlyA" (A) inner, "leftAB" (A,B) left.
     // inner keeps A; left fills A; full then brings back B and C with only its own
     // value, so the inner and left cells stay empty on those rows.
-    const content = await runEphemeralBuilder(helper, driverKit, {
-      ...filteredPrimaryWithColumn,
-      imports: {
-        ...filteredPrimaryWithColumn.imports,
-        onlyA: { csv: "id,onlyA\nA,5", spec: specWithLong("onlyA", "pl7.app/onlyA", "OnlyA") },
-        leftAB: {
-          csv: "id,leftAB\nA,7\nB,8",
-          spec: specWithLong("leftAB", "pl7.app/leftAB", "LeftAB"),
+    const content = await runEphemeralBuilder(
+      helper,
+      driverKit,
+      {
+        ...filteredPrimaryWithColumn,
+        imports: {
+          ...filteredPrimaryWithColumn.imports,
+          onlyA: { csv: "id,onlyA\nA,5", spec: specWithLong("onlyA", "pl7.app/onlyA", "OnlyA") },
+          leftAB: {
+            csv: "id,leftAB\nA,7\nB,8",
+            spec: specWithLong("leftAB", "pl7.app/leftAB", "LeftAB"),
+          },
         },
+        columns: [
+          { mode: "single", sourceImport: "extra", opts: { join: "full" } },
+          { mode: "single", sourceImport: "onlyA", opts: { join: "inner" } },
+          { mode: "single", sourceImport: "leftAB", opts: { join: "left" } },
+        ],
       },
-      columns: [
-        { mode: "single", sourceImport: "extra", opts: { join: "full" } },
-        { mode: "single", sourceImport: "onlyA", opts: { join: "inner" } },
-        { mode: "single", sourceImport: "leftAB", opts: { join: "left" } },
-      ],
-    });
+      testCancel,
+    );
     // Strip only trailing newlines: trim() would also drop the last row's empty trailing cells.
     const [header, ...rows] = content.replace(/\n+$/, "").split("\n");
     const columns = header.split("\t");
@@ -351,18 +397,23 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "tableBuilder: without a filter, added columns are full-joined by default",
-  async ({ helper, expect, driverKit }) => {
+  async ({ helper, expect, driverKit, testCancel }) => {
     // Primary x has A,B; the added column y has A,C. The default full join keeps
     // the union, as before setColumnJoin existed.
-    const content = await runEphemeralBuilder(helper, driverKit, {
-      format: "tsv",
-      imports: {
-        x: { csv: xCsv, spec: xSpec },
-        y: { csv: yCsv, spec: ySpec },
+    const content = await runEphemeralBuilder(
+      helper,
+      driverKit,
+      {
+        format: "tsv",
+        imports: {
+          x: { csv: xCsv, spec: xSpec },
+          y: { csv: yCsv, spec: ySpec },
+        },
+        primaries: [{ name: "x", sourceImport: "x" }],
+        columns: [{ mode: "single", sourceImport: "y" }],
       },
-      primaries: [{ name: "x", sourceImport: "x" }],
-      columns: [{ mode: "single", sourceImport: "y" }],
-    });
+      testCancel,
+    );
     const lines = content.trim().split("\n");
 
     expect(lines[0]).toBe("ID\tX\tY");
@@ -429,22 +480,27 @@ const parentSpec = {
 
 tplTest.concurrent(
   "tableBuilder: with setColumnJoin('left'), a column reached through a linker adds no keys",
-  async ({ helper, expect, driverKit }) => {
-    const content = await runEphemeralBuilder(helper, driverKit, {
-      format: "tsv",
-      imports: {
-        main: { csv: primaryCsv, spec: primarySpec },
-        subset: { csv: filterCsv, spec: filterSpec },
-        linker: { csv: linkerCsv, spec: linkerSpec },
-        parent: { csv: parentCsv, spec: parentSpec },
+  async ({ helper, expect, driverKit, testCancel }) => {
+    const content = await runEphemeralBuilder(
+      helper,
+      driverKit,
+      {
+        format: "tsv",
+        imports: {
+          main: { csv: primaryCsv, spec: primarySpec },
+          subset: { csv: filterCsv, spec: filterSpec },
+          linker: { csv: linkerCsv, spec: linkerSpec },
+          parent: { csv: parentCsv, spec: parentSpec },
+        },
+        primaries: [{ name: "main", sourceImport: "main", filterImport: "subset" }],
+        columns: [
+          { mode: "single", sourceImport: "linker" },
+          { mode: "single", sourceImport: "parent" },
+        ],
+        columnJoin: "left",
       },
-      primaries: [{ name: "main", sourceImport: "main", filterImport: "subset" }],
-      columns: [
-        { mode: "single", sourceImport: "linker" },
-        { mode: "single", sourceImport: "parent" },
-      ],
-      columnJoin: "left",
-    });
+      testCancel,
+    );
     const [header, ...rows] = content.trim().split("\n");
     const columns = header.split("\t");
     const id = columns.indexOf("ID");
@@ -534,6 +590,7 @@ async function runQuerySpecConsumer(
   producerBlockId: string,
   consumerBlockId: string,
   consumerArgs: Record<string, unknown>,
+  testCancel: AbortSignal,
 ): Promise<string> {
   const producer = await helper.renderWorkflow(
     "pframes.table-builder-multi-producer",
@@ -541,7 +598,7 @@ async function runQuerySpecConsumer(
     { csv: multiMatchCsv, spec: multiMatchSpec },
     { blockId: producerBlockId },
   );
-  const ctx = await awaitStableState(producer.context(), LONG_TEST_TIMEOUT);
+  const ctx = await awaitStableState(producer.context(), testCancel);
 
   const consumer = await helper.renderWorkflow(
     "pframes.table-builder-multi-consumer",
@@ -550,12 +607,12 @@ async function runQuerySpecConsumer(
     { parent: ctx, blockId: consumerBlockId },
   );
 
-  return getFileContent(consumer, "tableFile", driverKit);
+  return getFileContent(consumer, "tableFile", driverKit, testCancel);
 }
 
 tplTest.concurrent(
   "tableBuilder: addColumns with query spec expands to all matching columns",
-  async ({ helper, expect, driverKit }) => {
+  async ({ helper, expect, driverKit, testCancel }) => {
     const content = await runQuerySpecConsumer(
       helper,
       driverKit,
@@ -572,6 +629,7 @@ tplTest.concurrent(
           },
         ],
       },
+      testCancel,
     );
     const header = content.trim().split("\n")[0];
 
@@ -590,7 +648,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "tableBuilder: addColumn with single-match query spec brings exactly one enrichment",
-  async ({ helper, expect, driverKit }) => {
+  async ({ helper, expect, driverKit, testCancel }) => {
     // Spec R11: addColumn 'Expects exactly one match'. Query targets exactly
     // one column by exact name, so bquery's expectSingle is satisfied.
     const content = await runQuerySpecConsumer(
@@ -609,6 +667,7 @@ tplTest.concurrent(
           },
         ],
       },
+      testCancel,
     );
     const header = content.trim().split("\n")[0];
 
@@ -624,7 +683,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "tableBuilder: addColumns with zero-match query spec adds no enrichment",
-  async ({ helper, expect, driverKit }) => {
+  async ({ helper, expect, driverKit, testCancel }) => {
     // Spec R11: addColumns 'Returns empty set on zero matches (no error)'.
     const content = await runQuerySpecConsumer(
       helper,
@@ -642,6 +701,7 @@ tplTest.concurrent(
           },
         ],
       },
+      testCancel,
     );
     const lines = content.trim().split("\n");
 
@@ -653,7 +713,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "tableBuilder: an enrichment column given by a column id resolves by its address",
-  async ({ helper, expect, driverKit }) => {
+  async ({ helper, expect, driverKit, testCancel }) => {
     const content = await runQuerySpecConsumer(
       helper,
       driverKit,
@@ -670,6 +730,7 @@ tplTest.concurrent(
           },
         ],
       },
+      testCancel,
     );
     expect(content.trim().split("\n")[0].split("\t")).toContain("Score");
   },

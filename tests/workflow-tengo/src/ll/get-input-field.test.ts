@@ -14,7 +14,7 @@ tplTest.concurrent.for([
   { isEph: false, name: "pure field" },
 ])(
   "should resolve future field with default value: field exists ($name)",
-  async ({ isEph }, { helper, expect }) => {
+  async ({ isEph }, { helper, expect, testCancel }) => {
     // Create a sample resource with fields
     const result = await helper.renderTemplate(true, "ll.test-get-field", ["result"], (tx) => {
       const resourceWithField = tx.createStruct(resourceType("std/map", "1"));
@@ -40,7 +40,7 @@ tplTest.concurrent.for([
 
     // Check that we get the actual field value when it exists
     const fieldResult = result.computeOutput("result", (a) => a?.getDataAsJson());
-    expect(await fieldResult.awaitStableValue()).toBe("value-exists");
+    expect(await fieldResult.awaitStableValue(testCancel)).toBe("value-exists");
   },
 );
 
@@ -49,7 +49,7 @@ tplTest.concurrent.for([
   { isEph: false, name: "pure field" },
 ])(
   "should resolve future field with default value: field does not exist ($name)",
-  async ({ isEph }, { helper, expect }) => {
+  async ({ isEph }, { helper, expect, testCancel }) => {
     // Create a sample resource without the target field
     const result = await helper.renderTemplate(true, "ll.test-get-field", ["result"], (tx) => {
       const resourceWithoutField = tx.createStruct(resourceType("std/map", "1"));
@@ -75,7 +75,7 @@ tplTest.concurrent.for([
 
     // Check that we get the default value when field doesn't exist
     const fieldResult = result.computeOutput("result", (a) => a?.getDataAsJson());
-    expect(await fieldResult.awaitStableValue()).toBe("default-value");
+    expect(await fieldResult.awaitStableValue(testCancel)).toBe("default-value");
   },
 );
 
@@ -84,7 +84,7 @@ tplTest.concurrent.for([
   { isEph: false, name: "pure field" },
 ])(
   "should resolve future field with default value: field does not exist & default appears later ($name)",
-  async ({ isEph }, { helper, pl, expect }) => {
+  async ({ isEph }, { helper, pl, expect, testCancel }) => {
     // Create a sample resource without the target field
     let defaultValueField: FieldId | undefined = undefined;
     const result = await helper.renderTemplate(
@@ -134,7 +134,7 @@ tplTest.concurrent.for([
 
     // Check that we get the default value when field doesn't exist
     const fieldResult = result.computeOutput("result", (a) => a?.getDataAsJson());
-    expect(await fieldResult.awaitStableValue()).toBe("default-value");
+    expect(await fieldResult.awaitStableValue(testCancel)).toBe("default-value");
   },
 );
 
@@ -143,7 +143,7 @@ tplTest.concurrent.for([
   { isEph: false, name: "pure field" },
 ])(
   "should resolve future field with default value: when target resource appears later ($name)",
-  async ({ isEph }, { helper, pl, expect }) => {
+  async ({ isEph }, { helper, pl, expect, testCancel }) => {
     // Create a holder for the resource that will appear later
     let resourceHolderField: FieldId | undefined = undefined;
     const result = await helper.renderTemplate(
@@ -192,7 +192,7 @@ tplTest.concurrent.for([
 
     // Check that we get the field value from the resource that appeared later
     const fieldResult = result.computeOutput("result", (a) => a?.getDataAsJson());
-    expect(await fieldResult.awaitStableValue()).toBe("delayed-resource-value");
+    expect(await fieldResult.awaitStableValue(testCancel)).toBe("delayed-resource-value");
   },
 );
 
@@ -201,7 +201,7 @@ tplTest.concurrent.for([
   { isEph: false, name: "pure field" },
 ])(
   "should resolve future field with default value: when target resource appears later with delayed locking and field creation ($name)",
-  async ({ isEph }, { helper, pl, expect }) => {
+  async ({ isEph }, { helper, pl, expect, testCancel }) => {
     // Create a holder for the resource that will appear later
     let resourceHolderField: FieldId | undefined = undefined;
     const result = await helper.renderTemplate(
@@ -249,7 +249,7 @@ tplTest.concurrent.for([
 
     // Check that we get the field value from the resource that appeared later
     const fieldResult = result.computeOutput("result", (a) => a?.getDataAsJson());
-    expect(await fieldResult.awaitStableValue()).toBe("delayed-resource-value");
+    expect(await fieldResult.awaitStableValue(testCancel)).toBe("delayed-resource-value");
   },
 );
 
@@ -258,7 +258,7 @@ tplTest.concurrent.for([
   { isEph: false, name: "pure field" },
 ])(
   "should resolve future field with default value: field does not exist & target resource appears later with delayed locking and field creation ($name)",
-  async ({ isEph }, { helper, pl, expect }) => {
+  async ({ isEph }, { helper, pl, expect, testCancel }) => {
     // Create a holder for the resource that will appear later
     let resourceHolderField: FieldId | undefined = undefined;
     const result = await helper.renderTemplate(
@@ -323,6 +323,6 @@ tplTest.concurrent.for([
 
     // Check that we get the field value from the resource that appeared later
     const fieldResult = result.computeOutput("result", (a) => a?.getDataAsJson());
-    expect(await fieldResult.awaitStableValue()).toBe("default-value");
+    expect(await fieldResult.awaitStableValue(testCancel)).toBe("default-value");
   },
 );

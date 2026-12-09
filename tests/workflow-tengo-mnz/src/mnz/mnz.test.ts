@@ -1,6 +1,7 @@
 import type { PlTransaction } from "@milaboratories/pl-middle-layer";
 import { Pl } from "@milaboratories/pl-middle-layer";
 import { tplTest } from "@platforma-sdk/test";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 
 /** The test should:
  * - run monetization with a fake product key
@@ -8,7 +9,7 @@ import { tplTest } from "@platforma-sdk/test";
  * - returns jwt token */
 tplTest.concurrent(
   "should run monetization and return jwt token as env",
-  async ({ helper, expect }) => {
+  async ({ helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "mnz.monetization_on_hello_world",
@@ -18,7 +19,7 @@ tplTest.concurrent(
 
     const token = await result
       .computeOutput("token", (out) => out?.getDataAsString())
-      .awaitStableValue();
+      .awaitStableValue(testCancel);
 
     expect(token.split("\n")).toHaveLength(1);
 
@@ -27,10 +28,10 @@ tplTest.concurrent(
   },
 );
 
-// Flaky on the k8s backend: it times out at 15s on all three tries, while the other test of this file passes.
+// Flaky on the k8s backend: it timed out at 15s on all three tries, while the other test of this file passed.
 tplTest.concurrent.skip(
   "should run dry-run monetization and return info with remaining runs",
-  async ({ helper, expect }) => {
+  async ({ helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "mnz.monetization_dry_run",
@@ -42,7 +43,7 @@ tplTest.concurrent.skip(
 
     const info = await result
       .computeOutput("info", (out) => out?.getDataAsJson<unknown>())
-      .awaitStableValue();
+      .awaitStableValue(testCancel);
 
     // faked response from mnz-client
     expect(info).toMatchObject({
@@ -67,4 +68,5 @@ tplTest.concurrent.skip(
       },
     });
   },
+  12 * TEST_TIMEOUT,
 );

@@ -16,6 +16,7 @@
   "devDependencies": {
     "@milaboratories/build-configs": "workspace:*",
     "@milaboratories/pl-middle-layer": "workspace:*",
+    "@milaboratories/test-helpers": "workspace:*",
     "@milaboratories/ts-builder": "workspace:*",
     "@milaboratories/ts-configs": "workspace:*",
     "@platforma-sdk/tengo-builder": "workspace:*",

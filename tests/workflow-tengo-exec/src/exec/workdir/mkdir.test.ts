@@ -1,4 +1,5 @@
 import { tplTest } from "@platforma-sdk/test";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 
 /**
  * MILAB-6460: exec/workdir builder mkDir must create real nested directories,
@@ -9,12 +10,12 @@ import { tplTest } from "@platforma-sdk/test";
  */
 tplTest.concurrent(
   "exec.builder.mkDir creates real nested directories (MILAB-6460)",
-  async ({ helper, expect }) => {
+  async ({ helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(false, "exec.workdir.mkdir", ["dirs"], () => ({}));
 
     const listing = await result
       .computeOutput("dirs", (a) => a?.getDataAsString())
-      .awaitStableValue();
+      .awaitStableValue(testCancel);
 
     expect(listing).toBeTypeOf("string");
 
@@ -38,5 +39,5 @@ tplTest.concurrent(
   // A Kubernetes deploy runs the command as its own Job, and a pod scheduled plus an
   // image pulled costs far more than the 15s default. At that budget the case came back
   // as a bare timeout and hid whatever the command actually printed.
-  300_000,
+  60 * TEST_TIMEOUT,
 );

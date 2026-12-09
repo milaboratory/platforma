@@ -3,13 +3,13 @@ import type { TestRenderResults } from "@platforma-sdk/test";
 import { awaitStableState, tplTest } from "@platforma-sdk/test";
 import { Templates } from "../../dist";
 import { deepClone } from "@milaboratories/helpers";
-import { getLongTestTimeout } from "@milaboratories/test-helpers";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 import { assert, vi } from "vitest";
 import type { PlTreeNodeAccessor } from "@milaboratories/pl-tree";
 import type { ComputableCtx } from "@milaboratories/computable";
 import dedent from "dedent";
 
-const TIMEOUT = getLongTestTimeout(60_000);
+const TIMEOUT = 15 * TEST_TIMEOUT;
 
 vi.setConfig({
   testTimeout: TIMEOUT,
@@ -140,7 +140,11 @@ const expectedColMeta = (superLen: number, partLen: number, storageFormat: strin
   };
 };
 
-const getColMeta = async (result: TestRenderResults<string>, colName: string, timeout = TIMEOUT) =>
+const getColMeta = async (
+  result: TestRenderResults<string>,
+  colName: string,
+  testCancel: AbortSignal,
+) =>
   await awaitStableState(
     result.computeOutput("pf", (pf: PlTreeNodeAccessor | undefined, ctx: ComputableCtx) => {
       const r = pf?.traverse(colName + ".data");
@@ -154,7 +158,7 @@ const getColMeta = async (result: TestRenderResults<string>, colName: string, ti
         fields: r.listInputFields(),
       };
     }),
-    timeout,
+    testCancel,
   );
 
 tplTest.concurrent.for([
@@ -175,7 +179,7 @@ tplTest.concurrent.for([
   // Also, because of tests execution nature in CI (when we several parallel test threads each creating large resource tree)
   // it shares Platforma Backend performance with other massive parallel tests, making overall test time large even when actual
   // execution takes 1-2 seconds at most.
-  async ({ partitionKeyLength, storageFormat }, { helper, expect, driverKit }) => {
+  async ({ partitionKeyLength, storageFormat }, { helper, expect, driverKit, testCancel }) => {
     const spec = deepClone(baseSpec);
     spec.partitionKeyLength = partitionKeyLength;
     spec.storageFormat = storageFormat;
@@ -189,7 +193,7 @@ tplTest.concurrent.for([
     const cols = (
       await awaitStableState(
         result.computeOutput("pf", (pf) => pf?.listInputFields()),
-        TIMEOUT,
+        testCancel,
       )
     )?.sort();
 
@@ -198,7 +202,7 @@ tplTest.concurrent.for([
 
     await Promise.all(
       ["col1", "col2"].map(async (colName) => {
-        const col = await getColMeta(result, colName);
+        const col = await getColMeta(result, colName, testCancel);
         assert(col);
 
         expect(col.type).toEqual(`PColumnData/${spec.storageFormat}Partitioned`);
@@ -216,7 +220,7 @@ tplTest.concurrent.for([
               }
               return driverKit.blobDriver.getOnDemandBlob(r.persist(), ctx).handle;
             }),
-            TIMEOUT,
+            testCancel,
           );
 
           const data = JSON.parse(
@@ -313,7 +317,10 @@ tplTest.concurrent.for([
   { superPartitionKeyLength: 1, partitionKeyLength: 1, storageFormat: "Parquet" },
 ])(
   "should read super-partitioned p-frame from csv files map- superPartitionKeyLength: $superPartitionKeyLength partitionKeyLength: $partitionKeyLength $storageFormat",
-  async ({ superPartitionKeyLength, partitionKeyLength, storageFormat }, { helper, expect }) => {
+  async (
+    { superPartitionKeyLength, partitionKeyLength, storageFormat },
+    { helper, expect, testCancel },
+  ) => {
     const supKeys = superPartitionKeys(superPartitionKeyLength).sort();
     const spec = deepClone(baseSpec);
     spec.partitionKeyLength = partitionKeyLength;
@@ -357,7 +364,7 @@ tplTest.concurrent.for([
               fields: r.listInputFields(),
             };
           }),
-          TIMEOUT,
+          testCancel,
         );
         assert(col);
 
@@ -388,7 +395,7 @@ tplTest.concurrent.for([
                     fields: r.listInputFields(),
                   };
                 }),
-                TIMEOUT,
+                testCancel,
               );
               assert(inner);
 
@@ -469,7 +476,10 @@ tplTest.concurrent.for([
   { superPartitionKeyLength: 1, partitionKeyLength: 1, storageFormat: "Parquet" },
 ])(
   "[in workflow] should read super-partitioned p-frame from csv files map- superPartitionKeyLength: $superPartitionKeyLength partitionKeyLength: $partitionKeyLength $storageFormat",
-  async ({ superPartitionKeyLength, partitionKeyLength, storageFormat }, { helper, expect }) => {
+  async (
+    { superPartitionKeyLength, partitionKeyLength, storageFormat },
+    { helper, expect, testCancel },
+  ) => {
     const supKeys = superPartitionKeys(superPartitionKeyLength).sort();
     const spec = deepClone(baseSpec);
     spec.partitionKeyLength = partitionKeyLength;
@@ -500,7 +510,7 @@ tplTest.concurrent.for([
               fields: r.listInputFields(),
             };
           }),
-          TIMEOUT,
+          testCancel,
         );
         assert(col);
 
@@ -528,7 +538,7 @@ tplTest.concurrent.for([
                     fields: r.listInputFields(),
                   };
                 }),
-                TIMEOUT,
+                testCancel,
               );
               assert(inner);
 

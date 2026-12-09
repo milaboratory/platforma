@@ -1,6 +1,6 @@
 import type { PUniversalColumnSpec } from "@milaboratories/pl-middle-layer";
 import { eTplTest } from "./extended_tpl_test";
-import { getLongTestTimeout } from "@milaboratories/test-helpers";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 import { vi } from "vitest";
 import {
   createJsonData,
@@ -13,7 +13,7 @@ import {
   xsvSettings,
 } from "./proc_batch_common";
 
-vi.setConfig({ testTimeout: getLongTestTimeout(60_000) });
+vi.setConfig({ testTimeout: 15 * TEST_TIMEOUT });
 
 const secondaryScoreSpec: PUniversalColumnSpec = {
   kind: "PColumn",
@@ -33,27 +33,34 @@ const xsvSettingsWithSecondary = {
 
 eTplTest.concurrent(
   "batch mode: primary + secondary column via `columns` field (outer-join)",
-  async ({ helper, expect, stHelper }) => {
+  async ({ helper, expect, stHelper, testCancel }) => {
     // Secondary only covers k1 and k3; k2 is absent from the secondary input.
-    const theResult = await runBatch(helper, stHelper, (tx) => ({
-      params: jsonParams(tx, {
-        primaryEntries: [
-          { spec: singleAxisSpec, dataInputName: "primaryData", header: "heavyChain" },
-        ],
-        secondaryEntries: [
-          { spec: secondaryScoreSpec, dataInputName: "secondaryData", header: "score" },
-        ],
-        primaryJoin: "full",
-        outputs: [{ type: "Xsv", name: "tsv", xsvType: "tsv", settings: xsvSettingsWithSecondary }],
-        batch: { size: 10, keyColumns: ["key"], format: "tsv", passContent: true },
+    const theResult = await runBatch(
+      helper,
+      stHelper,
+      (tx) => ({
+        params: jsonParams(tx, {
+          primaryEntries: [
+            { spec: singleAxisSpec, dataInputName: "primaryData", header: "heavyChain" },
+          ],
+          secondaryEntries: [
+            { spec: secondaryScoreSpec, dataInputName: "secondaryData", header: "score" },
+          ],
+          primaryJoin: "full",
+          outputs: [
+            { type: "Xsv", name: "tsv", xsvType: "tsv", settings: xsvSettingsWithSecondary },
+          ],
+          batch: { size: 10, keyColumns: ["key"], format: "tsv", passContent: true },
+        }),
+        primaryData: createJsonData(tx, 1, {
+          '["k1"]': "EVQL",
+          '["k2"]': "QVQL",
+          '["k3"]': "DIQM",
+        }),
+        secondaryData: createJsonData(tx, 1, { '["k1"]': 0.3, '["k3"]': 0.5 }),
       }),
-      primaryData: createJsonData(tx, 1, {
-        '["k1"]': "EVQL",
-        '["k2"]': "QVQL",
-        '["k3"]': "DIQM",
-      }),
-      secondaryData: createJsonData(tx, 1, { '["k1"]': 0.3, '["k3"]': 0.5 }),
-    }));
+      testCancel,
+    );
 
     expect(theResult.resourceType.name).toEqual("PFrame");
 
@@ -78,7 +85,7 @@ eTplTest.concurrent(
 // present with correct keys across batches.
 eTplTest.concurrent(
   "batch mode: ResourceMap output — multiple batches merged into flat map",
-  async ({ helper, expect, stHelper }) => {
+  async ({ helper, expect, stHelper, testCancel }) => {
     // 7 records spanning 3 batches of size 3 (last batch holds 1 record).
     const records: Record<string, string> = {};
     const expectedKeys: string[] = [];
@@ -88,25 +95,30 @@ eTplTest.concurrent(
       expectedKeys.push(k);
     }
 
-    const rm = await runBatch(helper, stHelper, (tx) => ({
-      params: jsonParams(tx, {
-        bodyMode: "resourceMap",
-        primaryEntries: [{ spec: singleAxisSpec, dataInputName: "data1", header: "heavyChain" }],
-        primaryJoin: "full",
-        outputs: [
-          {
-            // Body template emits output named "resMap"; name must match (or
-            // use `path` to remap). keyLength=0 on the spec axesSpec matches
-            // what the body-side builder declares (keyLength=1 for the batch key).
-            type: "ResourceMap",
-            name: "resMap",
-            spec: { valueType: "File", name: "pl7.app/batch-test/row", axesSpec: [] },
-          },
-        ],
-        batch: { size: 3, keyColumns: ["key"], format: "tsv", passContent: true },
+    const rm = await runBatch(
+      helper,
+      stHelper,
+      (tx) => ({
+        params: jsonParams(tx, {
+          bodyMode: "resourceMap",
+          primaryEntries: [{ spec: singleAxisSpec, dataInputName: "data1", header: "heavyChain" }],
+          primaryJoin: "full",
+          outputs: [
+            {
+              // Body template emits output named "resMap"; name must match (or
+              // use `path` to remap). keyLength=0 on the spec axesSpec matches
+              // what the body-side builder declares (keyLength=1 for the batch key).
+              type: "ResourceMap",
+              name: "resMap",
+              spec: { valueType: "File", name: "pl7.app/batch-test/row", axesSpec: [] },
+            },
+          ],
+          batch: { size: 3, keyColumns: ["key"], format: "tsv", passContent: true },
+        }),
+        data1: createJsonData(tx, 1, records),
       }),
-      data1: createJsonData(tx, 1, records),
-    }));
+      testCancel,
+    );
 
     expect(rm.resourceType.name).toEqual("PColumnData/ResourceMap");
     const partitionKeys = Object.keys(rm.inputs);
@@ -122,21 +134,26 @@ eTplTest.concurrent(
 // __value__ arrived as a JsonObject content string (the old broken behavior).
 eTplTest.concurrent(
   "batch mode: passContent=false passes a Blob file reference",
-  async ({ helper, expect, stHelper }) => {
-    const theResult = await runBatch(helper, stHelper, (tx) => ({
-      params: jsonParams(tx, {
-        primaryEntries: [{ spec: singleAxisSpec, dataInputName: "data1", header: "heavyChain" }],
-        primaryJoin: "full",
-        outputs: [{ type: "Xsv", name: "tsv", xsvType: "tsv", settings: xsvSettings }],
-        batch: { size: 2, keyColumns: ["key"], format: "tsv", passContent: false },
+  async ({ helper, expect, stHelper, testCancel }) => {
+    const theResult = await runBatch(
+      helper,
+      stHelper,
+      (tx) => ({
+        params: jsonParams(tx, {
+          primaryEntries: [{ spec: singleAxisSpec, dataInputName: "data1", header: "heavyChain" }],
+          primaryJoin: "full",
+          outputs: [{ type: "Xsv", name: "tsv", xsvType: "tsv", settings: xsvSettings }],
+          batch: { size: 2, keyColumns: ["key"], format: "tsv", passContent: false },
+        }),
+        data1: createJsonData(tx, 1, {
+          '["k1"]': "EVQL",
+          '["k2"]': "QVQL",
+          '["k3"]': "DIQM",
+          '["k4"]': "EIVL",
+        }),
       }),
-      data1: createJsonData(tx, 1, {
-        '["k1"]': "EVQL",
-        '["k2"]': "QVQL",
-        '["k3"]': "DIQM",
-        '["k4"]': "EIVL",
-      }),
-    }));
+      testCancel,
+    );
 
     expect(theResult.resourceType.name).toEqual("PFrame");
     const hcContent = readJsonPartition(theResult.inputs["tsv.heavyChain.data"]);
@@ -154,7 +171,7 @@ eTplTest.concurrent(
 // passContent=true, so the combination must be rejected.
 eTplTest.concurrent(
   "batch mode: parquet format with passContent=true is rejected",
-  async ({ helper, expect, stHelper }) => {
+  async ({ helper, expect, stHelper, testCancel }) => {
     await expectPanic(
       helper,
       stHelper,
@@ -169,6 +186,7 @@ eTplTest.concurrent(
         data1: createJsonData(tx, 1, { '["k1"]': "EVQL", '["k2"]': "QVQL" }),
       }),
       /passContent=true is not applicable to batch\.format="parquet"/,
+      testCancel,
     );
   },
 );
@@ -189,29 +207,34 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "batch mode: ResourceMap super-partitioned keyLength includes batch key",
-  async ({ helper, expect, stHelper }) => {
+  async ({ helper, expect, stHelper, testCancel }) => {
     const recs: Record<string, string> = {};
     for (const sample of ["A", "B"]) {
       for (let i = 0; i < 3; i++) {
         recs[`["${sample}","k${i}"]`] = `${sample}${i}`;
       }
     }
-    const rm = await runBatch(helper, stHelper, (tx) => ({
-      params: jsonParams(tx, {
-        bodyMode: "resourceMap",
-        primaryEntries: [{ spec: twoAxisSpec, dataInputName: "data", header: "heavyChain" }],
-        primaryJoin: "full",
-        outputs: [
-          {
-            type: "ResourceMap",
-            name: "resMap",
-            spec: { valueType: "File", name: "pl7.app/batch-test/row", axesSpec: [] },
-          },
-        ],
-        batch: { size: 2, keyColumns: ["key"], format: "tsv", passContent: true },
+    const rm = await runBatch(
+      helper,
+      stHelper,
+      (tx) => ({
+        params: jsonParams(tx, {
+          bodyMode: "resourceMap",
+          primaryEntries: [{ spec: twoAxisSpec, dataInputName: "data", header: "heavyChain" }],
+          primaryJoin: "full",
+          outputs: [
+            {
+              type: "ResourceMap",
+              name: "resMap",
+              spec: { valueType: "File", name: "pl7.app/batch-test/row", axesSpec: [] },
+            },
+          ],
+          batch: { size: 2, keyColumns: ["key"], format: "tsv", passContent: true },
+        }),
+        data: createJsonData(tx, 2, recs),
       }),
-      data: createJsonData(tx, 2, recs),
-    }));
+      testCancel,
+    );
 
     expect(rm.resourceType.name).toEqual("PColumnData/Partitioned/ResourceMap");
     const meta = JSON.parse(rm.data ?? "{}");
@@ -222,23 +245,28 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "batch mode: ResourceMap empty-input fallback keyLength includes batch key",
-  async ({ helper, expect, stHelper }) => {
-    const rm = await runBatch(helper, stHelper, (tx) => ({
-      params: jsonParams(tx, {
-        bodyMode: "resourceMap",
-        primaryEntries: [{ spec: singleAxisSpec, dataInputName: "data", header: "heavyChain" }],
-        primaryJoin: "full",
-        outputs: [
-          {
-            type: "ResourceMap",
-            name: "resMap",
-            spec: { valueType: "File", name: "pl7.app/batch-test/row", axesSpec: [] },
-          },
-        ],
-        batch: { size: 2, keyColumns: ["key"], format: "tsv", passContent: true },
+  async ({ helper, expect, stHelper, testCancel }) => {
+    const rm = await runBatch(
+      helper,
+      stHelper,
+      (tx) => ({
+        params: jsonParams(tx, {
+          bodyMode: "resourceMap",
+          primaryEntries: [{ spec: singleAxisSpec, dataInputName: "data", header: "heavyChain" }],
+          primaryJoin: "full",
+          outputs: [
+            {
+              type: "ResourceMap",
+              name: "resMap",
+              spec: { valueType: "File", name: "pl7.app/batch-test/row", axesSpec: [] },
+            },
+          ],
+          batch: { size: 2, keyColumns: ["key"], format: "tsv", passContent: true },
+        }),
+        data: createJsonData(tx, 1, {}),
       }),
-      data: createJsonData(tx, 1, {}),
-    }));
+      testCancel,
+    );
 
     expect(rm.resourceType.name).toEqual("PColumnData/ResourceMap");
     const meta = JSON.parse(rm.data ?? "{}");

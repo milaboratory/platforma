@@ -1,50 +1,52 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
-import { getLongTestTimeout } from "@milaboratories/test-helpers";
 import { awaitStableState, tplTest } from "@platforma-sdk/test";
-import { vi } from "vitest";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 
-// The workflows here are small, but on a loaded CI backend (Kubernetes lane) one step can take more
-// than the 5s default of awaitStableState: a 5s wait fails there while the backend still works.
-const TIMEOUT = getLongTestTimeout(60_000);
+tplTest.concurrent(
+  "resolve: should return resolved export",
+  // This timeout is set due to very slow performance of Platforma on large transactions, where thousands of fields and resources are created.
+  // the test itself does almost nothing (concatenates 2 strings) and should pass immediately.
+  // But because of tests execution nature in CI (when we several parallel test threads each creating large resource tree)
+  // it may take long for test to complete.
+  async ({ helper, expect, testCancel }) => {
+    const wf1 = await helper.renderWorkflow("workflow.exports.wf1", false, {
+      a: "a",
+      b: "b",
+    });
 
-vi.setConfig({
-  testTimeout: TIMEOUT,
-});
+    const out1 = wf1.output("concat", (a) => a?.getDataAsJson());
+    expect(await awaitStableState(out1, testCancel)).eq("ab");
 
-tplTest.concurrent("resolve: should return resolved export", async ({ helper, expect }) => {
-  const wf1 = await helper.renderWorkflow("workflow.exports.wf1", false, {
-    a: "a",
-    b: "b",
-  });
+    const exp1 = await awaitStableState(
+      wf1.export("e1.spec", (a) => a?.getDataAsJson()),
+      testCancel,
+    );
 
-  const out1 = wf1.output("concat", (a) => a?.getDataAsJson());
-  expect(await awaitStableState(out1, TIMEOUT)).eq("ab");
+    const ctx = await awaitStableState(wf1.context(), testCancel);
 
-  const exp1 = await awaitStableState(
-    wf1.export("e1.spec", (a) => a?.getDataAsJson()),
-    TIMEOUT,
-  );
+    const wf2 = await helper.renderWorkflow("workflow.exports.wf2", false, {}, { parent: ctx });
 
-  const ctx = await awaitStableState(wf1.context(), TIMEOUT);
+    const query = await awaitStableState(
+      wf2.output("query", (a) => a?.getDataAsJson()),
+      testCancel,
+    );
+    console.dir(query, { depth: 5 });
 
-  const wf2 = await helper.renderWorkflow("workflow.exports.wf2", false, {}, { parent: ctx });
-
-  const query = await awaitStableState(
-    wf2.output("query", (a) => a?.getDataAsJson()),
-    TIMEOUT,
-  );
-  console.dir(query, { depth: 5 });
-
-  const join = await awaitStableState(
-    wf2.output("join", (a) => a?.getDataAsJson()),
-    TIMEOUT,
-  );
-  expect(join).eq("ab");
-});
+    const join = await awaitStableState(
+      wf2.output("join", (a) => a?.getDataAsJson()),
+      testCancel,
+    );
+    expect(join).eq("ab");
+  },
+);
 
 tplTest.concurrent(
   "resolve: should return resolved anchors and anchored columns",
-  async ({ helper, expect }) => {
+  // This timeout is set due to very slow performance of Platforma on large transactions, where thousands of fields and resources are created.
+  // the test itself does almost nothing (concatenates 2 strings) and should pass immediately.
+  // But because of tests execution nature in CI (when we several parallel test threads each creating large resource tree)
+  // it may take long for test to complete.
+  async ({ helper, expect, testCancel }) => {
     const wf1 = await helper.renderWorkflow(
       "workflow.exports.wf1",
       false,
@@ -55,7 +57,7 @@ tplTest.concurrent(
       { blockId: "b1" },
     );
 
-    const ctx = await awaitStableState(wf1.context(), TIMEOUT);
+    const ctx = await awaitStableState(wf1.context(), testCancel);
 
     const wf4 = await helper.renderWorkflow(
       "workflow.exports.wf4",
@@ -66,7 +68,7 @@ tplTest.concurrent(
 
     const anchorSpec = await awaitStableState(
       wf4.output("anchorSpec", (a) => a?.getDataAsJson()),
-      TIMEOUT,
+      testCancel,
     );
     expect(anchorSpec).toMatchObject({
       kind: "PColumn",
@@ -75,7 +77,7 @@ tplTest.concurrent(
 
     const r1 = await awaitStableState(
       wf4.output("r1", (a) => a?.getDataAsJson()),
-      TIMEOUT,
+      testCancel,
     );
     expect(r1).toMatchObject({
       kind: "PColumn",
@@ -84,26 +86,33 @@ tplTest.concurrent(
   },
 );
 
-tplTest.concurrent("should return undefined", async ({ helper, expect }) => {
-  const wf2 = await helper.renderWorkflow("workflow.exports.wf3", false, {});
+tplTest.concurrent(
+  "should return undefined",
+  // This timeout is set due to very slow performance of Platforma on large transactions, where thousands of fields and resources are created.
+  // the test itself does almost nothing and should pass immediately.
+  // But because of tests execution nature in CI (when we several parallel test threads each creating large resource tree)
+  // it may take long for test to complete.
+  async ({ helper, expect, testCancel }) => {
+    const wf2 = await helper.renderWorkflow("workflow.exports.wf3", false, {});
 
-  const str = await awaitStableState(
-    wf2.output("str", (a) => a?.getDataAsJson()),
-    TIMEOUT,
-  );
-  expect(str).toStrictEqual("<undefined>");
-});
+    const str = await awaitStableState(
+      wf2.output("str", (a) => a?.getDataAsJson()),
+      testCancel,
+    );
+    expect(str).toStrictEqual("<undefined>");
+  },
+);
 
 tplTest.concurrent(
   "a V1 bundle gets a column by its serialized value id",
-  async ({ helper, expect }) => {
+  async ({ helper, expect, testCancel }) => {
     const producer = await helper.renderWorkflow(
       "workflow.exports.wf1",
       false,
       { a: "a", b: "b" },
       { blockId: "serialized-producer" },
     );
-    const ctx = await awaitStableState(producer.context(), TIMEOUT);
+    const ctx = await awaitStableState(producer.context(), testCancel);
     const id = JSON.stringify({ __isRef: true, blockId: "serialized-producer", name: "e1" });
     const consumer = await helper.renderWorkflow(
       "workflow.bundle-serialized",
@@ -114,13 +123,13 @@ tplTest.concurrent(
     expect(
       await awaitStableState(
         consumer.output("kind", (a) => a?.getDataAsJson()),
-        TIMEOUT,
+        testCancel,
       ),
     ).eq("Json");
     expect(
       await awaitStableState(
         consumer.output("data", (a) => a?.getDataAsJson()),
-        TIMEOUT,
+        testCancel,
       ),
     ).toStrictEqual(["a", "b"]);
   },
