@@ -3,6 +3,9 @@ import { getTestConfig, plAddressToTestConfig } from "../test/test_config";
 import { UnauthenticatedError, isUnimplementedError } from "./errors";
 import { test, expect } from "vitest";
 
+// The backend is pl 1.45.3, older than the features some tests check.
+const ON_LEGACY_BACKEND = process.env.PL_TEST_LEGACY_BACKEND === "1";
+
 test("ping test", async () => {
   const client = await UnauthenticatedPlClient.build(
     plAddressToTestConfig(getTestConfig().address),
@@ -85,19 +88,25 @@ test.skip("loginMethods and login address two identically-described htpasswd met
   await runMultiMethodCases(`${testConfig.address}${separator}wire-protocol=rest`);
 });
 
-test("beginSSOLogin rejects an id no configured method carries, and reports no SSO configured when unpicked", async () => {
-  const testConfig = getTestConfig();
-  const client = await UnauthenticatedPlClient.build(plAddressToTestConfig(testConfig.address));
+// pl 1.45.3 has no SSO login call, so it does not answer it with "unimplemented".
+test.skipIf(ON_LEGACY_BACKEND)(
+  "beginSSOLogin rejects an id no configured method carries, and reports no SSO configured when unpicked",
+  async () => {
+    const testConfig = getTestConfig();
+    const client = await UnauthenticatedPlClient.build(plAddressToTestConfig(testConfig.address));
 
-  await expect(client.beginSSOLogin("no-such-method")).rejects.toThrow();
+    await expect(client.beginSSOLogin("no-such-method")).rejects.toThrow();
 
-  try {
-    await client.beginSSOLogin();
-    throw new Error("expected beginSSOLogin() to reject on a server with no SSO method configured");
-  } catch (e) {
-    expect(isUnimplementedError(e)).toBe(true);
-  }
-});
+    try {
+      await client.beginSSOLogin();
+      throw new Error(
+        "expected beginSSOLogin() to reject on a server with no SSO method configured",
+      );
+    } catch (e) {
+      expect(isUnimplementedError(e)).toBe(true);
+    }
+  },
+);
 
 test("refresh a given token without a session", async () => {
   const testConfig = getTestConfig();

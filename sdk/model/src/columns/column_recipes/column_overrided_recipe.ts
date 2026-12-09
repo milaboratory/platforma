@@ -197,4 +197,10 @@ export class DataColumnOverriddenRecipe
   getData(): ColumnData {
     return (this.getInner() as DataColumnRecipe).getData();
   }
+
+  /** The data is the inner column's, so its error is too. */
+  hasDataError(): boolean {
+    const inner = this.getInner();
+    return isDataColumn(inner) && inner.hasDataError();
+  }
 }

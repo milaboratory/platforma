@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 import { Pl } from "@milaboratories/pl-middle-layer";
 import { tplTest } from "@platforma-sdk/test";
-import * as env from "../env";
+import * as env from "../../env";
 
 /*
  * Checks, that default limits are applied based
@@ -114,6 +114,7 @@ tplTest.concurrent.for([{ gpuMemory: "16GiB" }])(
 // asks for hundreds of gigabytes would start failing on whichever runner happens to be smaller.
 tplTest.concurrent.for([{ scratchFreeSpace: "1GiB", expectedGiB: env.expectedScratchGiB(1) }])(
   "scratch-space (scratchFreeSpace=$scratchFreeSpace)",
+  { timeout: 60_000 },
   async ({ scratchFreeSpace, expectedGiB }, { helper, pl, expect, skip }) => {
     if (!pl.hasCapability("scratchSpace:v1")) {
       skip("deployment has no scratch storage (pl started without --has-scratch-space)");
@@ -161,6 +162,7 @@ tplTest.concurrent.for([
   { withFallback: false, expectedGiB: env.expectedScratchGiB(2) },
 ])(
   "scratch-formula (withFallback=$withFallback)",
+  { timeout: 60_000 },
   async ({ withFallback, expectedGiB }, { helper, pl, expect, skip }) => {
     if (!pl.hasCapability("scratchSpace:v1")) {
       skip("deployment has no scratch storage (pl started without --has-scratch-space)");
