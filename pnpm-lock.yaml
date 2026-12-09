@@ -4740,6 +4740,9 @@ importers:
       '@milaboratories/pl-middle-layer':
         specifier: workspace:*
         version: link:../../lib/node/pl-middle-layer
+      '@milaboratories/test-helpers':
+        specifier: workspace:*
+        version: link:../../lib/util/test-helpers
       '@milaboratories/ts-builder':
         specifier: workspace:*
         version: link:../../tools/ts-builder

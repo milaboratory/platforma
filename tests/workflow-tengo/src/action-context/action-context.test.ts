@@ -247,19 +247,20 @@ tplTest.concurrent(
       walk(root);
       return states;
     };
-    for (let attempt = 0; ; attempt++) {
-      const states = await reportedStates();
-      const expected = [
-        "exec:WaitingSubmissionGate",
-        "exec:Running",
-        "exec:Completed",
-        "workdir:PopulatingWorkdir",
-        "workdir:CollectingOutputs",
-      ];
+    const expected = [
+      "exec:WaitingSubmissionGate",
+      "exec:Running",
+      "exec:Completed",
+      "workdir:PopulatingWorkdir",
+      "workdir:CollectingOutputs",
+    ];
+    let states: string[] = [];
+    while (!signal.aborted) {
+      states = await reportedStates();
       if (expected.every((s) => states.includes(s))) break;
-      expect(attempt, `states so far: ${states.join(",")}`).toBeLessThan(100);
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
+    expect(states).toEqual(expect.arrayContaining(expected));
   },
 );
 
@@ -291,19 +292,22 @@ tplTest.concurrent(
 
     // 3. The exec transitions land asynchronously after the commits: poll the tree.
     const rootRef = await result.computeOutput("context", (a) => a?.id).awaitStableValue(signal);
-    for (let attempt = 0; ; attempt++) {
+    const expected = ["Running", "Completed"];
+    let states: string[] = [];
+    while (!signal.aborted) {
       const root = await pl.withReadTx("readActionContext", async (tx) =>
         readActionContextNode(tx, rootRef!),
       );
-      const states: string[] = [];
+      const found: string[] = [];
       const walk = (node: ActionContextNode) => {
-        for (const t of transitions(node, "exec")) states.push((t as { state: string }).state);
+        for (const t of transitions(node, "exec")) found.push((t as { state: string }).state);
         node.children.forEach(walk);
       };
       walk(root);
-      if (states.includes("Running") && states.includes("Completed")) break;
-      expect(attempt, `exec states so far: ${states.join(",")}`).toBeLessThan(100);
+      states = found;
+      if (expected.every((s) => states.includes(s))) break;
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
+    expect(states).toEqual(expect.arrayContaining(expected));
   },
 );

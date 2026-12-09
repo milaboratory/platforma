@@ -1,4 +1,5 @@
 import { Pl } from "@milaboratories/pl-middle-layer";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 import { tplTest } from "@platforma-sdk/test";
 import { randomUUID } from "node:crypto";
 import * as env from "../../env";
@@ -71,7 +72,7 @@ const cases = [
 for (const tc of cases) {
   tplTest.concurrent.skipIf(ON_LEGACY_BACKEND && tc.mode.startsWith("fallback"))(
     `custom metric (${tc.mode}): ${tc.desc}`,
-    async ({ helper, expect, driverKit }) => {
+    async ({ helper, expect, driverKit, signal }) => {
       const handle = await fixtureHandle(driverKit);
       const result = await helper.renderTemplate(
         false,
@@ -86,7 +87,7 @@ for (const tc of cases) {
 
       const limits = await result
         .computeOutput("limits", (a) => a?.getDataAsString())
-        .awaitStableValue();
+        .awaitStableValue(signal);
       const [ram, cpu] = limits!.split(",").map(Number);
       // eslint-disable-next-line no-console
       console.log(
@@ -97,16 +98,16 @@ for (const tc of cases) {
 
       const attempts = await result
         .computeOutput("attempts", (a) => a?.getDataAsJson<Attempt[]>())
-        .awaitStableValue();
+        .awaitStableValue(signal);
       expect(attempts?.map((a) => a.plan)).toEqual(tc.plans);
     },
-    180_000,
+    36 * TEST_TIMEOUT,
   );
 }
 
 tplTest.concurrent(
   "custom metric (invalid): a template that writes a negative number fails the job, naming the metric",
-  async ({ helper, expect, driverKit }) => {
+  async ({ helper, expect, driverKit, signal }) => {
     const handle = await fixtureHandle(driverKit);
     await expect(async () => {
       const result = await helper.renderTemplate(
@@ -119,10 +120,10 @@ tplTest.concurrent(
           nonce: json(tx, randomUUID()),
         }),
       );
-      await result.computeOutput("limits", (a) => a?.getDataAsString()).awaitStableValue();
+      await result.computeOutput("limits", (a) => a?.getDataAsString()).awaitStableValue(signal);
     }).rejects.toThrow(/custom metric "lines": the template wrote -1\.5/);
   },
-  180_000,
+  36 * TEST_TIMEOUT,
 );
 
 /**
@@ -133,7 +134,7 @@ tplTest.concurrent(
  */
 tplTest.concurrent(
   "custom metric (cid): metric values and their presence do not change the exec's identity",
-  async ({ helper, expect, driverKit }) => {
+  async ({ helper, expect, driverKit, signal }) => {
     const handle = await fixtureHandle(driverKit);
     const ramOf = async (variant: string, nonce: string) => {
       const result = await helper.renderTemplate(
@@ -148,7 +149,7 @@ tplTest.concurrent(
       );
       const limits = await result
         .computeOutput("limits", (a) => a?.getDataAsString())
-        .awaitStableValue();
+        .awaitStableValue(signal);
       return Number(limits!.split(",")[0]);
     };
 
@@ -167,7 +168,7 @@ tplTest.concurrent(
     // control: on its own, the second variant computes its own value
     expect(twoAlone).toBe(512 * MIB + 2 * FIXTURE_NEWLINES * MIB);
   },
-  300_000,
+  60 * TEST_TIMEOUT,
 );
 
 /**
@@ -176,7 +177,7 @@ tplTest.concurrent(
  */
 tplTest.concurrent(
   "output metric: a job's resources read the saved JSON outputs of an earlier job",
-  async ({ helper, expect }) => {
+  async ({ helper, expect, signal }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.metrics.output_metric",
@@ -185,10 +186,10 @@ tplTest.concurrent(
     );
     const limits = await result
       .computeOutput("limits", (a) => a?.getDataAsString())
-      .awaitStableValue();
+      .awaitStableValue(signal);
     const [ram, cpu] = limits!.split(",").map(Number);
     expect(ram).toBe(587 * MIB);
     expect(cpu).toBe(2);
   },
-  300_000,
+  60 * TEST_TIMEOUT,
 );
