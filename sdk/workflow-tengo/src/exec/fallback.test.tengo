@@ -292,10 +292,28 @@ Test_oomRetry_doublesFormula := func() {
 	test.isEqual(string(8 * 1073741824) + "b", retry._ramRequest())
 }
 
-Test_doubled := func() {
-	test.isEqual(string(4 * 1073741824) + "b", fallback.doubled("2GiB"))
-	test.isEqual("2048b", fallback.doubled(1024))
+Test_scaled := func() {
+	test.isEqual(string(4 * 1073741824) + "b", fallback.scaled("2GiB", 2))
+	test.isEqual("2048b", fallback.scaled(1024, 2))
+	// a decimal keeps 3 places and rounds the bytes up
+	test.isEqual("1536b", fallback.scaled(1024, 1.5))
+	test.isEqual("3b", fallback.scaled(2, 1.25))
 	ast := { op: "metric", metric: "size" }
-	test.isEqual({ op: "times", a: ast, b: { op: "const", value: 2 } }, fallback.doubled(ast))
-	test.isEqual(600, exec.formula.evaluateWith(fallback.doubled(ast), { size: 300 }))
+	test.isEqual({ op: "times", a: ast, b: { op: "const", value: 2 } }, fallback.scaled(ast, 2))
+	test.isEqual(600, exec.formula.evaluateWith(fallback.scaled(ast, 2), { size: 300 }))
+	test.isEqual(450, exec.formula.evaluateWith(fallback.scaled(ast, 1.5), { size: 300 }))
+	test.isEqual(375, exec.formula.evaluateWith(fallback.scaled(ast, 1.25), { size: 300 }))
+}
+
+// .oomRetryMultiplier() replaces the ×2 step, for static and formula requests alike.
+Test_oomRetryMultiplier := func() {
+	r1 := _shell("x").mem("8GiB").oomRetry().oomRetryMultiplier(1.5)._fallbackEntries().OOM[0].builder
+	test.isEqual(string(12 * 1073741824) + "b", r1._ramRequest())
+	r2 := r1._fallbackEntries().OOM[0].builder
+	test.isEqual(string(18 * 1073741824) + "b", r2._ramRequest())
+
+	f := exec.formula
+	tripled := exec.builder().cmd("sh").saveFile("out.tsv").saveStdoutStream().
+		resources({ onCPU: { cpu: 1, ram: f.size().staticFallback("4GiB") } }).oomRetryMultiplier(3).oomRetry(1)
+	test.isEqual(string(12 * 1073741824) + "b", tripled._fallbackEntries().OOM[0].builder._ramRequest())
 }

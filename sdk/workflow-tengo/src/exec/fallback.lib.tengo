@@ -217,18 +217,23 @@ ramBytes := func(v) {
 }
 
 /**
- * Twice a RAM request, for .oomRetry(): a formula AST doubles as a formula, a size as bytes.
+ * A RAM request times x, for .oomRetry(): a formula AST scales as a formula, a size as bytes. A
+ * decimal x keeps 3 places and rounds up, as exec.formula's times() does.
  *
  * @param v: map | int | string - a RAM formula AST, or a request ramBytes() understands
+ * @param x: int | float - the multiplier
  * @return map | string
  */
-doubled := func(v) {
+scaled := func(v, x) {
+	num := is_float(x) ? int(x * 1000 + 0.5) : x
+	den := is_float(x) ? 1000 : 1
 	if is_map(v) {
-		return { op: "times", a: v, b: { op: "const", value: 2 } }
+		t := { op: "times", a: v, b: { op: "const", value: num } }
+		return den == 1 ? t : { op: "dividedBy", a: t, b: { op: "const", value: den } }
 	}
 	bytes := ramBytes(v)
-	ll.assert(!is_undefined(bytes), "exec.builder.oomRetry: cannot double the RAM request %v", v)
-	return string(bytes * 2) + "b"
+	ll.assert(!is_undefined(bytes), "exec.builder.oomRetry: cannot scale the RAM request %v", v)
+	return string((bytes * num + den - 1) / den) + "b"
 }
 
 /**
@@ -455,7 +460,7 @@ export ll.toStrict({
 	flatten: flatten,
 	pick: pick,
 	ramBytes: ramBytes,
-	doubled: doubled,
+	scaled: scaled,
 	biggestOomPlan: biggestOomPlan,
 	composeMessage: composeMessage,
 	historyEntry: historyEntry,
