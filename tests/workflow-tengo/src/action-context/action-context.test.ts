@@ -79,7 +79,12 @@ tplTest.concurrent("block action context tree from templates", async ({ helper, 
   const root = await pl.withReadTx("readActionContext", async (tx) =>
     readActionContextNode(tx, rootRef!),
   );
-  expect(root.baggage).toEqual({ name: "root", "block-id": "block-1", "run-id": "run-1" });
+  expect(root.baggage).toEqual({
+    name: "root",
+    "block-id": "block-1",
+    "run-id": "run-1",
+    "exec-label": "root-lbl",
+  });
   expect(root.children).toHaveLength(1);
 
   const childNode = root.children[0];
@@ -87,6 +92,7 @@ tplTest.concurrent("block action context tree from templates", async ({ helper, 
     name: "@platforma-sdk/workflow-tengo-tests:action-context.child",
     "block-id": "block-1",
     "run-id": "run-1",
+    "exec-label": "root-lbl",
   });
   expect(childNode.children).toHaveLength(1);
 

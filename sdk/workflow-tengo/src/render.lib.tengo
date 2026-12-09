@@ -115,7 +115,7 @@ createUniversal := func(tpl, isEph, inputs, ...opts) {
 		actionContextName = assets.templateName(tpl)
 	}
 	if !is_undefined(actionContextBaggage) {
-		actionContext.createContext(rbuilder.id, actionContextBaggage)
+		actionContext.createContext(rbuilder.id, maps.merge(actionContextBaggage, extraBaggage))
 	} else if actionContextOff {
 		actionContext.sinkhole(rbuilder.id, actionContextName, extraBaggage)
 	} else {

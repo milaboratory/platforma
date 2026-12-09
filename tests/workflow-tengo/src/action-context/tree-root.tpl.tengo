@@ -10,7 +10,10 @@ self.body(func(inputs) {
 	inner := render.createEphemeral(
 		assets.importTemplate(":action-context.tree"),
 		{},
-		{ actionContext: { "name": "root", "block-id": "block-1", "run-id": "run-1" } }
+		{
+			actionContext: { "name": "root", "block-id": "block-1", "run-id": "run-1" },
+			baggage: { "exec-label": "root-lbl" }
+		}
 	)
 
 	return {
