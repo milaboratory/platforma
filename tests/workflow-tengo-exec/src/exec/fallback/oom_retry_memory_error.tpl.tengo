@@ -1,0 +1,34 @@
+/**
+ * An exec with .oomRetry() whose program reports running out of memory itself, as MiXCR does on
+ * a full heap: given less than 100 MB it prints "Not enough memory" to stderr and exits 2, a
+ * SoftwareError. The retry with twice the RAM succeeds and writes the RAM it was given.
+ *
+ * inputs.nonce: string - keeps the pure exec.exec render from deduplicating against earlier runs
+ */
+
+self := import("@platforma-sdk/workflow-tengo:tpl")
+exec := import("@platforma-sdk/workflow-tengo:exec")
+assets := import("@platforma-sdk/workflow-tengo:assets")
+
+self.defineOutputs(["out", "attempts"])
+
+shellSw := assets.importSoftware("@platforma-open/milaboratories.software-test-utils:shell")
+
+self.body(func(inputs) {
+	res := exec.builder().
+		cpu(1).ram("64Mi").
+		software(shellSw).
+		envWithVar("RAM", "{system.ram.bytes}").
+		arg("-c").
+		arg("if [ \"$RAM\" -lt 100000000 ]; then echo \"Not enough memory for run command.\" >&2; exit 2; fi; echo $RAM > out.txt # " + inputs.nonce).
+		inLightQueue().
+		saveFileContent("out.txt").
+		_oomFailReason(true).
+		oomRetry().
+		run()
+
+	return {
+		out: res.getFileContent("out.txt"),
+		attempts: res.getAttempts()
+	}
+})
