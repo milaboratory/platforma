@@ -325,6 +325,13 @@ TestNoRetryKeepsTheDefaults := func() {
 	test.isEqual(4 * GiB, f.fallbackOf(ram))
 }
 
+// A caller that does not pass canRetry gets the no-retry defaults, as before canRetry existed.
+TestCanRetryDefaultsToFalse := func() {
+	ram := sizing.ramFormula({})
+	test.isEqual([4 * GiB, 14 * GiB], [_evalAt(ram, 0), _evalAt(ram, 1 * GiB)])
+	test.isEqual(4 * GiB, f.fallbackOf(ram))
+}
+
 // Values the block gives are used as they are, with retry or without.
 TestGivenFloorSlopeInterceptAreKept := func() {
 	for canRetry in [true, false] {

@@ -157,20 +157,22 @@ assertRamFloor := func(floor) {
  * one that cannot retry keeps the *_NO_RETRY ones, because nothing catches a request that is
  * too small.
  *
- * @param opts: map - each key but canRetry is optional, and undefined gives the default:
+ * @param opts: map - each key is optional, and undefined gives the default:
  *          floor: int - bytes, from .memFloor()
  *          slope: int - GiB of RAM per GiB of input, from .memSlope()
  *          intercept: int - bytes, from .memIntercept()
- *          canRetry: bool - the step retries after an OOM
+ *          canRetry: bool - the step retries after an OOM. Default false: the no-retry
+ *                    defaults, as before canRetry existed
  * @return formula
  */
 ramFormula := func(opts) {
 	ll.assert(is_map(opts), "pt.sizing.ramFormula: expected an options map, got %v", opts)
-	ll.assert(is_bool(opts.canRetry), "pt.sizing.ramFormula: canRetry must be a bool, got %v", opts.canRetry)
+	ll.assert(is_undefined(opts.canRetry) || is_bool(opts.canRetry), "pt.sizing.ramFormula: canRetry must be a bool, got %v", opts.canRetry)
+	canRetry := opts.canRetry == true
 
-	floor := (opts.canRetry ? RAM_FLOOR_GIB : RAM_FLOOR_NO_RETRY_GIB) * units.GiB
-	intercept := (opts.canRetry ? RAM_INTERCEPT_GIB : RAM_INTERCEPT_NO_RETRY_GIB) * units.GiB
-	slope := opts.canRetry ? RAM_SLOPE : RAM_SLOPE_NO_RETRY
+	floor := (canRetry ? RAM_FLOOR_GIB : RAM_FLOOR_NO_RETRY_GIB) * units.GiB
+	intercept := (canRetry ? RAM_INTERCEPT_GIB : RAM_INTERCEPT_NO_RETRY_GIB) * units.GiB
+	slope := canRetry ? RAM_SLOPE : RAM_SLOPE_NO_RETRY
 	floor = is_undefined(opts.floor) ? floor : opts.floor
 	slope = is_undefined(opts.slope) ? slope : opts.slope
 	intercept = is_undefined(opts.intercept) ? intercept : opts.intercept
