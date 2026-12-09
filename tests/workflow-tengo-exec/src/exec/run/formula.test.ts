@@ -105,7 +105,7 @@ const fileCases = [
 for (const tc of fileCases) {
   tplTest.concurrent(
     `formula-${tc.mode}: ${tc.desc}`,
-    async ({ helper, expect, driverKit, signal: testCancel }) => {
+    async ({ helper, expect, driverKit, testCancel }) => {
       const handle = await libraryFileHandle(driverKit);
 
       const result = await helper.renderTemplate(
@@ -163,7 +163,7 @@ const constCases = [
 for (const tc of constCases) {
   tplTest.concurrent(
     `${tc.template}: ${tc.desc}`,
-    async ({ helper, expect, signal: testCancel }) => {
+    async ({ helper, expect, testCancel }) => {
       const result = await helper.renderTemplate(false, tc.template, ["limits"], (_tx) => ({}));
 
       const limits = await result
@@ -220,7 +220,7 @@ const compressedCases = [
 for (const tc of compressedCases) {
   tplTest.concurrent(
     `formula-compressed ${tc.label}: decompressed + line-counted, ram = 512MiB + ${tc.lines}*1024, cpu = 2`,
-    async ({ helper, expect, driverKit, signal: testCancel }) => {
+    async ({ helper, expect, driverKit, testCancel }) => {
       const handle = await libraryFileHandle(driverKit, tc.fixture);
 
       const result = await helper.renderTemplate(false, tc.template, ["limits"], (tx) => ({
@@ -256,7 +256,7 @@ for (const tc of compressedCases) {
  */
 tplTest.concurrent(
   "formula-zero-lineCount: 0 newlines => ram = 512MiB (floor holds), cpu = 2",
-  async ({ helper, expect, driverKit, signal: testCancel }) => {
+  async ({ helper, expect, driverKit, testCancel }) => {
     const handle = await libraryFileHandle(driverKit, NO_NEWLINE_FIXTURE_NAME);
 
     const result = await helper.renderTemplate(
@@ -335,7 +335,7 @@ const rejectCases = [
 for (const tc of rejectCases) {
   tplTest.concurrent(
     `formula-reject ${tc.mode}: ${tc.desc}`,
-    async ({ helper, expect, driverKit, signal: testCancel }) => {
+    async ({ helper, expect, driverKit, testCancel }) => {
       const handle = tc.needsFile ? await libraryFileHandle(driverKit) : undefined;
 
       // The render must fail. Positive-integer-guard rejections surface at run time,
@@ -382,7 +382,7 @@ for (const tc of rejectCases) {
  */
 tplTest.concurrent(
   "formula-cid-transparent: changing the RAM formula dedups to one allocation",
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     const readRam = async (memGib: number) => {
       const result = await helper.renderTemplate(
         false,
@@ -427,7 +427,7 @@ const transparencyCases = [
 for (const tc of transparencyCases) {
   tplTest.concurrent(
     `formula-cid-transparent ${tc.label}: changing only the formula delta dedups to one allocation`,
-    async ({ helper, expect, driverKit, signal: testCancel }) => {
+    async ({ helper, expect, driverKit, testCancel }) => {
       const handle = await libraryFileHandle(driverKit);
       const readRam = async (deltaGib: number) => {
         const result = await helper.renderTemplate(
@@ -466,7 +466,7 @@ for (const tc of transparencyCases) {
  */
 tplTest.concurrent(
   "formula-cid boundary: measuring a different file changes the allocation",
-  async ({ helper, expect, driverKit, signal: testCancel }) => {
+  async ({ helper, expect, driverKit, testCancel }) => {
     const handleA = await libraryFileHandle(driverKit, FIXTURE_NAME); // 42 newlines
     const handleB = await libraryFileHandle(driverKit, NO_NEWLINE_FIXTURE_NAME); // 0 newlines
     const readRam = async (whichTag: "a" | "b") => {

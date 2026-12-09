@@ -32,7 +32,7 @@ const render = (
 
 tplTest.concurrent(
   "AC1.1 RunCommand v3: a failed run sets outcome and workdirOut, no error",
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     const result = await render(helper, ["-c", `echo boom >&2; exit 2 # ${randomUUID()}`], 10);
 
     const outcome = await result
@@ -59,7 +59,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "AC1.2 RunCommand v3: a failure before the process starts stays a resource error, no outcome",
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     // An unknown executable is not a start error on every driver: the local one starts it through
     // `env`, which exits 127, a software failure. An argument expression the backend cannot
     // evaluate fails before any process starts, on every driver.
@@ -76,7 +76,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "AC1.3 RunCommand v3: the log tail respects both the line and the byte limit",
-  async ({ helper, expect, skip, signal: testCancel }) => {
+  async ({ helper, expect, skip, testCancel }) => {
     // On Kubernetes the log tail is the job script's own few lines, not the process output
     if (process.env.PL_TEST_K8S === "1")
       return skip("the Kubernetes log tail carries no process output");

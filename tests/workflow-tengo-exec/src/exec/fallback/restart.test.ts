@@ -168,7 +168,7 @@ const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
 tplTest.skipIf(WORK_ROOT === undefined)(
   "exec restart: a saved working directory is handed out, no restart",
-  async ({ helper, expect, skip, signal: testCancel }) => {
+  async ({ helper, expect, skip, testCancel }) => {
     const r = await secondRender(
       helper,
       await firstRender(helper, false, testCancel),
@@ -186,7 +186,7 @@ tplTest.skipIf(WORK_ROOT === undefined)(
 
 tplTest.skipIf(WORK_ROOT === undefined)(
   "exec restart: a lost working directory runs the same plan again",
-  async ({ helper, expect, skip, signal: testCancel }) => {
+  async ({ helper, expect, skip, testCancel }) => {
     const r = await secondRender(
       helper,
       await firstRender(helper, true, testCancel),
@@ -209,7 +209,7 @@ tplTest.skipIf(WORK_ROOT === undefined)(
 // sibling outputs fail with it, decision D12), and nothing runs again.
 tplTest.skipIf(WORK_ROOT === undefined)(
   "exec restart: a saved file gone from a kept directory fails the job, no restart",
-  async ({ helper, expect, skip, signal: testCancel }) => {
+  async ({ helper, expect, skip, testCancel }) => {
     const r = await secondRender(
       helper,
       await firstRender(helper, "file", testCancel),
@@ -230,7 +230,7 @@ tplTest.skipIf(WORK_ROOT === undefined)(
 
 tplTest.skipIf(WORK_ROOT === undefined)(
   "exec restart: the infrastructure attempt limit ends the job with the error",
-  async ({ helper, expect, skip, signal: testCancel }) => {
+  async ({ helper, expect, skip, testCancel }) => {
     const r = await secondRender(
       helper,
       await firstRender(helper, true, testCancel),
@@ -253,7 +253,7 @@ tplTest.skipIf(WORK_ROOT === undefined)(
 // main save; the wd-retrier probes the directory instead of waiting for the main save forever.
 tplTest.skipIf(WORK_ROOT === undefined).for([{ lost: false }, { lost: true }])(
   "exec restart: with a workdir processor (lost: $lost)",
-  async ({ lost }, { helper, expect, skip, signal: testCancel }) => {
+  async ({ lost }, { helper, expect, skip, testCancel }) => {
     const r = await secondRender(
       helper,
       await firstRender(helper, lost, testCancel),
@@ -278,7 +278,7 @@ tplTest.skipIf(WORK_ROOT === undefined).for([{ lost: false }, { lost: true }])(
 // (spec §14.3), and the backend gives it the job's next attempt number.
 tplTest.skipIf(WORK_ROOT === undefined)(
   "exec restart: a fallback attempt is restarted under its own plan",
-  async ({ helper, expect, skip, signal: testCancel }) => {
+  async ({ helper, expect, skip, testCancel }) => {
     const r = await secondRender(
       helper,
       await firstRender(helper, true, testCancel),
@@ -311,7 +311,7 @@ tplTest.skipIf(WORK_ROOT === undefined)(
 
 tplTest.skipIf(WORK_ROOT === undefined)(
   "exec restart: the infrastructure budget is per job, across attempts",
-  async ({ helper, expect, skip, signal: testCancel }) => {
+  async ({ helper, expect, skip, testCancel }) => {
     const r = await secondRender(
       helper,
       await firstRender(helper, true, testCancel),
@@ -336,7 +336,7 @@ tplTest.skipIf(WORK_ROOT === undefined)(
 // Review finding M2: a job starting on a collection that holds an earlier job's attempts.
 tplTest(
   "exec streams: attempt 0 of a job removes an earlier job's attempts from the collection",
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.stale_collection",

@@ -7,7 +7,7 @@ import { tplTest } from "@platforma-sdk/test";
  */
 tplTest.concurrent(
   "pure template reads the canonical id of its renderer",
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     const render = async (value: string) => {
       const result = await helper.renderTemplate(false, "smart.canonical-id", ["cid"], (tx) => ({
         value: tx.createValue(Pl.JsonObject, JSON.stringify(value)),
@@ -34,7 +34,7 @@ tplTest.concurrent(
  */
 tplTest.concurrent(
   "ephemeral template cannot read a canonical id",
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     await expect(async () => {
       const result = await helper.renderTemplate(true, "smart.canonical-id", ["cid"], (tx) => ({
         value: tx.createValue(Pl.JsonObject, JSON.stringify("canonical id test value")),

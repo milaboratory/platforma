@@ -7,7 +7,7 @@ import { tplTest } from "@platforma-sdk/test";
 // expected JSON string.
 tplTest.concurrent(
   "pframes-rs-wasip2 — frame.buildQuery returns the expected JSON",
-  async ({ pl, helper, expect, skip, signal: testCancel }) => {
+  async ({ pl, helper, expect, skip, testCancel }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;

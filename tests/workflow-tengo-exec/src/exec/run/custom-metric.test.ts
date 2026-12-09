@@ -79,7 +79,7 @@ const cases = [
 for (const tc of cases) {
   tplTest.concurrent.skipIf(ON_LEGACY_BACKEND && tc.mode.startsWith("fallback"))(
     `custom metric (${tc.mode}): ${tc.desc}`,
-    async ({ helper, expect, driverKit, signal: testCancel }) => {
+    async ({ helper, expect, driverKit, testCancel }) => {
       const handle = await fixtureHandle(driverKit);
       const result = await helper.renderTemplate(
         false,
@@ -114,7 +114,7 @@ for (const tc of cases) {
 
 tplTest.concurrent(
   "custom metric (invalid): a template that writes a negative number fails the job, naming the metric",
-  async ({ helper, expect, driverKit, signal: testCancel }) => {
+  async ({ helper, expect, driverKit, testCancel }) => {
     const handle = await fixtureHandle(driverKit);
     await expect(async () => {
       const result = await helper.renderTemplate(
@@ -143,7 +143,7 @@ tplTest.concurrent(
  */
 tplTest.concurrent(
   "custom metric (cid): metric values and their presence do not change the exec's identity",
-  async ({ helper, expect, driverKit, signal: testCancel }) => {
+  async ({ helper, expect, driverKit, testCancel }) => {
     const handle = await fixtureHandle(driverKit);
     const ramOf = async (variant: string, nonce: string) => {
       const result = await helper.renderTemplate(
@@ -189,7 +189,7 @@ tplTest.concurrent.for([
   { fallback: true, plans: ["root", "sized"] },
 ])(
   "output metric: a job's resources read the saved JSON outputs of an earlier job (fallback: $fallback)",
-  async ({ fallback, plans }, { helper, expect, skip, signal: testCancel }) => {
+  async ({ fallback, plans }, { helper, expect, skip, testCancel }) => {
     if (fallback && ON_LEGACY_BACKEND) return skip("pl 1.45.3 has no exec fallbacks");
     const result = await helper.renderTemplate(
       false,

@@ -35,7 +35,7 @@ const cases: TestInput[] = [
 
 tplTest.concurrent.for(cases)(
   "file import test: $name",
-  async ({ handleProvider }, { helper, expect, driverKit, signal: testCancel }) => {
+  async ({ handleProvider }, { helper, expect, driverKit, testCancel }) => {
     const importHandle = await handleProvider(driverKit);
     const result = await helper.renderTemplate(
       false,

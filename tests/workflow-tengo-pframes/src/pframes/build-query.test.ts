@@ -132,7 +132,7 @@ const FIXTURES: Fixture[] = [
 for (const fixture of FIXTURES) {
   eTplTest.concurrent(
     `buildQuery: ${fixture.name}`,
-    async ({ helper, expect, stHelper, signal: testCancel }) => {
+    async ({ helper, expect, stHelper, testCancel }) => {
       const result = await helper.renderTemplate(true, "pframes.build-query", ["result"], (tx) => ({
         params: tx.createValue(Pl.JsonObject, JSON.stringify(fixture.input)),
       }));

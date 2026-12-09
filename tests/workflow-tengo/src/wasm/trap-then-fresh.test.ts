@@ -9,7 +9,7 @@ import { tplTest } from "@platforma-sdk/test";
 // step 2 would fail at instantiation or its first method call.
 tplTest.concurrent(
   "assets.importWasm — guest trap in one render doesn't break the next",
-  async ({ pl, helper, expect, skip, signal: testCancel }) => {
+  async ({ pl, helper, expect, skip, testCancel }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;

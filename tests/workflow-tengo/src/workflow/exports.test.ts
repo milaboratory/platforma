@@ -8,7 +8,7 @@ tplTest.concurrent(
   // the test itself does almost nothing (concatenates 2 strings) and should pass immediately.
   // But because of tests execution nature in CI (when we several parallel test threads each creating large resource tree)
   // it may take long for test to complete.
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     const wf1 = await helper.renderWorkflow("workflow.exports.wf1", false, {
       a: "a",
       b: "b",
@@ -46,7 +46,7 @@ tplTest.concurrent(
   // the test itself does almost nothing (concatenates 2 strings) and should pass immediately.
   // But because of tests execution nature in CI (when we several parallel test threads each creating large resource tree)
   // it may take long for test to complete.
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     const wf1 = await helper.renderWorkflow(
       "workflow.exports.wf1",
       false,
@@ -92,7 +92,7 @@ tplTest.concurrent(
   // the test itself does almost nothing and should pass immediately.
   // But because of tests execution nature in CI (when we several parallel test threads each creating large resource tree)
   // it may take long for test to complete.
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     const wf2 = await helper.renderWorkflow("workflow.exports.wf3", false, {});
 
     const str = await awaitStableState(
@@ -105,7 +105,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "a V1 bundle gets a column by its serialized value id",
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     const producer = await helper.renderWorkflow(
       "workflow.exports.wf1",
       false,

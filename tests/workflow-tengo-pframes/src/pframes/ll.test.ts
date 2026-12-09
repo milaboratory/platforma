@@ -68,7 +68,7 @@ tplTest.concurrent.for([
   },
 ])(
   "should correctly execute low level aggregation routine $name",
-  async ({ indices, expectedResult, nested, base }, { helper, expect, signal: testCancel }) => {
+  async ({ indices, expectedResult, nested, base }, { helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(true, "pframes.ll.agg_1", ["result"], (tx) => {
       const v1 = tx.createValue(Pl.JsonObject, JSON.stringify(1));
 
@@ -117,7 +117,7 @@ tplTest.concurrent.for([
 
 eTplTest.concurrent(
   "should correctly execute low level aggregation routine with xsv parsing",
-  async ({ helper, expect, stHelper, signal: testCancel }) => {
+  async ({ helper, expect, stHelper, testCancel }) => {
     const xsvSettings = {
       axes: [
         {

@@ -28,7 +28,7 @@ const ON_DOCKER_RUNNER = process.env.PL_TEST_USE_DOCKER === "true";
 tplTest.concurrent(
   "two python softwares sharing an interpreter get their own virtual environments",
   { timeout: 60 * TEST_TIMEOUT },
-  async ({ helper, expect, skip, signal: testCancel }) => {
+  async ({ helper, expect, skip, testCancel }) => {
     if (ON_K8S || ON_DOCKER_RUNNER) {
       skip("the venv-identity fixture is a local binary package with no docker artifact");
       return;

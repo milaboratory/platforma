@@ -10,4 +10,6 @@ Every test budget is a multiple of `TEST_TIMEOUT` from `@milaboratories/test-hel
 | ----------------- | --------------- | --------- |
 | `PL_TEST_TIMEOUT` | 5000 ms (unset) | 20000 ms  |
 
+A wait inside a test stops on the `testCancel` fixture of `plTest`, not on the vitest context `signal`. Vitest keeps one context `signal` for all retries, so after a timeout every retry fails at once. `testCancel` is new for each attempt.
+
 Set `PL_TEST_TIMEOUT` in milliseconds. `createVitestConfig` reads the same var as the default test budget of every package, and that reader takes only a plain number.

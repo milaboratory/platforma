@@ -57,7 +57,7 @@ const xsvSettings = {
 
 eTplTest.concurrent(
   "should correctly execute pframes.processColumn with Xsv, xsvType = parquet",
-  async ({ helper, expect, stHelper, signal: testCancel }) => {
+  async ({ helper, expect, stHelper, testCancel }) => {
     const result = await helper.renderTemplate(true, "pframes.proc_4_parquet", ["result"], (tx) => {
       const data = tx.createStruct(
         resourceType("PColumnData/ResourceMap", "1"),

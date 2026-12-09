@@ -79,7 +79,7 @@ tplTest.concurrent.for(cases)(
   "txt.head test: $name",
   async (
     { handleProvider, headOptions, expectedContent },
-    { helper, expect, driverKit, signal: testCancel },
+    { helper, expect, driverKit, testCancel },
   ) => {
     const importHandle = await handleProvider(driverKit);
     const result = await helper.renderTemplate(false, "txt.head", ["result", "progress"], (tx) => ({
@@ -114,7 +114,7 @@ tplTest.concurrent.for(cases)(
 // Test error case when maxBytes limit is exceeded
 tplTest.concurrent(
   "txt.head error test: maxBytes exceeded",
-  async ({ helper, expect, driverKit, signal: testCancel }) => {
+  async ({ helper, expect, driverKit, testCancel }) => {
     const importHandle = await driverKit.lsDriver.getLocalFileHandle(
       path.resolve("../../assets/maybe_the_number_of_lines_is_the_answer.txt"),
     );

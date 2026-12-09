@@ -3,7 +3,7 @@ import { Pl, field, resourceType, toGlobalResourceId } from "@milaboratories/pl-
 import { tplTest } from "@platforma-sdk/test";
 import { Templates } from "../..";
 
-tplTest.concurrent("test waiter 1", async ({ pl, helper, expect, signal: testCancel }) => {
+tplTest.concurrent("test waiter 1", async ({ pl, helper, expect, testCancel }) => {
   let waitResource: ResourceId = 0n as ResourceId; // hack
   let passResource: ResourceId = 0n as ResourceId; // hack
   const result = await helper.renderTemplate(
@@ -51,7 +51,7 @@ tplTest.concurrent("test waiter 1", async ({ pl, helper, expect, signal: testCan
   expect(await outputResult.awaitStableValue(testCancel)).eq(passResource);
 });
 
-tplTest.concurrent("test waiter 2", async ({ pl, helper, expect, signal: testCancel }) => {
+tplTest.concurrent("test waiter 2", async ({ pl, helper, expect, testCancel }) => {
   let passField: AnyFieldRef;
   const result = await helper.renderTemplate(
     true,

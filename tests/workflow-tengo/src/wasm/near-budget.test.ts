@@ -12,7 +12,7 @@ vi.setConfig({ testTimeout: 12 * TEST_TIMEOUT });
 
 tplTest.concurrent(
   "assets.importWasm — 63 sibling instances in one render all succeed",
-  async ({ pl, helper, expect, skip, signal: testCancel }) => {
+  async ({ pl, helper, expect, skip, testCancel }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;

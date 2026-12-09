@@ -10,7 +10,7 @@ import { tplTest } from "@platforma-sdk/test";
 // column rules that out.
 tplTest.concurrent(
   "assets.importWasm — sibling instances hold independent state",
-  async ({ pl, helper, expect, skip, signal: testCancel }) => {
+  async ({ pl, helper, expect, skip, testCancel }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;

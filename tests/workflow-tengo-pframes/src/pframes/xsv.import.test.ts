@@ -179,10 +179,7 @@ tplTest.concurrent.for([
   // Also, because of tests execution nature in CI (when we several parallel test threads each creating large resource tree)
   // it shares Platforma Backend performance with other massive parallel tests, making overall test time large even when actual
   // execution takes 1-2 seconds at most.
-  async (
-    { partitionKeyLength, storageFormat },
-    { helper, expect, driverKit, signal: testCancel },
-  ) => {
+  async ({ partitionKeyLength, storageFormat }, { helper, expect, driverKit, testCancel }) => {
     const spec = deepClone(baseSpec);
     spec.partitionKeyLength = partitionKeyLength;
     spec.storageFormat = storageFormat;
@@ -322,7 +319,7 @@ tplTest.concurrent.for([
   "should read super-partitioned p-frame from csv files map- superPartitionKeyLength: $superPartitionKeyLength partitionKeyLength: $partitionKeyLength $storageFormat",
   async (
     { superPartitionKeyLength, partitionKeyLength, storageFormat },
-    { helper, expect, signal: testCancel },
+    { helper, expect, testCancel },
   ) => {
     const supKeys = superPartitionKeys(superPartitionKeyLength).sort();
     const spec = deepClone(baseSpec);
@@ -481,7 +478,7 @@ tplTest.concurrent.for([
   "[in workflow] should read super-partitioned p-frame from csv files map- superPartitionKeyLength: $superPartitionKeyLength partitionKeyLength: $partitionKeyLength $storageFormat",
   async (
     { superPartitionKeyLength, partitionKeyLength, storageFormat },
-    { helper, expect, signal: testCancel },
+    { helper, expect, testCancel },
   ) => {
     const supKeys = superPartitionKeys(superPartitionKeyLength).sort();
     const spec = deepClone(baseSpec);

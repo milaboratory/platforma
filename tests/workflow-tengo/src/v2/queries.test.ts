@@ -100,7 +100,7 @@ const renderTablePool = (helper: Parameters<typeof renderWorkflowV2>[0], block: 
 
 tplTest.concurrent(
   "an anchored query under the v2 workflow finds the anchor, a spec-only value by the anchor's domain and a value by a context-domain criterion",
-  async ({ helper, pl, expect, skip, signal: testCancel }) => {
+  async ({ helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const pool = await renderPool(helper, "anchored-pool", [4, 5]);
@@ -142,7 +142,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "wf.query finds every value a producer exports, each ref decoded as {block, workflow, name}, with data where the producer has data",
-  async ({ helper, pl, expect, skip, signal: testCancel }) => {
+  async ({ helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const pool = await renderPool(helper, "choice-pool", [6, 7]);
@@ -181,7 +181,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "a spec-only value decodes with no data key through resolve and through query, beside a value with data",
-  async ({ helper, pl, expect, skip, signal: testCancel }) => {
+  async ({ helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const pool = await renderPool(helper, "speconly-pool", [11, 12]);
@@ -235,7 +235,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "a spec-only value in a PColumn bundle has no data, added as a ref and found by an anchored query, beside the anchor's data",
-  async ({ helper, pl, expect, skip, signal: testCancel }) => {
+  async ({ helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const pool = await renderPool(helper, "bundle-speconly-pool", [13]);
@@ -273,7 +273,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "the table builder fails the table run for a spec-only primary or a spec-only column, beside a table built from a column with data",
-  async ({ helper, pl, expect, skip, driverKit, signal: testCancel }) => {
+  async ({ helper, pl, expect, skip, driverKit, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const tablePool = await renderTablePool(helper, "table-speconly-pool");
@@ -304,7 +304,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "not requested, absent and pending data are three distinct decoded states on one chain, each beside a found value",
-  async ({ helper, pl, expect, skip, signal: testCancel }) => {
+  async ({ helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const pool = await renderPool(helper, "states-pool", [14, 15], true);
@@ -367,7 +367,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "a ref a query returned resolves again directly and as a table builder primary, and a resolved column made from the hit is a table primary",
-  async ({ helper, pl, expect, skip, driverKit, signal: testCancel }) => {
+  async ({ helper, pl, expect, skip, driverKit, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const pool = await renderPool(helper, "reuse-pool", [8, 9]);
@@ -428,7 +428,7 @@ async function renderFamilies(
 
 tplTest.concurrent(
   "both resolver families in one template, interleaved, each find their own value over their own chain",
-  async ({ helper, pl, expect, skip, signal: testCancel }) => {
+  async ({ helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const render = await renderFamilies(helper, "both", testCancel);
@@ -463,7 +463,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "asking for a resolver family other than 1 or 2 stops the render",
-  async ({ helper, pl, expect, skip, signal: testCancel }) => {
+  async ({ helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const render = await renderFamilies(helper, "unknown", testCancel, { unknownFamily: true });
@@ -475,7 +475,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "an auto workflow applies prepare: the resolved value reaches the body and isProduction is false",
-  async ({ helper, pl, expect, skip, signal: testCancel }) => {
+  async ({ helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const pool = await renderPool(helper, "auto-pool", [10]);
@@ -495,7 +495,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "a PColumn bundle with an anchor, a ref and an anchored query under the v2 workflow finds each value",
-  async ({ helper, pl, expect, skip, signal: testCancel }) => {
+  async ({ helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const pool = await renderPool(helper, "bundle-pool", [18, 19]);
@@ -542,7 +542,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "family 1 resolve leaves the caller's options map unchanged",
-  async ({ helper, pl, expect, skip, signal: testCancel }) => {
+  async ({ helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const render = await renderFamilies(helper, "opts", testCancel);
@@ -577,7 +577,7 @@ const renderCalls = (
 
 tplTest.concurrent(
   "a decoded ref is exactly {block, workflow, name} through query and resolve, and it resolves again to the same value",
-  async ({ helper, pl, expect, skip, signal: testCancel }) => {
+  async ({ helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const block = "exactref-pool";
@@ -614,7 +614,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "wf.resolve of a ref that matches nothing fails the render, beside a ref that finds its value",
-  async ({ helper, pl, expect, skip, signal: testCancel }) => {
+  async ({ helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const block = "missing-pool";
@@ -634,7 +634,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "wf.query with single gives the one match as an item, and fails the render on zero matches and on two",
-  async ({ helper, pl, expect, skip, signal: testCancel }) => {
+  async ({ helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const a = { block: "single-pool-a", render: await renderPool(helper, "single-pool-a", [24]) };
@@ -676,7 +676,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "wf.query without single and with zero matches is an empty list, beside a query that finds its value",
-  async ({ helper, pl, expect, skip, signal: testCancel }) => {
+  async ({ helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const block = "empty-pool";
@@ -723,7 +723,7 @@ tplTest.concurrent.for([
   },
 ])(
   "a v2 query option $kind fails the render",
-  async ({ kind, call, message }, { helper, pl, expect, skip, signal: testCancel }) => {
+  async ({ kind, call, message }, { helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const block = `option-pool-${kind}`;
@@ -742,7 +742,7 @@ tplTest.concurrent.for([
   { kind: "slashInWorkflow", malformed: { block: "b", workflow: "main/x", name: "numbers" } },
 ])(
   "wf.resolve of a ref with $kind fails the render",
-  async ({ kind, malformed }, { helper, pl, expect, skip, signal: testCancel }) => {
+  async ({ kind, malformed }, { helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const render = await renderWorkflowV2(helper, "v2.query", {
@@ -757,7 +757,7 @@ tplTest.concurrent.for([
 
 tplTest.concurrent(
   "an anchored item that is not expectMultiple fails the render on zero matches and on two, beside one that finds its value",
-  async ({ helper, pl, expect, skip, signal: testCancel }) => {
+  async ({ helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const block = "anchored-single-pool";
@@ -787,7 +787,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "a value exported by a workflow other than main decodes with that workflow in its ref, and resolves by it",
-  async ({ helper, pl, expect, skip, signal: testCancel }) => {
+  async ({ helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const block = "otherwf-pool";
@@ -811,7 +811,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "family 1 resolve of an address nothing exports decodes to nothing, without failing the render",
-  async ({ helper, pl, expect, skip, signal: testCancel }) => {
+  async ({ helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const render = await renderFamilies(helper, "missing", testCancel, {
@@ -828,7 +828,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "a v2 table with a ref primary and a column query anchored to it finds the query's columns",
-  async ({ helper, pl, expect, skip, driverKit, signal: testCancel }) => {
+  async ({ helper, pl, expect, skip, driverKit, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const tablePool = await renderTablePool(helper, "table-query-pool");
@@ -865,7 +865,7 @@ tplTest.concurrent.for([
   { kind: "a bundle's single", template: "v2.bundle", args: { single: serializedId } },
 ])(
   "a serialized value id given as $kind fails the render under the v2 query API",
-  async ({ kind, template, args }, { helper, pl, expect, skip, signal: testCancel }) => {
+  async ({ kind, template, args }, { helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const render = await renderWorkflowV2(helper, template, {

@@ -2,7 +2,7 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 import { tplTest } from "@platforma-sdk/test";
 
-tplTest.concurrent("software-metadata-loads", async ({ helper, expect, signal: testCancel }) => {
+tplTest.concurrent("software-metadata-loads", async ({ helper, expect, testCancel }) => {
   const result = await helper.renderTemplate(
     false,
     "assets.import-software",
@@ -24,7 +24,7 @@ tplTest.concurrent("software-metadata-loads", async ({ helper, expect, signal: t
   expect(val).toHaveProperty("descriptor");
 });
 
-tplTest.concurrent("asset-metadata-loads", async ({ helper, expect, signal: testCancel }) => {
+tplTest.concurrent("asset-metadata-loads", async ({ helper, expect, testCancel }) => {
   const result = await helper.renderTemplate(false, "assets.import-asset", ["main"], (tx) => ({}));
   const mainResult = result.computeOutput("main", (a) => a?.getDataAsJson());
 
@@ -40,20 +40,17 @@ tplTest.concurrent("asset-metadata-loads", async ({ helper, expect, signal: test
   expect(val).toHaveProperty("descriptor");
 });
 
-tplTest.concurrent(
-  "real-asset-download",
-  async ({ helper, expect, driverKit, signal: testCancel }) => {
-    const result = await helper.renderTemplate(
-      false,
-      "assets.real-asset-download",
-      ["main"],
-      (tx) => ({}),
-    );
+tplTest.concurrent("real-asset-download", async ({ helper, expect, driverKit, testCancel }) => {
+  const result = await helper.renderTemplate(
+    false,
+    "assets.real-asset-download",
+    ["main"],
+    (tx) => ({}),
+  );
 
-    // Wait for asset content
-    const assetContentOutput = result.computeOutput("main", (a) => a?.getData()?.toString());
-    const assetContent = await assetContentOutput.awaitStableValue(testCancel);
+  // Wait for asset content
+  const assetContentOutput = result.computeOutput("main", (a) => a?.getData()?.toString());
+  const assetContent = await assetContentOutput.awaitStableValue(testCancel);
 
-    expect(assetContent).toEqual("file1.txt content\n");
-  },
-);
+  expect(assetContent).toEqual("file1.txt content\n");
+});

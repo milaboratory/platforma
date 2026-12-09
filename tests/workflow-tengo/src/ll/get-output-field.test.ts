@@ -8,7 +8,7 @@ tplTest.concurrent.for([
   { isEph: false, name: "pure field" },
 ])(
   "should resolve future output field with default value: field exists ($name)",
-  async ({ isEph }, { helper, expect, signal: testCancel }) => {
+  async ({ isEph }, { helper, expect, testCancel }) => {
     // Create a sample resource with fields
     const result = await helper.renderTemplate(
       true,
@@ -46,7 +46,7 @@ tplTest.concurrent.for([
   { isEph: false, name: "pure field" },
 ])(
   "should resolve future output field with default value: output field does not exist ($name)",
-  async ({ isEph }, { helper, expect, signal: testCancel }) => {
+  async ({ isEph }, { helper, expect, testCancel }) => {
     // Create a sample resource with fields
     const result = await helper.renderTemplate(
       true,
@@ -84,7 +84,7 @@ tplTest.concurrent.for([
   { isEph: false, name: "pure field" },
 ])(
   "should resolve future output field with default value: output field does not exist, delayed ($name)",
-  async ({ isEph }, { helper, pl, expect, signal: testCancel }) => {
+  async ({ isEph }, { helper, pl, expect, testCancel }) => {
     let targetInput: FieldId | undefined = undefined;
     const result = await helper.renderTemplate(
       true,
@@ -137,7 +137,7 @@ tplTest.concurrent.for([
   { isEph: false, name: "pure field" },
 ])(
   "should resolve future output field with default value: nested field does not exist ($name)",
-  async ({ isEph }, { helper, expect, signal: testCancel }) => {
+  async ({ isEph }, { helper, expect, testCancel }) => {
     // Create a sample resource with fields
     const result = await helper.renderTemplate(
       true,

@@ -10,7 +10,7 @@ type CidPair = { backend: string; calculated: string };
  */
 tplTest.concurrent(
   "calculated canonical ids match the backend",
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(false, "smart.canonical-id-calc", ["cids"], (tx) => {
       const struct = tx.createStruct(
         resourceType("PColumnData/ResourceMap", "1"),

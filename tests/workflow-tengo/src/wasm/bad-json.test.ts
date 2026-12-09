@@ -27,7 +27,7 @@ async function runBadInput(
 
 tplTest.concurrent(
   "assets.importWasm — empty string input aborts the render",
-  async ({ pl, helper, expect, skip, signal: testCancel }) => {
+  async ({ pl, helper, expect, skip, testCancel }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;
@@ -38,7 +38,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "assets.importWasm — truncated JSON input aborts the render",
-  async ({ pl, helper, expect, skip, signal: testCancel }) => {
+  async ({ pl, helper, expect, skip, testCancel }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;
@@ -49,7 +49,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "assets.importWasm — non-JSON garbage input aborts the render",
-  async ({ pl, helper, expect, skip, signal: testCancel }) => {
+  async ({ pl, helper, expect, skip, testCancel }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;
@@ -60,7 +60,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "assets.importWasm — schema-mismatched JSON input aborts the render",
-  async ({ pl, helper, expect, skip, signal: testCancel }) => {
+  async ({ pl, helper, expect, skip, testCancel }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;

@@ -78,7 +78,7 @@ async function runRecoveryScenario(
 
 tplTest(
   "failing exec keeps the upstream result, so a retry does not re-run it",
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     await runRecoveryScenario(
       helper,
       expect,
@@ -94,7 +94,7 @@ tplTest(
 
 tplTest(
   "nested templates: exec fails in the deepest one",
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     await runRecoveryScenario(
       helper,
       expect,
@@ -110,7 +110,7 @@ tplTest(
 
 tplTest(
   "nested templates: exec succeeds and an intermediate template throws",
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     await runRecoveryScenario(
       helper,
       expect,

@@ -8,7 +8,7 @@ tplTest.concurrent.for([
   { isEph: false, name: "pure mode" },
 ])(
   "should correctly execute pframes.remove-nulls ($name)",
-  async ({ isEph }, { helper, expect, signal: testCancel }) => {
+  async ({ isEph }, { helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       isEph,
       SdkTemplates["pframes.remove-nulls"],
@@ -55,7 +55,7 @@ tplTest.concurrent.for([
   { isEph: false, name: "pure mode" },
 ])(
   "should correctly execute pframes.remove-nulls with all nulls($name)",
-  async ({ isEph }, { helper, expect, signal: testCancel }) => {
+  async ({ isEph }, { helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       isEph,
       SdkTemplates["pframes.remove-nulls"],
@@ -91,7 +91,7 @@ tplTest.concurrent.for([
   { isEph: false, name: "pure mode" },
 ])(
   "should correctly execute pframes.remove-nulls delayed 1 ($name)",
-  async ({ isEph }, { helper, pl, expect, signal: testCancel }) => {
+  async ({ isEph }, { helper, pl, expect, testCancel }) => {
     let theMap: ResourceId | undefined = undefined;
     const result = await helper.renderTemplate(
       isEph,
@@ -145,7 +145,7 @@ tplTest.concurrent.for([
   { isEph: false, name: "pure mode" },
 ])(
   "should correctly execute pframes.remove-nulls delayed 2 ($name)",
-  async ({ isEph }, { helper, pl, expect, signal: testCancel }) => {
+  async ({ isEph }, { helper, pl, expect, testCancel }) => {
     let theMap: ResourceId | undefined = undefined;
     const result = await helper.renderTemplate(
       isEph,

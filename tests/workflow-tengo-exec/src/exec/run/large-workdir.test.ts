@@ -24,7 +24,7 @@ import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
  */
 tplTest.concurrent(
   "run-in-workdir-with-10k-files",
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     const helloText = `Hello from a workdir with 10000 files (${Math.random()})`;
 
     const result = await helper.renderTemplate(false, "exec.run.large_workdir", ["main"], (tx) => ({

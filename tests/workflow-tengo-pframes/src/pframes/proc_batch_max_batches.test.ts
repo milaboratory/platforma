@@ -56,7 +56,7 @@ function batchesFrom(tags: Record<string, unknown>): Map<string, string[]> {
 
 eTplTest.concurrent(
   "batch mode: maxBatches caps batch count on partitioned input (passContent=false)",
-  async ({ helper, expect, stHelper, signal: testCancel }) => {
+  async ({ helper, expect, stHelper, testCancel }) => {
     // The sequence-embeddings configuration: format="tsv", passContent=false.
     // Before the fix this produced 12 batches of 1 — the cap was computed
     // against a partition count of 1, so it never engaged.
@@ -93,7 +93,7 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "batch mode: maxBatches caps batch count on partitioned input (passContent=true)",
-  async ({ helper, expect, stHelper, signal: testCancel }) => {
+  async ({ helper, expect, stHelper, testCancel }) => {
     // The passContent=true path never recomputed batchCount at all, so it took
     // the undercounted value straight from the orchestrator: 1 batch of 1 row,
     // with the remaining 11 rows silently dropped (the slice loop clamps

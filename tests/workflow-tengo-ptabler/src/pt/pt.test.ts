@@ -186,7 +186,7 @@ tplTest.concurrent.for([
   },
 ])(
   "pt frame roundtrip test - $case",
-  async ({ csvData, axes, columns }, { helper, expect, driverKit, signal: testCancel }) => {
+  async ({ csvData, axes, columns }, { helper, expect, driverKit, testCancel }) => {
     const workflow1 = await helper.renderWorkflow(
       "pt.write_frame",
       false,

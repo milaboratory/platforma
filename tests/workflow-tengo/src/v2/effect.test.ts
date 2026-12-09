@@ -156,7 +156,7 @@ const MAP = { type: "EphStdMap/1", inputsLocked: true, ready: true };
 
 tplTest.concurrent(
   "a workflow that imports nothing has an effect that is an empty, final map with no imports section",
-  async ({ helper, pl, expect, skip, signal: testCancel }) => {
+  async ({ helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const render = await renderWorkflowV2(helper, "v2.effect-none", { blockId: "effect-none" });
@@ -176,7 +176,7 @@ tplTest.concurrent(
 
 tplTest.concurrent.for([{ isProduction: true }, { isProduction: false }])(
   "an uploaded file is listed under its source with its upload, progress and file, and reaches the body (isProduction $isProduction)",
-  async ({ isProduction }, { helper, pl, driverKit, expect, skip, signal: testCancel }) => {
+  async ({ isProduction }, { helper, pl, driverKit, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const source = await uploadSource(driverKit);
@@ -210,7 +210,7 @@ tplTest.concurrent.for([{ isProduction: true }, { isProduction: false }])(
 
 tplTest.concurrent(
   "a library file is listed under its source with progress and file and no upload, and reaches the body",
-  async ({ helper, pl, driverKit, expect, skip, signal: testCancel }) => {
+  async ({ helper, pl, driverKit, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const source = await librarySource(driverKit);
@@ -235,7 +235,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "a source imported twice is listed once and both imports give the same file; another source gives another file",
-  async ({ helper, pl, driverKit, expect, skip, signal: testCancel }) => {
+  async ({ helper, pl, driverKit, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const upload = await uploadSource(driverKit);
@@ -264,7 +264,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "a workflow with a prepare step lists the imports of its body",
-  async ({ helper, pl, driverKit, expect, skip, signal: testCancel }) => {
+  async ({ helper, pl, driverKit, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const source = await librarySource(driverKit);
@@ -282,7 +282,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "a failed import fails the effect: reading its entry under imports gives the import's error",
-  async ({ helper, pl, expect, skip, signal: testCancel }) => {
+  async ({ helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const source = missingLibrarySource();
@@ -326,7 +326,7 @@ tplTest.concurrent.for([
   { name: "a map", source: { path: "/a.txt" }, error: /effect.importFile takes a source string/ },
 ])(
   "a source that is neither an upload grant nor a library file is refused ($name)",
-  async ({ name, source, error }, { helper, pl, expect, skip, signal: testCancel }) => {
+  async ({ name, source, error }, { helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const render = await renderWorkflowV2(helper, "v2.effect-import", {
@@ -342,7 +342,7 @@ tplTest.concurrent.for([
   { importInBody: false, what: "after a body that imported nothing" },
 ])(
   "importing through the effect after the body has returned fails the render, even $what",
-  async ({ importInBody }, { helper, pl, driverKit, expect, skip, signal: testCancel }) => {
+  async ({ importInBody }, { helper, pl, driverKit, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const render = await renderWorkflowV2(helper, "v2.effect-late", {

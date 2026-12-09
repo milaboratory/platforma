@@ -1,7 +1,7 @@
 import { Pl } from "@milaboratories/pl-middle-layer";
 import { tplTest } from "@platforma-sdk/test";
 
-tplTest.concurrent("run-fake-java", async ({ helper, expect, signal: testCancel }) => {
+tplTest.concurrent("run-fake-java", async ({ helper, expect, testCancel }) => {
   const customTestText = "hello from fake java";
 
   const result = await helper.renderTemplate(false, "exec.run.fake_java", ["main"], (tx) => ({
@@ -24,7 +24,7 @@ tplTest.concurrent("run-fake-java", async ({ helper, expect, signal: testCancel 
   expect(lines[4].trim()).toBe(`arg[3] = "${customTestText}"`);
 });
 
-tplTest.concurrent("run-fake-python", async ({ helper, expect, signal: testCancel }) => {
+tplTest.concurrent("run-fake-python", async ({ helper, expect, testCancel }) => {
   const customTestText = "hello from fake python";
 
   const result = await helper.renderTemplate(false, "exec.run.fake_python", ["main"], (tx) => ({

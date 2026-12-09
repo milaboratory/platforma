@@ -4,7 +4,7 @@ import { blockTest } from "./test-block";
 blockTest(
   "test",
   { timeout: 12 * TEST_TIMEOUT },
-  async ({ expect, rawPrj, helpers, signal: testCancel }) => {
+  async ({ expect, rawPrj, helpers, testCancel }) => {
     const testBlockId = await rawPrj.addBlock("Test Block", {
       type: "from-registry-v1",
       registryUrl: "https://block.registry.platforma.bio/releases",

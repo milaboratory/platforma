@@ -58,7 +58,7 @@ const cdTest = tplTest.extend<{
     opts?: { rawOnly?: boolean },
   ) => Promise<TestWorkflowResults>;
 }>({
-  parentContext: async ({ helper, signal: testCancel }, use) => {
+  parentContext: async ({ helper, testCancel }, use) => {
     const setup = await helper.renderWorkflow(
       SETUP_TEMPLATE,
       false,
@@ -124,7 +124,7 @@ async function awaitIsNoResult(
 
 cdTest.concurrent(
   "contextDomain filter: multi-result returns only matching columns",
-  async ({ runQuery, expect, signal: testCancel }) => {
+  async ({ runQuery, expect, testCancel }) => {
     const queryResult = await runQuery({
       name: "pl7.app/cdtest",
       contextDomain: { species: "human" },
@@ -137,7 +137,7 @@ cdTest.concurrent(
 
 cdTest.concurrent(
   "contextDomain filter: single result with exact contextDomain match",
-  async ({ runQuery, expect, signal: testCancel }) => {
+  async ({ runQuery, expect, testCancel }) => {
     const queryResult = await runQuery({
       name: "pl7.app/cdtest",
       contextDomain: { species: "human", tissue: "blood" },
@@ -154,7 +154,7 @@ cdTest.concurrent(
 
 cdTest.concurrent(
   "contextDomain filter: no match returns empty result",
-  async ({ runQuery, expect, signal: testCancel }) => {
+  async ({ runQuery, expect, testCancel }) => {
     const queryResult = await runQuery({
       name: "pl7.app/cdtest",
       contextDomain: { species: "rat" },
@@ -167,7 +167,7 @@ cdTest.concurrent(
 
 cdTest.concurrent(
   "contextDomain filter: no match in single mode returns NoResult",
-  async ({ runQuery, expect, signal: testCancel }) => {
+  async ({ runQuery, expect, testCancel }) => {
     const queryResult = await runQuery(
       { name: "pl7.app/cdtest", contextDomain: { species: "rat" } },
       { rawOnly: true },
@@ -179,7 +179,7 @@ cdTest.concurrent(
 
 cdTest.concurrent(
   "contextDomain filter: axis-level contextDomain with partial match",
-  async ({ runQuery, expect, signal: testCancel }) => {
+  async ({ runQuery, expect, testCancel }) => {
     const queryResult = await runQuery({
       name: "pl7.app/cdtest",
       contextDomain: { species: "mouse" },
@@ -200,7 +200,7 @@ cdTest.concurrent(
 
 cdTest.concurrent(
   "contextDomain filter: axis-level contextDomain with positional match",
-  async ({ runQuery, expect, signal: testCancel }) => {
+  async ({ runQuery, expect, testCancel }) => {
     const queryResult = await runQuery({
       name: "pl7.app/cdtest",
       contextDomain: { species: "mouse" },

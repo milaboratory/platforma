@@ -35,7 +35,7 @@ const xsvSettingsTwoCols = {
 
 eTplTest.concurrent(
   'batch mode: primaryJoin="inner" keeps only key intersection',
-  async ({ helper, expect, stHelper, signal: testCancel }) => {
+  async ({ helper, expect, stHelper, testCancel }) => {
     // A: k1, k2, k3; B: k2, k3, k4. Inner join → k2, k3 only.
     const theResult = await runBatch(
       helper,
@@ -74,7 +74,7 @@ const labeledSpec: PUniversalColumnSpec = {
 
 eTplTest.concurrent(
   "batch mode: header derived from spec when entry.header omitted",
-  async ({ helper, expect, stHelper, signal: testCancel }) => {
+  async ({ helper, expect, stHelper, testCancel }) => {
     const theResult = await runBatch(
       helper,
       stHelper,
@@ -98,7 +98,7 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   'batch mode: format="csv"',
-  async ({ helper, expect, stHelper, signal: testCancel }) => {
+  async ({ helper, expect, stHelper, testCancel }) => {
     const theResult = await runBatch(
       helper,
       stHelper,
@@ -125,7 +125,7 @@ eTplTest.concurrent(
 // still carries the expected records.
 eTplTest.concurrent(
   "batch mode: opts.stepCache threads through without regressing output",
-  async ({ helper, expect, stHelper, signal: testCancel }) => {
+  async ({ helper, expect, stHelper, testCancel }) => {
     const theResult = await runBatch(
       helper,
       stHelper,
@@ -167,40 +167,37 @@ const parquetXsvSettings = {
   storageFormat: "Parquet",
 } as const;
 
-eTplTest.concurrent(
-  'batch mode: format="parquet"',
-  async ({ helper, stHelper, signal: testCancel }) => {
-    const theResult = await runBatch(
-      helper,
-      stHelper,
-      (tx) => ({
-        params: jsonParams(tx, {
-          primaryEntries: [{ spec: singleAxisSpec, dataInputName: "data", header: "heavyChain" }],
-          primaryJoin: "full",
-          outputs: [{ type: "Xsv", name: "tsv", xsvType: "parquet", settings: parquetXsvSettings }],
-          batch: { size: 2, keyColumns: ["key"], format: "parquet", passContent: false },
-        }),
-        data: createJsonData(tx, 1, {
-          '["k1"]': "EVQL",
-          '["k2"]': "QVQL",
-          '["k3"]': "DIQM",
-          '["k4"]': "EIVL",
-        }),
+eTplTest.concurrent('batch mode: format="parquet"', async ({ helper, stHelper, testCancel }) => {
+  const theResult = await runBatch(
+    helper,
+    stHelper,
+    (tx) => ({
+      params: jsonParams(tx, {
+        primaryEntries: [{ spec: singleAxisSpec, dataInputName: "data", header: "heavyChain" }],
+        primaryJoin: "full",
+        outputs: [{ type: "Xsv", name: "tsv", xsvType: "parquet", settings: parquetXsvSettings }],
+        batch: { size: 2, keyColumns: ["key"], format: "parquet", passContent: false },
       }),
-      testCancel,
-    );
+      data: createJsonData(tx, 1, {
+        '["k1"]': "EVQL",
+        '["k2"]': "QVQL",
+        '["k3"]': "DIQM",
+        '["k4"]': "EIVL",
+      }),
+    }),
+    testCancel,
+  );
 
-    // Parquet blobs aren't JSON; the structural assertion that the resource exists
-    // is enough to verify the end-to-end slice → parquet → merge → import path.
-    assertResource(theResult.inputs["tsv.heavyChain.data"]);
-  },
-);
+  // Parquet blobs aren't JSON; the structural assertion that the resource exists
+  // is enough to verify the end-to-end slice → parquet → merge → import path.
+  assertResource(theResult.inputs["tsv.heavyChain.data"]);
+});
 
 // Each isolation scope produces multiple batches that must be merged per-scope
 // (existing isolation tests only cover 1 batch per scope).
 eTplTest.concurrent(
   "batch mode: isolation + multiple batches per scope",
-  async ({ helper, expect, stHelper, signal: testCancel }) => {
+  async ({ helper, expect, stHelper, testCancel }) => {
     // 2 isolation scopes (A, B) × 6 records each = 12 records total.
     // batch.size=2 → 3 batches per scope.
     const recs: Record<string, string> = {};
@@ -250,7 +247,7 @@ eTplTest.concurrent(
 // a Parquet output with isolation produced a corrupt Json-wrapped resource.
 eTplTest.concurrent(
   "batch mode: storageFormat=Parquet with isolation (super-partitioned)",
-  async ({ helper, expect, stHelper, signal: testCancel }) => {
+  async ({ helper, expect, stHelper, testCancel }) => {
     const recs: Record<string, string> = {};
     for (const sample of ["A", "B"]) {
       for (let i = 0; i < 4; i++) recs[`["${sample}","k${i}"]`] = `${sample}${i}`;
@@ -289,7 +286,7 @@ const xsvSettingsNoStorageFormat = {
 
 eTplTest.concurrent(
   "batch mode: storageFormat defaults to Parquet when omitted",
-  async ({ helper, expect, stHelper, signal: testCancel }) => {
+  async ({ helper, expect, stHelper, testCancel }) => {
     const theResult = await runBatch(
       helper,
       stHelper,
@@ -324,7 +321,7 @@ const xsvSettingsBadStorageFormat = {
 
 eTplTest.concurrent(
   "batch mode: invalid storageFormat is rejected",
-  async ({ helper, expect, stHelper, signal: testCancel }) => {
+  async ({ helper, expect, stHelper, testCancel }) => {
     await expectPanic(
       helper,
       stHelper,

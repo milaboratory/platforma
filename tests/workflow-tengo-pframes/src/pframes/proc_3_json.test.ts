@@ -40,7 +40,7 @@ async function awaitResourceMap(
 
 eTplTest.concurrent(
   "should correctly execute pframes.processColumn with PColumnData/Json in mapping mode",
-  async ({ helper, expect, stHelper, signal: testCancel }) => {
+  async ({ helper, expect, stHelper, testCancel }) => {
     const inputSpec = INPUT_SPEC;
 
     const result = await helper.renderTemplate(true, "pframes.proc_3_json", ["result"], (tx) => {
@@ -89,7 +89,7 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "should correctly execute pframes.processColumn with PColumnData/Json in aggregation mode",
-  async ({ helper, expect, stHelper, signal: testCancel }) => {
+  async ({ helper, expect, stHelper, testCancel }) => {
     const inputSpec = INPUT_SPEC;
 
     const result = await helper.renderTemplate(true, "pframes.proc_3_json", ["result"], (tx) => {
@@ -137,7 +137,7 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "should correctly execute pframes.processColumn with PColumnData/Json in aggregation mode by second axis",
-  async ({ helper, expect, stHelper, signal: testCancel }) => {
+  async ({ helper, expect, stHelper, testCancel }) => {
     const inputSpec = INPUT_SPEC;
 
     const result = await helper.renderTemplate(true, "pframes.proc_3_json", ["result"], (tx) => {

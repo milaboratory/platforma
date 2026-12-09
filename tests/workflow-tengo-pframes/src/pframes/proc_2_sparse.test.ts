@@ -59,7 +59,7 @@ const TSV_2 = "no_content";
 
 eTplTest.concurrent(
   "should correctly execute pframes.processColumn in sparse mode without aggregation",
-  async ({ helper, expect, stHelper, signal: testCancel }) => {
+  async ({ helper, expect, stHelper, testCancel }) => {
     const result = await helper.renderTemplate(true, "pframes.proc_2_sparse", ["result"], (tx) => {
       const tsvContent1 = tx.createValue(Pl.JsonObject, JSON.stringify(TSV_1));
       const tsvContent2 = tx.createValue(Pl.JsonObject, JSON.stringify(TSV_2));
@@ -104,7 +104,7 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "should correctly execute pframes.processColumn in sparse mode with aggregation 1",
-  async ({ helper, expect, stHelper, signal: testCancel }) => {
+  async ({ helper, expect, stHelper, testCancel }) => {
     const result = await helper.renderTemplate(true, "pframes.proc_2_sparse", ["result"], (tx) => {
       const tsvContent1 = tx.createValue(Pl.JsonObject, JSON.stringify(TSV_1));
       const tsvContent2 = tx.createValue(Pl.JsonObject, JSON.stringify(TSV_2));

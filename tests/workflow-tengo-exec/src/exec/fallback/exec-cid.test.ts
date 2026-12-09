@@ -12,7 +12,7 @@ const ON_LEGACY_BACKEND = process.env.PL_TEST_LEGACY_BACKEND === "1";
 
 tplTest.concurrent(
   "AC3.1 exec without fallbacks: the exec.exec inputs are unchanged",
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.cid_inputs",
@@ -64,7 +64,7 @@ const CID_BEFORE_FALLBACKS = "736d56c2025fb05b646ef548d3fe7840";
 
 tplTest.concurrent.skipIf(ON_LEGACY_BACKEND)(
   "AC3.1 exec without fallbacks: the exec.exec render has the CID it had before",
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.cid_render",
@@ -85,7 +85,7 @@ const CID_WITH_FALLBACKS = "cff12d1e7dd0957a1ef5ba826daa5f84";
 
 tplTest.concurrent.skipIf(ON_LEGACY_BACKEND)(
   "exec with fallbacks: the exec.exec render's CID is stable",
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.cid_render",
@@ -105,7 +105,7 @@ tplTest.concurrent.skipIf(ON_LEGACY_BACKEND)(
 // A handler's settings are part of the identity: another RAM for the handler, another exec
 tplTest.concurrent(
   "exec with fallbacks: a handler's RAM changes the CID",
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.cid_render",

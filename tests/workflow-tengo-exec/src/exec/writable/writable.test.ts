@@ -28,7 +28,7 @@ tplTest.concurrent.for([
   { mode: "add" as const, writable: false },
 ])(
   "exec.builder.$mode { writable: $writable } — pt overwrites input.tsv",
-  async ({ mode, writable }, { helper, pl, expect, skip, signal: testCancel }) => {
+  async ({ mode, writable }, { helper, pl, expect, skip, testCancel }) => {
     if (!pl.supportsWritableWorkdirFiles) {
       skip(
         `backend ${pl.serverInfo.coreVersion} predates workdir fill perm honoring (pl #1830); needs >3.5.0`,

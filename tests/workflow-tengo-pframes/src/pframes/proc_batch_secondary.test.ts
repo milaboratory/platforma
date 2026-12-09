@@ -33,7 +33,7 @@ const xsvSettingsWithSecondary = {
 
 eTplTest.concurrent(
   "batch mode: primary + secondary column via `columns` field (outer-join)",
-  async ({ helper, expect, stHelper, signal: testCancel }) => {
+  async ({ helper, expect, stHelper, testCancel }) => {
     // Secondary only covers k1 and k3; k2 is absent from the secondary input.
     const theResult = await runBatch(
       helper,
@@ -85,7 +85,7 @@ eTplTest.concurrent(
 // present with correct keys across batches.
 eTplTest.concurrent(
   "batch mode: ResourceMap output — multiple batches merged into flat map",
-  async ({ helper, expect, stHelper, signal: testCancel }) => {
+  async ({ helper, expect, stHelper, testCancel }) => {
     // 7 records spanning 3 batches of size 3 (last batch holds 1 record).
     const records: Record<string, string> = {};
     const expectedKeys: string[] = [];
@@ -134,7 +134,7 @@ eTplTest.concurrent(
 // __value__ arrived as a JsonObject content string (the old broken behavior).
 eTplTest.concurrent(
   "batch mode: passContent=false passes a Blob file reference",
-  async ({ helper, expect, stHelper, signal: testCancel }) => {
+  async ({ helper, expect, stHelper, testCancel }) => {
     const theResult = await runBatch(
       helper,
       stHelper,
@@ -171,7 +171,7 @@ eTplTest.concurrent(
 // passContent=true, so the combination must be rejected.
 eTplTest.concurrent(
   "batch mode: parquet format with passContent=true is rejected",
-  async ({ helper, expect, stHelper, signal: testCancel }) => {
+  async ({ helper, expect, stHelper, testCancel }) => {
     await expectPanic(
       helper,
       stHelper,
@@ -207,7 +207,7 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "batch mode: ResourceMap super-partitioned keyLength includes batch key",
-  async ({ helper, expect, stHelper, signal: testCancel }) => {
+  async ({ helper, expect, stHelper, testCancel }) => {
     const recs: Record<string, string> = {};
     for (const sample of ["A", "B"]) {
       for (let i = 0; i < 3; i++) {
@@ -245,7 +245,7 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "batch mode: ResourceMap empty-input fallback keyLength includes batch key",
-  async ({ helper, expect, stHelper, signal: testCancel }) => {
+  async ({ helper, expect, stHelper, testCancel }) => {
     const rm = await runBatch(
       helper,
       stHelper,

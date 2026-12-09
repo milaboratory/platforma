@@ -31,7 +31,7 @@ function checkPattern(
 
 tplTest.concurrent(
   "assets.importWasm — echoBytes preserves length and content across sizes",
-  async ({ pl, helper, expect, skip, signal: testCancel }) => {
+  async ({ pl, helper, expect, skip, testCancel }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;
@@ -74,7 +74,7 @@ tplTest.concurrent(
 // platform/core/transaction/assertions.go.
 tplTest.concurrent(
   "assets.importWasm — echoBytes payload over the resource-data cap fails the render",
-  async ({ pl, helper, expect, skip, signal: testCancel }) => {
+  async ({ pl, helper, expect, skip, testCancel }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;

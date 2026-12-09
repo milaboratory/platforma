@@ -17,7 +17,7 @@ tplTest.concurrent.for([
   { name: "as a template input", template: "workflow.query-result-pending-data.direct" },
 ])(
   "multi-result query is read while its data map is not set ($name)",
-  async ({ template }, { pl, helper, expect, signal: testCancel }) => {
+  async ({ template }, { pl, helper, expect, testCancel }) => {
     const ids: { queryResult?: ResourceId } = {};
 
     const result = await helper.renderTemplate(

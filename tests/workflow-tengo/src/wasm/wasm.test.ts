@@ -3,7 +3,7 @@ import { tplTest } from "@platforma-sdk/test";
 // Simple end-to-end check of the wasm subsystem's
 tplTest.concurrent(
   "plapi.loadWasm — happy path round-trip",
-  async ({ pl, helper, expect, skip, signal: testCancel }) => {
+  async ({ pl, helper, expect, skip, testCancel }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;
@@ -24,7 +24,7 @@ tplTest.concurrent(
 // computable rejects on stable-value resolution.
 tplTest.concurrent(
   "plapi.loadWasm — result.Err arm aborts the render",
-  async ({ pl, helper, expect, skip, signal: testCancel }) => {
+  async ({ pl, helper, expect, skip, testCancel }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;
@@ -41,7 +41,7 @@ tplTest.concurrent(
 // the output computable rejects.
 tplTest.concurrent(
   "plapi.loadWasm — guest trap aborts the render",
-  async ({ pl, helper, expect, skip, signal: testCancel }) => {
+  async ({ pl, helper, expect, skip, testCancel }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;

@@ -9,7 +9,7 @@ type ProgressEntry = { name: string; info: ResourceInfo };
 
 tplTest(
   "file import exposes 'progress' map with per-step progress resources",
-  async ({ helper, expect, driverKit, pl, signal: testCancel }) => {
+  async ({ helper, expect, driverKit, pl, testCancel }) => {
     // 1. List the data library via LsDriver and find a known test file.
     const storages = await driverKit.lsDriver.getStorageList();
     const library = env.findLibraryStorage(storages);

@@ -15,7 +15,7 @@ tplTest.concurrent.for([
   { family: 2, ref: { blockId: "block-1/main", name: "column-1" } },
 ])(
   "PColumnBundle state awaits the data map of a multi-result query (family $family)",
-  async ({ family, ref }, { pl, helper, expect, signal: testCancel }) => {
+  async ({ family, ref }, { pl, helper, expect, testCancel }) => {
     const refKey = JSON.stringify(ref);
     const ops = {
       spec: true,

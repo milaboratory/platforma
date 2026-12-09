@@ -36,7 +36,7 @@ const hasWorkdirSaveV3 = async (helper: Helper, testCancel: AbortSignal) =>
 // seam): fallbacks work the same, the success path saves with WorkdirSave v1.
 tplTest.concurrent.for([{ forceSaveV1: false }, { forceSaveV1: true }])(
   "AC2.1 exec fallbacks: an exit-code handler runs, getAttempts() lists root then the handler (forceSaveV1: $forceSaveV1)",
-  async ({ forceSaveV1 }, { helper, expect, signal: testCancel }) => {
+  async ({ forceSaveV1 }, { helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.exit_code",
@@ -67,7 +67,7 @@ tplTest.concurrent.for([{ forceSaveV1: false }, { forceSaveV1: true }])(
 // messageMatch end to end: the root exits 1, its output matches, the handler runs
 tplTest.concurrent(
   "exec fallbacks: a messageMatch handler runs on the matching output",
-  async ({ helper, expect, skip, signal: testCancel }) => {
+  async ({ helper, expect, skip, testCancel }) => {
     if (ON_K8S) return skip("the Kubernetes log tail carries no process output");
     const result = await helper.renderTemplate(
       false,
@@ -102,7 +102,7 @@ tplTest.concurrent.for([
   { policy: "gpu", plan: "cpuMore" },
 ])(
   "exec fallbacks: without RunCommand v3 the biggest OOM plan runs ($policy -> $plan)",
-  async ({ policy, plan }, { helper, expect, signal: testCancel }) => {
+  async ({ policy, plan }, { helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.old_backend",
@@ -129,7 +129,7 @@ tplTest.concurrent.for([
 // .oomRetry() on a backend without RunCommand v3: its last, biggest copy runs in place of the root
 tplTest.concurrent(
   "exec fallbacks: oomRetry() without RunCommand v3 runs its biggest retry",
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.old_backend",
@@ -172,7 +172,7 @@ tplTest.concurrent.for<{ case: string; policy: unknown }>([
   },
 ])(
   "exec fallbacks: oomRetry() plans its handlers ($case)",
-  async ({ case: c, policy }, { helper, expect, skip, signal: testCancel }) => {
+  async ({ case: c, policy }, { helper, expect, skip, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.oom_retry_plan",
@@ -196,7 +196,7 @@ tplTest.concurrent.for<{ case: string; policy: unknown }>([
 // memory" on stderr, the retry with twice the RAM succeeds
 tplTest.concurrent(
   "exec fallbacks: oomRetry() retries a reported memory error with more RAM",
-  async ({ helper, expect, skip, signal: testCancel }) => {
+  async ({ helper, expect, skip, testCancel }) => {
     if (ON_K8S) return skip("the Kubernetes log tail is unverified for stderr output");
     const result = await helper.renderTemplate(
       false,
@@ -258,7 +258,7 @@ tplTest.concurrent.for<{ policy: string; out?: string; attempts: Attempt[] }>([
   },
 ])(
   "exec fallbacks: without the OOM fail reason the biggest OOM plan runs ($policy)",
-  async ({ policy, attempts, out: expectedOut }, { helper, expect, signal: testCancel }) => {
+  async ({ policy, attempts, out: expectedOut }, { helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.oom_not_reported",
@@ -287,7 +287,7 @@ tplTest.concurrent.for<{ policy: string; out?: string; attempts: Attempt[] }>([
 // fallbacks, with a notice, instead of failing to render (spec §5)
 tplTest.concurrent(
   "exec fallbacks: a handler without RunCommand v3 drops the fallbacks, the run stays",
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(false, "exec.fallback.exit_code", ["out"], (tx) => ({
       rootExit: json(tx, "2"),
       nonce: json(tx, randomUUID()),
@@ -309,7 +309,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "AC2.2 exec fallbacks: nothing applies, the error is today's message plus the history",
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(false, "exec.fallback.exit_code", ["out"], (tx) => ({
       rootExit: json(tx, "1"),
       nonce: json(tx, randomUUID()),
@@ -333,7 +333,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "AC2.5 exec fallbacks: two jobs sharing a handler keep separate histories",
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.two_jobs",
@@ -362,7 +362,7 @@ tplTest.concurrent(
 // backendHasGPU false, the outcome a k8s runner reports after its schedule timeout.
 tplTest.concurrent(
   "exec fallbacks: a GPUMissed handler runs the CPU plan",
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.gpu_missed",
@@ -395,7 +395,7 @@ tplTest.concurrent.for([
   { case: "processor", expected: 'root → OOM[0]: processWorkdir: "p" differs from the root' },
 ])(
   "AC2.4 exec fallbacks: verify() refuses an invalid tree ($case)",
-  async ({ case: c, expected }, { helper, expect, signal: testCancel }) => {
+  async ({ case: c, expected }, { helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(false, "exec.fallback.verify", ["out"], (tx) => ({
       case: json(tx, c),
     }));
@@ -421,7 +421,7 @@ tplTest.concurrent.for([
   },
 ])(
   "exec fallbacks: oomRetry() misuse is refused ($case)",
-  async ({ case: c, expected }, { helper, expect, signal: testCancel }) => {
+  async ({ case: c, expected }, { helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(false, "exec.fallback.verify", ["out"], (tx) => ({
       case: json(tx, c),
     }));
@@ -438,7 +438,7 @@ tplTest.concurrent.for([
 // and ends at the cap; a backend with a cap of 4 or more skips it.
 tplTest.concurrent(
   "AC2.3 exec fallbacks: a chain longer than the backend's attempt cap ends at the cap",
-  async ({ helper, expect, skip, signal: testCancel }) => {
+  async ({ helper, expect, skip, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.cap_chain",
@@ -461,7 +461,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "exec with a file named workdir saves it as before",
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.workdir_file",
@@ -492,7 +492,7 @@ const partialSaveCases = [
 ];
 tplTest.concurrent.for(partialSaveCases)(
   "exec: a saved file never written (v2: $forceV2, file set: $withFileSet)",
-  async ({ forceV2, withFileSet }, { helper, expect, signal: testCancel }) => {
+  async ({ forceV2, withFileSet }, { helper, expect, testCancel }) => {
     const ok =
       forceV2 || !(await hasWorkdirSaveV3(helper, testCancel))
         ? ["stdout", "attempts", ...(withFileSet ? ["set"] : [])]
@@ -540,7 +540,7 @@ tplTest.concurrent.for(partialSaveCases)(
 // Review 2, m4: a file set matching a file named workdir, the key WorkdirSave v3 reserves
 tplTest.concurrent(
   "exec: a file set with a file named workdir is saved",
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.workdir_file",
@@ -570,7 +570,7 @@ tplTest.concurrent(
 // without names repeat SoftwareError[0] at every level; the attempt index tells them apart.
 tplTest.concurrent(
   "exec fallbacks: nested handlers, the deepest succeeds",
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.cap_chain",
@@ -598,7 +598,7 @@ tplTest.concurrent(
 // Review 4, m2: getAttempts() follows the save, also without WorkdirSave v3
 tplTest.concurrent.for([{ forceSaveV1: false }, { forceSaveV1: true }])(
   "exec: a failed save fails getAttempts() too (forceSaveV1: $forceSaveV1)",
-  async ({ forceSaveV1 }, { helper, expect, signal: testCancel }) => {
+  async ({ forceSaveV1 }, { helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(false, "exec.fallback.misc", ["out"], (tx) => ({
       case: json(tx, "failedSave"),
       nonce: json(tx, randomUUID()),
@@ -617,7 +617,7 @@ tplTest.concurrent.for([{ forceSaveV1: false }, { forceSaveV1: true }])(
 // Review 4, m6: saveFileSetContent() saves the set under its name
 tplTest.concurrent(
   "exec: saveFileSetContent saves the matching files' contents",
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(false, "exec.fallback.misc", ["out"], (tx) => ({
       case: json(tx, "fileSetContent"),
       nonce: json(tx, randomUUID()),
@@ -636,7 +636,7 @@ tplTest.concurrent(
 // Review 4: a handler whose RAM is a resource formula, evaluated by the router for the handler
 tplTest.concurrent(
   "exec fallbacks: a handler with a resource formula gets its RAM",
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(false, "exec.fallback.misc", ["out"], (tx) => ({
       case: json(tx, "formulaHandler"),
       nonce: json(tx, randomUUID()),

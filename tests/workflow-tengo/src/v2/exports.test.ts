@@ -35,7 +35,7 @@ tplTest.concurrent.for([
   },
 ])(
   "the export constructors refuse $kind",
-  async ({ kind, message }, { helper, pl, expect, skip, signal: testCancel }) => {
+  async ({ kind, message }, { helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const render = await renderWorkflowV2(helper, "v2.refuse-constructors", {
@@ -48,7 +48,7 @@ tplTest.concurrent.for([
 
 tplTest.concurrent(
   "values found upstream are passed on as exports: a hit without data stays spec-only, and the UI export leaves out data that is the no-result marker",
-  async ({ helper, pl, expect, skip, signal: testCancel }) => {
+  async ({ helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const producer = await renderWorkflowV2(helper, "v2.ui-tree", {
@@ -76,7 +76,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "a value passed on without data is spec-only downstream: every query hit decodes without data, and a collection built from a resolved spec-only value leaves its data out",
-  async ({ helper, pl, expect, skip, signal: testCancel }) => {
+  async ({ helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const producer = await renderWorkflowV2(helper, "v2.ui-tree", {

@@ -97,7 +97,7 @@ async function runEphemeralBuilder(
 
 tplTest.concurrent(
   "tableBuilder: build produces TSV with correct rows",
-  async ({ helper, expect, driverKit, signal: testCancel }) => {
+  async ({ helper, expect, driverKit, testCancel }) => {
     const content = await runEphemeralBuilder(
       helper,
       driverKit,
@@ -119,7 +119,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "tableBuilder: inner-join with filter reduces key space",
-  async ({ helper, expect, driverKit, signal: testCancel }) => {
+  async ({ helper, expect, driverKit, testCancel }) => {
     const content = await runEphemeralBuilder(
       helper,
       driverKit,
@@ -187,7 +187,7 @@ const ySpec = specWithLong("yVal", "pl7.app/y", "Y");
 
 tplTest.concurrent(
   "tableBuilder: multi-primary inner join keeps only shared keys",
-  async ({ helper, expect, driverKit, signal: testCancel }) => {
+  async ({ helper, expect, driverKit, testCancel }) => {
     const content = await runEphemeralBuilder(
       helper,
       driverKit,
@@ -214,7 +214,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "tableBuilder: multi-primary full join keeps the union of keys",
-  async ({ helper, expect, driverKit, signal: testCancel }) => {
+  async ({ helper, expect, driverKit, testCancel }) => {
     const content = await runEphemeralBuilder(
       helper,
       driverKit,
@@ -261,7 +261,7 @@ const filteredPrimaryWithColumn = {
 
 tplTest.concurrent(
   "tableBuilder: setColumnJoin('left') keeps added columns to the filtered keys",
-  async ({ helper, expect, driverKit, signal: testCancel }) => {
+  async ({ helper, expect, driverKit, testCancel }) => {
     const content = await runEphemeralBuilder(
       helper,
       driverKit,
@@ -281,7 +281,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "tableBuilder: by default (full) added columns bring back filtered-out keys",
-  async ({ helper, expect, driverKit, signal: testCancel }) => {
+  async ({ helper, expect, driverKit, testCancel }) => {
     const content = await runEphemeralBuilder(
       helper,
       driverKit,
@@ -301,7 +301,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "tableBuilder: a column's own join overrides setColumnJoin",
-  async ({ helper, expect, driverKit, signal: testCancel }) => {
+  async ({ helper, expect, driverKit, testCancel }) => {
     const content = await runEphemeralBuilder(
       helper,
       driverKit,
@@ -320,7 +320,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "tableBuilder: an inner-joined column keeps only keys it shares with the trunk",
-  async ({ helper, expect, driverKit, signal: testCancel }) => {
+  async ({ helper, expect, driverKit, testCancel }) => {
     // The inner-joined column has A only; the left-joined one has A,B,C.
     const content = await runEphemeralBuilder(
       helper,
@@ -347,7 +347,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "tableBuilder: mixed column joins apply inner, then left, then full",
-  async ({ helper, expect, driverKit, signal: testCancel }) => {
+  async ({ helper, expect, driverKit, testCancel }) => {
     // Trunk after the filter: A, C. Columns, added full first to show that call order
     // does not matter: "extra" (A,B,C) full, "onlyA" (A) inner, "leftAB" (A,B) left.
     // inner keeps A; left fills A; full then brings back B and C with only its own
@@ -397,7 +397,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "tableBuilder: without a filter, added columns are full-joined by default",
-  async ({ helper, expect, driverKit, signal: testCancel }) => {
+  async ({ helper, expect, driverKit, testCancel }) => {
     // Primary x has A,B; the added column y has A,C. The default full join keeps
     // the union, as before setColumnJoin existed.
     const content = await runEphemeralBuilder(
@@ -480,7 +480,7 @@ const parentSpec = {
 
 tplTest.concurrent(
   "tableBuilder: with setColumnJoin('left'), a column reached through a linker adds no keys",
-  async ({ helper, expect, driverKit, signal: testCancel }) => {
+  async ({ helper, expect, driverKit, testCancel }) => {
     const content = await runEphemeralBuilder(
       helper,
       driverKit,
@@ -612,7 +612,7 @@ async function runQuerySpecConsumer(
 
 tplTest.concurrent(
   "tableBuilder: addColumns with query spec expands to all matching columns",
-  async ({ helper, expect, driverKit, signal: testCancel }) => {
+  async ({ helper, expect, driverKit, testCancel }) => {
     const content = await runQuerySpecConsumer(
       helper,
       driverKit,
@@ -648,7 +648,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "tableBuilder: addColumn with single-match query spec brings exactly one enrichment",
-  async ({ helper, expect, driverKit, signal: testCancel }) => {
+  async ({ helper, expect, driverKit, testCancel }) => {
     // Spec R11: addColumn 'Expects exactly one match'. Query targets exactly
     // one column by exact name, so bquery's expectSingle is satisfied.
     const content = await runQuerySpecConsumer(
@@ -683,7 +683,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "tableBuilder: addColumns with zero-match query spec adds no enrichment",
-  async ({ helper, expect, driverKit, signal: testCancel }) => {
+  async ({ helper, expect, driverKit, testCancel }) => {
     // Spec R11: addColumns 'Returns empty set on zero matches (no error)'.
     const content = await runQuerySpecConsumer(
       helper,
@@ -713,7 +713,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "tableBuilder: an enrichment column given by a column id resolves by its address",
-  async ({ helper, expect, driverKit, signal: testCancel }) => {
+  async ({ helper, expect, driverKit, testCancel }) => {
     const content = await runQuerySpecConsumer(
       helper,
       driverKit,

@@ -13,7 +13,7 @@ import { tplTest } from "@platforma-sdk/test";
 
 tplTest.concurrent(
   "assets.importWasm — sub-cap allocations succeed",
-  async ({ pl, helper, expect, skip, signal: testCancel }) => {
+  async ({ pl, helper, expect, skip, testCancel }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;
@@ -40,7 +40,7 @@ tplTest.concurrent(
 // The output computable rejects with a wasm trap message.
 tplTest.concurrent(
   "assets.importWasm — alloc just above the live cap traps and aborts",
-  async ({ pl, helper, expect, skip, signal: testCancel }) => {
+  async ({ pl, helper, expect, skip, testCancel }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;
@@ -59,7 +59,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "assets.importWasm — alloc well above the live cap traps and aborts",
-  async ({ pl, helper, expect, skip, signal: testCancel }) => {
+  async ({ pl, helper, expect, skip, testCancel }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;
@@ -83,7 +83,7 @@ tplTest.concurrent(
 // default cap).
 tplTest.concurrent(
   "assets.importWasm — opts.memoryLimit raises the live cap above the default",
-  async ({ pl, helper, expect, skip, signal: testCancel }) => {
+  async ({ pl, helper, expect, skip, testCancel }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;

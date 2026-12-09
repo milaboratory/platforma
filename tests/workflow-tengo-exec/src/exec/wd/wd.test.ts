@@ -17,7 +17,7 @@ const unarchiveCases: TestInput[] = [
 
 tplTest.concurrent.for(unarchiveCases)(
   "archive extract test: $name",
-  async ({ filesToUnpack, expectedValue }, { helper, expect, driverKit, signal: testCancel }) => {
+  async ({ filesToUnpack, expectedValue }, { helper, expect, driverKit, testCancel }) => {
     const importHandle = async (driverKit) => {
       const storages = await driverKit.lsDriver.getStorageList();
       const library = env.findLibraryStorage(storages);

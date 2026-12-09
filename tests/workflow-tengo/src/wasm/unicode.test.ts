@@ -7,7 +7,7 @@ import { tplTest } from "@platforma-sdk/test";
 // turn a successful lookup into a miss.
 tplTest.concurrent(
   "assets.importWasm — Unicode column names round-trip cleanly",
-  async ({ pl, helper, expect, skip, signal: testCancel }) => {
+  async ({ pl, helper, expect, skip, testCancel }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;

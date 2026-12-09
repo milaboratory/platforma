@@ -23,7 +23,7 @@ vi.setConfig({ testTimeout: 36 * TEST_TIMEOUT });
 
 tplTest.concurrent(
   "assets.importWasm — short spinMillis call completes",
-  async ({ pl, helper, expect, skip, signal: testCancel }) => {
+  async ({ pl, helper, expect, skip, testCancel }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;
@@ -51,7 +51,7 @@ tplTest.concurrent(
 
 (RUN_SLOW ? tplTest.concurrent : tplTest.concurrent.skip)(
   "assets.importWasm — runaway guest is rejected by deadline",
-  async ({ pl, helper, expect, skip, signal: testCancel }) => {
+  async ({ pl, helper, expect, skip, testCancel }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;

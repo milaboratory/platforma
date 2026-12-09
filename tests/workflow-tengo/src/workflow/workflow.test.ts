@@ -2,7 +2,7 @@ import { tplTest } from "@platforma-sdk/test";
 
 tplTest.concurrent(
   "should return results when run body of the workflow",
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     const prod = await helper.renderWorkflow("workflow.wf1", false, {
       testValue: "Truman Prod",
     });
@@ -15,7 +15,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "should return results when pre run of the workflow",
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     const prerun = await helper.renderWorkflow("workflow.wf1", true, {
       testValue: "Truman PreRun",
     });
@@ -28,7 +28,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "should return dummy result and ctx for staging if pre-run template not specified",
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     const prerun = await helper.renderWorkflow("workflow.wf2", true, {
       testValue: "Truman PreRun",
     });

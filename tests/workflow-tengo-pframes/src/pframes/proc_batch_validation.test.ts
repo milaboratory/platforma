@@ -49,7 +49,7 @@ async function expectBatchPanic(
 
 eTplTest.concurrent(
   "batch mode: aggregate + batch options are mutually exclusive",
-  async ({ helper, stHelper, expect, signal: testCancel }) => {
+  async ({ helper, stHelper, expect, testCancel }) => {
     await expectBatchPanic(
       helper,
       stHelper,
@@ -63,7 +63,7 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "batch mode: empty keyColumns is rejected",
-  async ({ helper, stHelper, expect, signal: testCancel }) => {
+  async ({ helper, stHelper, expect, testCancel }) => {
     await expectBatchPanic(
       helper,
       stHelper,
@@ -77,7 +77,7 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "batch mode: invalid batch.format value is rejected",
-  async ({ helper, stHelper, expect, signal: testCancel }) => {
+  async ({ helper, stHelper, expect, testCancel }) => {
     await expectBatchPanic(
       helper,
       stHelper,
@@ -91,7 +91,7 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "batch mode: non-positive batch.size is rejected",
-  async ({ helper, stHelper, expect, signal: testCancel }) => {
+  async ({ helper, stHelper, expect, testCancel }) => {
     await expectBatchPanic(
       helper,
       stHelper,
@@ -105,7 +105,7 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "batch mode: Resource output type is rejected",
-  async ({ helper, stHelper, expect, signal: testCancel }) => {
+  async ({ helper, stHelper, expect, testCancel }) => {
     await expectBatchPanic(
       helper,
       stHelper,
@@ -127,7 +127,7 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "batch mode: primary header colliding with batch-key axis name is rejected",
-  async ({ helper, stHelper, expect, signal: testCancel }) => {
+  async ({ helper, stHelper, expect, testCancel }) => {
     // Header "key" collides with the batch-key axis named "key".
     await expectBatchPanic(
       helper,
@@ -142,7 +142,7 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "batch mode: ndjson format with Xsv output missing xsvType is rejected",
-  async ({ helper, stHelper, expect, signal: testCancel }) => {
+  async ({ helper, stHelper, expect, testCancel }) => {
     // xsvType omitted on the output; batch.format=ndjson is not importable.
     await expectBatchPanic(
       helper,
@@ -160,7 +160,7 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "batch mode: unknown primaryJoin value is rejected",
-  async ({ helper, stHelper, expect, signal: testCancel }) => {
+  async ({ helper, stHelper, expect, testCancel }) => {
     // Typos or unsupported values must fail fast rather than silently
     // falling through to "full" semantics.
     await expectBatchPanic(
@@ -176,7 +176,7 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "batch mode: non-primitive primary valueType is rejected",
-  async ({ helper, stHelper, expect, signal: testCancel }) => {
+  async ({ helper, stHelper, expect, testCancel }) => {
     // File is non-primitive — batch mode routes through pt which only handles
     // primitive-valued PColumns.
     await expectBatchPanic(
@@ -208,7 +208,7 @@ eTplTest.concurrent(
 // NDJSON delivery path across multiple batches.
 eTplTest.concurrent(
   'batch mode: format="ndjson" with passContent delivers NDJSON content to body',
-  async ({ helper, expect, stHelper, signal: testCancel }) => {
+  async ({ helper, expect, stHelper, testCancel }) => {
     // 5 records across 3 batches of size 2 (last batch holds 1).
     const records: Record<string, string> = {};
     const expectedKeys: string[] = [];
@@ -260,7 +260,7 @@ const labeledSpecNoLabel: PUniversalColumnSpec = {
 
 eTplTest.concurrent(
   "batch mode: header derived from spec.name when label annotation absent",
-  async ({ helper, expect, stHelper, signal: testCancel }) => {
+  async ({ helper, expect, stHelper, testCancel }) => {
     const theResult = await runBatch(
       helper,
       stHelper,
@@ -283,7 +283,7 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "batch mode: primary accepts a single bare { spec, data } without array wrapping",
-  async ({ helper, stHelper, signal: testCancel }) => {
+  async ({ helper, stHelper, testCancel }) => {
     // singlePrimary: true → the test template passes primaryEntries[0] alone
     // (a bare { src, header } map) rather than wrapping it in an array.
     const theResult = await runBatch(

@@ -10,7 +10,7 @@ import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
  */
 tplTest.concurrent(
   "exec error: command exits with non-zero code",
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     const commandName = "test-failing-command";
     const errorMessage = "something went wrong in the test command";
     const exitCode = "1";

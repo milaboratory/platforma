@@ -28,7 +28,7 @@ const xsvSettingsExtraAxis = {
 
 eTplTest.concurrent(
   "batch mode: Xsv output with an additional body-produced axis (no isolation)",
-  async ({ helper, expect, stHelper, signal: testCancel }) => {
+  async ({ helper, expect, stHelper, testCancel }) => {
     const theResult = await runBatch(
       helper,
       stHelper,
@@ -71,7 +71,7 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "batch mode: additional axis with isolation axis (super-partitioned)",
-  async ({ helper, expect, stHelper, signal: testCancel }) => {
+  async ({ helper, expect, stHelper, testCancel }) => {
     // 2 samples × 2 keys; output keyed [sampleId (isolation), key (batch), half (new)].
     const theResult = await runBatch(
       helper,
@@ -125,7 +125,7 @@ const xsvSettingsAxisCollision = {
 
 eTplTest.concurrent(
   "batch mode: additional axis colliding with a value column is rejected",
-  async ({ helper, expect, stHelper, signal: testCancel }) => {
+  async ({ helper, expect, stHelper, testCancel }) => {
     await expectPanic(
       helper,
       stHelper,
@@ -163,7 +163,7 @@ const xsvSettingsTagAxis = {
 
 eTplTest.concurrent(
   "batch mode: additional axis via passContent=false (pt-slicing path)",
-  async ({ helper, expect, stHelper, signal: testCancel }) => {
+  async ({ helper, expect, stHelper, testCancel }) => {
     // 3 records, batch size 2 → 2 batches, so the per-scope concat path is hit.
     const theResult = await runBatch(
       helper,

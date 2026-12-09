@@ -8,7 +8,7 @@ import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
  * Checks, that default limits are applied based
  * on queue block developer choses when bulding the command
  */
-tplTest.concurrent("run-hello-world-go", async ({ helper, expect, signal: testCancel }) => {
+tplTest.concurrent("run-hello-world-go", async ({ helper, expect, testCancel }) => {
   const helloText = "Hello from go!";
 
   const result = await helper.renderTemplate(false, "exec.run.hello_go", ["main"], (tx) => ({
@@ -33,7 +33,7 @@ tplTest.concurrent.for([
   { missing: "ram", expected: "exec.builder: a ram request is required" },
 ])(
   "an exec without a $missing request is refused",
-  async ({ missing, expected }, { helper, expect, signal: testCancel }) => {
+  async ({ missing, expected }, { helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(false, "exec.run.no_requests", ["out"], (tx) => ({
       missing: tx.createValue(Pl.JsonObject, JSON.stringify(missing)),
     }));
@@ -54,7 +54,7 @@ tplTest.concurrent.for([
 ])(
   "queue-default-limits ($queue)",
   { timeout: 36 * TEST_TIMEOUT },
-  async ({ queue, defaultCpuCores, defaultRamBytes }, { helper, expect, signal: testCancel }) => {
+  async ({ queue, defaultCpuCores, defaultRamBytes }, { helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.run.echo_ui_queue_limits",
@@ -81,7 +81,7 @@ tplTest.concurrent.for([
  */
 tplTest.concurrent.for([{ gpuMemory: "16GiB" }])(
   "gpu-limits (gpuMemory=$gpuMemory)",
-  async ({ gpuMemory }, { helper, expect, signal: testCancel }) => {
+  async ({ gpuMemory }, { helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.run.hello_gpu_limits",
@@ -116,7 +116,7 @@ tplTest.concurrent.for([{ gpuMemory: "16GiB" }])(
 tplTest.concurrent.for([{ scratchFreeSpace: "1GiB", expectedGiB: env.expectedScratchGiB(1) }])(
   "scratch-space (scratchFreeSpace=$scratchFreeSpace)",
   { timeout: 12 * TEST_TIMEOUT },
-  async ({ scratchFreeSpace, expectedGiB }, { helper, pl, expect, skip, signal: testCancel }) => {
+  async ({ scratchFreeSpace, expectedGiB }, { helper, pl, expect, skip, testCancel }) => {
     if (!pl.hasCapability("scratchSpace:v1")) {
       skip("deployment has no scratch storage (pl started without --has-scratch-space)");
     }
@@ -164,7 +164,7 @@ tplTest.concurrent.for([
 ])(
   "scratch-formula (withFallback=$withFallback)",
   { timeout: 12 * TEST_TIMEOUT },
-  async ({ withFallback, expectedGiB }, { helper, pl, expect, skip, signal: testCancel }) => {
+  async ({ withFallback, expectedGiB }, { helper, pl, expect, skip, testCancel }) => {
     if (!pl.hasCapability("scratchSpace:v1")) {
       skip("deployment has no scratch storage (pl started without --has-scratch-space)");
     }
@@ -189,7 +189,7 @@ tplTest.concurrent.for([
 /**
  * Requests a secret and checks its value is not empty.
  */
-tplTest.concurrent("check-secret", async ({ helper, expect, signal: testCancel }) => {
+tplTest.concurrent("check-secret", async ({ helper, expect, testCancel }) => {
   const result = await helper.renderTemplate(
     false,
     "exec.run.use_secret",
@@ -211,27 +211,24 @@ tplTest.concurrent("check-secret", async ({ helper, expect, signal: testCancel }
 /*
  * Checks that we preserve original image entrypoint when executing software in docker
  */
-tplTest.concurrent(
-  "check-docker-entrypoint-preserved",
-  async ({ helper, expect, signal: testCancel }) => {
-    const result = await helper.renderTemplate(
-      false,
-      "exec.run.docker_constraints",
-      ["main"],
-      (tx) => ({
-        epName: tx.createValue(Pl.JsonObject, JSON.stringify("docker-true-ep")),
-      }),
-    );
-    const mainResult = result.computeOutput("main", (a) => a?.getDataAsString());
+tplTest.concurrent("check-docker-entrypoint-preserved", async ({ helper, expect, testCancel }) => {
+  const result = await helper.renderTemplate(
+    false,
+    "exec.run.docker_constraints",
+    ["main"],
+    (tx) => ({
+      epName: tx.createValue(Pl.JsonObject, JSON.stringify("docker-true-ep")),
+    }),
+  );
+  const mainResult = result.computeOutput("main", (a) => a?.getDataAsString());
 
-    expect(await mainResult.awaitStableValue(testCancel)).eq("");
-  },
-);
+  expect(await mainResult.awaitStableValue(testCancel)).eq("");
+});
 
 /*
  * Checks that we use cmd parameter from package.json when executing software in docker
  */
-tplTest.concurrent("check-docker-cmd-preserved", async ({ helper, expect, signal: testCancel }) => {
+tplTest.concurrent("check-docker-cmd-preserved", async ({ helper, expect, testCancel }) => {
   const result = await helper.renderTemplate(
     false,
     "exec.run.docker_constraints",
@@ -245,7 +242,7 @@ tplTest.concurrent("check-docker-cmd-preserved", async ({ helper, expect, signal
   expect(await mainResult.awaitStableValue(testCancel)).eq("");
 });
 
-tplTest.concurrent("run-empty-conda-env", async ({ helper, expect, signal: testCancel }) => {
+tplTest.concurrent("run-empty-conda-env", async ({ helper, expect, testCancel }) => {
   const helloText = "2.3.2";
 
   const result = await helper.renderTemplate(false, "exec.run.conda_empty_run", ["main"], (tx) => ({
@@ -277,7 +274,7 @@ tplTest.concurrent.for([
   { cpuLimit: 1, ramLimit: 20971520 },
 ])(
   "run-hello-world-go (limits) CPU=$cpuLimit, RAM=$ramLimit",
-  async ({ cpuLimit, ramLimit }, { helper, expect, signal: testCancel }) => {
+  async ({ cpuLimit, ramLimit }, { helper, expect, testCancel }) => {
     const helloText = "Hello from go!";
 
     const result = await helper.renderTemplate(
@@ -319,7 +316,7 @@ tplTest.concurrent.for([
 
 tplTest.concurrent(
   "should run bash from the template, echo a string to stdout and returns a value resource",
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     const helloText = "Hello from bash";
 
     const result = await helper.renderTemplate(false, "exec.run.echo_to_value", ["main"], (tx) => ({
@@ -333,7 +330,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "should run bash from the template, echo a string to stdout and returns a stream log",
-  async ({ driverKit, helper, expect, signal: testCancel }) => {
+  async ({ driverKit, helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.run.echo_to_stream",
@@ -353,7 +350,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "should run bash from the template, cat a file from a directory and returns its content as a value resource",
-  async ({ driverKit, helper, expect, signal: testCancel }) => {
+  async ({ driverKit, helper, expect, testCancel }) => {
     const storages = await driverKit.lsDriver.getStorageList();
     const library = env.findLibraryStorage(storages);
     expect(library).toBeDefined();
@@ -378,7 +375,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "should run bash from the template, cat a file created by content and gets a content from stdout",
-  async ({ driverKit, helper, expect, signal: testCancel }) => {
+  async ({ driverKit, helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.run.cat_on_value",
@@ -396,7 +393,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "should save file set by regex",
-  async ({ driverKit, helper, expect, signal: testCancel }) => {
+  async ({ driverKit, helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.run.save_file_set",
@@ -422,7 +419,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "should run workdir processor",
-  async ({ driverKit, helper, expect, signal: testCancel }) => {
+  async ({ driverKit, helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.run.with_wd_processor",
@@ -448,7 +445,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "should run exec and eval all arguments as expressions",
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.run.arg_with_var",

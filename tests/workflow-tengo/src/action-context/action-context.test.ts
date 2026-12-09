@@ -43,7 +43,7 @@ function transitions(node: ActionContextNode, namespace: string): unknown[] {
 
 tplTest.concurrent(
   "block action context tree from templates",
-  async ({ helper, expect, pl, signal: testCancel }) => {
+  async ({ helper, expect, pl, testCancel }) => {
     //
     // Scenario:
     //  1. Render the root template with an action context with baggage (tree-root); it records "Running"
@@ -133,7 +133,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "block action context is a no-op without an action context",
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     //
     // Scenario:
     //  1. Render a template without an action context: it reports, and renders a child.
@@ -160,7 +160,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "block action context sinkhole drops the subtree below a render",
-  async ({ helper, expect, pl, signal: testCancel }) => {
+  async ({ helper, expect, pl, testCancel }) => {
     //
     // Scenario:
     //  1. Render a template with its own context; it renders a child with { actionContext: false }.
@@ -213,7 +213,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "runner and data controller report exec and workdir transitions into the action context tree",
-  async ({ helper, expect, pl, signal: testCancel }) => {
+  async ({ helper, expect, pl, testCancel }) => {
     //
     // Scenario:
     //  1. Render a template with its own context; it runs a command through exec.
@@ -274,7 +274,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "the runner reports a command with fallbacks (RunCommand v3) into the action context tree",
-  async ({ helper, expect, pl, signal: testCancel }) => {
+  async ({ helper, expect, pl, testCancel }) => {
     //
     // Scenario:
     //  1. Render a template with its own context; it runs a command with fallbacks, which runs as a

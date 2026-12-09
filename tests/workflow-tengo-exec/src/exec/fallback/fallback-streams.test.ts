@@ -72,7 +72,7 @@ const withoutJobScript = (text: string) =>
 // seam): the streams behave the same.
 tplTest.for([{ forceSaveV1: false }, { forceSaveV1: true }])(
   "AC2.6/AC2.7 exec fallbacks: the stream follows the running attempt, each attempt ends on its own file (forceSaveV1: $forceSaveV1)",
-  async ({ forceSaveV1 }, { pl, helper, driverKit, expect, signal: testCancel }) => {
+  async ({ forceSaveV1 }, { pl, helper, driverKit, expect, testCancel }) => {
     const logsClient = createLogsClient(pl, new ConsoleLoggerAdapter());
 
     // the current driver: the composite handle of a collection, read as a viewer reads it
@@ -218,7 +218,7 @@ tplTest.for([{ forceSaveV1: false }, { forceSaveV1: true }])(
 
 tplTest(
   "AC3.3 exec fallbacks: without RunCommand v3, getAttempts() resolves and the stream is a bare manager",
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.streams",
@@ -252,7 +252,7 @@ tplTest(
 // did; the composite handle still ends ready, not live forever
 tplTest(
   "exec fallbacks: an attempt that wrote nothing to a stream does not keep the log live",
-  async ({ helper, driverKit, expect, signal: testCancel }) => {
+  async ({ helper, driverKit, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.streams",
@@ -290,7 +290,7 @@ tplTest(
 // ends on the last attempt's saved file instead of staying on its dead live stream
 tplTest(
   "exec fallbacks: a failed job's stream ends on the last attempt's file",
-  async ({ helper, driverKit, expect, signal: testCancel }) => {
+  async ({ helper, driverKit, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.stream_of_failed_job",
@@ -379,7 +379,7 @@ tplTest(
 // Review 2, m1: on RunCommand v2 getAttempts() follows the run: a failed run has no attempts
 tplTest(
   "AC3.3 exec fallbacks: without RunCommand v3, a failed run's getAttempts() is an error",
-  async ({ helper, expect, signal: testCancel }) => {
+  async ({ helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.streams",
@@ -408,7 +408,7 @@ tplTest(
 // final content
 tplTest(
   "exec fallbacks: a failed attempt's unsaveable stream does not fail the fallback",
-  async ({ helper, driverKit, expect, skip, signal: testCancel }) => {
+  async ({ helper, driverKit, expect, skip, testCancel }) => {
     const capability = await helper.renderTemplate(
       false,
       "exec.fallback.capability",

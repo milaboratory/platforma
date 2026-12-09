@@ -10,7 +10,7 @@ const numbersRef = (block: string) => ({ block, workflow: "main", name: "numbers
 
 tplTest.concurrent(
   "a v2 workflow returns result and its collection as exports, with the inputs the project passes",
-  async ({ helper, pl, expect, skip, signal: testCancel }) => {
+  async ({ helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const producer = await renderWorkflowV2(helper, "v2.producer", {
@@ -30,7 +30,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "a consumer resolves a producer's exported value through a BContext/2 chain",
-  async ({ helper, pl, expect, skip, signal: testCancel }) => {
+  async ({ helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const producer = await renderWorkflowV2(helper, "v2.producer", {
@@ -52,7 +52,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "exports may be a sub-render's output, passed on unawaited, and downstream reads through it",
-  async ({ helper, pl, expect, skip, signal: testCancel }) => {
+  async ({ helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const producer = await renderWorkflowV2(helper, "v2.forward", {
@@ -79,7 +79,7 @@ tplTest.concurrent.for([
   { kind: "wrongVersion", got: /got a resource of type PFrame\/2/ },
 ])(
   "exports given as $kind are refused",
-  async ({ kind, got }, { helper, pl, expect, skip, signal: testCancel }) => {
+  async ({ kind, got }, { helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const render = await renderWorkflowV2(helper, "v2.refuse", {
@@ -92,7 +92,7 @@ tplTest.concurrent.for([
 
 tplTest.concurrent(
   "an empty folder is accepted as exports",
-  async ({ helper, pl, expect, skip, signal: testCancel }) => {
+  async ({ helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const render = await renderWorkflowV2(helper, "v2.refuse", {
@@ -108,7 +108,7 @@ tplTest.concurrent(
 
 tplTest.concurrent.for([{ kind: "literal" }, { kind: "assigned" }])(
   "an output whose value is undefined ($kind) fails the render, naming the output",
-  async ({ kind }, { helper, pl, expect, skip, signal: testCancel }) => {
+  async ({ kind }, { helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const control = await renderWorkflowV2(helper, "v2.undefined-output", {

@@ -1,58 +1,55 @@
 import { field, Pl } from "@milaboratories/pl-middle-layer";
 import { tplTest } from "@platforma-sdk/test";
 
-tplTest.concurrent(
-  "anonymizeFields simple test",
-  async ({ helper, expect, signal: testCancel }) => {
-    const renderAnonymize = async (target: Record<string, string>) => {
-      const result = await helper.renderTemplate(
-        true,
-        "anonymize.apply-anonymize-fields",
-        ["result"],
-        (tx) => {
-          const targetRef = tx.createStruct({ name: "Test", version: "1" });
-          for (const [key, value] of Object.entries(target)) {
-            tx.createField(
-              field(targetRef, key),
-              "Input",
-              tx.createValue(Pl.JsonObject, JSON.stringify({ value })),
-            );
-          }
-          tx.lock(targetRef);
-          return {
-            target: targetRef,
-            params: tx.createJsonValue({}),
-          };
-        },
-      );
-      return result.computeOutput("result", (a) => a?.listInputFields());
-    };
+tplTest.concurrent("anonymizeFields simple test", async ({ helper, expect, testCancel }) => {
+  const renderAnonymize = async (target: Record<string, string>) => {
+    const result = await helper.renderTemplate(
+      true,
+      "anonymize.apply-anonymize-fields",
+      ["result"],
+      (tx) => {
+        const targetRef = tx.createStruct({ name: "Test", version: "1" });
+        for (const [key, value] of Object.entries(target)) {
+          tx.createField(
+            field(targetRef, key),
+            "Input",
+            tx.createValue(Pl.JsonObject, JSON.stringify({ value })),
+          );
+        }
+        tx.lock(targetRef);
+        return {
+          target: targetRef,
+          params: tx.createJsonValue({}),
+        };
+      },
+    );
+    return result.computeOutput("result", (a) => a?.listInputFields());
+  };
 
-    const values = {
-      valA: "value-a",
-      valB: "value-b",
-    };
+  const values = {
+    valA: "value-a",
+    valB: "value-b",
+  };
 
-    const target1 = {
-      field1: values.valA,
-      field2: values.valB,
-    };
+  const target1 = {
+    field1: values.valA,
+    field2: values.valB,
+  };
 
-    const target2 = {
-      anotherField1: values.valA,
-      anotherField2: values.valB,
-    };
+  const target2 = {
+    anotherField1: values.valA,
+    anotherField2: values.valB,
+  };
 
-    const result1Fields = await (await renderAnonymize(target1)).awaitStableValue(testCancel);
-    const result2Fields = await (await renderAnonymize(target2)).awaitStableValue(testCancel);
+  const result1Fields = await (await renderAnonymize(target1)).awaitStableValue(testCancel);
+  const result2Fields = await (await renderAnonymize(target2)).awaitStableValue(testCancel);
 
-    expect(result1Fields).toBeDefined();
-    expect(result2Fields).toBeDefined();
-    expect(result1Fields!.sort()).toEqual(result2Fields!.sort());
-  },
-);
+  expect(result1Fields).toBeDefined();
+  expect(result2Fields).toBeDefined();
+  expect(result1Fields!.sort()).toEqual(result2Fields!.sort());
+});
 
-tplTest.concurrent("anonymizePKeys simple test", async ({ helper, expect, signal: testCancel }) => {
+tplTest.concurrent("anonymizePKeys simple test", async ({ helper, expect, testCancel }) => {
   const renderAnonymizePKeys = async (target: Record<string, unknown>, pKeyIndices: number[]) => {
     const result = await helper.renderTemplate(
       true,

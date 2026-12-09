@@ -21,7 +21,7 @@ const baseSpec = {
 
 tplTest.concurrent(
   "should export files for p-frame without skipExportForUI annotation",
-  async ({ helper, expect, driverKit, signal: testCancel }) => {
+  async ({ helper, expect, driverKit, testCancel }) => {
     const spec = baseSpec;
     const fileHandle = await importFile(driverKit);
 
@@ -54,7 +54,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "should not export files for p-frame with hideDataFromUi annotation",
-  async ({ helper, expect, driverKit, signal: testCancel }) => {
+  async ({ helper, expect, driverKit, testCancel }) => {
     const spec = {
       ...baseSpec,
       annotations: { [Annotation.HideDataFromUi]: stringifyJson(true) } satisfies Annotation,
