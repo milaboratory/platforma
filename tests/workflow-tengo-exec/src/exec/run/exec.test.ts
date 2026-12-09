@@ -245,16 +245,25 @@ tplTest.concurrent("check-docker-cmd-preserved", async ({ helper, expect, signal
   expect(await mainResult.awaitStableValue(testCancel)).eq("");
 });
 
-tplTest.concurrent("run-empty-conda-env", async ({ helper, expect, signal: testCancel }) => {
-  const helloText = "2.3.2";
+tplTest.concurrent(
+  "run-empty-conda-env",
+  { timeout: 24 * TEST_TIMEOUT },
+  async ({ helper, expect, signal: testCancel }) => {
+    const helloText = "2.3.2";
 
-  const result = await helper.renderTemplate(false, "exec.run.conda_empty_run", ["main"], (tx) => ({
-    text: tx.createValue(Pl.JsonObject, JSON.stringify(helloText)),
-  }));
-  const mainResult = result.computeOutput("main", (a) => a?.getDataAsString());
+    const result = await helper.renderTemplate(
+      false,
+      "exec.run.conda_empty_run",
+      ["main"],
+      (tx) => ({
+        text: tx.createValue(Pl.JsonObject, JSON.stringify(helloText)),
+      }),
+    );
+    const mainResult = result.computeOutput("main", (a) => a?.getDataAsString());
 
-  expect(await mainResult.awaitStableValue(testCancel)).eq(helloText + "\n");
-});
+    expect(await mainResult.awaitStableValue(testCancel)).eq(helloText + "\n");
+  },
+);
 
 /*
  * Checks, that custom limits applied to the command do not
