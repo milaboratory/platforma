@@ -247,7 +247,7 @@ tplTest.concurrent("check-docker-cmd-preserved", async ({ helper, expect, signal
 
 tplTest.concurrent(
   "run-empty-conda-env",
-  { timeout: 24 * TEST_TIMEOUT },
+  { timeout: 12 * TEST_TIMEOUT },
   async ({ helper, expect, signal: testCancel }) => {
     const helloText = "2.3.2";
 
