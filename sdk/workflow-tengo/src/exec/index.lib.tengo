@@ -1975,7 +1975,10 @@ _makeBuilder := func(st) {
 		/**
 		 * Retries an OOM twice: with twice the RAM, then twice that again (see
 		 * oomRetryMultiplier()). The retries are OOM fallbacks "oomRetry1" and "oomRetry2", made
-		 * at run() from this builder as it then stands. A RAM formula scales as a formula, its
+		 * at run() from this builder as it then stands. Out-of-memory errors the program reports
+		 * itself as SoftwareError (a full Java heap, MiXCR's "Not enough memory", a Python
+		 * MemoryError; see fallback.MEMORY_ERRORS) lead to the same retries, ahead of the
+		 * SoftwareError handlers set with fallbacks(). A RAM formula scales as a formula, its
 		 * static fallback with it. The other fallbacks stay on every retry; OOM ones cannot be
 		 * combined with it, nor can a GPU request: more RAM does not help a GPU out of memory. Where the backend reports no OOM, or the queue has no RunCommand v3,
 		 * the last retry runs in place of the root, as for any OOM fallback (see fallbacks()).
@@ -2113,8 +2116,18 @@ _makeBuilder := func(st) {
 					}
 				}
 			}
-			for reason, entries in self._fallbackEntries() {
+			for reason, all in self._fallbackEntries() {
 				if reason == "OOM" || !is_undefined(handlers[reason]) {
+					continue
+				}
+				// the root's memory-error handlers lead to oomRetry1, less RAM than the start plan
+				entries := []
+				for e in all {
+					if !e.memoryError {
+						entries = append(entries, e)
+					}
+				}
+				if len(entries) == 0 {
 					continue
 				}
 				clash := undefined
@@ -2265,7 +2278,25 @@ _makeBuilder := func(st) {
 				if !is_undefined(r[k]) { r[k] = fallback.scaled(r[k], st.oomRetries.multiplier) }
 			}
 			entries := is_undefined(st.fallbacks) ? {} : maps.clone(st.fallbacks)
-			entries.OOM = [{ attrs: {}, name: "oomRetry" + string(r.oomRetries.count), builder: _makeBuilder(r) }]
+			name := "oomRetry" + string(r.oomRetries.count)
+			retry := _makeBuilder(r)
+			entries.OOM = [{ attrs: {}, name: name, builder: retry }]
+			// out-of-memory errors the program reports itself: the same retry, ahead of the
+			// caller's SoftwareError handlers; memoryError marks them for _planWithoutOomFailReason
+			memErrs := []
+			for attrs in fallback.MEMORY_ERRORS {
+				memErrs = append(memErrs, { attrs: maps.clone(attrs), name: name, builder: retry, memoryError: true })
+			}
+			// the caller's unnamed handlers keep the keys they have without the memory errors
+			// ahead of them, the same at every retry
+			for i, e in entries.SoftwareError {
+				if is_undefined(e.name) {
+					memErrs = append(memErrs, { attrs: e.attrs, name: fallback.planKey("SoftwareError", i, e), builder: e.builder })
+				} else {
+					memErrs = append(memErrs, e)
+				}
+			}
+			entries.SoftwareError = memErrs
 			return entries
 		},
 

@@ -269,11 +269,74 @@ Test_oomRetry_keepsOtherReasons := func() {
 	reindex := _shell("reindex")
 	root := _shell("x").fallbacks({ SoftwareError: [{ exitCode: 2, builder: reindex }] }).oomRetry()
 
+	// the caller's handlers come after the memory errors
+	n := len(fallback.MEMORY_ERRORS)
 	entries := root._fallbackEntries()
-	test.isEqual(reindex._execBuilderId(), entries.SoftwareError[0].builder._execBuilderId())
+	test.isEqual(reindex._execBuilderId(), entries.SoftwareError[n].builder._execBuilderId())
 	retry := entries.OOM[0].builder._fallbackEntries()
-	test.isEqual(reindex._execBuilderId(), retry.SoftwareError[0].builder._execBuilderId())
+	test.isEqual(reindex._execBuilderId(), retry.SoftwareError[n].builder._execBuilderId())
 	test.isFalse(is_undefined(retry.OOM), "the retry retries once more")
+
+	// a heap error goes to the retry, another exit 2 to the caller's handler
+	policy := fallback.flatten(entries).policy
+	test.isEqual("oomRetry1", fallback.pick(policy, { reason: "SoftwareError", exitCode: 2 },
+		["Not enough memory for run command. This run used approximately 3641m of memory"]))
+	// the caller's unnamed handler keeps its key, at every retry, as without .oomRetry()
+	test.isEqual("SoftwareError[0]",
+		fallback.pick(policy, { reason: "SoftwareError", exitCode: 2 }, ["index version mismatch"]))
+	test.isEqual("SoftwareError[0]", fallback.planKey("SoftwareError", n, retry.SoftwareError[n]))
+	last := retry.OOM[0].builder._fallbackEntries()
+	test.isEqual("SoftwareError[0]", fallback.planKey("SoftwareError", 0, last.SoftwareError[0]))
+}
+
+// Out-of-memory errors a program reports itself go to the same retry as an OOM, at each step.
+Test_oomRetry_memoryErrors := func() {
+	root := _shell("x").mem("8GiB").oomRetry()
+
+	entries := root._fallbackEntries()
+	retryId := entries.OOM[0].builder._execBuilderId()
+	test.isEqual(len(fallback.MEMORY_ERRORS), len(entries.SoftwareError))
+	for i, e in entries.SoftwareError {
+		test.isEqual("oomRetry1", fallback.planKey("SoftwareError", i, e))
+		test.isEqual(retryId, e.builder._execBuilderId())
+	}
+	// one plan for OOM and the memory errors alike
+	flat := fallback.flatten(entries)
+	test.isEqual(["oomRetry1"], maps.getKeys(flat.plans))
+
+	r2 := entries.OOM[0].builder._fallbackEntries()
+	test.isEqual("oomRetry2", fallback.planKey("SoftwareError", 0, r2.SoftwareError[0]))
+	test.isEqual(r2.OOM[0].builder._execBuilderId(), r2.SoftwareError[0].builder._execBuilderId())
+
+	matches := [
+		// MiXCR and MiTool, the stderr of a full heap
+		[2, ["Not enough memory for run command. This run used approximately 3641m of memory, this machine has 4096 Mb in total", "", "Try to increase -Xmx. For example:", "mixcr -Xmx40g align ..."]],
+		// an uncaught Java error, its trace after it
+		[1, ["Exception in thread \"main\" java.lang.OutOfMemoryError: Java heap space", "\tat java.base/java.util.Arrays.copyOf(Arrays.java:3512)"]],
+		// Python
+		[1, ["Traceback (most recent call last):", "  File \"run.py\", line 3, in <module>", "    x = bytearray(10**12)", "MemoryError"]],
+		[1, ["numpy.core._exceptions._ArrayMemoryError: Unable to allocate 8.00 GiB for an array with shape (1073741824,) and data type float64"]],
+		[1, ["pyarrow.lib.ArrowMemoryError: malloc of size 4294967296 failed"]],
+		// the backend's own line after the output
+		[1, ["MemoryError", "[job-script] Process exited with code 1"]]
+	]
+	for m in matches {
+		test.isEqual("oomRetry1", fallback.pick(flat.policy, { reason: "SoftwareError", exitCode: m[0] }, m[1]))
+	}
+
+	misses := [
+		// the message, with an exit code that does not go with it
+		[1, ["Not enough memory for run command."]],
+		[3, ["MemoryError"]],
+		// MemoryError only as part of another word, or inside a trace line
+		[1, ["MemoryErrorHandler started", "ValueError: bad input"]],
+		[1, ["    raise MemoryError"]],
+		// no output
+		[2, []]
+	]
+	for m in misses {
+		test.isEqual(undefined, fallback.pick(flat.policy, { reason: "SoftwareError", exitCode: m[0] }, m[1]))
+	}
 }
 
 // A RAM formula doubles as a formula, and its static fallback doubles with it.

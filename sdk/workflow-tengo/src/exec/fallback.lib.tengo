@@ -45,6 +45,20 @@ REASONS := {
 	ScratchOutOfSpace: {}
 }
 
+/**
+ * Out-of-memory errors a program reports itself, as SoftwareError: it ran out of the memory it
+ * gave itself (a full Java heap) or failed to allocate, before the kernel had to kill it.
+ * oomRetry() retries these as it retries an OOM.
+ */
+MEMORY_ERRORS := [
+	// MiXCR and MiTool on a full heap: "Not enough memory for run command..."
+	{ exitCode: 2, messageMatch: "Not enough memory" },
+	// any other Java program on a full heap
+	{ messageMatch: "java\\.lang\\.OutOfMemoryError" },
+	// Python, also numpy's _ArrayMemoryError and pyarrow's ArrowMemoryError
+	{ exitCode: 1, messageMatch: "(?m)^\\S*MemoryError\\b" }
+]
+
 _ENTRY_KEYS := { name: true, builder: true }
 
 // Reasons for which the process never started.
@@ -472,6 +486,7 @@ exhaustedMessage := func(oc, hist, why, ...attemptLimit) {
 export ll.toStrict({
 	ROOT_PLAN: ROOT_PLAN,
 	REASONS: REASONS,
+	MEMORY_ERRORS: MEMORY_ERRORS,
 	INFRA_ERROR: INFRA_ERROR,
 	infraRestartAllowed: infraRestartAllowed,
 	isBuilder: isBuilder,

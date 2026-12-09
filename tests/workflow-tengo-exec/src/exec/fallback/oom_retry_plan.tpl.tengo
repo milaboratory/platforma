@@ -1,8 +1,10 @@
 /**
- * The plan of an exec with .oomRetry() on a backend that reports OOM (the _oomFailReason(true) seam
- * stands in for it): read once rendered, never run. No software, as in cid_render: a command
- * without software has no docker image on Kubernetes.
+ * The plan of an exec with .oomRetry(), on a backend that reports OOM or one that does not (the
+ * _oomFailReason seam stands in for both): read once rendered, never run. No software, as in
+ * cid_render: a command without software has no docker image on Kubernetes.
  *
+ * inputs.case: string - "reported": the backend reports OOM; "notReported": it does not;
+ *        "notReportedSoftwareError": it does not, and the exec has a SoftwareError handler "fix"
  * outputs.v3: bool - whether the light queue has RunCommand v3; without it the policy is empty
  * outputs.policy: the fallback policy of the root plan
  * outputs.plans: the fallback plans it names
@@ -20,14 +22,22 @@ self.body(func(inputs) {
 		return { v3: false, policy: {}, plans: {} }
 	}
 
-	planned := exec.builder().
+	b := exec.builder().
 		cmd("sh").arg("-c").arg("echo x > out.txt").
 		cpu(1).ram("64Mi").
 		inLightQueue().
 		saveFileContent("out.txt").
-		_oomFailReason(true).
-		oomRetry().
-		plan()
+		_oomFailReason(inputs.case == "reported")
+	if inputs.case == "notReportedSoftwareError" {
+		b.fallbacks({ SoftwareError: [{ exitCode: 3, name: "fix", builder: b.copy() }] })
+	}
+	planned := b.oomRetry().plan()
 
-	return { v3: true, policy: planned.inputs.fallbackPolicy, plans: planned.inputs.fallbackPlans }
+	policy := planned.inputs.fallbackPolicy
+	plans := planned.inputs.fallbackPlans
+	return {
+		v3: true,
+		policy: is_undefined(policy) ? {} : policy,
+		plans: is_undefined(plans) ? {} : plans
+	}
 })

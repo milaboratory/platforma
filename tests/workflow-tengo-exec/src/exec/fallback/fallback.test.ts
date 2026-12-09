@@ -141,15 +141,36 @@ tplTest.concurrent(
   120_000,
 );
 
-// .oomRetry() on a backend that reports OOM: the root plan names oomRetry1 for OOM, and nothing else
-tplTest.concurrent(
-  "exec fallbacks: oomRetry() plans an OOM handler oomRetry1",
-  async ({ helper, expect, skip }) => {
+// The SoftwareError handlers .oomRetry() adds for out-of-memory errors a program reports itself
+const memoryErrors = (plan: string) => [
+  { exitCode: 2, messageMatch: "Not enough memory", plan },
+  { messageMatch: "java\\.lang\\.OutOfMemoryError", plan },
+  { exitCode: 1, messageMatch: "(?m)^\\S*MemoryError\\b", plan },
+];
+
+// .oomRetry(): on a backend that reports OOM the root plan names oomRetry1 for OOM and for the
+// memory errors; on one that does not, the biggest retry runs as the root and the memory errors
+// are left out, as they would lead to less RAM; the exec's own handlers stay
+tplTest.concurrent.for<{ case: string; policy: unknown }>([
+  {
+    case: "reported",
+    policy: {
+      handlers: { OOM: [{ plan: "oomRetry1" }], SoftwareError: memoryErrors("oomRetry1") },
+    },
+  },
+  { case: "notReported", policy: {} },
+  {
+    case: "notReportedSoftwareError",
+    policy: { handlers: { SoftwareError: [{ exitCode: 3, plan: "fix" }] } },
+  },
+])(
+  "exec fallbacks: oomRetry() plans its handlers ($case)",
+  async ({ case: c, policy }, { helper, expect, skip }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.oom_retry_plan",
       ["v3", "policy"],
-      () => ({}),
+      (tx) => ({ case: json(tx, c) }),
     );
     const v3 = await result
       .computeOutput("v3", (a) => a?.getDataAsJson<boolean>())
@@ -157,7 +178,32 @@ tplTest.concurrent(
     if (!v3) return skip("the light queue has no RunCommand v3");
     expect(
       await result.computeOutput("policy", (a) => a?.getDataAsJson<unknown>()).awaitStableValue(),
-    ).toEqual({ handlers: { OOM: [{ plan: "oomRetry1" }] } });
+    ).toEqual(policy);
+  },
+  120_000,
+);
+
+// .oomRetry() end to end on a memory error the program reports: the root exits 2 with "Not enough
+// memory" on stderr, the retry with twice the RAM succeeds
+tplTest.concurrent(
+  "exec fallbacks: oomRetry() retries a reported memory error with more RAM",
+  async ({ helper, expect, skip }) => {
+    if (ON_K8S) return skip("the Kubernetes log tail is unverified for stderr output");
+    const result = await helper.renderTemplate(
+      false,
+      "exec.fallback.oom_retry_memory_error",
+      ["out", "attempts"],
+      (tx) => ({ nonce: json(tx, randomUUID()) }),
+    );
+    const out = await result.computeOutput("out", (a) => a?.getDataAsString()).awaitStableValue();
+    expect(Number(out)).toBeGreaterThanOrEqual(100_000_000);
+    const attempts = await result
+      .computeOutput("attempts", (a) => a?.getDataAsJson<Attempt[]>())
+      .awaitStableValue();
+    expect(attempts?.map((a) => [a.plan, a.result, a.reason, a.exitCode])).toEqual([
+      ["root", "fail", "SoftwareError", 2],
+      ["oomRetry1", "success", undefined, 0],
+    ]);
   },
   120_000,
 );
