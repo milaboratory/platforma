@@ -1,5 +1,48 @@
 # @milaboratories/pl-middle-layer
 
+## 2.14.1
+
+### Patch Changes
+
+- Updated dependencies [97e91ce]
+- Updated dependencies [5623b18]
+  - @platforma-sdk/workflow-tengo@7.3.0
+
+## 2.14.0
+
+### Minor Changes
+
+- bf22672: A column whose data failed no longer fails the PFrame it is in, and a table shows it with the `error` status. The data of a column failed when its `.data` field holds an error, with or without a value.
+  The field is read in one place, `readLeafData` in `@milaboratories/pl-model-common`, by both the middle layer and the block model, so a column the middle layer puts into a PFrame empty is the column the model reports as failed. It gives the data resource, `unset` for a field that is not there or has no value yet, or `errored` with the error resource.
+  Middle layer: a column given to `createPFrame`, `createPTable` or `createPTableV2` by id enters the frame with no values when its data failed, the way a column whose data is still to come already does. Before, one failed column failed the call for every column given with it, for example after an out-of-memory in one step of the block that produces them. A column whose `.spec` field holds an error still fails the call.
+  Model: a table built with `createPlDataTableV3` shows such a column with the `error` status. Before, a field with an error and no value made the table output throw, and a field with an error and a value was shown as ready. `getData()` gives `undefined` for such a column, where a field with an error and no value made it throw before, and the new `hasDataError()` of a column whose data can be read tells failed data from data still to come. `splitByAxes` gives `undefined` for an input whose data failed, as for one whose data is still to come; a block that reads `getData()` or calls `splitByAxes` asks `hasDataError()` to tell the user about the failure. The error is found by the read the table already makes for its visible columns, so no column is read that was not read before, and `getDataStatus()` still does not read the data. New `getColumnDataState` tells ready, pending and failed data apart; `hasColumnData` behaves as before for data that did not fail.
+  New `TreeNodeAccessor.getField(step)` gives a field with its error, `{ value?, error? }`, or `undefined` when the resource has no such field; `traverse` and `resolve` throw the error as before. It is backed by a new `getField` method of the render context, and `AccessorLike` requires it.
+  New `requiresFieldErrors` block flag, set for every block the SDK builds: a block built with this SDK runs only in a desktop app whose middle layer offers the read, and an older one refuses it.
+
+### Patch Changes
+
+- Updated dependencies [bf22672]
+  - @milaboratories/pl-model-common@1.61.0
+  - @platforma-sdk/model@1.98.0
+  - @milaboratories/columns-collection-driver@0.3.5
+  - @milaboratories/pl-model-middle-layer@1.41.6
+  - @milaboratories/pf-spec-driver@1.6.8
+  - @milaboratories/pf-driver@1.9.26
+  - @milaboratories/pl-client@3.28.5
+  - @milaboratories/pl-crash-recorder@0.3.17
+  - @milaboratories/pl-drivers@2.2.2
+  - @platforma-sdk/block-tools@2.24.3
+  - @milaboratories/pl-model-backend@1.4.61
+  - @milaboratories/pl-errors@1.5.3
+  - @milaboratories/pl-tree@1.18.16
+  - @platforma-sdk/workflow-tengo@7.2.1
+
+## 2.13.2
+
+### Patch Changes
+
+- @platforma-sdk/block-tools@2.24.2
+
 ## 2.13.1
 
 ### Patch Changes

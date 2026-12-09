@@ -142,10 +142,13 @@ self.body(func(inputs) {
 			nextName = planValues.inputs.runPlan
 		}
 		// a resource formula of the plan that computes an invalid request ends the job, with the
-		// failed attempt and the history kept in the error
+		// failed attempt and the history kept in the error. The first failure is the cause: a bad
+		// metric is followed by the invalid request it computes.
 		impl = prepare.implInputs(planInputs, planRaw.inputs().inputs.getValue().inputs(), func(msg) {
-			failure = fallback.exhaustedMessage(oc, hist,
-				fmt.sprintf("fallback %q not started: %s", next, msg), attemptLimit)
+			if is_undefined(failure) {
+				failure = fallback.exhaustedMessage(oc, hist,
+					fmt.sprintf("fallback %q not started: %s", next, msg), attemptLimit)
+			}
 		})
 	}
 	if is_undefined(failure) {

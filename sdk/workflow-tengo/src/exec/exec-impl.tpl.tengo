@@ -26,6 +26,7 @@ saveChain := import(":exec.save-chain")
 
 delayedCompAlloc := import(":exec.delayed-compute-allocation")
 tplutil := import(":tpl.util")
+execQuota := import(":exec.quota")
 
 routerTpl := assets.importTemplate(":exec.outcome-router")
 v2AttemptsTpl := assets.importTemplate(":exec.v2-attempts")
@@ -58,6 +59,9 @@ EXTENDED_PLAN_OPTIONS_SCHEMA := maps.merge(runcmd.RUN_CMD_PLAN_OPTIONS_SCHEMA, {
 
 // awaits the whole input map to become ready
 self.awaitState("ResourceReady")
+// the outputs of the custom metric templates, when exec.tpl left formulas that read them
+// (exec.prepare): a meta input, so the wait is here and not in the pure exec.tpl
+self.awaitState(execConstants.META_INPUT_CUSTOM_METRICS + ",?", { wildcard: "*" }, "ResourceReady")
 
 inputSchema := {
 	filesToAdd: { any: validation.resource() },
@@ -131,6 +135,8 @@ inputSchema := {
 	}
 }
 
+inputSchema[execConstants.META_INPUT_PENDING_FORMULAS + ",?"] = "any"
+inputSchema[execConstants.META_INPUT_CUSTOM_METRICS + ",?"] = "any"
 inputSchema[execConstants.META_INPUT_FORCE_RUN_COMMAND_V2 + ",?"] = "any"
 inputSchema[execConstants.META_INPUT_FORCE_WORKDIR_SAVE_V1 + ",?"] = "any"
 
@@ -236,9 +242,14 @@ self.body(func(inputs) {
 
 	wdBuilder := workdir.builder()
 
-	// The quota is already fully computed by the pure exec.tpl (resource formulas
-	// are evaluated there). This ephemeral impl just consumes it.
+	// The quota is computed by the pure exec.tpl (resource formulas are evaluated there), except
+	// the formulas that read custom metrics: those are evaluated here, over the metric outputs
+	// this template waited for (exec.quota).
 	quota := inputs.quota
+	pendingFormulas := inputs[execConstants.META_INPUT_PENDING_FORMULAS]
+	if !is_undefined(pendingFormulas) {
+		quota = execQuota.applyPendingFormulas(quota, pendingFormulas, inputs[execConstants.META_INPUT_CUSTOM_METRICS])
+	}
 
 	wdBuilder.inQueue(quota.queue).cpu(quota.cpu).mem(quota.ram)
 

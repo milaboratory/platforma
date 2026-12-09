@@ -1,0 +1,28 @@
+{
+  "name": "@platforma-sdk/workflow-tengo-mnz-tests",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Tests of the monetization Tengo SDK library",
+  "type": "module",
+  "scripts": {
+    "build": "shx rm -rf dist && pl-tengo build",
+    "test": "vitest run --coverage",
+    "fmt": "ts-builder format"
+  },
+  "dependencies": {
+    "@platforma-open/milaboratories.software-test-utils": "catalog:",
+    "@platforma-sdk/workflow-tengo": "workspace:*"
+  },
+  "devDependencies": {
+    "@milaboratories/build-configs": "workspace:*",
+    "@milaboratories/pl-middle-layer": "workspace:*",
+    "@milaboratories/ts-builder": "workspace:*",
+    "@milaboratories/ts-configs": "workspace:*",
+    "@platforma-sdk/tengo-builder": "workspace:*",
+    "@platforma-sdk/test": "workspace:*",
+    "@types/node": "catalog:",
+    "@vitest/coverage-istanbul": "catalog:",
+    "shx": "catalog:",
+    "vitest": "catalog:"
+  }
+}

@@ -1,7 +1,7 @@
 // Ported from pframes-rs/packages/spec/src/requests/build_query/{logic,request}.rs.
 // Pins the JSON wire shape between the tengo and wasm implementations.
 // Cross-checked against the wasm pf-spec-driver in
-// tests/workflow-tengo/src/pframes/build-query.test.ts.
+// tests/workflow-tengo-pframes/src/pframes/build-query.test.ts.
 
 test := import(":test")
 bq := import(":pframes.build-query")

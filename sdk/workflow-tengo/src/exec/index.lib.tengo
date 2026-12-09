@@ -41,6 +41,9 @@ lineCounterSoft := assets.importSoftware("@platforma-open/milaboratories.softwar
 // identifiers lexically — a closure cannot see a name declared textually after
 // the enclosing function).
 _lineCountResource := undefined
+// Forward declaration, as _lineCountResource: runs the template of a custom metric
+// (exec.formula.customMetric).
+_customMetricResource := undefined
 
 // _assertValidCpuRequest / _assertValidMemRequest / _assertValidGpuRequest hold
 // the single definition of a valid CPU / RAM / VRAM request, so the static
@@ -81,6 +84,19 @@ _assertValidScratchRequest := func(amount, ctx) {
 
 // Builder ids, one per builder and per copy(): the identity the cycle check of verify() keys on.
 _lastBuilderId := 0
+
+// Run ids, one per run(), for the output metrics of its result: two runs may save files of one
+// name (two builders, or one builder run twice), and each future field of an output is a new
+// resource, so the label of an output carries the id of its run to keep one label one output.
+// The counter is kept in the execution context: each import(":exec") may be a module instance of
+// its own (ll.moduleVars), and two counters would give two runs one id.
+_nextRunId := func() {
+	vars := ll.moduleVars("exec.runIds")
+	id := vars.get("last")
+	id = is_undefined(id) ? 1 : id + 1
+	vars.set("last", id)
+	return id
+}
 
 /**
  * The whole state of one builder, in one map, so copy() is a clone of it.
@@ -124,6 +140,9 @@ _newState := func() {
 		gpuFormulaFallback: undefined,
 		scratchFormulaAst: undefined,
 		scratchFormulaFallback: undefined,
+		// dimension (ram / cpu / vram / scratch) -> the jobs its formula's custom metrics need,
+		// { <source key>: <source> } (exec.formula.customMetric)
+		formulaSources: {},
 		fileTags: {},   // fileName -> tag (for f.size("tag") / f.lineCount("tag") aggregation)
 
 		commandName: "",
@@ -380,6 +399,7 @@ _planOf := func(st) {
 	resolvedGpu := undefined
 	resolvedScratch := undefined
 	lineCountMapResource := undefined
+	customMetricsMapResource := undefined
 
 	if hasFormula {
 		// Live evaluation needs getBlobSize: the pure exec.tpl reads input-file
@@ -422,26 +442,42 @@ _planOf := func(st) {
 			}
 			allFiles := maps.getKeys(st.filesToAdd)
 
+			// source key -> { source, files, names }: one metric input per key, across every dimension
+			planned := execFormula.planMetrics({
+				ram: { ast: st.memFormulaAst, sources: st.formulaSources.ram },
+				cpu: { ast: st.cpuFormulaAst, sources: st.formulaSources.cpu },
+				vram: { ast: st.gpuFormulaAst, sources: st.formulaSources.vram },
+				scratch: { ast: st.scratchFormulaAst, sources: st.formulaSources.scratch }
+			}, tagMap, allFiles)
+			neededSources := planned.jobs
+			resolvedMem = planned.resolved.ram
+			resolvedCpu = planned.resolved.cpu
+			resolvedGpu = planned.resolved.vram
+			resolvedScratch = planned.resolved.scratch
+
 			neededLineCount := {}
-			if !is_undefined(st.memFormulaAst) {
-				resolvedMem = execFormula.resolveAst(st.memFormulaAst, tagMap, allFiles)
-				refs := execFormula.referencedMetricFiles(resolvedMem)
+			for _, resolved in planned.resolved {
+				refs := execFormula.referencedMetricFiles(resolved)
 				if !is_undefined(refs.lineCount) { sets.add(neededLineCount, refs.lineCount...) }
 			}
-			if !is_undefined(st.cpuFormulaAst) {
-				resolvedCpu = execFormula.resolveAst(st.cpuFormulaAst, tagMap, allFiles)
-				refs := execFormula.referencedMetricFiles(resolvedCpu)
-				if !is_undefined(refs.lineCount) { sets.add(neededLineCount, refs.lineCount...) }
-			}
-			if !is_undefined(st.gpuFormulaAst) {
-				resolvedGpu = execFormula.resolveAst(st.gpuFormulaAst, tagMap, allFiles)
-				refs := execFormula.referencedMetricFiles(resolvedGpu)
-				if !is_undefined(refs.lineCount) { sets.add(neededLineCount, refs.lineCount...) }
-			}
-			if !is_undefined(st.scratchFormulaAst) {
-				resolvedScratch = execFormula.resolveAst(st.scratchFormulaAst, tagMap, allFiles)
-				refs := execFormula.referencedMetricFiles(resolvedScratch)
-				if !is_undefined(refs.lineCount) { sets.add(neededLineCount, refs.lineCount...) }
+
+			if len(neededSources) > 0 {
+				outputs := {}
+				for key, need in neededSources {
+					if !is_undefined(need.source.content) {
+						// an output metric reads the saved output of an earlier exec as it is
+						outputs[key] = need.source.content
+						continue
+					}
+					refs := {}
+					for fn in need.files {
+						ref := is_undefined(need.source.files) ? st.filesToAdd[fn] : need.source.files[fn]
+						ll.assert(!is_undefined(ref), "exec.builder: custom metrics %s read file %q, which they have no resource for", text.join(need.names, ", "), fn)
+						refs[fn] = ref
+					}
+					outputs[key] = _customMetricResource(need.source.tpl, refs)
+				}
+				customMetricsMapResource = smart.createMapResource(outputs)
 			}
 
 			if len(neededLineCount) > 0 {
@@ -524,6 +560,14 @@ _planOf := func(st) {
 	if !is_undefined(resolvedGpu) { metaExecInputs[execConstants.META_INPUT_GPU_FORMULA] = smart.createJsonResource(resolvedGpu) }
 	if !is_undefined(resolvedScratch) { metaExecInputs[execConstants.META_INPUT_SCRATCH_FORMULA] = smart.createJsonResource(resolvedScratch) }
 	if !is_undefined(lineCountMapResource) { pureExecInputs[execConstants.REGULAR_INPUT_LINE_COUNT] = lineCountMapResource }
+	// The custom metric template outputs (__metric_custom__) ride the META rail: unlike the line
+	// counts they are not a function of the files alone (the template is the block's own, and which
+	// metrics are attached depends on the formula the block picked), so on the regular rail they
+	// would change the exec's identity and a finished job would run again. exec.exec passes them on
+	// unread; exec-impl, an ephemeral template, waits for them and evaluates the formulas that read
+	// them (exec.prepare). On a backend without service fields render.lib attaches them as regular
+	// inputs, as it does the formula ASTs.
+	if !is_undefined(customMetricsMapResource) { metaExecInputs[execConstants.META_INPUT_CUSTOM_METRICS] = customMetricsMapResource }
 
 	// We add monetization only if it's enabled
 	// to not break a deduplication of exec's
@@ -1149,6 +1193,7 @@ _makeBuilder := func(st) {
 			setCpu := func(v, ctx) {
 				if execFormula.isFormula(v) {
 					st.cpuFormulaAst = execFormula.astOf(v)
+					st.formulaSources["cpu"] = execFormula.sourcesOf(v)
 					st.cpuFormulaFallback = undefined
 					fb := execFormula.fallbackOf(v)
 					if !is_undefined(fb) { _assertValidCpuRequest(fb, ctx + " cpu fallback"); st.cpuFormulaFallback = fb }
@@ -1157,12 +1202,14 @@ _makeBuilder := func(st) {
 					_assertValidCpuRequest(v, ctx + " cpu")
 					st.cpuRequest = v
 					st.cpuFormulaAst = undefined
+					delete(st.formulaSources, "cpu")
 					st.cpuFormulaFallback = undefined
 				}
 			}
 			setRam := func(v, ctx) {
 				if execFormula.isFormula(v) {
 					st.memFormulaAst = execFormula.astOf(v)
+					st.formulaSources["ram"] = execFormula.sourcesOf(v)
 					st.memFormulaFallback = undefined
 					fb := execFormula.fallbackOf(v)
 					if !is_undefined(fb) { _assertValidMemRequest(fb, ctx + " ram fallback"); st.memFormulaFallback = fb }
@@ -1171,12 +1218,14 @@ _makeBuilder := func(st) {
 					_assertValidMemRequest(v, ctx + " ram")
 					st.ramRequest = v
 					st.memFormulaAst = undefined
+					delete(st.formulaSources, "ram")
 					st.memFormulaFallback = undefined
 				}
 			}
 			setScratch := func(v, ctx) {
 				if execFormula.isFormula(v) {
 					st.scratchFormulaAst = execFormula.astOf(v)
+					st.formulaSources["scratch"] = execFormula.sourcesOf(v)
 					st.scratchFormulaFallback = undefined
 					fb := execFormula.fallbackOf(v)
 					if !is_undefined(fb) { _assertValidScratchRequest(fb, ctx + " scratchFreeSpace fallback"); st.scratchFormulaFallback = fb }
@@ -1185,12 +1234,14 @@ _makeBuilder := func(st) {
 					_assertValidScratchRequest(v, ctx + " scratchFreeSpace")
 					st.scratchFreeSpace = v
 					st.scratchFormulaAst = undefined
+					delete(st.formulaSources, "scratch")
 					st.scratchFormulaFallback = undefined
 				}
 			}
 			setVram := func(v, ctx) {
 				if execFormula.isFormula(v) {
 					st.gpuFormulaAst = execFormula.astOf(v)
+					st.formulaSources["vram"] = execFormula.sourcesOf(v)
 					st.gpuFormulaFallback = undefined
 					fb := execFormula.fallbackOf(v)
 					if !is_undefined(fb) { _assertValidGpuRequest(fb, ctx + " vram fallback"); st.gpuFormulaFallback = fb }
@@ -1199,6 +1250,7 @@ _makeBuilder := func(st) {
 					_assertValidGpuRequest(v, ctx + " vram")
 					st.gpuMemory = v
 					st.gpuFormulaAst = undefined
+					delete(st.formulaSources, "vram")
 					st.gpuFormulaFallback = undefined
 				}
 			}
@@ -2221,6 +2273,8 @@ _makeBuilder := func(st) {
 			fin := planned.st
 
 			tpl := render.create(assets.importTemplate(":exec.exec"), planned.inputs, planned.renderOpts)
+			runId := _nextRunId()
+			outputLabel := func(fileName) { return "run" + string(runId) + "/" + fileName }
 
 			res := undefined
 			res = ll.toStrict(oop.inherit(tpl, {
@@ -2246,6 +2300,32 @@ _makeBuilder := func(st) {
 					ll.assert(sets.hasElement(fin.filesContentToSave, fileName),
 						"file '%s' content was not saved, add saveFileContent() call to the exec builder", fileName)
 					return tpl.output("filesContent", fin.cache).getFutureInputField(fileName)
+				},
+
+				/**
+				 * A metric read from a JSON file this exec saved with saveFileContent(), as an
+				 * exec.formula leaf for the resources of a later exec (exec.formula._internal.outputMetric).
+				 * The saved content is the metric input: no template, no extra job.
+				 *
+				 *   clones := alignRun.metric("clones", "align.json", { key: "estimatedInitialClones", default: 0 })
+				 *
+				 * @param name: string - the metric
+				 * @param fileName: string - a file saved with saveFileContent()
+				 * @param opts: optional { key, default } - the JSON key (default: name) and the value
+				 *              when the key is absent or null
+				 * @return formula
+				 */
+				metric: func(name, fileName, ...opts) {
+					return execFormula._internal.outputMetric(name, outputLabel(fileName), res.getFileContent(fileName), opts...)
+				},
+
+				/**
+				 * metric() over the stdout saved with saveStdoutContent(), for a command that prints
+				 * its metrics as one JSON object.
+				 */
+				stdoutMetric: func(name, ...opts) {
+					// labelled by the file stdout is saved as, so metric(name, <that file>) reads the same output
+					return execFormula._internal.outputMetric(name, outputLabel(fin.stdout), res.getStdoutContent(), opts...)
 				},
 
 				/**
@@ -2391,6 +2471,13 @@ _lineCountResource = func(fileName, fileRef) {
 		cpu(1).
 		run()
 	return res.getFileContent(countOut)
+}
+
+// _customMetricResource renders the template of a custom metric over its files and returns
+// its `output`: the content resource the formula's metrics are parsed from at run time.
+_customMetricResource = func(tpl, refs) {
+	r := render.create(tpl, { files: smart.createMapResource(refs) })
+	return r.output("output")
 }
 
 export ll.toStrict({

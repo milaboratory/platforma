@@ -10,8 +10,10 @@ import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 //   lstat .../requirements-b.txt: no such file or directory
 //
 // Giving the fixture a docker artifact would let it run there; until it has one the case can
-// only report the missing image.
+// only report the missing image. A backend with the docker runner rejects the binary command
+// the same way: "attempt to run binary command: docker required".
 const ON_K8S = process.env.PL_TEST_K8S === "1";
+const ON_DOCKER_RUNNER = process.env.PL_TEST_USE_DOCKER === "true";
 
 // Two python entrypoints share one interpreter and one source root, and differ only in which
 // requirements file they declare. Each must therefore get its own virtual environment.
@@ -27,7 +29,7 @@ tplTest.concurrent(
   "two python softwares sharing an interpreter get their own virtual environments",
   { timeout: 60 * TEST_TIMEOUT },
   async ({ helper, expect, skip, signal }) => {
-    if (ON_K8S) {
+    if (ON_K8S || ON_DOCKER_RUNNER) {
       skip("the venv-identity fixture is a local binary package with no docker artifact");
       return;
     }

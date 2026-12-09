@@ -12,7 +12,7 @@ tplTest.concurrent(
   async ({ helper, expect, signal }) => {
     const result = await helper.renderTemplate(
       false,
-      "exec.run.monetization_on_hello_world",
+      "mnz.monetization_on_hello_world",
       ["token"],
       (_) => ({}),
     );
@@ -34,7 +34,7 @@ tplTest.concurrent.skip(
   async ({ helper, expect, signal }) => {
     const result = await helper.renderTemplate(
       false,
-      "exec.run.monetization_dry_run",
+      "mnz.monetization_dry_run",
       ["info"],
       (tx: PlTransaction) => ({
         date: tx.createValue(Pl.JsonObject, Date.now().toString()),
