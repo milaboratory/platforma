@@ -10,6 +10,14 @@ The branch protection requires one check: `quality-gate`. The `quality-gate` job
 - A job that is not in `LABEL_GATED` MUST pass. The gate does not accept `skipped`, `failure`, or `cancelled`.
 - Do not put a helper job in `needs`, for example `debug`. A helper job does not check the code.
 
+## Fail fast
+
+The `fail-fast` job in `pr.yaml` cancels the run when a check job fails. The `quality-gate` then fails on the cancelled jobs.
+
+- An advisory job, one with `continue-on-error`, MUST be in `IGNORED_JOBS` of the `fail-fast` job, under its full name as the run lists it: `test / test (pl 1.45.3)`.
+- A job that runs after the checks MUST be in `IGNORED_JOBS` too, for example `quality-gate`.
+- Do not put `fail-fast` in the `needs` of `quality-gate`. It is a helper job.
+
 Current label-gated jobs:
 
 | Job | Label |
