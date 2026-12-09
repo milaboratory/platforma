@@ -13,7 +13,7 @@ self.body(func(inputs) {
 	grandchild := render.createEphemeral(
 		assets.importTemplate(":action-context.grandchild"),
 		{},
-		{ name: "custom grandchild" }
+		{ name: "custom grandchild", baggage: { "exec-label": "lbl" } }
 	)
 
 	return { done: grandchild.output("done"), baggage: self.actionContext().baggage() }

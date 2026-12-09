@@ -90,6 +90,7 @@ tplTest.concurrent("block action context tree from templates", async ({ helper, 
     name: "custom grandchild",
     "block-id": "block-1",
     "run-id": "run-1",
+    "exec-label": "lbl",
   });
   expect(grandchildNode.children).toHaveLength(0);
 
@@ -253,6 +254,20 @@ tplTest.concurrent(
       expect(attempt, `states so far: ${states.join(",")}`).toBeLessThan(100);
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
+
+    // 4. The exec label reaches every context below the exec render, and none above it.
+    const root = await pl.withReadTx("readActionContext", async (tx) =>
+      readActionContextNode(tx, rootRef!),
+    );
+    expect(root.baggage["exec-label"]).toBeUndefined();
+    const labels: (string | undefined)[] = [];
+    const collect = (node: ActionContextNode) => {
+      labels.push(node.baggage["exec-label"]);
+      node.children.forEach(collect);
+    };
+    root.children.forEach(collect);
+    expect(labels.length).toBeGreaterThan(0);
+    expect(new Set(labels)).toEqual(new Set(["say-ok"]));
   },
 );
 

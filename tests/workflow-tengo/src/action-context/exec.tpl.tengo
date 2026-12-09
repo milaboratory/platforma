@@ -19,6 +19,7 @@ self.body(func(inputs) {
 		arg("-c").
 		arg("printf ok").
 		inLightQueue().
+		label("say-ok").
 		saveStdoutContent().
 		run()
 

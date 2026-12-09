@@ -135,11 +135,14 @@ _createLinked := func(rid, type, baggage) {
 	return id
 }
 
-// _childBaggage is a copy of the baggage of the current renderer, with the name when it is given.
-_childBaggage := func(name) {
+// _childBaggage is a copy of the baggage of the current renderer, with the name and the extra keys when given.
+_childBaggage := func(name, extra) {
 	baggage := _own().kind == "none" ? {} : _ownBaggage()
 	if !is_undefined(name) {
 		baggage.name = name
+	}
+	for k, v in extra {
+		baggage[k] = v
 	}
 	return baggage
 }
@@ -152,10 +155,11 @@ _childBaggage := func(name) {
  *
  * @param rid: resource id
  * @param name: (optional) display name of the resource in the baggage
+ * @param extra: (optional) map of keys to add to the baggage
  */
-sinkhole := func(rid, ...name) {
+sinkhole := func(rid, ...args) {
 	if _enabled() {
-		_createLinked(rid, SINKHOLE_TYPE, _childBaggage(len(name) > 0 ? name[0] : undefined))
+		_createLinked(rid, SINKHOLE_TYPE, _childBaggage(len(args) > 0 ? args[0] : undefined, len(args) > 1 ? args[1] : {}))
 	}
 }
 
@@ -194,9 +198,11 @@ createContext := func(rid, baggage) {
  *
  * @param rid: id of the new render, in the transaction that created it
  * @param name: (optional) display name of the render, e.g. the template name
+ * @param extra: (optional) map of keys to add to the baggage; they pass down to every render below
  * @return id of the new context, or undefined
  */
-createChild := func(rid, name) {
+createChild := func(rid, name, ...extra) {
+	extra = len(extra) > 0 ? extra[0] : {}
 	if !_enabled() {
 		return undefined
 	}
@@ -205,11 +211,11 @@ createChild := func(rid, name) {
 		return undefined
 	}
 	if own.kind == "sinkhole" {
-		sinkhole(rid, name)
+		sinkhole(rid, name, extra)
 		return undefined
 	}
 
-	contextId := _createLinked(rid, CONTEXT_TYPE, _childBaggage(name))
+	contextId := _createLinked(rid, CONTEXT_TYPE, _childBaggage(name, extra))
 
 	childField := ll.fieldId(own.id, _childFieldName())
 	tx.createField(childField, constants.FTYPE_DYNAMIC)

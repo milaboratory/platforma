@@ -146,6 +146,7 @@ _newState := func() {
 		fileTags: {},   // fileName -> tag (for f.size("tag") / f.lineCount("tag") aggregation)
 
 		commandName: "",
+		label: "",
 		cache: 0,
 		inputCache: 0,
 		nErrorLines: 200,
@@ -603,6 +604,9 @@ _planOf := func(st) {
 	}
 
 	renderOpts := { metaInputs: metaExecInputs }
+	if st.label != "" {
+		renderOpts.baggage = { "exec-label": st.label }
+	}
 	if st.inputCache > 0 {
 		renderOpts.inputCache = st.inputCache
 	}
@@ -1502,6 +1506,19 @@ _makeBuilder := func(st) {
 			validation.assertType(name, "string", "exec.builder.name: name must be a string")
 
 			st.commandName = name
+			return self
+		},
+
+		/**
+		 * Labels the command for job listings and telemetry. Unlike name(), the label is not
+		 * a deduplication input: adding or changing it never re-runs the command.
+		 *
+		 * @param label: string - the label.
+		 */
+		label: func(label) {
+			validation.assertType(label, "string", "exec.builder.label: label must be a string")
+
+			st.label = label
 			return self
 		},
 

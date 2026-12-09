@@ -35,6 +35,8 @@ _SUBSCRIPTION_FIELD := "subscription"
  *                                  sinkhole: their block action context is not recorded. A map gives the
  *                                  render a new action context with that baggage, the root of a new tree:
  *                                  for templates rendered outside a block, e.g. tests and tools.
+ *              - baggage: (optional) a map of keys added to the action context baggage of the render and
+ *                                  every render below it. Not accounted in deduplication.
  * @return renderer: a smart resource with additional output("name") method
  */
 createUniversal := func(tpl, isEph, inputs, ...opts) {
@@ -44,7 +46,11 @@ createUniversal := func(tpl, isEph, inputs, ...opts) {
 	actionContextName := undefined
 	actionContextOff := false
 	actionContextBaggage := undefined
+	extraBaggage := {}
 	if len(opts) == 1 && opts[0] {
+		if is_map(opts[0].baggage) {
+			extraBaggage = opts[0].baggage
+		}
 		metaInputs = opts[0].metaInputs
 		inputCache = opts[0].inputCache
 		actionContextName = opts[0].name
@@ -111,9 +117,9 @@ createUniversal := func(tpl, isEph, inputs, ...opts) {
 	if !is_undefined(actionContextBaggage) {
 		actionContext.createContext(rbuilder.id, actionContextBaggage)
 	} else if actionContextOff {
-		actionContext.sinkhole(rbuilder.id, actionContextName)
+		actionContext.sinkhole(rbuilder.id, actionContextName, extraBaggage)
 	} else {
-		actionContext.createChild(rbuilder.id, actionContextName)
+		actionContext.createChild(rbuilder.id, actionContextName, extraBaggage)
 	}
 
 	// build
