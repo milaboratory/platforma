@@ -1,5 +1,24 @@
 # @platforma-sdk/pl-cli
 
+## 0.14.15
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.14.3
+- @milaboratories/pl-client@3.28.5
+
+## 0.14.14
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.14.2
+
+## 0.14.13
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.14.1
+
 ## 0.14.12
 
 ### Patch Changes

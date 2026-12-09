@@ -1,5 +1,6 @@
 import { Pl } from "@milaboratories/pl-middle-layer";
 import { tplTest } from "@platforma-sdk/test";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 
 /**
  * Verifies that a command exiting with non-zero code
@@ -9,7 +10,7 @@ import { tplTest } from "@platforma-sdk/test";
  */
 tplTest.concurrent(
   "exec error: command exits with non-zero code",
-  async ({ helper, expect }) => {
+  async ({ helper, expect, testCancel }) => {
     const commandName = "test-failing-command";
     const errorMessage = "something went wrong in the test command";
     const exitCode = "1";
@@ -26,7 +27,7 @@ tplTest.concurrent(
     );
     const mainResult = result.computeOutput("main", (a) => a?.getDataAsString());
 
-    const error = await mainResult.awaitStableValue().catch((e: Error) => e);
+    const error = await mainResult.awaitStableValue(testCancel).catch((e: Error) => e);
     expect(error).toBeInstanceOf(Error);
 
     const msg = (error as Error).message;
@@ -43,5 +44,5 @@ tplTest.concurrent(
   // A Kubernetes deploy runs the command as its own Job, and a pod scheduled plus an image
   // pulled already costs more than the 15s default. At that budget the case reported a bare
   // timeout and never reached the assertions on the error message.
-  300_000,
+  60 * TEST_TIMEOUT,
 );

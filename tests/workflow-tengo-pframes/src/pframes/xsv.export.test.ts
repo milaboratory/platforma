@@ -3,9 +3,9 @@ import { Annotation, field, Pl } from "@milaboratories/pl-middle-layer";
 import { getFileContent, tplTest } from "@platforma-sdk/test";
 import { vi } from "vitest";
 import dedent from "dedent";
-import { LONG_TEST_TIMEOUT } from "@milaboratories/test-helpers";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 
-vi.setConfig({ testTimeout: LONG_TEST_TIMEOUT });
+vi.setConfig({ testTimeout: 15 * TEST_TIMEOUT });
 
 // dummy csv data
 const csvData = dedent`
@@ -97,7 +97,7 @@ tplTest.concurrent.for([
   // Also, because of tests execution nature in CI (when we several parallel test threads each creating large resource tree)
   // it shares Platforma Backend performance with other massive parallel tests, making overall test time large even when actual
   // execution takes 1-2 seconds at most.
-  async ({ partitionKeyLength, storageFormat }, { helper, expect, driverKit }) => {
+  async ({ partitionKeyLength, storageFormat }, { helper, expect, driverKit, testCancel }) => {
     const spec = deepClone(baseSpec);
     spec.partitionKeyLength = partitionKeyLength;
     spec.storageFormat = storageFormat;
@@ -112,7 +112,7 @@ tplTest.concurrent.for([
       }),
     );
 
-    const csvContent = await getFileContent(result, "csvFile", driverKit);
+    const csvContent = await getFileContent(result, "csvFile", driverKit, testCancel);
     expect(csvContent.trim()).toStrictEqual(csvData.trim());
   },
 );
@@ -194,7 +194,7 @@ tplTest.concurrent.for([
   "should export super-partitioned p-frame to csv file - superPartitionKeyLength: $superPartitionKeyLength, partitionKeyLength: $partitionKeyLength",
   async (
     { superPartitionKeyLength, partitionKeyLength, storageFormat },
-    { helper, expect, driverKit },
+    { helper, expect, driverKit, testCancel },
   ) => {
     const supKeys = superPartitionKeys(superPartitionKeyLength).sort();
     const spec = deepClone(baseSpec);
@@ -222,7 +222,7 @@ tplTest.concurrent.for([
       },
     );
 
-    const csvContent = await getFileContent(result, "csvFile", driverKit);
+    const csvContent = await getFileContent(result, "csvFile", driverKit, testCancel);
     if (superPartitionKeyLength === 0) expect(csvContent.trim()).toStrictEqual(csvData.trim());
   },
 );

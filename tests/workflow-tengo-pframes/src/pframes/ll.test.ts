@@ -2,10 +2,10 @@ import type { AnyRef } from "@milaboratories/pl-middle-layer";
 import { Annotation, Pl, field, resourceType } from "@milaboratories/pl-middle-layer";
 import { awaitStableState, tplTest } from "@platforma-sdk/test";
 import { assertBlob, assertResource, eTplTest } from "./extended_tpl_test";
-import { getLongTestTimeout } from "@milaboratories/test-helpers";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 import { vi } from "vitest";
 
-const TIMEOUT = getLongTestTimeout(30_000);
+const TIMEOUT = 15 * TEST_TIMEOUT;
 
 vi.setConfig({
   testTimeout: TIMEOUT,
@@ -68,7 +68,7 @@ tplTest.concurrent.for([
   },
 ])(
   "should correctly execute low level aggregation routine $name",
-  async ({ indices, expectedResult, nested, base }, { helper, expect }) => {
+  async ({ indices, expectedResult, nested, base }, { helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(true, "pframes.ll.agg_1", ["result"], (tx) => {
       const v1 = tx.createValue(Pl.JsonObject, JSON.stringify(1));
 
@@ -110,14 +110,14 @@ tplTest.concurrent.for([
         a.listInputFields().map((f) => [f, a.traverse(f)!.getDataAsJson()]),
       );
     });
-    const finalResult = await awaitStableState(r, TIMEOUT);
+    const finalResult = await awaitStableState(r, testCancel);
     expect(finalResult).toStrictEqual(expectedResult);
   },
 );
 
 eTplTest.concurrent(
   "should correctly execute low level aggregation routine with xsv parsing",
-  async ({ helper, expect, stHelper }) => {
+  async ({ helper, expect, stHelper, testCancel }) => {
     const xsvSettings = {
       axes: [
         {
@@ -173,7 +173,7 @@ eTplTest.concurrent(
       };
     });
     const r = stHelper.tree(result.resultEntry);
-    const finalResult = await awaitStableState(r, TIMEOUT);
+    const finalResult = await awaitStableState(r, testCancel);
     assertResource(finalResult);
     const theResult = finalResult.inputs["result"];
     assertResource(theResult);

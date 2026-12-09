@@ -1,7 +1,7 @@
 import { Pl } from "@milaboratories/pl-middle-layer";
 import { tplTest } from "@platforma-sdk/test";
 import * as env from "../../env";
-import { getLongTestTimeout } from "@milaboratories/test-helpers";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 
 /**
  * End-to-end proof that resource formulas (RAM / CPU) are
@@ -105,7 +105,7 @@ const fileCases = [
 for (const tc of fileCases) {
   tplTest.concurrent(
     `formula-${tc.mode}: ${tc.desc}`,
-    async ({ helper, expect, driverKit }) => {
+    async ({ helper, expect, driverKit, testCancel }) => {
       const handle = await libraryFileHandle(driverKit);
 
       const result = await helper.renderTemplate(
@@ -120,7 +120,7 @@ for (const tc of fileCases) {
 
       const limits = await result
         .computeOutput("limits", (a) => a?.getDataAsString())
-        .awaitStableValue();
+        .awaitStableValue(testCancel);
 
       expect(limits).toBeDefined();
       const [ramStr, cpuStr] = limits!.split(",");
@@ -132,7 +132,7 @@ for (const tc of fileCases) {
       expect(Number(ramStr)).eq(tc.expectedRam);
       expect(Number(cpuStr)).eq(tc.expectedCpu);
     },
-    120000,
+    24 * TEST_TIMEOUT,
   );
 }
 
@@ -163,12 +163,12 @@ const constCases = [
 for (const tc of constCases) {
   tplTest.concurrent(
     `${tc.template}: ${tc.desc}`,
-    async ({ helper, expect }) => {
+    async ({ helper, expect, testCancel }) => {
       const result = await helper.renderTemplate(false, tc.template, ["limits"], (_tx) => ({}));
 
       const limits = await result
         .computeOutput("limits", (a) => a?.getDataAsString())
-        .awaitStableValue();
+        .awaitStableValue(testCancel);
 
       expect(limits).toBeDefined();
       const [ramStr, cpuStr] = limits!.split(",");
@@ -180,7 +180,7 @@ for (const tc of constCases) {
       expect(Number(ramStr)).eq(tc.expectedRam);
       expect(Number(cpuStr)).eq(tc.expectedCpu);
     },
-    getLongTestTimeout(60_000),
+    15 * TEST_TIMEOUT,
   );
 }
 
@@ -220,7 +220,7 @@ const compressedCases = [
 for (const tc of compressedCases) {
   tplTest.concurrent(
     `formula-compressed ${tc.label}: decompressed + line-counted, ram = 512MiB + ${tc.lines}*1024, cpu = 2`,
-    async ({ helper, expect, driverKit }) => {
+    async ({ helper, expect, driverKit, testCancel }) => {
       const handle = await libraryFileHandle(driverKit, tc.fixture);
 
       const result = await helper.renderTemplate(false, tc.template, ["limits"], (tx) => ({
@@ -229,7 +229,7 @@ for (const tc of compressedCases) {
 
       const limits = await result
         .computeOutput("limits", (a) => a?.getDataAsString())
-        .awaitStableValue();
+        .awaitStableValue(testCancel);
 
       expect(limits).toBeDefined();
       const [ramStr, cpuStr] = limits!.split(",");
@@ -242,7 +242,7 @@ for (const tc of compressedCases) {
       expect(Number(ramStr)).eq(expectedRam);
       expect(Number(cpuStr)).eq(2);
     },
-    120000,
+    24 * TEST_TIMEOUT,
   );
 }
 
@@ -256,7 +256,7 @@ for (const tc of compressedCases) {
  */
 tplTest.concurrent(
   "formula-zero-lineCount: 0 newlines => ram = 512MiB (floor holds), cpu = 2",
-  async ({ helper, expect, driverKit }) => {
+  async ({ helper, expect, driverKit, testCancel }) => {
     const handle = await libraryFileHandle(driverKit, NO_NEWLINE_FIXTURE_NAME);
 
     const result = await helper.renderTemplate(
@@ -271,7 +271,7 @@ tplTest.concurrent(
 
     const limits = await result
       .computeOutput("limits", (a) => a?.getDataAsString())
-      .awaitStableValue();
+      .awaitStableValue(testCancel);
 
     expect(limits).toBeDefined();
     const [ramStr, cpuStr] = limits!.split(",");
@@ -284,7 +284,7 @@ tplTest.concurrent(
     expect(Number(ramStr)).eq(expectedRam);
     expect(Number(cpuStr)).eq(2);
   },
-  120000,
+  24 * TEST_TIMEOUT,
 );
 
 /**
@@ -335,7 +335,7 @@ const rejectCases = [
 for (const tc of rejectCases) {
   tplTest.concurrent(
     `formula-reject ${tc.mode}: ${tc.desc}`,
-    async ({ helper, expect, driverKit }) => {
+    async ({ helper, expect, driverKit, testCancel }) => {
       const handle = tc.needsFile ? await libraryFileHandle(driverKit) : undefined;
 
       // The render must fail. Positive-integer-guard rejections surface at run time,
@@ -358,10 +358,12 @@ for (const tc of rejectCases) {
             return ins;
           },
         );
-        await result.computeOutput("limits", (a) => a?.getDataAsString()).awaitStableValue();
+        await result
+          .computeOutput("limits", (a) => a?.getDataAsString())
+          .awaitStableValue(testCancel);
       }).rejects.toThrow(tc.pattern);
     },
-    120000,
+    24 * TEST_TIMEOUT,
   );
 }
 
@@ -380,7 +382,7 @@ for (const tc of rejectCases) {
  */
 tplTest.concurrent(
   "formula-cid-transparent: changing the RAM formula dedups to one allocation",
-  async ({ helper, expect }) => {
+  async ({ helper, expect, testCancel }) => {
     const readRam = async (memGib: number) => {
       const result = await helper.renderTemplate(
         false,
@@ -392,7 +394,7 @@ tplTest.concurrent(
       );
       const out = await result
         .computeOutput("limits", (a) => a?.getDataAsString())
-        .awaitStableValue();
+        .awaitStableValue(testCancel);
       return Number(out!.split(",")[0]);
     };
 
@@ -406,7 +408,7 @@ tplTest.concurrent(
     expect(ram2).eq(2 * GIB);
     expect(ram4).eq(2 * GIB); // formula is CID-excluded: the second exec dedups to the first
   },
-  120000,
+  24 * TEST_TIMEOUT,
 );
 
 /**
@@ -425,7 +427,7 @@ const transparencyCases = [
 for (const tc of transparencyCases) {
   tplTest.concurrent(
     `formula-cid-transparent ${tc.label}: changing only the formula delta dedups to one allocation`,
-    async ({ helper, expect, driverKit }) => {
+    async ({ helper, expect, driverKit, testCancel }) => {
       const handle = await libraryFileHandle(driverKit);
       const readRam = async (deltaGib: number) => {
         const result = await helper.renderTemplate(
@@ -440,7 +442,7 @@ for (const tc of transparencyCases) {
         );
         const out = await result
           .computeOutput("limits", (a) => a?.getDataAsString())
-          .awaitStableValue();
+          .awaitStableValue(testCancel);
         return Number(out!.split(",")[0]);
       };
       const ram1 = await readRam(1); // metric + 1 GiB
@@ -450,7 +452,7 @@ for (const tc of transparencyCases) {
       expect(ram1).eq(tc.metric + 1 * GIB);
       expect(ram2).eq(tc.metric + 1 * GIB); // deduped: NOT metric + 2 GiB
     },
-    120000,
+    24 * TEST_TIMEOUT,
   );
 }
 
@@ -464,7 +466,7 @@ for (const tc of transparencyCases) {
  */
 tplTest.concurrent(
   "formula-cid boundary: measuring a different file changes the allocation",
-  async ({ helper, expect, driverKit }) => {
+  async ({ helper, expect, driverKit, testCancel }) => {
     const handleA = await libraryFileHandle(driverKit, FIXTURE_NAME); // 42 newlines
     const handleB = await libraryFileHandle(driverKit, NO_NEWLINE_FIXTURE_NAME); // 0 newlines
     const readRam = async (whichTag: "a" | "b") => {
@@ -480,7 +482,7 @@ tplTest.concurrent(
       );
       const out = await result
         .computeOutput("limits", (a) => a?.getDataAsString())
-        .awaitStableValue();
+        .awaitStableValue(testCancel);
       return Number(out!.split(",")[0]);
     };
     const ramA = await readRam("a"); // 512 MiB + 42*1024
@@ -491,5 +493,5 @@ tplTest.concurrent(
     expect(ramB).eq(512 * MIB);
     expect(ramA).not.eq(ramB); // measuring different files differentiates (intended)
   },
-  120000,
+  24 * TEST_TIMEOUT,
 );

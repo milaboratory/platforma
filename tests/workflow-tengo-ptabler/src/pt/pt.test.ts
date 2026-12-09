@@ -10,9 +10,9 @@ import { awaitStableState, getFileContent, getTableData, tplTest } from "@platfo
 import { vi } from "vitest";
 import dedent from "dedent";
 import { mapValues } from "es-toolkit";
-import { LONG_TEST_TIMEOUT } from "@milaboratories/test-helpers";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 
-vi.setConfig({ testTimeout: LONG_TEST_TIMEOUT });
+vi.setConfig({ testTimeout: 15 * TEST_TIMEOUT });
 
 const normalizeCsv = (str: string) => str.replace(/\r\n/g, "\n").trim();
 const normalizeTsv = normalizeCsv;
@@ -186,7 +186,7 @@ tplTest.concurrent.for([
   },
 ])(
   "pt frame roundtrip test - $case",
-  async ({ csvData, axes, columns }, { helper, expect, driverKit }) => {
+  async ({ csvData, axes, columns }, { helper, expect, driverKit, testCancel }) => {
     const workflow1 = await helper.renderWorkflow(
       "pt.write_frame",
       false,
@@ -197,7 +197,7 @@ tplTest.concurrent.for([
       { blockId: "block1" },
     );
 
-    const context1 = await awaitStableState(workflow1.context(), LONG_TEST_TIMEOUT);
+    const context1 = await awaitStableState(workflow1.context(), testCancel);
     const workflow2 = await helper.renderWorkflow(
       "pt.read_frame",
       false,

@@ -21,6 +21,7 @@ monetization := import(":exec.monetization_internal")
 execConstants := import(":exec.constants")
 tmpdirCompat := import(":exec.tmpdir-compat")
 execFormula := import(":exec.formula")
+execQuota := import(":exec.quota")
 units := import(":units")
 feats := import(":feats")
 limits := import(":exec.limits")
@@ -41,6 +42,9 @@ lineCounterSoft := assets.importSoftware("@platforma-open/milaboratories.softwar
 // identifiers lexically — a closure cannot see a name declared textually after
 // the enclosing function).
 _lineCountResource := undefined
+// Forward declaration, as _lineCountResource: runs the template of a custom metric
+// (exec.formula.customMetric).
+_customMetricResource := undefined
 
 // _assertValidCpuRequest / _assertValidMemRequest / _assertValidGpuRequest hold
 // the single definition of a valid CPU / RAM / VRAM request, so the static
@@ -81,6 +85,19 @@ _assertValidScratchRequest := func(amount, ctx) {
 
 // Builder ids, one per builder and per copy(): the identity the cycle check of verify() keys on.
 _lastBuilderId := 0
+
+// Run ids, one per run(), for the output metrics of its result: two runs may save files of one
+// name (two builders, or one builder run twice), and each future field of an output is a new
+// resource, so the label of an output carries the id of its run to keep one label one output.
+// The counter is kept in the execution context: each import(":exec") may be a module instance of
+// its own (ll.moduleVars), and two counters would give two runs one id.
+_nextRunId := func() {
+	vars := ll.moduleVars("exec.runIds")
+	id := vars.get("last")
+	id = is_undefined(id) ? 1 : id + 1
+	vars.set("last", id)
+	return id
+}
 
 /**
  * The whole state of one builder, in one map, so copy() is a clone of it.
@@ -124,6 +141,9 @@ _newState := func() {
 		gpuFormulaFallback: undefined,
 		scratchFormulaAst: undefined,
 		scratchFormulaFallback: undefined,
+		// dimension (ram / cpu / vram / scratch) -> the jobs its formula's custom metrics need,
+		// { <source key>: <source> } (exec.formula.customMetric)
+		formulaSources: {},
 		fileTags: {},   // fileName -> tag (for f.size("tag") / f.lineCount("tag") aggregation)
 
 		commandName: "",
@@ -175,6 +195,9 @@ _newState := func() {
 
 		// fallbacks(): reason -> [{ attrs, name, builder }], see :exec.fallback
 		fallbacks: undefined,
+		// oomRetry(): the OOM retries remaining, the count of retries so far (0: the root), and how much
+		// more RAM each retry asks (oomRetryMultiplier())
+		oomRetries: { remaining: 0, count: 0, multiplier: 2 },
 
 		// test seams: render as on a backend without RunCommand v3 (_forceRunCommandV2()), or
 		// without WorkdirSave v3 (_forceWorkdirSaveV1()); plan as on a backend that does or does
@@ -380,6 +403,10 @@ _planOf := func(st) {
 	resolvedGpu := undefined
 	resolvedScratch := undefined
 	lineCountMapResource := undefined
+	// source key -> { tpl, refs } | { content }: what this plan's formulas read. A custom metric
+	// job is not yet rendered (see _withMetricOutputs); an output metric reads the saved output of
+	// an earlier exec (content) and needs no job.
+	metricJobs := {}
 
 	if hasFormula {
 		// Live evaluation needs getBlobSize: the pure exec.tpl reads input-file
@@ -422,26 +449,40 @@ _planOf := func(st) {
 			}
 			allFiles := maps.getKeys(st.filesToAdd)
 
+			// source key -> { source, files, names }: one metric input per key, across every dimension
+			planned := execFormula.planMetrics({
+				ram: { ast: st.memFormulaAst, sources: st.formulaSources.ram },
+				cpu: { ast: st.cpuFormulaAst, sources: st.formulaSources.cpu },
+				vram: { ast: st.gpuFormulaAst, sources: st.formulaSources.vram },
+				scratch: { ast: st.scratchFormulaAst, sources: st.formulaSources.scratch }
+			}, tagMap, allFiles)
+			neededSources := planned.jobs
+			resolvedMem = planned.resolved.ram
+			resolvedCpu = planned.resolved.cpu
+			resolvedGpu = planned.resolved.vram
+			resolvedScratch = planned.resolved.scratch
+
 			neededLineCount := {}
-			if !is_undefined(st.memFormulaAst) {
-				resolvedMem = execFormula.resolveAst(st.memFormulaAst, tagMap, allFiles)
-				refs := execFormula.referencedMetricFiles(resolvedMem)
+			for _, resolved in planned.resolved {
+				refs := execFormula.referencedMetricFiles(resolved)
 				if !is_undefined(refs.lineCount) { sets.add(neededLineCount, refs.lineCount...) }
 			}
-			if !is_undefined(st.cpuFormulaAst) {
-				resolvedCpu = execFormula.resolveAst(st.cpuFormulaAst, tagMap, allFiles)
-				refs := execFormula.referencedMetricFiles(resolvedCpu)
-				if !is_undefined(refs.lineCount) { sets.add(neededLineCount, refs.lineCount...) }
-			}
-			if !is_undefined(st.gpuFormulaAst) {
-				resolvedGpu = execFormula.resolveAst(st.gpuFormulaAst, tagMap, allFiles)
-				refs := execFormula.referencedMetricFiles(resolvedGpu)
-				if !is_undefined(refs.lineCount) { sets.add(neededLineCount, refs.lineCount...) }
-			}
-			if !is_undefined(st.scratchFormulaAst) {
-				resolvedScratch = execFormula.resolveAst(st.scratchFormulaAst, tagMap, allFiles)
-				refs := execFormula.referencedMetricFiles(resolvedScratch)
-				if !is_undefined(refs.lineCount) { sets.add(neededLineCount, refs.lineCount...) }
+
+			if len(neededSources) > 0 {
+				for key, need in neededSources {
+					if !is_undefined(need.source.content) {
+						// an output metric reads the saved output of an earlier exec as it is
+						metricJobs[key] = { content: need.source.content }
+						continue
+					}
+					refs := {}
+					for fn in need.files {
+						ref := is_undefined(need.source.files) ? st.filesToAdd[fn] : need.source.files[fn]
+						ll.assert(!is_undefined(ref), "exec.builder: custom metrics %s read file %q, which they have no resource for", text.join(need.names, ", "), fn)
+						refs[fn] = ref
+					}
+					metricJobs[key] = { tpl: need.source.tpl, refs: refs }
+				}
 			}
 
 			if len(neededLineCount) > 0 {
@@ -563,7 +604,32 @@ _planOf := func(st) {
 		renderOpts.inputCache = st.inputCache
 	}
 
-	return { inputs: pureExecInputs, meta: metaExecInputs, renderOpts: renderOpts }
+	return { inputs: pureExecInputs, meta: metaExecInputs, renderOpts: renderOpts, metricJobs: metricJobs }
+}
+
+/**
+ * Renders the custom metric jobs of the plan exec.exec runs first and attaches their outputs,
+ * with the saved outputs its output metrics read (__metric_custom__). They ride the META rail: unlike the line counts they are not a function of
+ * the files alone (the template is the block's own, and which metrics are attached depends on the
+ * formula the block picked), so on the regular rail they would change the exec's identity and a
+ * finished job would run again. exec.exec passes them on unread; exec-impl, an ephemeral template,
+ * waits for them and evaluates the formulas that read them (exec.prepare). On a backend without
+ * service fields render.lib attaches them as regular inputs, as it does the formula ASTs.
+ *
+ * Only that plan's jobs are rendered here. A fallback plan's jobs go with the plan unrendered
+ * (_withFallbacks), and the outcome router renders them when it runs that plan: a metric only a
+ * fallback reads does not run, nor hold up the first attempt, when that attempt succeeds.
+ */
+_withMetricOutputs := func(planned) {
+	if len(planned.metricJobs) == 0 {
+		return planned
+	}
+	outputs := {}
+	for key, job in planned.metricJobs {
+		outputs[key] = is_undefined(job.content) ? _customMetricResource(job.tpl, job.refs) : job.content
+	}
+	planned.meta[execConstants.META_INPUT_CUSTOM_METRICS] = smart.createMapResource(outputs)
+	return planned
 }
 
 _definedOnly := func(m) {
@@ -598,10 +664,24 @@ _withFallbacks := func(planned, handlers) {
 	plans := {}
 	for key, b in flat.plans {
 		hp := b._plan()
-		plans[key] = smart.createMapResource({
+		plan := {
 			inputs: smart.createMapResource(_definedOnly(hp.inputs)),
 			meta: smart.createMapResource(_definedOnly(hp.meta))
-		})
+		}
+		// the plan's custom metric jobs, unrendered: the outcome router renders them when it runs
+		// this plan (_withMetricOutputs). Saved outputs of output metrics go as they are.
+		if len(hp.metricJobs) > 0 {
+			jobs := {}
+			for k, job in hp.metricJobs {
+				if !is_undefined(job.content) {
+					jobs[k] = smart.createMapResource({ content: job.content })
+				} else {
+					jobs[k] = smart.createMapResource({ tpl: job.tpl, files: smart.createMapResource(job.refs) })
+				}
+			}
+			plan[execConstants.FALLBACK_PLAN_METRIC_JOBS] = smart.createMapResource(jobs)
+		}
+		plans[key] = smart.createMapResource(plan)
 	}
 	planned.inputs.fallbackPlans = smart.createMapResource(plans)
 	planned.inputs.fallbackPolicy = flat.policy
@@ -1149,6 +1229,7 @@ _makeBuilder := func(st) {
 			setCpu := func(v, ctx) {
 				if execFormula.isFormula(v) {
 					st.cpuFormulaAst = execFormula.astOf(v)
+					st.formulaSources["cpu"] = execFormula.sourcesOf(v)
 					st.cpuFormulaFallback = undefined
 					fb := execFormula.fallbackOf(v)
 					if !is_undefined(fb) { _assertValidCpuRequest(fb, ctx + " cpu fallback"); st.cpuFormulaFallback = fb }
@@ -1157,12 +1238,14 @@ _makeBuilder := func(st) {
 					_assertValidCpuRequest(v, ctx + " cpu")
 					st.cpuRequest = v
 					st.cpuFormulaAst = undefined
+					delete(st.formulaSources, "cpu")
 					st.cpuFormulaFallback = undefined
 				}
 			}
 			setRam := func(v, ctx) {
 				if execFormula.isFormula(v) {
 					st.memFormulaAst = execFormula.astOf(v)
+					st.formulaSources["ram"] = execFormula.sourcesOf(v)
 					st.memFormulaFallback = undefined
 					fb := execFormula.fallbackOf(v)
 					if !is_undefined(fb) { _assertValidMemRequest(fb, ctx + " ram fallback"); st.memFormulaFallback = fb }
@@ -1171,12 +1254,14 @@ _makeBuilder := func(st) {
 					_assertValidMemRequest(v, ctx + " ram")
 					st.ramRequest = v
 					st.memFormulaAst = undefined
+					delete(st.formulaSources, "ram")
 					st.memFormulaFallback = undefined
 				}
 			}
 			setScratch := func(v, ctx) {
 				if execFormula.isFormula(v) {
 					st.scratchFormulaAst = execFormula.astOf(v)
+					st.formulaSources["scratch"] = execFormula.sourcesOf(v)
 					st.scratchFormulaFallback = undefined
 					fb := execFormula.fallbackOf(v)
 					if !is_undefined(fb) { _assertValidScratchRequest(fb, ctx + " scratchFreeSpace fallback"); st.scratchFormulaFallback = fb }
@@ -1185,12 +1270,14 @@ _makeBuilder := func(st) {
 					_assertValidScratchRequest(v, ctx + " scratchFreeSpace")
 					st.scratchFreeSpace = v
 					st.scratchFormulaAst = undefined
+					delete(st.formulaSources, "scratch")
 					st.scratchFormulaFallback = undefined
 				}
 			}
 			setVram := func(v, ctx) {
 				if execFormula.isFormula(v) {
 					st.gpuFormulaAst = execFormula.astOf(v)
+					st.formulaSources["vram"] = execFormula.sourcesOf(v)
 					st.gpuFormulaFallback = undefined
 					fb := execFormula.fallbackOf(v)
 					if !is_undefined(fb) { _assertValidGpuRequest(fb, ctx + " vram fallback"); st.gpuFormulaFallback = fb }
@@ -1199,6 +1286,7 @@ _makeBuilder := func(st) {
 					_assertValidGpuRequest(v, ctx + " vram")
 					st.gpuMemory = v
 					st.gpuFormulaAst = undefined
+					delete(st.formulaSources, "vram")
 					st.gpuFormulaFallback = undefined
 				}
 			}
@@ -1910,9 +1998,44 @@ _makeBuilder := func(st) {
 		 */
 		fallbacks: func(policy) {
 			normalized := fallback.validate(policy)
+			ll.assert(st.oomRetries.remaining == 0 || is_undefined(normalized.OOM), "exec.builder: oomRetry() cannot be combined with OOM fallbacks")
 			// plan keys must be unique per policy: checked here, at the call site
 			fallback.flatten(normalized)
 			st.fallbacks = normalized
+			return self
+		},
+
+		/**
+		 * Retries an OOM twice: with twice the RAM, then twice that again (see
+		 * oomRetryMultiplier()). The retries are OOM fallbacks "oomRetry1" and "oomRetry2", made
+		 * at run() from this builder as it then stands. Out-of-memory errors the program reports
+		 * itself as SoftwareError (a full Java heap, MiXCR's "Not enough memory", a Python
+		 * MemoryError; see fallback.MEMORY_ERRORS) lead to the same retries, ahead of the
+		 * SoftwareError handlers set with fallbacks(). A RAM formula scales as a formula, its
+		 * static fallback with it. The other fallbacks stay on every retry; OOM ones cannot be
+		 * combined with it, nor can a GPU request: more RAM does not help a GPU out of memory. Where the backend reports no OOM, or the queue has no RunCommand v3,
+		 * the last retry runs in place of the root, as for any OOM fallback (see fallbacks()).
+		 *
+		 * @return builder
+		 */
+		oomRetry: func() {
+			ll.assert(is_undefined(st.fallbacks) || is_undefined(st.fallbacks.OOM), "exec.builder: oomRetry() cannot be combined with OOM fallbacks")
+			ll.assert(!self._requestsGpu(), "exec.builder: oomRetry() cannot be used on an exec that requests a GPU: more RAM does not help a GPU out of memory")
+			st.oomRetries.remaining = 2
+			return self
+		},
+
+		/**
+		 * Sets how much more RAM each retry of oomRetry() asks than the attempt before: an int,
+		 * or a decimal kept to 3 places with the bytes rounded up (1.5: 8GiB -> 12GiB -> 18GiB).
+		 * Default 2.
+		 *
+		 * @param x: int | float - more than 1, also once kept to 3 places (1.0004 is refused)
+		 * @return builder
+		 */
+		oomRetryMultiplier: func(x) {
+			ll.assert(fallback.multiplierOk(x), "exec.builder.oomRetryMultiplier: expected a number above 1 (to 3 decimal places), got %v", x)
+			st.oomRetries.multiplier = x
 			return self
 		},
 
@@ -1977,24 +2100,25 @@ _makeBuilder := func(st) {
 		 */
 		plan: func() {
 			self.verify()
-			return self._plan()
+			return _withMetricOutputs(self._plan())
 		},
 
 		_plan: func() {
 			planned := self._planWithoutFallbacks(false)
 			p := planned.st
+			fbs := self._fallbackEntries()
 
-			if is_undefined(p.fallbacks) {
+			if is_undefined(fbs) {
 				return planned
 			}
 			if p.forceRunCommandV2 || is_undefined(limits.getRunCommandV3Type(p.queue)) {
 				return self._planWithoutRunCommandV3(planned)
 			}
 			oomReported := is_undefined(p.oomFailReason) ? feats.oomFailReason : p.oomFailReason
-			if !is_undefined(p.fallbacks.OOM) && !oomReported {
+			if !is_undefined(fbs.OOM) && !oomReported {
 				return self._planWithoutOomFailReason()
 			}
-			return _withFallbacks(planned, p.fallbacks)
+			return _withFallbacks(planned, fbs)
 		},
 
 		/**
@@ -2025,8 +2149,18 @@ _makeBuilder := func(st) {
 					}
 				}
 			}
-			for reason, entries in st.fallbacks {
+			for reason, all in self._fallbackEntries() {
 				if reason == "OOM" || !is_undefined(handlers[reason]) {
+					continue
+				}
+				// the root's memory-error handlers lead to oomRetry1, less RAM than the start plan
+				entries := []
+				for e in all {
+					if !e.memoryError {
+						entries = append(entries, e)
+					}
+				}
+				if len(entries) == 0 {
 					continue
 				}
 				clash := undefined
@@ -2161,8 +2295,42 @@ _makeBuilder := func(st) {
 			return !st.forceRunCommandV2 && !is_undefined(limits.getRunCommandV3Type(st.queue))
 		},
 
+		// the fallbacks of fallbacks(), with the OOM retry of oomRetry()
 		_fallbackEntries: func() {
-			return st.fallbacks
+			if st.oomRetries.remaining == 0 {
+				return st.fallbacks
+			}
+			// a GPU request made after oomRetry()
+			ll.assert(!self._requestsGpu(), "exec.builder: oomRetry() cannot be used on an exec that requests a GPU: more RAM does not help a GPU out of memory")
+			r := _cloneState(st)
+			_lastBuilderId += 1
+			r.id = _lastBuilderId
+			r.oomRetries.remaining -= 1
+			r.oomRetries.count += 1
+			for k in ["ramRequest", "memFormulaFallback", "memFormulaAst"] {
+				if !is_undefined(r[k]) { r[k] = fallback.scaled(r[k], st.oomRetries.multiplier) }
+			}
+			entries := is_undefined(st.fallbacks) ? {} : maps.clone(st.fallbacks)
+			name := "oomRetry" + string(r.oomRetries.count)
+			retry := _makeBuilder(r)
+			entries.OOM = [{ attrs: {}, name: name, builder: retry }]
+			// out-of-memory errors the program reports itself: the same retry, ahead of the
+			// caller's SoftwareError handlers; memoryError marks them for _planWithoutOomFailReason
+			memErrs := []
+			for attrs in fallback.MEMORY_ERRORS {
+				memErrs = append(memErrs, { attrs: maps.clone(attrs), name: name, builder: retry, memoryError: true })
+			}
+			// the caller's unnamed handlers keep the keys they have without the memory errors
+			// ahead of them, the same at every retry
+			for i, e in entries.SoftwareError {
+				if is_undefined(e.name) {
+					memErrs = append(memErrs, { attrs: e.attrs, name: fallback.planKey("SoftwareError", i, e), builder: e.builder })
+				} else {
+					memErrs = append(memErrs, e)
+				}
+			}
+			entries.SoftwareError = memErrs
+			return entries
 		},
 
 		_outputShape: func() {
@@ -2217,10 +2385,12 @@ _makeBuilder := func(st) {
 		run: func() {
 			self.verify()
 
-			planned := self._plan()
+			planned := _withMetricOutputs(self._plan())
 			fin := planned.st
 
 			tpl := render.create(assets.importTemplate(":exec.exec"), planned.inputs, planned.renderOpts)
+			runId := _nextRunId()
+			outputLabel := func(fileName) { return "run" + string(runId) + "/" + fileName }
 
 			res := undefined
 			res = ll.toStrict(oop.inherit(tpl, {
@@ -2246,6 +2416,32 @@ _makeBuilder := func(st) {
 					ll.assert(sets.hasElement(fin.filesContentToSave, fileName),
 						"file '%s' content was not saved, add saveFileContent() call to the exec builder", fileName)
 					return tpl.output("filesContent", fin.cache).getFutureInputField(fileName)
+				},
+
+				/**
+				 * A metric read from a JSON file this exec saved with saveFileContent(), as an
+				 * exec.formula leaf for the resources of a later exec (exec.formula._internal.outputMetric).
+				 * The saved content is the metric input: no template, no extra job.
+				 *
+				 *   clones := alignRun.metric("clones", "align.json", { key: "estimatedInitialClones", default: 0 })
+				 *
+				 * @param name: string - the metric
+				 * @param fileName: string - a file saved with saveFileContent()
+				 * @param opts: optional { key, default } - the JSON key (default: name) and the value
+				 *              when the key is absent or null
+				 * @return formula
+				 */
+				metric: func(name, fileName, ...opts) {
+					return execFormula._internal.outputMetric(name, outputLabel(fileName), res.getFileContent(fileName), opts...)
+				},
+
+				/**
+				 * metric() over the stdout saved with saveStdoutContent(), for a command that prints
+				 * its metrics as one JSON object.
+				 */
+				stdoutMetric: func(name, ...opts) {
+					// labelled by the file stdout is saved as, so metric(name, <that file>) reads the same output
+					return execFormula._internal.outputMetric(name, outputLabel(fin.stdout), res.getStdoutContent(), opts...)
 				},
 
 				/**
@@ -2391,6 +2587,12 @@ _lineCountResource = func(fileName, fileRef) {
 		cpu(1).
 		run()
 	return res.getFileContent(countOut)
+}
+
+// _customMetricResource renders the template of a custom metric over its files and returns
+// its `output`: the content resource the formula's metrics are parsed from at run time.
+_customMetricResource = func(tpl, refs) {
+	return execQuota.renderMetricJob(tpl, smart.createMapResource(refs))
 }
 
 export ll.toStrict({

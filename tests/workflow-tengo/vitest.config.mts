@@ -1,12 +1,13 @@
-import { createVitestConfig, testTimeoutMs } from "@milaboratories/build-configs";
+import { createVitestConfig } from "@milaboratories/build-configs";
 import { defineConfig } from "vitest/config";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 
 export default defineConfig(
   createVitestConfig({
     test: {
       pool: "forks",
       setupFiles: ["./vitest/setup.worker-jitter.ts"],
-      testTimeout: testTimeoutMs(15_000),
+      testTimeout: 3 * TEST_TIMEOUT,
       maxConcurrency: 1,
       // PL_TEST_MAX_WORKERS lets a CI backend with spare job capacity run more
       // test files at once; 2 when unset.

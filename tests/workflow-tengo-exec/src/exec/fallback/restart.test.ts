@@ -13,6 +13,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
 import type { PlTreeNodeAccessor } from "@milaboratories/pl-tree";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 
 type Attempt = {
   attempt: number;
@@ -42,7 +43,11 @@ function workdirPath(location: string): string {
 }
 
 /** The first render: a command whose post-run working directory is returned, then deleted or kept. */
-async function firstRender(helper: Helper, deleteWorkdir: boolean | "file") {
+async function firstRender(
+  helper: Helper,
+  deleteWorkdir: boolean | "file",
+  testCancel: AbortSignal,
+) {
   const first = await helper.renderTemplate(
     true,
     "exec.fallback.run_v3",
@@ -58,7 +63,7 @@ async function firstRender(helper: Helper, deleteWorkdir: boolean | "file") {
       if (a === undefined || storage === undefined) return undefined;
       return { id: a.id, location: (JSON.parse(storage) as { Location: string }).Location };
     })
-    .awaitStableValue();
+    .awaitStableValue(testCancel);
   const dir = workdirPath(wd!.location);
   // the location comes from the backend: never delete outside the work storage
   expect(dir.startsWith(path.resolve(WORK_ROOT!) + path.sep)).toBe(true);
@@ -67,7 +72,7 @@ async function firstRender(helper: Helper, deleteWorkdir: boolean | "file") {
   // only a file the command wrote and the plan saves as a file, the directory kept: an Error
   // outcome, not a restart
   if (deleteWorkdir === "file") fs.rmSync(path.join(dir, "extra.txt"));
-  const outcome = await first.computeOutput("outcome", (a) => a?.id).awaitStableValue();
+  const outcome = await first.computeOutput("outcome", (a) => a?.id).awaitStableValue(testCancel);
   return { workdir: wd!.id, outcome: outcome! };
 }
 
@@ -108,6 +113,7 @@ async function secondRender(
   helper: Helper,
   first: Awaited<ReturnType<typeof firstRender>>,
   opts: SecondOptions,
+  testCancel: AbortSignal,
 ) {
   const result = await helper.renderTemplate(
     true,
@@ -129,28 +135,27 @@ async function secondRender(
   // an error here is the job's, reported on the whole result: the backend has WorkdirSave v3 then
   const v3 = await result
     .computeOutput("workdirSaveV3", (a) => a?.getDataAsJson<boolean>())
-    .awaitStableValue()
+    .awaitStableValue(testCancel)
     .catch(() => true);
   if (!v3) return undefined;
 
   const out = await result
     .computeOutput("out", (a) => a?.getDataAsString())
-    .awaitStableValue()
+    .awaitStableValue(testCancel)
     .catch((e: Error) => e);
   if (out instanceof Error) return { out };
 
   const attempts = await result
     .computeOutput("attempts", (a) => a?.getDataAsJson<Attempt[]>())
-    .awaitStableValue();
+    .awaitStableValue(testCancel);
   const processed = opts.withProcessor
     ? await result
         .computeOutput("processed", (a) => a?.traverse("out")?.getDataAsString())
-        .awaitStableValue()
+        .awaitStableValue(testCancel)
     : undefined;
   let collection: Collection | undefined;
   if (opts.withCollection) {
-    const deadline = Date.now() + 60_000;
-    while (Date.now() < deadline) {
+    while (!testCancel.aborted) {
       collection = await result.computeOutput("collection", (a) => readCollection(a)).getValue();
       if (collection?.streamHash) break;
       await new Promise((res) => setTimeout(res, 250));
@@ -163,21 +168,31 @@ const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
 tplTest.skipIf(WORK_ROOT === undefined)(
   "exec restart: a saved working directory is handed out, no restart",
-  async ({ helper, expect, skip }) => {
-    const r = await secondRender(helper, await firstRender(helper, false), {
-      infraAttemptLimit: 3,
-    });
+  async ({ helper, expect, skip, testCancel }) => {
+    const r = await secondRender(
+      helper,
+      await firstRender(helper, false, testCancel),
+      {
+        infraAttemptLimit: 3,
+      },
+      testCancel,
+    );
     if (r === undefined) return skip("no WorkdirSave v3 on the backend");
     expect(r.out).toBe("first\n");
     expect(r.attempts).toEqual([{ attempt: 0, plan: "root", result: "success", exitCode: 0 }]);
   },
-  120_000,
+  24 * TEST_TIMEOUT,
 );
 
 tplTest.skipIf(WORK_ROOT === undefined)(
   "exec restart: a lost working directory runs the same plan again",
-  async ({ helper, expect, skip }) => {
-    const r = await secondRender(helper, await firstRender(helper, true), { infraAttemptLimit: 3 });
+  async ({ helper, expect, skip, testCancel }) => {
+    const r = await secondRender(
+      helper,
+      await firstRender(helper, true, testCancel),
+      { infraAttemptLimit: 3 },
+      testCancel,
+    );
     if (r === undefined) return skip("no WorkdirSave v3 on the backend");
     expect(r.out).toBe("restarted\n");
     // the restart is the job's next attempt, numbered by the backend
@@ -186,7 +201,7 @@ tplTest.skipIf(WORK_ROOT === undefined)(
       { attempt: 1, plan: "root", result: "success", exitCode: 0 },
     ]);
   },
-  120_000,
+  24 * TEST_TIMEOUT,
 );
 
 // Only a lost working directory restarts. A saved file gone from a directory that is still there
@@ -194,24 +209,34 @@ tplTest.skipIf(WORK_ROOT === undefined)(
 // sibling outputs fail with it, decision D12), and nothing runs again.
 tplTest.skipIf(WORK_ROOT === undefined)(
   "exec restart: a saved file gone from a kept directory fails the job, no restart",
-  async ({ helper, expect, skip }) => {
-    const r = await secondRender(helper, await firstRender(helper, "file"), {
-      infraAttemptLimit: 3,
-      saveOutFile: true,
-    });
+  async ({ helper, expect, skip, testCancel }) => {
+    const r = await secondRender(
+      helper,
+      await firstRender(helper, "file", testCancel),
+      {
+        infraAttemptLimit: 3,
+        saveOutFile: true,
+      },
+      testCancel,
+    );
     if (r === undefined) return skip("no WorkdirSave v3 on the backend");
     expect(r.out).toBeInstanceOf(Error);
     expect((r.out as Error).message).toContain("extra.txt");
     expect((r.out as Error).message).toContain("not found");
     expect((r.out as Error).message).not.toContain("restarted");
   },
-  120_000,
+  24 * TEST_TIMEOUT,
 );
 
 tplTest.skipIf(WORK_ROOT === undefined)(
   "exec restart: the infrastructure attempt limit ends the job with the error",
-  async ({ helper, expect, skip }) => {
-    const r = await secondRender(helper, await firstRender(helper, true), { infraAttemptLimit: 1 });
+  async ({ helper, expect, skip, testCancel }) => {
+    const r = await secondRender(
+      helper,
+      await firstRender(helper, true, testCancel),
+      { infraAttemptLimit: 1 },
+      testCancel,
+    );
     if (r === undefined) return skip("no WorkdirSave v3 on the backend");
     expect(r.out).toBeInstanceOf(Error);
     expect((r.out as Error).message).toContain(
@@ -221,18 +246,23 @@ tplTest.skipIf(WORK_ROOT === undefined)(
       "#0 root workdirMissing (restart 0) → infrastructure attempt limit reached",
     );
   },
-  120_000,
+  24 * TEST_TIMEOUT,
 );
 
 // Review finding M1: a workdir processor reads the directory through a save of its own, before the
 // main save; the wd-retrier probes the directory instead of waiting for the main save forever.
 tplTest.skipIf(WORK_ROOT === undefined).for([{ lost: false }, { lost: true }])(
   "exec restart: with a workdir processor (lost: $lost)",
-  async ({ lost }, { helper, expect, skip }) => {
-    const r = await secondRender(helper, await firstRender(helper, lost), {
-      infraAttemptLimit: 3,
-      withProcessor: true,
-    });
+  async ({ lost }, { helper, expect, skip, testCancel }) => {
+    const r = await secondRender(
+      helper,
+      await firstRender(helper, lost, testCancel),
+      {
+        infraAttemptLimit: 3,
+        withProcessor: true,
+      },
+      testCancel,
+    );
     if (r === undefined) return skip("no WorkdirSave v3 on the backend");
     const text = lost ? "restarted\n" : "first\n";
     expect(r.out).toBe(text);
@@ -241,19 +271,24 @@ tplTest.skipIf(WORK_ROOT === undefined).for([{ lost: false }, { lost: true }])(
       lost ? ["workdirMissing", "success"] : ["success"],
     );
   },
-  120_000,
+  24 * TEST_TIMEOUT,
 );
 
 // A restart of a fallback attempt: the same plan, the restart writes attempt<K> of the collection
 // (spec §14.3), and the backend gives it the job's next attempt number.
 tplTest.skipIf(WORK_ROOT === undefined)(
   "exec restart: a fallback attempt is restarted under its own plan",
-  async ({ helper, expect, skip }) => {
-    const r = await secondRender(helper, await firstRender(helper, true), {
-      infraAttemptLimit: 3,
-      attempt: 1,
-      withCollection: true,
-    });
+  async ({ helper, expect, skip, testCancel }) => {
+    const r = await secondRender(
+      helper,
+      await firstRender(helper, true, testCancel),
+      {
+        infraAttemptLimit: 3,
+        attempt: 1,
+        withCollection: true,
+      },
+      testCancel,
+    );
     if (r === undefined) return skip("no WorkdirSave v3 on the backend");
     expect(r.out).toBe("restarted\n");
     expect(r.attempts).toEqual([
@@ -271,18 +306,23 @@ tplTest.skipIf(WORK_ROOT === undefined)(
     });
     expect(r.collection?.streamHash).toBe(sha256("restarted\n"));
   },
-  120_000,
+  24 * TEST_TIMEOUT,
 );
 
 tplTest.skipIf(WORK_ROOT === undefined)(
   "exec restart: the infrastructure budget is per job, across attempts",
-  async ({ helper, expect, skip }) => {
-    const r = await secondRender(helper, await firstRender(helper, true), {
-      infraAttemptLimit: 2,
-      infraAttempts: 1,
-      attempt: 1,
-      restart: 1,
-    });
+  async ({ helper, expect, skip, testCancel }) => {
+    const r = await secondRender(
+      helper,
+      await firstRender(helper, true, testCancel),
+      {
+        infraAttemptLimit: 2,
+        infraAttempts: 1,
+        attempt: 1,
+        restart: 1,
+      },
+      testCancel,
+    );
     if (r === undefined) return skip("no WorkdirSave v3 on the backend");
     expect(r.out).toBeInstanceOf(Error);
     expect((r.out as Error).message).toContain("infrastructure attempt limit (2) reached");
@@ -290,13 +330,13 @@ tplTest.skipIf(WORK_ROOT === undefined)(
       "#1 h1 workdirMissing (restart 1) → infrastructure attempt limit reached",
     );
   },
-  120_000,
+  24 * TEST_TIMEOUT,
 );
 
 // Review finding M2: a job starting on a collection that holds an earlier job's attempts.
 tplTest(
   "exec streams: attempt 0 of a job removes an earlier job's attempts from the collection",
-  async ({ helper, expect }) => {
+  async ({ helper, expect, testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.stale_collection",
@@ -306,11 +346,12 @@ tplTest(
       }),
     );
     expect(
-      await result.computeOutput("started", (a) => a?.getDataAsJson<boolean>()).awaitStableValue(),
+      await result
+        .computeOutput("started", (a) => a?.getDataAsJson<boolean>())
+        .awaitStableValue(testCancel),
     ).toBe(true);
-    const deadline = Date.now() + 30_000;
     let fields: string[] = [];
-    while (Date.now() < deadline) {
+    while (!testCancel.aborted) {
       fields =
         (await result.computeOutput("collection", (a) => a?.listDynamicFields()).getValue()) ?? [];
       if (!fields.includes("attempt1")) break;
@@ -319,7 +360,7 @@ tplTest(
     expect(fields.sort()).toEqual(["attempt0", "stream"]);
     const attempt0 = await result
       .computeOutput("collection", (a) => a?.traverse("attempt0")?.getDataAsString())
-      .awaitStableValue();
+      .awaitStableValue(testCancel);
     expect(attempt0).toBe(JSON.stringify("new manager"));
   },
 );

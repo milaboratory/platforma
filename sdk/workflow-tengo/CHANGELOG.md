@@ -1,5 +1,50 @@
 # @platforma-sdk/workflow-tengo
 
+## 7.4.0
+
+### Minor Changes
+
+- 6575740: `exec.builder().oomRetry()`: retry an OOM twice with more RAM, without building the retry copies by hand. `.oomRetryMultiplier(x)` sets the step (default 2; a decimal keeps 3 places and rounds up). A RAM formula scales as a formula. Out-of-memory errors a program reports itself (a full Java heap, MiXCR's "Not enough memory", a Python `MemoryError`) get the same retries. Off unless called.
+
+  ts-builder: `lint` and `fmt` find their default configs in the bundled CLI.
+
+## 7.3.1
+
+### Patch Changes
+
+- b72aad4: A custom metric that only a fallback plan reads runs only when that plan runs. Before, the builder rendered
+  every plan's metric jobs up front and passed them in a regular input, so such a metric ran on every job,
+  even when the first attempt succeeded, and the first attempt started only after it finished. A fallback
+  plan now carries its metric jobs unrendered; the outcome router renders them when it runs the plan, and
+  exec-impl waits for them as it does for the first attempt's.
+
+## 7.3.0
+
+### Minor Changes
+
+- 97e91ce: Custom metrics for resource formulas. `exec.formula.customMetric(name, tag | files, tpl, { default }?)` is a
+  formula leaf like `size` / `lineCount`, computed before the sized job by the author's template over input
+  files. The template gets `files` and returns `output`: a JSON object with a non-negative number per metric
+  (a float is floored), or one number when a single metric reads it. Metrics of one template over the same files
+  share one run, so one run can feed several metrics. Fallback plans read custom metrics too. A backend that
+  cannot evaluate formulas uses the dimension's `.staticFallback()`, so the template never runs there.
+
+  The metric outputs are meta inputs, like the formulas: neither the metric values nor which formula a block
+  picks change the exec's identity, so a finished job is reused. exec-impl waits for them and evaluates the
+  formulas that read them. `exec.formula.evaluateWith(formula, values)` evaluates a formula with given metric
+  values, for block tests. Ephemeral templates can await an optional input (`awaitState("name,?", ...)`), and
+  find meta inputs by name.
+
+- 5623b18: Output metrics for resource formulas. An exec result's `metric(name, fileName, { key, default })`
+  reads a number from a JSON file the exec saved with `saveFileContent()`,
+  for the resources of a later exec: no template, no extra job. `stdoutMetric(name, opts)` does the same over
+  stdout saved with `saveStdoutContent()`. Like custom metrics, the saved output is a meta input of the later
+  exec, so its value stays out of the exec's identity.
+
+  A formula's `.times()` takes a decimal multiplier (3 places, product rounded up), so coefficients like 8.3
+  need no integer scaling. `exec.formula.planMetrics()` resolves the formulas of one exec and lists the metric
+  inputs it needs.
+
 ## 7.2.1
 
 ### Patch Changes

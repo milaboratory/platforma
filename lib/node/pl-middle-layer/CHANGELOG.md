@@ -1,5 +1,44 @@
 # @milaboratories/pl-middle-layer
 
+## 2.14.3
+
+### Patch Changes
+
+- Updated dependencies [6575740]
+  - @platforma-sdk/workflow-tengo@7.4.0
+  - @milaboratories/pl-model-backend@1.4.61
+  - @milaboratories/columns-collection-driver@0.3.5
+  - @milaboratories/pl-model-common@1.61.0
+  - @milaboratories/pl-model-middle-layer@1.41.6
+  - @milaboratories/pf-spec-driver@1.6.8
+  - @milaboratories/computable@2.9.10
+  - @milaboratories/pf-driver@1.9.26
+  - @milaboratories/pl-client@3.28.5
+  - @milaboratories/pl-crash-recorder@0.3.17
+  - @milaboratories/pl-drivers@2.2.2
+  - @milaboratories/pl-errors@1.5.3
+  - @milaboratories/pl-http@1.2.7
+  - @milaboratories/pl-tree@1.18.16
+  - @milaboratories/ts-helpers@1.9.1
+  - @milaboratories/helpers@1.14.7
+  - @platforma-sdk/model@1.98.0
+  - @platforma-sdk/block-tools@2.24.3
+
+## 2.14.2
+
+### Patch Changes
+
+- Updated dependencies [b72aad4]
+  - @platforma-sdk/workflow-tengo@7.3.1
+
+## 2.14.1
+
+### Patch Changes
+
+- Updated dependencies [97e91ce]
+- Updated dependencies [5623b18]
+  - @platforma-sdk/workflow-tengo@7.3.0
+
 ## 2.14.0
 
 ### Minor Changes

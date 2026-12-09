@@ -2,7 +2,7 @@ import type { PlTransaction, PUniversalColumnSpec } from "@milaboratories/pl-mid
 import { Annotation, Pl, resourceType } from "@milaboratories/pl-middle-layer";
 import type { TplTestHelpers } from "@platforma-sdk/test";
 import { awaitStableState } from "@platforma-sdk/test";
-import { getLongTestTimeout } from "@milaboratories/test-helpers";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 import type { ExpectStatic } from "vitest";
 import type { SimpleNode, SimpleNodeResource, SimpleTreeHelper } from "./extended_tpl_test";
 import { assertBlob, assertResource } from "./extended_tpl_test";
@@ -61,7 +61,7 @@ export const xsvSettingsIsolation = {
   storageFormat: "Json",
 } as const;
 
-export const TIMEOUT = getLongTestTimeout(60_000) - 5_000;
+export const TIMEOUT = 15 * TEST_TIMEOUT;
 
 /** Creates a locked PColumnData/Json resource from a record map. */
 export function createJsonData(
@@ -92,10 +92,11 @@ export async function runBatch(
   helper: TplTestHelpers,
   stHelper: SimpleTreeHelper,
   build: RenderInputs,
+  testCancel: AbortSignal,
 ): Promise<SimpleNodeResource> {
   const rendered = await helper.renderTemplate(true, "pframes.proc_batch", ["result"], build);
   const tree = stHelper.tree(rendered.resultEntry);
-  const finalResult = await awaitStableState(tree, TIMEOUT);
+  const finalResult = await awaitStableState(tree, testCancel);
   assertResource(finalResult);
   const theResult = finalResult.inputs["result"];
   assertResource(theResult);
@@ -117,8 +118,9 @@ export async function expectPanic(
   expect: ExpectStatic,
   build: RenderInputs,
   pattern: RegExp,
+  testCancel: AbortSignal,
 ) {
   const rendered = await helper.renderTemplate(true, "pframes.proc_batch", ["result"], build);
   const tree = stHelper.tree(rendered.resultEntry);
-  await expect(awaitStableState(tree, TIMEOUT)).rejects.toThrow(pattern);
+  await expect(awaitStableState(tree, testCancel)).rejects.toThrow(pattern);
 }

@@ -1,6 +1,6 @@
 import { Pl } from "@milaboratories/pl-middle-layer";
 import { tplTest } from "@platforma-sdk/test";
-import { getLongTestTimeout } from "@milaboratories/test-helpers";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 
 /*
  * End-to-end check for the E2BIG failure on large working directories
@@ -24,7 +24,7 @@ import { getLongTestTimeout } from "@milaboratories/test-helpers";
  */
 tplTest.concurrent(
   "run-in-workdir-with-10k-files",
-  async ({ helper, expect }) => {
+  async ({ helper, expect, testCancel }) => {
     const helloText = `Hello from a workdir with 10000 files (${Math.random()})`;
 
     const result = await helper.renderTemplate(false, "exec.run.large_workdir", ["main"], (tx) => ({
@@ -32,10 +32,10 @@ tplTest.concurrent(
     }));
     const mainResult = result.computeOutput("main", (a) => a?.getDataAsString());
 
-    expect(await mainResult.awaitStableValue()).eq(helloText + "\n");
+    expect(await mainResult.awaitStableValue(testCancel)).eq(helloText + "\n");
   },
   // Building 10000 workdir entries means 10000 value resources plus the map
   // that holds them, all in one transaction. That is slow on the backend, so
   // the default 15s test timeout is not enough.
-  getLongTestTimeout(300_000),
+  60 * TEST_TIMEOUT,
 );

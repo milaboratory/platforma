@@ -2,11 +2,11 @@ import type { PUniversalColumnSpec } from "@milaboratories/pl-middle-layer";
 import { Annotation, field, resourceType } from "@milaboratories/pl-middle-layer";
 import { awaitStableState } from "@platforma-sdk/test";
 import { assertResource, eTplTest } from "./extended_tpl_test";
-import { getLongTestTimeout } from "@milaboratories/test-helpers";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 import { vi } from "vitest";
 import dedent from "dedent";
 
-const TIMEOUT = getLongTestTimeout(60_000);
+const TIMEOUT = 15 * TEST_TIMEOUT;
 
 vi.setConfig({
   testTimeout: TIMEOUT,
@@ -57,7 +57,7 @@ const xsvSettings = {
 
 eTplTest.concurrent(
   "should correctly execute pframes.processColumn with Xsv, xsvType = parquet",
-  async ({ helper, expect, stHelper }) => {
+  async ({ helper, expect, stHelper, testCancel }) => {
     const result = await helper.renderTemplate(true, "pframes.proc_4_parquet", ["result"], (tx) => {
       const data = tx.createStruct(
         resourceType("PColumnData/ResourceMap", "1"),
@@ -96,7 +96,7 @@ eTplTest.concurrent(
     });
 
     const r = stHelper.tree(result.resultEntry);
-    const finalResult = await awaitStableState(r, TIMEOUT);
+    const finalResult = await awaitStableState(r, testCancel);
     assertResource(finalResult);
     const theResult = finalResult.inputs["result"];
     assertResource(theResult);

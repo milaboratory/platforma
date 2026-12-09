@@ -4,7 +4,8 @@
  * most RAM below it runs in place of the root. Each plan writes its own name to out.txt.
  *
  * inputs.nonce: string - keeps the pure exec.exec render from deduplicating against earlier runs
- * inputs.policy: string - "oom": OOM handlers at two depths; "softwareError": no OOM handler;
+ * inputs.policy: string - "oom": OOM handlers at two depths; "oomRetry": .oomRetry(), its copies
+ *        write "root" too; "softwareError": no OOM handler;
  *        "gpu": a GPU root whose GPUMissed plan has an OOM handler
  */
 
@@ -36,6 +37,8 @@ self.body(func(inputs) {
 			OOM: [{ name: "more", builder: more }, { name: "less", builder: shell("less", "60Mi") }],
 			SoftwareError: [{ name: "big", builder: shell("big", "1Gi") }]
 		})
+	} else if inputs.policy == "oomRetry" {
+		root.oomRetry()
 	} else if inputs.policy == "gpu" {
 		cpu := shell("cpu", "50Mi").
 			fallbacks({ OOM: [{ name: "cpuMore", builder: shell("cpuMore", "100Mi") }] })

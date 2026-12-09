@@ -1,10 +1,10 @@
 import { Annotation, type DriverKit, Pl, stringifyJson } from "@milaboratories/pl-middle-layer";
 import { awaitStableState, tplTest } from "@platforma-sdk/test";
 import * as env from "../env";
-import { getLongTestTimeout } from "@milaboratories/test-helpers";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 import { vi } from "vitest";
 
-const TIMEOUT = getLongTestTimeout(40_000);
+const TIMEOUT = 15 * TEST_TIMEOUT;
 
 vi.setConfig({
   testTimeout: TIMEOUT,
@@ -21,7 +21,7 @@ const baseSpec = {
 
 tplTest.concurrent(
   "should export files for p-frame without skipExportForUI annotation",
-  async ({ helper, expect, driverKit }) => {
+  async ({ helper, expect, driverKit, testCancel }) => {
     const spec = baseSpec;
     const fileHandle = await importFile(driverKit);
 
@@ -44,7 +44,7 @@ tplTest.concurrent(
       return data.value.resourceInfo;
     });
 
-    const finalResult = await awaitStableState(exported, TIMEOUT);
+    const finalResult = await awaitStableState(exported, testCancel);
 
     expect(finalResult).toBeDefined();
     expect(finalResult?.type.version).toBe("1");
@@ -54,7 +54,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "should not export files for p-frame with hideDataFromUi annotation",
-  async ({ helper, expect, driverKit }) => {
+  async ({ helper, expect, driverKit, testCancel }) => {
     const spec = {
       ...baseSpec,
       annotations: { [Annotation.HideDataFromUi]: stringifyJson(true) } satisfies Annotation,
@@ -80,7 +80,7 @@ tplTest.concurrent(
       return data.value.resourceInfo;
     });
 
-    const finalResult = await awaitStableState(exported, TIMEOUT);
+    const finalResult = await awaitStableState(exported, testCancel);
 
     expect(finalResult).toBeUndefined();
   },

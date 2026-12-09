@@ -6,11 +6,11 @@ import { SpecDriver } from "@milaboratories/pf-spec-driver";
 import { Pl } from "@milaboratories/pl-middle-layer";
 import type { BuildQueryInput, PDataColumnSpec, PObjectId } from "@milaboratories/pl-model-common";
 import { awaitStableState } from "@platforma-sdk/test";
-import { getLongTestTimeout } from "@milaboratories/test-helpers";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 import { vi } from "vitest";
 import { assertJson, assertResource, eTplTest } from "./extended_tpl_test";
 
-const TIMEOUT = getLongTestTimeout(30_000);
+const TIMEOUT = 15 * TEST_TIMEOUT;
 
 vi.setConfig({
   testTimeout: TIMEOUT,
@@ -130,23 +130,28 @@ const FIXTURES: Fixture[] = [
 ];
 
 for (const fixture of FIXTURES) {
-  eTplTest.concurrent(`buildQuery: ${fixture.name}`, async ({ helper, expect, stHelper }) => {
-    const result = await helper.renderTemplate(true, "pframes.build-query", ["result"], (tx) => ({
-      params: tx.createValue(Pl.JsonObject, JSON.stringify(fixture.input)),
-    }));
+  eTplTest.concurrent(
+    `buildQuery: ${fixture.name}`,
+    async ({ helper, expect, stHelper, testCancel }) => {
+      const result = await helper.renderTemplate(true, "pframes.build-query", ["result"], (tx) => ({
+        params: tx.createValue(Pl.JsonObject, JSON.stringify(fixture.input)),
+      }));
 
-    const r = stHelper.tree(result.resultEntry);
-    const finalResult = await awaitStableState(r, TIMEOUT);
-    assertResource(finalResult);
+      const r = stHelper.tree(result.resultEntry);
+      const finalResult = await awaitStableState(r, testCancel);
+      assertResource(finalResult);
 
-    const tengoNode = finalResult.inputs["result"];
-    assertJson(tengoNode);
-    const tengoOutput = tengoNode.content;
+      const tengoNode = finalResult.inputs["result"];
+      assertJson(tengoNode);
+      const tengoOutput = tengoNode.content;
 
-    await using driver = new SpecDriver();
-    const wasmOutput = driver.buildQuery(fixture.input);
+      await using driver = new SpecDriver();
+      const wasmOutput = driver.buildQuery(fixture.input);
 
-    // JSON round-trip strips field-order quirks before comparison.
-    expect(JSON.parse(JSON.stringify(tengoOutput))).toEqual(JSON.parse(JSON.stringify(wasmOutput)));
-  });
+      // JSON round-trip strips field-order quirks before comparison.
+      expect(JSON.parse(JSON.stringify(tengoOutput))).toEqual(
+        JSON.parse(JSON.stringify(wasmOutput)),
+      );
+    },
+  );
 }

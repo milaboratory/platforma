@@ -16,10 +16,9 @@ function findMonorepoRoot(startDir: string): string | undefined {
 
 const DEFAULT_TEST_TIMEOUT_MS = 5_000;
 
-/** The per-test budget: `PL_TEST_TIMEOUT` when set, else `fallback`. */
-export function testTimeoutMs(fallback = DEFAULT_TEST_TIMEOUT_MS): number {
+function testTimeoutMs(): number {
   const configured = Number(process.env.PL_TEST_TIMEOUT);
-  return Number.isFinite(configured) && configured > 0 ? configured : fallback;
+  return Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_TEST_TIMEOUT_MS;
 }
 
 export const TestTags = {

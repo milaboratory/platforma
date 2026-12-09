@@ -45,6 +45,20 @@ REASONS := {
 	ScratchOutOfSpace: {}
 }
 
+/**
+ * Out-of-memory errors a program reports itself, as SoftwareError: it ran out of the memory it
+ * gave itself (a full Java heap) or failed to allocate, before the kernel had to kill it.
+ * oomRetry() retries these as it retries an OOM.
+ */
+MEMORY_ERRORS := [
+	// MiXCR and MiTool on a full heap: "Not enough memory for run command..."
+	{ exitCode: 2, messageMatch: "Not enough memory" },
+	// any other Java program on a full heap
+	{ messageMatch: "java\\.lang\\.OutOfMemoryError" },
+	// Python, also numpy's _ArrayMemoryError and pyarrow's ArrowMemoryError
+	{ exitCode: 1, messageMatch: "(?m)^\\S*MemoryError\\b" }
+]
+
 _ENTRY_KEYS := { name: true, builder: true }
 
 // Reasons for which the process never started.
@@ -214,6 +228,46 @@ ramBytes := func(v) {
 		return undefined
 	}
 	return int(m[0][1].text) * unit
+}
+
+// x as num / den: a decimal kept to 3 places
+_ratio := func(x) {
+	return is_float(x) ? { num: int(x * 1000 + 0.5), den: 1000 } : { num: x, den: 1 }
+}
+
+/**
+ * Whether x is a number that still grows a request once a decimal is kept to 3 places.
+ *
+ * @param x: any
+ * @return bool
+ */
+multiplierOk := func(x) {
+	if !is_int(x) && !is_float(x) {
+		return false
+	}
+	r := _ratio(x)
+	return r.num > r.den
+}
+
+/**
+ * A RAM request times x, for .oomRetry(): a formula AST scales as a formula, a size as bytes. A
+ * decimal x keeps 3 places and rounds up, as exec.formula's times() does.
+ *
+ * @param v: map | int | string - a RAM formula AST, or a request ramBytes() understands
+ * @param x: int | float - the multiplier
+ * @return map | string
+ */
+scaled := func(v, x) {
+	r := _ratio(x)
+	num := r.num
+	den := r.den
+	if is_map(v) {
+		t := { op: "times", a: v, b: { op: "const", value: num } }
+		return den == 1 ? t : { op: "dividedBy", a: t, b: { op: "const", value: den } }
+	}
+	bytes := ramBytes(v)
+	ll.assert(!is_undefined(bytes), "exec.builder.oomRetry: cannot scale the RAM request %v", v)
+	return string((bytes * num + den - 1) / den) + "b"
 }
 
 /**
@@ -432,6 +486,7 @@ exhaustedMessage := func(oc, hist, why, ...attemptLimit) {
 export ll.toStrict({
 	ROOT_PLAN: ROOT_PLAN,
 	REASONS: REASONS,
+	MEMORY_ERRORS: MEMORY_ERRORS,
 	INFRA_ERROR: INFRA_ERROR,
 	infraRestartAllowed: infraRestartAllowed,
 	isBuilder: isBuilder,
@@ -440,6 +495,8 @@ export ll.toStrict({
 	flatten: flatten,
 	pick: pick,
 	ramBytes: ramBytes,
+	scaled: scaled,
+	multiplierOk: multiplierOk,
 	biggestOomPlan: biggestOomPlan,
 	composeMessage: composeMessage,
 	historyEntry: historyEntry,
