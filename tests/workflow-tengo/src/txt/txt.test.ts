@@ -79,7 +79,7 @@ tplTest.concurrent.for(cases)(
   "txt.head test: $name",
   async (
     { handleProvider, headOptions, expectedContent },
-    { helper, expect, driverKit, signal },
+    { helper, expect, driverKit, signal: testCancel },
   ) => {
     const importHandle = await handleProvider(driverKit);
     const result = await helper.renderTemplate(false, "txt.head", ["result", "progress"], (tx) => ({
@@ -101,11 +101,11 @@ tplTest.concurrent.for(cases)(
       })
       .withPreCalculatedValueTree();
 
-    const progressStableValue = await progress.awaitStableValue(signal);
+    const progressStableValue = await progress.awaitStableValue(testCancel);
     expect(progressStableValue).toBeDefined();
     expect(progressStableValue).toMatchObject({ done: true });
 
-    const txtStableValue = await txtResult.awaitStableValue(signal);
+    const txtStableValue = await txtResult.awaitStableValue(testCancel);
     expect(txtStableValue).toBeDefined();
     expect(txtStableValue).toEqual(expectedContent);
   },
@@ -114,7 +114,7 @@ tplTest.concurrent.for(cases)(
 // Test error case when maxBytes limit is exceeded
 tplTest.concurrent(
   "txt.head error test: maxBytes exceeded",
-  async ({ helper, expect, driverKit, signal }) => {
+  async ({ helper, expect, driverKit, signal: testCancel }) => {
     const importHandle = await driverKit.lsDriver.getLocalFileHandle(
       path.resolve("../../assets/maybe_the_number_of_lines_is_the_answer.txt"),
     );
@@ -144,11 +144,11 @@ tplTest.concurrent(
         })
         .withPreCalculatedValueTree();
 
-      const progressStableValue = await progress.awaitStableValue(signal);
+      const progressStableValue = await progress.awaitStableValue(testCancel);
       expect(progressStableValue).toBeDefined();
       expect(progressStableValue).toMatchObject({ done: true });
 
-      const txtStableValue = await txtResult.awaitStableValue(signal);
+      const txtStableValue = await txtResult.awaitStableValue(testCancel);
       expect(txtStableValue).toBeDefined();
     }).rejects.toThrow(/would exceed.*byte limit/);
   },

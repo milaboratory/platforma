@@ -132,13 +132,13 @@ const FIXTURES: Fixture[] = [
 for (const fixture of FIXTURES) {
   eTplTest.concurrent(
     `buildQuery: ${fixture.name}`,
-    async ({ helper, expect, stHelper, signal }) => {
+    async ({ helper, expect, stHelper, signal: testCancel }) => {
       const result = await helper.renderTemplate(true, "pframes.build-query", ["result"], (tx) => ({
         params: tx.createValue(Pl.JsonObject, JSON.stringify(fixture.input)),
       }));
 
       const r = stHelper.tree(result.resultEntry);
-      const finalResult = await awaitStableState(r, signal);
+      const finalResult = await awaitStableState(r, testCancel);
       assertResource(finalResult);
 
       const tengoNode = finalResult.inputs["result"];

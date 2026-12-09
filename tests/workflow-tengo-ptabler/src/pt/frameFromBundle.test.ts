@@ -9,7 +9,7 @@ vi.setConfig({ testTimeout: 15 * TEST_TIMEOUT });
 
 tplTest.concurrent(
   "pt frameFromColumnBundle test - should return frame from column bundle with filtered columns",
-  async ({ helper, expect, driverKit, signal }) => {
+  async ({ helper, expect, driverKit, signal: testCancel }) => {
     const wf1 = await helper.renderWorkflow(
       "pt.frameFromBundle.pool",
       false,
@@ -24,7 +24,7 @@ tplTest.concurrent(
       { blockId: "b1" },
     );
 
-    const ctx = await awaitStableState(wf1.context(), signal);
+    const ctx = await awaitStableState(wf1.context(), testCancel);
 
     const wf2 = await helper.renderWorkflow(
       "pt.frameFromBundle.exports",

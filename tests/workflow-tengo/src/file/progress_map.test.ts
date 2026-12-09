@@ -9,7 +9,7 @@ type ProgressEntry = { name: string; info: ResourceInfo };
 
 tplTest(
   "file import exposes 'progress' map with per-step progress resources",
-  async ({ helper, expect, driverKit, pl, signal }) => {
+  async ({ helper, expect, driverKit, pl, signal: testCancel }) => {
     // 1. List the data library via LsDriver and find a known test file.
     const storages = await driverKit.lsDriver.getStorageList();
     const library = env.findLibraryStorage(storages);
@@ -54,7 +54,7 @@ tplTest(
       })
       .withPreCalculatedValueTree();
 
-    const entries = await progressEntries.awaitStableValue(signal);
+    const entries = await progressEntries.awaitStableValue(testCancel);
     expect(entries).toBeDefined();
     expect(entries!.length).toBeGreaterThanOrEqual(1);
     // Steps are named zero-padded decimal strings starting at "01" to keep fields
@@ -83,7 +83,7 @@ tplTest(
       })
       .withPreCalculatedValueTree();
 
-    const fileStableValue = await file.awaitStableValue(signal);
+    const fileStableValue = await file.awaitStableValue(testCancel);
     expect(fileStableValue).toBeDefined();
     const fileContent = Buffer.from(
       await driverKit.blobDriver.getContent(fileStableValue!.handle),

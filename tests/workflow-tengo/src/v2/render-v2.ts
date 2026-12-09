@@ -80,13 +80,13 @@ export async function renderWorkflowV2(
 export async function resultJson(
   render: TestRenderResults<"result">,
   name: string,
-  signal: AbortSignal,
+  testCancel: AbortSignal,
 ): Promise<unknown> {
   return await awaitStableState(
     render.computeOutput("result", (a) =>
       a?.traverse({ field: name, assertFieldType: "Input" })?.getDataAsJson(),
     ),
-    signal,
+    testCancel,
   );
 }
 
@@ -95,7 +95,7 @@ export async function resultFileContent(
   render: TestRenderResults<"result">,
   name: string,
   driverKit: MiddleLayerDriverKit,
-  signal: AbortSignal,
+  testCancel: AbortSignal,
 ): Promise<string> {
   const handle = await awaitStableState(
     render.computeOutput("result", (a, ctx) => {
@@ -103,7 +103,7 @@ export async function resultFileContent(
       if (file === undefined) return undefined;
       return driverKit.blobDriver.getOnDemandBlob(file.persist(), ctx).handle;
     }),
-    signal,
+    testCancel,
   );
   if (handle === undefined) throw new Error(`no file in result entry ${name}`);
   return (await driverKit.blobDriver.getContent(handle)).toString();
@@ -114,7 +114,7 @@ export async function exportsAt<R>(
   render: V2Render,
   path: readonly string[],
   read: (a: PlTreeNodeAccessor | undefined) => R,
-  signal: AbortSignal,
+  testCancel: AbortSignal,
 ) {
   return await awaitStableState(
     render.computeOutput("exports", (a) => {
@@ -122,7 +122,7 @@ export async function exportsAt<R>(
       for (const name of path) node = node?.traverse({ field: name, assertFieldType: "Input" });
       return read(node);
     }),
-    signal,
+    testCancel,
   );
 }
 
@@ -160,13 +160,13 @@ export function describeTree(a: PlTreeNodeAccessor | undefined): Tree | undefine
 export async function renderUiExport(
   helper: TplTestHelpers,
   exports: V2Render,
-  signal: AbortSignal,
+  testCancel: AbortSignal,
 ) {
   const ui = await helper.renderTemplate(true, uiExportTemplate, ["result"], (tx) => ({
     pf: tx.getFutureFieldValue(exports.resultEntry.rid, "exports", "Input"),
   }));
   return await awaitStableState(
     ui.computeOutput("result", (a) => describeTree(a)),
-    signal,
+    testCancel,
   );
 }

@@ -17,7 +17,7 @@ const unarchiveCases: TestInput[] = [
 
 tplTest.concurrent.for(unarchiveCases)(
   "archive extract test: $name",
-  async ({ filesToUnpack, expectedValue }, { helper, expect, driverKit, signal }) => {
+  async ({ filesToUnpack, expectedValue }, { helper, expect, driverKit, signal: testCancel }) => {
     const importHandle = async (driverKit) => {
       const storages = await driverKit.lsDriver.getStorageList();
       const library = env.findLibraryStorage(storages);
@@ -43,7 +43,7 @@ tplTest.concurrent.for(unarchiveCases)(
     );
 
     const fileContentFuture = result.computeOutput("fileContent", (a) => a?.getData().toString());
-    const fileContent = await fileContentFuture.awaitStableValue(signal);
+    const fileContent = await fileContentFuture.awaitStableValue(testCancel);
 
     expect(fileContent).toEqual(expectedValue);
   },

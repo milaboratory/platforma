@@ -7,14 +7,14 @@ import { tplTest } from "@platforma-sdk/test";
  */
 tplTest.concurrent(
   "pure template reads the canonical id of its renderer",
-  async ({ helper, expect, signal }) => {
+  async ({ helper, expect, signal: testCancel }) => {
     const render = async (value: string) => {
       const result = await helper.renderTemplate(false, "smart.canonical-id", ["cid"], (tx) => ({
         value: tx.createValue(Pl.JsonObject, JSON.stringify(value)),
       }));
       return await result
         .computeOutput("cid", (a) => a?.getDataAsJson<string>())
-        .awaitStableValue(signal);
+        .awaitStableValue(testCancel);
     };
 
     const cidA = await render("canonical id test value A");
@@ -34,12 +34,14 @@ tplTest.concurrent(
  */
 tplTest.concurrent(
   "ephemeral template cannot read a canonical id",
-  async ({ helper, expect, signal }) => {
+  async ({ helper, expect, signal: testCancel }) => {
     await expect(async () => {
       const result = await helper.renderTemplate(true, "smart.canonical-id", ["cid"], (tx) => ({
         value: tx.createValue(Pl.JsonObject, JSON.stringify("canonical id test value")),
       }));
-      await result.computeOutput("cid", (a) => a?.getDataAsJson<string>()).awaitStableValue(signal);
+      await result
+        .computeOutput("cid", (a) => a?.getDataAsJson<string>())
+        .awaitStableValue(testCancel);
     }).rejects.toThrow(/canonical ID is not available in ephemeral templates/);
   },
 );

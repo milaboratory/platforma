@@ -27,7 +27,7 @@ async function renderAndAwaitError(
   helper: TplTestHelpers,
   template: string,
   seed: string,
-  signal: AbortSignal,
+  testCancel: AbortSignal,
 ): Promise<unknown> {
   const result: TestRenderResults<"main"> = await helper.renderTemplate(
     false,
@@ -39,7 +39,7 @@ async function renderAndAwaitError(
   );
   return await result
     .computeOutput("main", (a) => a?.getDataAsString())
-    .awaitStableValue(signal)
+    .awaitStableValue(testCancel)
     .catch((e: unknown) => e);
 }
 
@@ -64,13 +64,13 @@ async function runRecoveryScenario(
   helper: TplTestHelpers,
   expect: ExpectStatic,
   opts: { template: string; errorFragment: string },
-  signal: AbortSignal,
+  testCancel: AbortSignal,
 ): Promise<void> {
   const seed = randomUUID();
-  const firstErr = await renderAndAwaitError(helper, opts.template, seed, signal);
+  const firstErr = await renderAndAwaitError(helper, opts.template, seed, testCancel);
   const firstMarker = upstreamMarker(expect, firstErr, opts.errorFragment);
 
-  const secondErr = await renderAndAwaitError(helper, opts.template, seed, signal);
+  const secondErr = await renderAndAwaitError(helper, opts.template, seed, testCancel);
   const secondMarker = upstreamMarker(expect, secondErr, opts.errorFragment);
 
   expect(secondMarker, "the retry re-ran the upstream command").toBe(firstMarker);
@@ -78,7 +78,7 @@ async function runRecoveryScenario(
 
 tplTest(
   "failing exec keeps the upstream result, so a retry does not re-run it",
-  async ({ helper, expect, signal }) => {
+  async ({ helper, expect, signal: testCancel }) => {
     await runRecoveryScenario(
       helper,
       expect,
@@ -86,7 +86,7 @@ tplTest(
         template: "exec.run.two_execs_second_fails",
         errorFragment: "stage2 died on purpose",
       },
-      signal,
+      testCancel,
     );
   },
   15 * TEST_TIMEOUT,
@@ -94,7 +94,7 @@ tplTest(
 
 tplTest(
   "nested templates: exec fails in the deepest one",
-  async ({ helper, expect, signal }) => {
+  async ({ helper, expect, signal: testCancel }) => {
     await runRecoveryScenario(
       helper,
       expect,
@@ -102,7 +102,7 @@ tplTest(
         template: "exec.run.nested_outer_exec_fails",
         errorFragment: "stage2 died on purpose",
       },
-      signal,
+      testCancel,
     );
   },
   15 * TEST_TIMEOUT,
@@ -110,7 +110,7 @@ tplTest(
 
 tplTest(
   "nested templates: exec succeeds and an intermediate template throws",
-  async ({ helper, expect, signal }) => {
+  async ({ helper, expect, signal: testCancel }) => {
     await runRecoveryScenario(
       helper,
       expect,
@@ -118,7 +118,7 @@ tplTest(
         template: "exec.run.nested_outer_mid_throws",
         errorFragment: "intermediate template failed on purpose",
       },
-      signal,
+      testCancel,
     );
   },
   15 * TEST_TIMEOUT,

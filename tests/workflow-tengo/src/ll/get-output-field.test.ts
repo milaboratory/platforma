@@ -8,7 +8,7 @@ tplTest.concurrent.for([
   { isEph: false, name: "pure field" },
 ])(
   "should resolve future output field with default value: field exists ($name)",
-  async ({ isEph }, { helper, expect, signal }) => {
+  async ({ isEph }, { helper, expect, signal: testCancel }) => {
     // Create a sample resource with fields
     const result = await helper.renderTemplate(
       true,
@@ -37,7 +37,7 @@ tplTest.concurrent.for([
 
     // Check that we get the actual field value when it exists
     const fieldResult = result.computeOutput("result", (a) => a?.getDataAsJson());
-    expect(await fieldResult.awaitStableValue(signal)).toBe("value-exists");
+    expect(await fieldResult.awaitStableValue(testCancel)).toBe("value-exists");
   },
 );
 
@@ -46,7 +46,7 @@ tplTest.concurrent.for([
   { isEph: false, name: "pure field" },
 ])(
   "should resolve future output field with default value: output field does not exist ($name)",
-  async ({ isEph }, { helper, expect, signal }) => {
+  async ({ isEph }, { helper, expect, signal: testCancel }) => {
     // Create a sample resource with fields
     const result = await helper.renderTemplate(
       true,
@@ -75,7 +75,7 @@ tplTest.concurrent.for([
 
     // Check that we get the actual field value when it exists
     const fieldResult = result.computeOutput("result", (a) => a?.resourceType.name);
-    expect(await fieldResult.awaitStableValue(signal)).toBe("Null");
+    expect(await fieldResult.awaitStableValue(testCancel)).toBe("Null");
   },
 );
 
@@ -84,7 +84,7 @@ tplTest.concurrent.for([
   { isEph: false, name: "pure field" },
 ])(
   "should resolve future output field with default value: output field does not exist, delayed ($name)",
-  async ({ isEph }, { helper, pl, expect, signal }) => {
+  async ({ isEph }, { helper, pl, expect, signal: testCancel }) => {
     let targetInput: FieldId | undefined = undefined;
     const result = await helper.renderTemplate(
       true,
@@ -128,7 +128,7 @@ tplTest.concurrent.for([
 
     // Check that we get the actual field value when it exists
     const fieldResult = result.computeOutput("result", (a) => a?.resourceType.name);
-    expect(await fieldResult.awaitStableValue(signal)).toBe("Null");
+    expect(await fieldResult.awaitStableValue(testCancel)).toBe("Null");
   },
 );
 
@@ -137,7 +137,7 @@ tplTest.concurrent.for([
   { isEph: false, name: "pure field" },
 ])(
   "should resolve future output field with default value: nested field does not exist ($name)",
-  async ({ isEph }, { helper, expect, signal }) => {
+  async ({ isEph }, { helper, expect, signal: testCancel }) => {
     // Create a sample resource with fields
     const result = await helper.renderTemplate(
       true,
@@ -166,6 +166,6 @@ tplTest.concurrent.for([
 
     // Check that we get the actual field value when it exists
     const fieldResult = result.computeOutput("result", (a) => a?.resourceType.name);
-    expect(await fieldResult.awaitStableValue(signal)).toBe("Null");
+    expect(await fieldResult.awaitStableValue(testCancel)).toBe("Null");
   },
 );

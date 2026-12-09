@@ -12,7 +12,7 @@ vi.setConfig({ testTimeout: 12 * TEST_TIMEOUT });
 
 tplTest.concurrent(
   "assets.importWasm — 63 sibling instances in one render all succeed",
-  async ({ pl, helper, expect, skip, signal }) => {
+  async ({ pl, helper, expect, skip, signal: testCancel }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;
@@ -26,8 +26,8 @@ tplTest.concurrent(
     );
 
     const [okCount, samplesJson] = await Promise.all([
-      result.computeOutput("okCount", (a) => a?.getDataAsJson()).awaitStableValue(signal),
-      result.computeOutput("lookupSamples", (a) => a?.getDataAsJson()).awaitStableValue(signal),
+      result.computeOutput("okCount", (a) => a?.getDataAsJson()).awaitStableValue(testCancel),
+      result.computeOutput("lookupSamples", (a) => a?.getDataAsJson()).awaitStableValue(testCancel),
     ]);
 
     expect(okCount).toBe("63");

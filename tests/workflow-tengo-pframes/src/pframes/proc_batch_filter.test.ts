@@ -18,7 +18,7 @@ vi.setConfig({ testTimeout: 15 * TEST_TIMEOUT });
 
 eTplTest.concurrent(
   "batch mode: maxBatches step 2 — too many isolation scopes panics",
-  async ({ helper, expect, stHelper, signal }) => {
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
     // Input with 2 isolation scopes (A, B) and maxBatches=1 → panic.
     await expectPanic(
       helper,
@@ -40,7 +40,7 @@ eTplTest.concurrent(
         data1: createJsonData(tx, 2, { '["A","k1"]': "EVQL", '["B","k1"]': "DIQM" }),
       }),
       /isolation scope count \(2\) exceeds batch\.maxBatches \(1\)/,
-      signal,
+      testCancel,
     );
   },
 );
@@ -57,7 +57,7 @@ const filterSpec: PUniversalColumnSpec = {
 
 eTplTest.concurrent(
   "batch mode: ResolvedPrimaryRef filter narrows the key space (inner-join)",
-  async ({ helper, expect, stHelper, signal }) => {
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
     // Primary has 5 keys. Filter covers only k2 and k4 — output is restricted
     // to those two; k1, k3, k5 are dropped.
     const theResult = await runBatch(
@@ -87,7 +87,7 @@ eTplTest.concurrent(
         }),
         filterData: createJsonData(tx, 1, { '["k2"]': "keep", '["k4"]': "keep" }),
       }),
-      signal,
+      testCancel,
     );
 
     const hcContent = readJsonPartition(theResult.inputs["tsv.heavyChain.data"]);
@@ -98,7 +98,7 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "batch mode: maxBatches step 4 — batch size inflates when total batch count exceeds limit",
-  async ({ helper, expect, stHelper, signal }) => {
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
     // 12 records, size=1 → would normally produce 12 batches. maxBatches=3
     // caps that to 3, so effective batch size inflates to ceil(12/3)=4. All 12
     // records must still appear — inflation is graceful, not lossy.
@@ -128,7 +128,7 @@ eTplTest.concurrent(
         }),
         data1: createJsonData(tx, 1, records),
       }),
-      signal,
+      testCancel,
     );
 
     const hcContent = readJsonPartition(theResult.inputs["tsv.heavyChain.data"]);
@@ -158,7 +158,7 @@ const xsvSettingsBatchTagParquet = {
 
 eTplTest.concurrent(
   "batch mode: maxBatches step 4 — inflated batch count and boundaries are observable",
-  async ({ helper, expect, stHelper, signal }) => {
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
     // Companion to the test above, which can only see that no records were lost:
     // it passes even if maxBatches is ignored entirely, because merging erases
     // the batch decomposition. Here the body tags every row with its batch's
@@ -191,7 +191,7 @@ eTplTest.concurrent(
         }),
         data1: createJsonData(tx, 1, records),
       }),
-      signal,
+      testCancel,
     );
 
     const tags = readJsonPartition(theResult.inputs["tsv.batchTag.data"]);
@@ -222,7 +222,7 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "batch mode: maxBatches inflation on the parquet blob path (passContent=false)",
-  async ({ helper, expect, stHelper, signal }) => {
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
     // Same measurement as the test above, on the other splitting path. With
     // passContent=false the orchestrator hands the body one joined file plus a
     // row count, and the split template recomputes batchCount from that *actual*
@@ -263,7 +263,7 @@ eTplTest.concurrent(
         }),
         data1: createJsonData(tx, 1, records),
       }),
-      signal,
+      testCancel,
     );
 
     // The parquet output imported end-to-end (slice → parquet → merge → import).
@@ -293,7 +293,7 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "batch mode: maxBatches binds on the filtered row count, not the unfiltered input",
-  async ({ helper, expect, stHelper, signal }) => {
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
     // The batch count must follow the post-filter rows, not the pre-filter
     // column. Primary has 24 keys; the filter keeps 12 (k00..k11). With size=1
     // and maxBatches=6 the 12 survivors must split into 6 batches of 2:
@@ -341,7 +341,7 @@ eTplTest.concurrent(
         primaryData: createJsonData(tx, 1, primary),
         filterData: createJsonData(tx, 1, filter),
       }),
-      signal,
+      testCancel,
     );
 
     const tags = readJsonPartition(theResult.inputs["tsv.batchTag.data"]);
@@ -372,7 +372,7 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "batch mode: maxBatches binds on the filtered row count on the file path (passContent=false)",
-  async ({ helper, expect, stHelper, signal }) => {
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
     // Same check as the test above, on the default passContent=false path. That
     // path is different code: the split template reads the count from
     // countContent and slices a saved file via pt, instead of counting lines in
@@ -416,7 +416,7 @@ eTplTest.concurrent(
         primaryData: createJsonData(tx, 1, primary),
         filterData: createJsonData(tx, 1, filter),
       }),
-      signal,
+      testCancel,
     );
 
     const tags = readJsonPartition(theResult.inputs["tsv.batchTag.data"]);

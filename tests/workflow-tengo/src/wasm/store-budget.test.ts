@@ -8,7 +8,7 @@ import { tplTest } from "@platforma-sdk/test";
 // breakage in the bundling, loading, or error-surfacing layers.
 tplTest.concurrent(
   "assets.importWasm — per-render Store budget caps at 64",
-  async ({ pl, helper, expect, skip, signal }) => {
+  async ({ pl, helper, expect, skip, signal: testCancel }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;
@@ -21,7 +21,7 @@ tplTest.concurrent(
       () => ({}),
     );
     await expect(
-      result.computeOutput("unreachable", (a) => a?.getDataAsJson()).awaitStableValue(signal),
+      result.computeOutput("unreachable", (a) => a?.getDataAsJson()).awaitStableValue(testCancel),
     ).rejects.toThrow(/per-render cap/);
   },
 );

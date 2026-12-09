@@ -9,7 +9,7 @@ import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
  * - returns jwt token */
 tplTest.concurrent(
   "should run monetization and return jwt token as env",
-  async ({ helper, expect, signal }) => {
+  async ({ helper, expect, signal: testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "mnz.monetization_on_hello_world",
@@ -19,7 +19,7 @@ tplTest.concurrent(
 
     const token = await result
       .computeOutput("token", (out) => out?.getDataAsString())
-      .awaitStableValue(signal);
+      .awaitStableValue(testCancel);
 
     expect(token.split("\n")).toHaveLength(1);
 
@@ -31,7 +31,7 @@ tplTest.concurrent(
 // Flaky on the k8s backend: it timed out at 15s on all three tries, while the other test of this file passed.
 tplTest.concurrent.skip(
   "should run dry-run monetization and return info with remaining runs",
-  async ({ helper, expect, signal }) => {
+  async ({ helper, expect, signal: testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "mnz.monetization_dry_run",
@@ -43,7 +43,7 @@ tplTest.concurrent.skip(
 
     const info = await result
       .computeOutput("info", (out) => out?.getDataAsJson<unknown>())
-      .awaitStableValue(signal);
+      .awaitStableValue(testCancel);
 
     // faked response from mnz-client
     expect(info).toMatchObject({

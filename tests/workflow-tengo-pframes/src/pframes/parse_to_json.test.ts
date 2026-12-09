@@ -25,7 +25,7 @@ const getSpec = (node: unknown) => {
 
 eTplTest.concurrent(
   "should correctly parse TSV string content using parseToJson with all column kinds",
-  async ({ helper, expect, stHelper, signal }) => {
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
     // Sample TSV content with header and data rows
     const tsvContent =
       "name\tage\tcity\tdata1\tdata2\nJohn\t25\tNYC\t100\tA\nJane\t30\tLA\t200\tB\n";
@@ -122,7 +122,7 @@ eTplTest.concurrent(
     });
 
     const r = stHelper.tree(result.resultEntry);
-    const finalResult = await awaitStableState(r, signal);
+    const finalResult = await awaitStableState(r, testCancel);
 
     assertResource(finalResult);
     const theResult = finalResult.inputs["result"];

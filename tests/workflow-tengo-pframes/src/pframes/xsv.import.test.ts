@@ -143,7 +143,7 @@ const expectedColMeta = (superLen: number, partLen: number, storageFormat: strin
 const getColMeta = async (
   result: TestRenderResults<string>,
   colName: string,
-  signal: AbortSignal,
+  testCancel: AbortSignal,
 ) =>
   await awaitStableState(
     result.computeOutput("pf", (pf: PlTreeNodeAccessor | undefined, ctx: ComputableCtx) => {
@@ -158,7 +158,7 @@ const getColMeta = async (
         fields: r.listInputFields(),
       };
     }),
-    signal,
+    testCancel,
   );
 
 tplTest.concurrent.for([
@@ -179,7 +179,10 @@ tplTest.concurrent.for([
   // Also, because of tests execution nature in CI (when we several parallel test threads each creating large resource tree)
   // it shares Platforma Backend performance with other massive parallel tests, making overall test time large even when actual
   // execution takes 1-2 seconds at most.
-  async ({ partitionKeyLength, storageFormat }, { helper, expect, driverKit, signal }) => {
+  async (
+    { partitionKeyLength, storageFormat },
+    { helper, expect, driverKit, signal: testCancel },
+  ) => {
     const spec = deepClone(baseSpec);
     spec.partitionKeyLength = partitionKeyLength;
     spec.storageFormat = storageFormat;
@@ -193,7 +196,7 @@ tplTest.concurrent.for([
     const cols = (
       await awaitStableState(
         result.computeOutput("pf", (pf) => pf?.listInputFields()),
-        signal,
+        testCancel,
       )
     )?.sort();
 
@@ -202,7 +205,7 @@ tplTest.concurrent.for([
 
     await Promise.all(
       ["col1", "col2"].map(async (colName) => {
-        const col = await getColMeta(result, colName, signal);
+        const col = await getColMeta(result, colName, testCancel);
         assert(col);
 
         expect(col.type).toEqual(`PColumnData/${spec.storageFormat}Partitioned`);
@@ -220,7 +223,7 @@ tplTest.concurrent.for([
               }
               return driverKit.blobDriver.getOnDemandBlob(r.persist(), ctx).handle;
             }),
-            signal,
+            testCancel,
           );
 
           const data = JSON.parse(
@@ -319,7 +322,7 @@ tplTest.concurrent.for([
   "should read super-partitioned p-frame from csv files map- superPartitionKeyLength: $superPartitionKeyLength partitionKeyLength: $partitionKeyLength $storageFormat",
   async (
     { superPartitionKeyLength, partitionKeyLength, storageFormat },
-    { helper, expect, signal },
+    { helper, expect, signal: testCancel },
   ) => {
     const supKeys = superPartitionKeys(superPartitionKeyLength).sort();
     const spec = deepClone(baseSpec);
@@ -364,7 +367,7 @@ tplTest.concurrent.for([
               fields: r.listInputFields(),
             };
           }),
-          signal,
+          testCancel,
         );
         assert(col);
 
@@ -395,7 +398,7 @@ tplTest.concurrent.for([
                     fields: r.listInputFields(),
                   };
                 }),
-                signal,
+                testCancel,
               );
               assert(inner);
 
@@ -478,7 +481,7 @@ tplTest.concurrent.for([
   "[in workflow] should read super-partitioned p-frame from csv files map- superPartitionKeyLength: $superPartitionKeyLength partitionKeyLength: $partitionKeyLength $storageFormat",
   async (
     { superPartitionKeyLength, partitionKeyLength, storageFormat },
-    { helper, expect, signal },
+    { helper, expect, signal: testCancel },
   ) => {
     const supKeys = superPartitionKeys(superPartitionKeyLength).sort();
     const spec = deepClone(baseSpec);
@@ -510,7 +513,7 @@ tplTest.concurrent.for([
               fields: r.listInputFields(),
             };
           }),
-          signal,
+          testCancel,
         );
         assert(col);
 
@@ -538,7 +541,7 @@ tplTest.concurrent.for([
                     fields: r.listInputFields(),
                   };
                 }),
-                signal,
+                testCancel,
               );
               assert(inner);
 

@@ -26,7 +26,7 @@ async function expectBatchPanic(
   expect: ExpectStatic,
   override: Record<string, unknown>,
   pattern: RegExp,
-  signal: AbortSignal,
+  testCancel: AbortSignal,
 ) {
   await expectPanic(
     helper,
@@ -43,69 +43,69 @@ async function expectBatchPanic(
       data: createJsonData(tx, 1, { '["k1"]': "EVQL", '["k2"]': "QVQL" }),
     }),
     pattern,
-    signal,
+    testCancel,
   );
 }
 
 eTplTest.concurrent(
   "batch mode: aggregate + batch options are mutually exclusive",
-  async ({ helper, stHelper, expect, signal }) => {
+  async ({ helper, stHelper, expect, signal: testCancel }) => {
     await expectBatchPanic(
       helper,
       stHelper,
       expect,
       { opts: { aggregate: ["key"] } },
       /aggregate and batch options are mutually exclusive/,
-      signal,
+      testCancel,
     );
   },
 );
 
 eTplTest.concurrent(
   "batch mode: empty keyColumns is rejected",
-  async ({ helper, stHelper, expect, signal }) => {
+  async ({ helper, stHelper, expect, signal: testCancel }) => {
     await expectBatchPanic(
       helper,
       stHelper,
       expect,
       { batch: { size: 2, keyColumns: [], format: "tsv", passContent: true } },
       /keyColumns is required and must be a non-empty array/,
-      signal,
+      testCancel,
     );
   },
 );
 
 eTplTest.concurrent(
   "batch mode: invalid batch.format value is rejected",
-  async ({ helper, stHelper, expect, signal }) => {
+  async ({ helper, stHelper, expect, signal: testCancel }) => {
     await expectBatchPanic(
       helper,
       stHelper,
       expect,
       { batch: { size: 2, keyColumns: ["key"], format: "xml", passContent: true } },
       /batch\.format must be one of/,
-      signal,
+      testCancel,
     );
   },
 );
 
 eTplTest.concurrent(
   "batch mode: non-positive batch.size is rejected",
-  async ({ helper, stHelper, expect, signal }) => {
+  async ({ helper, stHelper, expect, signal: testCancel }) => {
     await expectBatchPanic(
       helper,
       stHelper,
       expect,
       { batch: { size: 0, keyColumns: ["key"], format: "tsv", passContent: true } },
       /batch\.size must be a positive integer/,
-      signal,
+      testCancel,
     );
   },
 );
 
 eTplTest.concurrent(
   "batch mode: Resource output type is rejected",
-  async ({ helper, stHelper, expect, signal }) => {
+  async ({ helper, stHelper, expect, signal: testCancel }) => {
     await expectBatchPanic(
       helper,
       stHelper,
@@ -120,14 +120,14 @@ eTplTest.concurrent(
         ],
       },
       /Resource output type is not supported in batch mode/,
-      signal,
+      testCancel,
     );
   },
 );
 
 eTplTest.concurrent(
   "batch mode: primary header colliding with batch-key axis name is rejected",
-  async ({ helper, stHelper, expect, signal }) => {
+  async ({ helper, stHelper, expect, signal: testCancel }) => {
     // Header "key" collides with the batch-key axis named "key".
     await expectBatchPanic(
       helper,
@@ -135,14 +135,14 @@ eTplTest.concurrent(
       expect,
       { primaryEntries: [{ spec: singleAxisSpec, dataInputName: "data", header: "key" }] },
       /header "key" collides with batch-key axis/,
-      signal,
+      testCancel,
     );
   },
 );
 
 eTplTest.concurrent(
   "batch mode: ndjson format with Xsv output missing xsvType is rejected",
-  async ({ helper, stHelper, expect, signal }) => {
+  async ({ helper, stHelper, expect, signal: testCancel }) => {
     // xsvType omitted on the output; batch.format=ndjson is not importable.
     await expectBatchPanic(
       helper,
@@ -153,14 +153,14 @@ eTplTest.concurrent(
         batch: { size: 2, keyColumns: ["key"], format: "ndjson", passContent: true },
       },
       /requires explicit xsvType when batch\.format="ndjson"/,
-      signal,
+      testCancel,
     );
   },
 );
 
 eTplTest.concurrent(
   "batch mode: unknown primaryJoin value is rejected",
-  async ({ helper, stHelper, expect, signal }) => {
+  async ({ helper, stHelper, expect, signal: testCancel }) => {
     // Typos or unsupported values must fail fast rather than silently
     // falling through to "full" semantics.
     await expectBatchPanic(
@@ -169,14 +169,14 @@ eTplTest.concurrent(
       expect,
       { primaryJoin: "outer" },
       /primaryJoin must be "full" or "inner"/,
-      signal,
+      testCancel,
     );
   },
 );
 
 eTplTest.concurrent(
   "batch mode: non-primitive primary valueType is rejected",
-  async ({ helper, stHelper, expect, signal }) => {
+  async ({ helper, stHelper, expect, signal: testCancel }) => {
     // File is non-primitive — batch mode routes through pt which only handles
     // primitive-valued PColumns.
     await expectBatchPanic(
@@ -198,7 +198,7 @@ eTplTest.concurrent(
         ],
       },
       /non-primitive valueType/,
-      signal,
+      testCancel,
     );
   },
 );
@@ -208,7 +208,7 @@ eTplTest.concurrent(
 // NDJSON delivery path across multiple batches.
 eTplTest.concurrent(
   'batch mode: format="ndjson" with passContent delivers NDJSON content to body',
-  async ({ helper, expect, stHelper, signal }) => {
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
     // 5 records across 3 batches of size 2 (last batch holds 1).
     const records: Record<string, string> = {};
     const expectedKeys: string[] = [];
@@ -237,7 +237,7 @@ eTplTest.concurrent(
         }),
         data: createJsonData(tx, 1, records),
       }),
-      signal,
+      testCancel,
     );
 
     expect(rm.resourceType.name).toEqual("PColumnData/ResourceMap");
@@ -260,7 +260,7 @@ const labeledSpecNoLabel: PUniversalColumnSpec = {
 
 eTplTest.concurrent(
   "batch mode: header derived from spec.name when label annotation absent",
-  async ({ helper, expect, stHelper, signal }) => {
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
     const theResult = await runBatch(
       helper,
       stHelper,
@@ -273,7 +273,7 @@ eTplTest.concurrent(
         }),
         data: createJsonData(tx, 1, { '["k1"]': "EVQL", '["k2"]': "QVQL" }),
       }),
-      signal,
+      testCancel,
     );
 
     const hcContent = readJsonPartition(theResult.inputs["tsv.heavyChain.data"]);
@@ -283,7 +283,7 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "batch mode: primary accepts a single bare { spec, data } without array wrapping",
-  async ({ helper, stHelper, signal }) => {
+  async ({ helper, stHelper, signal: testCancel }) => {
     // singlePrimary: true → the test template passes primaryEntries[0] alone
     // (a bare { src, header } map) rather than wrapping it in an array.
     const theResult = await runBatch(
@@ -299,7 +299,7 @@ eTplTest.concurrent(
         }),
         data: createJsonData(tx, 1, { '["k1"]': "EVQL", '["k2"]': "QVQL" }),
       }),
-      signal,
+      testCancel,
     );
 
     assertResource(theResult.inputs["tsv.heavyChain.data"]);

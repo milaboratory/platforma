@@ -3,14 +3,16 @@ import { tplTest } from "@platforma-sdk/test";
 // Simple end-to-end check of the wasm subsystem's
 tplTest.concurrent(
   "plapi.loadWasm — happy path round-trip",
-  async ({ pl, helper, expect, skip, signal }) => {
+  async ({ pl, helper, expect, skip, signal: testCancel }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;
     }
     const result = await helper.renderTemplate(false, "wasm.wasm", ["ok"], () => ({}));
 
-    const ok = await result.computeOutput("ok", (a) => a?.getDataAsJson()).awaitStableValue(signal);
+    const ok = await result
+      .computeOutput("ok", (a) => a?.getDataAsJson())
+      .awaitStableValue(testCancel);
     expect(typeof ok).toBe("string");
     expect(ok as string).toContain("sample_id");
   },
@@ -22,14 +24,14 @@ tplTest.concurrent(
 // computable rejects on stable-value resolution.
 tplTest.concurrent(
   "plapi.loadWasm — result.Err arm aborts the render",
-  async ({ pl, helper, expect, skip, signal }) => {
+  async ({ pl, helper, expect, skip, signal: testCancel }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;
     }
     const result = await helper.renderTemplate(false, "wasm.wasm-err", ["unreachable"], () => ({}));
     await expect(
-      result.computeOutput("unreachable", (a) => a?.getDataAsJson()).awaitStableValue(signal),
+      result.computeOutput("unreachable", (a) => a?.getDataAsJson()).awaitStableValue(testCancel),
     ).rejects.toThrow(/no_such_col|find-column|missing/);
   },
 );
@@ -39,7 +41,7 @@ tplTest.concurrent(
 // the output computable rejects.
 tplTest.concurrent(
   "plapi.loadWasm — guest trap aborts the render",
-  async ({ pl, helper, expect, skip, signal }) => {
+  async ({ pl, helper, expect, skip, signal: testCancel }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;
@@ -51,7 +53,7 @@ tplTest.concurrent(
       () => ({}),
     );
     await expect(
-      result.computeOutput("unreachable", (a) => a?.getDataAsJson()).awaitStableValue(signal),
+      result.computeOutput("unreachable", (a) => a?.getDataAsJson()).awaitStableValue(testCancel),
     ).rejects.toThrow(/wasm trap|unreachable|always-panic/);
   },
 );

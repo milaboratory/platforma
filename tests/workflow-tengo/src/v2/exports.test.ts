@@ -35,20 +35,20 @@ tplTest.concurrent.for([
   },
 ])(
   "the export constructors refuse $kind",
-  async ({ kind, message }, { helper, pl, expect, skip, signal }) => {
+  async ({ kind, message }, { helper, pl, expect, skip, signal: testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const render = await renderWorkflowV2(helper, "v2.refuse-constructors", {
       blockId: `refuse-constructor-${kind}`,
       args: { kind },
     });
-    await expect(resultJson(render, "x", signal)).rejects.toThrow(message);
+    await expect(resultJson(render, "x", testCancel)).rejects.toThrow(message);
   },
 );
 
 tplTest.concurrent(
   "values found upstream are passed on as exports: a hit without data stays spec-only, and the UI export leaves out data that is the no-result marker",
-  async ({ helper, pl, expect, skip, signal }) => {
+  async ({ helper, pl, expect, skip, signal: testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const producer = await renderWorkflowV2(helper, "v2.ui-tree", {
@@ -62,12 +62,12 @@ tplTest.concurrent(
       upstream: [{ block: "reexport-producer", render: producer }],
     });
 
-    expect(await resultJson(consumer, "hitCount", signal)).eq(1);
-    expect(await exportsAt(consumer, [], describeNode, signal)).toStrictEqual({
+    expect(await resultJson(consumer, "hitCount", testCancel)).eq(1);
+    expect(await exportsAt(consumer, [], describeNode, testCancel)).toStrictEqual({
       type: "PFrame/1",
       fields: ["hit.spec", "resolved.data", "resolved.spec", "x.data", "x.spec"],
     });
-    expect(await renderUiExport(helper, consumer, signal)).toStrictEqual({
+    expect(await renderUiExport(helper, consumer, testCancel)).toStrictEqual({
       type: "PFrame/1",
       fields: ["hit.spec", "resolved.spec", "x.data", "x.spec"],
     });
@@ -76,7 +76,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "a value passed on without data is spec-only downstream: every query hit decodes without data, and a collection built from a resolved spec-only value leaves its data out",
-  async ({ helper, pl, expect, skip, signal }) => {
+  async ({ helper, pl, expect, skip, signal: testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const producer = await renderWorkflowV2(helper, "v2.ui-tree", {
@@ -95,7 +95,7 @@ tplTest.concurrent(
       args: { source: y },
       upstream: [{ block: "passon-producer", render: producer }],
     });
-    expect(await exportsAt(collected, [], describeNode, signal)).toStrictEqual({
+    expect(await exportsAt(collected, [], describeNode, testCancel)).toStrictEqual({
       type: "PFrame/1",
       fields: ["v.spec"],
     });
@@ -107,7 +107,7 @@ tplTest.concurrent(
         { block: "passon-producer", render: producer },
       ],
     });
-    const hits = (await resultJson(downstream, "hits", signal)) as {
+    const hits = (await resultJson(downstream, "hits", testCancel)) as {
       name: string;
       hasData: boolean;
     }[];

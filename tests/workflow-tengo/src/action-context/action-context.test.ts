@@ -43,7 +43,7 @@ function transitions(node: ActionContextNode, namespace: string): unknown[] {
 
 tplTest.concurrent(
   "block action context tree from templates",
-  async ({ helper, expect, pl, signal }) => {
+  async ({ helper, expect, pl, signal: testCancel }) => {
     //
     // Scenario:
     //  1. Render the root template with an action context with baggage (tree-root); it records "Running"
@@ -67,10 +67,12 @@ tplTest.concurrent(
 
     // 1. All three templates finish.
     const child = result.computeOutput("child", (a) => a?.getDataAsJson());
-    expect(await child.awaitStableValue(signal)).eq("ok");
+    expect(await child.awaitStableValue(testCancel)).eq("ok");
 
     // 2. The tree, its baggage and its links.
-    const rootRef = await result.computeOutput("context", (a) => a?.id).awaitStableValue(signal);
+    const rootRef = await result
+      .computeOutput("context", (a) => a?.id)
+      .awaitStableValue(testCancel);
     expect(rootRef).toBeDefined();
 
     const root = await pl.withReadTx("readActionContext", async (tx) =>
@@ -99,7 +101,7 @@ tplTest.concurrent(
     expect(
       await result
         .computeOutput("childBaggage", (a) => a?.getDataAsJson())
-        .awaitStableValue(signal),
+        .awaitStableValue(testCancel),
     ).toEqual(childNode.baggage);
 
     // 3. The controller transitions name the renders; the reports of the templates.
@@ -131,7 +133,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "block action context is a no-op without an action context",
-  async ({ helper, expect, signal }) => {
+  async ({ helper, expect, signal: testCancel }) => {
     //
     // Scenario:
     //  1. Render a template without an action context: it reports, and renders a child.
@@ -146,17 +148,19 @@ tplTest.concurrent(
     );
 
     expect(
-      await result.computeOutput("child", (a) => a?.getDataAsJson()).awaitStableValue(signal),
+      await result.computeOutput("child", (a) => a?.getDataAsJson()).awaitStableValue(testCancel),
     ).eq("ok");
     expect(
-      await result.computeOutput("contexts", (a) => a?.getDataAsJson()).awaitStableValue(signal),
+      await result
+        .computeOutput("contexts", (a) => a?.getDataAsJson())
+        .awaitStableValue(testCancel),
     ).toEqual({ own: "none", child: "none" });
   },
 );
 
 tplTest.concurrent(
   "block action context sinkhole drops the subtree below a render",
-  async ({ helper, expect, pl, signal }) => {
+  async ({ helper, expect, pl, signal: testCancel }) => {
     //
     // Scenario:
     //  1. Render a template with its own context; it renders a child with { actionContext: false }.
@@ -177,10 +181,10 @@ tplTest.concurrent(
 
     // 1-2. Everything finishes; the child and its child are in the sinkhole.
     expect(
-      await result.computeOutput("done", (a) => a?.getDataAsJson()).awaitStableValue(signal),
+      await result.computeOutput("done", (a) => a?.getDataAsJson()).awaitStableValue(testCancel),
     ).eq("ok");
     expect(
-      await result.computeOutput("info", (a) => a?.getDataAsJson()).awaitStableValue(signal),
+      await result.computeOutput("info", (a) => a?.getDataAsJson()).awaitStableValue(testCancel),
     ).toEqual({
       context: false,
       baggage: {
@@ -192,7 +196,9 @@ tplTest.concurrent(
     });
 
     // 3. The root context does not know the child.
-    const rootRef = await result.computeOutput("context", (a) => a?.id).awaitStableValue(signal);
+    const rootRef = await result
+      .computeOutput("context", (a) => a?.id)
+      .awaitStableValue(testCancel);
     const root = await pl.withReadTx("readActionContext", async (tx) =>
       readActionContextNode(tx, rootRef!),
     );
@@ -207,7 +213,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "runner and data controller report exec and workdir transitions into the action context tree",
-  async ({ helper, expect, pl, signal }) => {
+  async ({ helper, expect, pl, signal: testCancel }) => {
     //
     // Scenario:
     //  1. Render a template with its own context; it runs a command through exec.
@@ -229,10 +235,12 @@ tplTest.concurrent(
 
     // 1-2. The command finishes.
     expect(
-      await result.computeOutput("out", (a) => a?.getDataAsString()).awaitStableValue(signal),
+      await result.computeOutput("out", (a) => a?.getDataAsString()).awaitStableValue(testCancel),
     ).eq("ok");
     // 3. The exec transitions land asynchronously after the commits: poll the tree.
-    const rootRef = await result.computeOutput("context", (a) => a?.id).awaitStableValue(signal);
+    const rootRef = await result
+      .computeOutput("context", (a) => a?.id)
+      .awaitStableValue(testCancel);
     const reportedStates = async () => {
       const root = await pl.withReadTx("readActionContext", async (tx) =>
         readActionContextNode(tx, rootRef!),
@@ -255,7 +263,7 @@ tplTest.concurrent(
       "workdir:CollectingOutputs",
     ];
     let states: string[] = [];
-    while (!signal.aborted) {
+    while (!testCancel.aborted) {
       states = await reportedStates();
       if (expected.every((s) => states.includes(s))) break;
       await new Promise((resolve) => setTimeout(resolve, 100));
@@ -266,7 +274,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "the runner reports a command with fallbacks (RunCommand v3) into the action context tree",
-  async ({ helper, expect, pl, signal }) => {
+  async ({ helper, expect, pl, signal: testCancel }) => {
     //
     // Scenario:
     //  1. Render a template with its own context; it runs a command with fallbacks, which runs as a
@@ -287,14 +295,16 @@ tplTest.concurrent(
 
     // 1-2. The command finishes on its first plan.
     expect(
-      await result.computeOutput("out", (a) => a?.getDataAsString()).awaitStableValue(signal),
+      await result.computeOutput("out", (a) => a?.getDataAsString()).awaitStableValue(testCancel),
     ).eq("ok");
 
     // 3. The exec transitions land asynchronously after the commits: poll the tree.
-    const rootRef = await result.computeOutput("context", (a) => a?.id).awaitStableValue(signal);
+    const rootRef = await result
+      .computeOutput("context", (a) => a?.id)
+      .awaitStableValue(testCancel);
     const expected = ["Running", "Completed"];
     let states: string[] = [];
-    while (!signal.aborted) {
+    while (!testCancel.aborted) {
       const root = await pl.withReadTx("readActionContext", async (tx) =>
         readActionContextNode(tx, rootRef!),
       );

@@ -15,7 +15,7 @@ tplTest.concurrent.for([
   { family: 2, ref: { blockId: "block-1/main", name: "column-1" } },
 ])(
   "PColumnBundle state awaits the data map of a multi-result query (family $family)",
-  async ({ family, ref }, { pl, helper, expect, signal }) => {
+  async ({ family, ref }, { pl, helper, expect, signal: testCancel }) => {
     const refKey = JSON.stringify(ref);
     const ops = {
       spec: true,
@@ -86,10 +86,10 @@ tplTest.concurrent.for([
     });
 
     await count.refreshState();
-    expect(await count.awaitStableValue(signal)).eq(1);
+    expect(await count.awaitStableValue(testCancel)).eq(1);
     await name.refreshState();
-    expect(await name.awaitStableValue(signal)).eq(SPEC.name);
+    expect(await name.awaitStableValue(testCancel)).eq(SPEC.name);
     await data.refreshState();
-    expect(await data.awaitStableValue(signal)).toStrictEqual(DATA);
+    expect(await data.awaitStableValue(testCancel)).toStrictEqual(DATA);
   },
 );

@@ -17,7 +17,7 @@ vi.setConfig({ testTimeout: 15 * TEST_TIMEOUT });
 
 eTplTest.concurrent(
   "batch mode: single primary, no isolation, Xsv output",
-  async ({ helper, expect, stHelper, signal }) => {
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
     const theResult = await runBatch(
       helper,
       stHelper,
@@ -35,7 +35,7 @@ eTplTest.concurrent(
           '["k4"]': "EIVL",
         }),
       }),
-      signal,
+      testCancel,
     );
 
     expect(theResult.resourceType.name).toEqual("PFrame");
@@ -53,7 +53,7 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "batch mode: single primary with isolation axis",
-  async ({ helper, expect, stHelper, signal }) => {
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
     // 2 samples × 2 keys each = 4 records. Output must be super-partitioned by
     // sampleId (isolation), with both sampleId and key in the spec's axesSpec.
     const theResult = await runBatch(
@@ -73,7 +73,7 @@ eTplTest.concurrent(
           '["B","k2"]': "EIVL",
         }),
       }),
-      signal,
+      testCancel,
     );
 
     expect(theResult.resourceType.name).toEqual("PFrame");
@@ -90,7 +90,7 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "batch mode: batch size larger than record count",
-  async ({ helper, expect, stHelper, signal }) => {
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
     // batch.size=100 > 2 records → a single batch.
     const theResult = await runBatch(
       helper,
@@ -104,7 +104,7 @@ eTplTest.concurrent(
         }),
         data1: createJsonData(tx, 1, { '["k1"]': "EVQL", '["k2"]': "QVQL" }),
       }),
-      signal,
+      testCancel,
     );
 
     expect(theResult.resourceType.name).toEqual("PFrame");
@@ -117,7 +117,7 @@ eTplTest.concurrent(
 // iterate). Must produce a well-formed but empty PFrame rather than erroring.
 eTplTest.concurrent(
   "batch mode: empty input emits empty PColumn data (no isolation)",
-  async ({ helper, expect, stHelper, signal }) => {
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
     const theResult = await runBatch(
       helper,
       stHelper,
@@ -130,7 +130,7 @@ eTplTest.concurrent(
         }),
         data1: createJsonData(tx, 1, {}),
       }),
-      signal,
+      testCancel,
     );
 
     expect(theResult.resourceType.name).toEqual("PFrame");
@@ -162,7 +162,7 @@ const xsvSettingsJoin = {
 
 eTplTest.concurrent(
   "batch mode: two primary columns with full join",
-  async ({ helper, expect, stHelper, signal }) => {
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
     const theResult = await runBatch(
       helper,
       stHelper,
@@ -179,7 +179,7 @@ eTplTest.concurrent(
         data1: createJsonData(tx, 1, { '["k1"]': "EVQL", '["k2"]': "QVQL" }),
         data2: createJsonData(tx, 1, { '["k1"]': "DIVMT", '["k2"]': "EIVLT" }),
       }),
-      signal,
+      testCancel,
     );
 
     expect(theResult.resourceType.name).toEqual("PFrame");
@@ -198,7 +198,7 @@ const manyBatchXsvSettings = {
 
 eTplTest.concurrent(
   "batch mode: many batches — all partitions preserved",
-  async ({ helper, expect, stHelper, signal }) => {
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
     // 13 records with batch size 3 → 5 batches (3, 3, 3, 3, 1). After
     // concat+import the resource is JsonPartitioned with partitionKeyLength=0,
     // a single "[]" partition embedding all records as {axisKey: value}.
@@ -222,7 +222,7 @@ eTplTest.concurrent(
         }),
         data1: createJsonData(tx, 1, records),
       }),
-      signal,
+      testCancel,
     );
 
     const hcData = theResult.inputs["tsv.heavyChain.data"];

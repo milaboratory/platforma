@@ -72,7 +72,7 @@ const cases = [
 for (const tc of cases) {
   tplTest.concurrent.skipIf(ON_LEGACY_BACKEND && tc.mode.startsWith("fallback"))(
     `custom metric (${tc.mode}): ${tc.desc}`,
-    async ({ helper, expect, driverKit, signal }) => {
+    async ({ helper, expect, driverKit, signal: testCancel }) => {
       const handle = await fixtureHandle(driverKit);
       const result = await helper.renderTemplate(
         false,
@@ -87,7 +87,7 @@ for (const tc of cases) {
 
       const limits = await result
         .computeOutput("limits", (a) => a?.getDataAsString())
-        .awaitStableValue(signal);
+        .awaitStableValue(testCancel);
       const [ram, cpu] = limits!.split(",").map(Number);
       // eslint-disable-next-line no-console
       console.log(
@@ -98,7 +98,7 @@ for (const tc of cases) {
 
       const attempts = await result
         .computeOutput("attempts", (a) => a?.getDataAsJson<Attempt[]>())
-        .awaitStableValue(signal);
+        .awaitStableValue(testCancel);
       expect(attempts?.map((a) => a.plan)).toEqual(tc.plans);
     },
     36 * TEST_TIMEOUT,
@@ -107,7 +107,7 @@ for (const tc of cases) {
 
 tplTest.concurrent(
   "custom metric (invalid): a template that writes a negative number fails the job, naming the metric",
-  async ({ helper, expect, driverKit, signal }) => {
+  async ({ helper, expect, driverKit, signal: testCancel }) => {
     const handle = await fixtureHandle(driverKit);
     await expect(async () => {
       const result = await helper.renderTemplate(
@@ -120,7 +120,9 @@ tplTest.concurrent(
           nonce: json(tx, randomUUID()),
         }),
       );
-      await result.computeOutput("limits", (a) => a?.getDataAsString()).awaitStableValue(signal);
+      await result
+        .computeOutput("limits", (a) => a?.getDataAsString())
+        .awaitStableValue(testCancel);
     }).rejects.toThrow(/custom metric "lines": the template wrote -1\.5/);
   },
   36 * TEST_TIMEOUT,
@@ -134,7 +136,7 @@ tplTest.concurrent(
  */
 tplTest.concurrent(
   "custom metric (cid): metric values and their presence do not change the exec's identity",
-  async ({ helper, expect, driverKit, signal }) => {
+  async ({ helper, expect, driverKit, signal: testCancel }) => {
     const handle = await fixtureHandle(driverKit);
     const ramOf = async (variant: string, nonce: string) => {
       const result = await helper.renderTemplate(
@@ -149,7 +151,7 @@ tplTest.concurrent(
       );
       const limits = await result
         .computeOutput("limits", (a) => a?.getDataAsString())
-        .awaitStableValue(signal);
+        .awaitStableValue(testCancel);
       return Number(limits!.split(",")[0]);
     };
 
@@ -177,7 +179,7 @@ tplTest.concurrent(
  */
 tplTest.concurrent(
   "output metric: a job's resources read the saved JSON outputs of an earlier job",
-  async ({ helper, expect, signal }) => {
+  async ({ helper, expect, signal: testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.metrics.output_metric",
@@ -186,7 +188,7 @@ tplTest.concurrent(
     );
     const limits = await result
       .computeOutput("limits", (a) => a?.getDataAsString())
-      .awaitStableValue(signal);
+      .awaitStableValue(testCancel);
     const [ram, cpu] = limits!.split(",").map(Number);
     expect(ram).toBe(587 * MIB);
     expect(cpu).toBe(2);

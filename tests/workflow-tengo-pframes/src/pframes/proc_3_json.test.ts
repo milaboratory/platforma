@@ -27,10 +27,10 @@ const INPUT_SPEC: PUniversalColumnSpec = {
 async function awaitResourceMap(
   result: { resultEntry: PlTreeEntry },
   stHelper: SimpleTreeHelper,
-  signal: AbortSignal,
+  testCancel: AbortSignal,
 ) {
   const r = stHelper.tree(result.resultEntry);
-  const finalResult = await awaitStableState(r, signal);
+  const finalResult = await awaitStableState(r, testCancel);
   assertResource(finalResult);
   const theResult = finalResult.inputs["result"];
   assertResource(theResult);
@@ -40,7 +40,7 @@ async function awaitResourceMap(
 
 eTplTest.concurrent(
   "should correctly execute pframes.processColumn with PColumnData/Json in mapping mode",
-  async ({ helper, expect, stHelper, signal }) => {
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
     const inputSpec = INPUT_SPEC;
 
     const result = await helper.renderTemplate(true, "pframes.proc_3_json", ["result"], (tx) => {
@@ -71,7 +71,7 @@ eTplTest.concurrent(
       };
     });
 
-    const theResult = await awaitResourceMap(result, stHelper, signal);
+    const theResult = await awaitResourceMap(result, stHelper, testCancel);
 
     // In mapping mode, each primitive value should be processed individually
     for (const [key, expected] of [
@@ -89,7 +89,7 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "should correctly execute pframes.processColumn with PColumnData/Json in aggregation mode",
-  async ({ helper, expect, stHelper, signal }) => {
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
     const inputSpec = INPUT_SPEC;
 
     const result = await helper.renderTemplate(true, "pframes.proc_3_json", ["result"], (tx) => {
@@ -120,7 +120,7 @@ eTplTest.concurrent(
       };
     });
 
-    const theResult = await awaitResourceMap(result, stHelper, signal);
+    const theResult = await awaitResourceMap(result, stHelper, testCancel);
 
     // In aggregation mode, values should be grouped by second axis (group key)
     // Group [1]: contains values 10 (from [1,1]) and 30 (from [2,1]) -> sum = 40, count = 2
@@ -137,7 +137,7 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "should correctly execute pframes.processColumn with PColumnData/Json in aggregation mode by second axis",
-  async ({ helper, expect, stHelper, signal }) => {
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
     const inputSpec = INPUT_SPEC;
 
     const result = await helper.renderTemplate(true, "pframes.proc_3_json", ["result"], (tx) => {
@@ -168,7 +168,7 @@ eTplTest.concurrent(
       };
     });
 
-    const theResult = await awaitResourceMap(result, stHelper, signal);
+    const theResult = await awaitResourceMap(result, stHelper, testCancel);
 
     // In aggregation mode, values should be grouped by first axis (when aggregating by second axis)
     // Group [1]: contains values 10 (from [1,1]) and 20 (from [1,2]) -> sum = 40, count = 2

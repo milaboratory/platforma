@@ -21,7 +21,7 @@ import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 tplTest(
   "tmpdir-and-scratch-path-agree",
   { timeout: 180 * TEST_TIMEOUT },
-  async ({ helper, expect, signal }) => {
+  async ({ helper, expect, signal: testCancel }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.run.tmpdir_contract",
@@ -31,7 +31,7 @@ tplTest(
 
     const reported = await result
       .computeOutput("tmpdir", (a) => a?.getDataAsString())
-      .awaitStableValue(signal);
+      .awaitStableValue(testCancel);
 
     expect(reported).toBeDefined();
 

@@ -17,7 +17,7 @@ tplTest.concurrent.for([
   { name: "as a template input", template: "workflow.query-result-pending-data.direct" },
 ])(
   "multi-result query is read while its data map is not set ($name)",
-  async ({ template }, { pl, helper, expect, signal }) => {
+  async ({ template }, { pl, helper, expect, signal: testCancel }) => {
     const ids: { queryResult?: ResourceId } = {};
 
     const result = await helper.renderTemplate(
@@ -58,9 +58,9 @@ tplTest.concurrent.for([
 
     // the specs are ready, the data map is not set: the body runs and reads the specs
     await count.refreshState();
-    expect(await count.awaitStableValue(signal)).eq(1);
+    expect(await count.awaitStableValue(testCancel)).eq(1);
     await name.refreshState();
-    expect(await name.awaitStableValue(signal)).eq(SPEC.name);
+    expect(await name.awaitStableValue(testCancel)).eq(SPEC.name);
     await data.refreshState();
     expect(await data.getValue()).toBeUndefined();
 
@@ -81,6 +81,6 @@ tplTest.concurrent.for([
 
     // the data of the item was a future of its entry in the data map
     await data.refreshState();
-    expect(await data.awaitStableValue(signal)).toStrictEqual(DATA);
+    expect(await data.awaitStableValue(testCancel)).toStrictEqual(DATA);
   },
 );

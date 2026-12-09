@@ -23,7 +23,7 @@ vi.setConfig({ testTimeout: 36 * TEST_TIMEOUT });
 
 tplTest.concurrent(
   "assets.importWasm — short spinMillis call completes",
-  async ({ pl, helper, expect, skip, signal }) => {
+  async ({ pl, helper, expect, skip, signal: testCancel }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;
@@ -37,12 +37,12 @@ tplTest.concurrent(
     );
     const short = await result
       .computeOutput("short", (a) => a?.getDataAsJson())
-      .awaitStableValue(signal);
+      .awaitStableValue(testCancel);
     expect(short as string).toMatch(/spun/);
 
     const duration = await result
       .computeOutput("duration", (a) => a?.getDataAsJson())
-      .awaitStableValue(signal);
+      .awaitStableValue(testCancel);
     // kept the log intentionally, vitest counts wrong test time,
     // shows same for both short and deadline rejected
     console.info("duration of short test =", duration, "ms");
@@ -51,7 +51,7 @@ tplTest.concurrent(
 
 (RUN_SLOW ? tplTest.concurrent : tplTest.concurrent.skip)(
   "assets.importWasm — runaway guest is rejected by deadline",
-  async ({ pl, helper, expect, skip, signal }) => {
+  async ({ pl, helper, expect, skip, signal: testCancel }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;
@@ -66,7 +66,7 @@ tplTest.concurrent(
       () => ({}),
     );
     await expect(
-      result.computeOutput("unreachable", (a) => a?.getDataAsJson()).awaitStableValue(signal),
+      result.computeOutput("unreachable", (a) => a?.getDataAsJson()).awaitStableValue(testCancel),
     ).rejects.toThrow(/wasm trap|deadline|timeout|exceeded|interrupt/i);
   },
 );

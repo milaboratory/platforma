@@ -10,7 +10,7 @@ type CidPair = { backend: string; calculated: string };
  */
 tplTest.concurrent(
   "calculated canonical ids match the backend",
-  async ({ helper, expect, signal }) => {
+  async ({ helper, expect, signal: testCancel }) => {
     const result = await helper.renderTemplate(false, "smart.canonical-id-calc", ["cids"], (tx) => {
       const struct = tx.createStruct(
         resourceType("PColumnData/ResourceMap", "1"),
@@ -31,7 +31,7 @@ tplTest.concurrent(
 
     const cids = await result
       .computeOutput("cids", (a) => a?.getDataAsJson<Record<string, CidPair>>())
-      .awaitStableValue(signal);
+      .awaitStableValue(testCancel);
 
     expect(Object.keys(cids ?? {}).sort()).toEqual(["binary", "json", "renderer", "struct"]);
     for (const [name, pair] of Object.entries(cids ?? {})) {

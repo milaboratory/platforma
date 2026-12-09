@@ -8,11 +8,11 @@ vi.setConfig({ testTimeout: 48 * TEST_TIMEOUT });
 
 tplTest.concurrent(
   "the UI export of a folder tree mirrors it: folders stay std/map/1, collections become exported frames",
-  async ({ helper, pl, expect, skip, signal }) => {
+  async ({ helper, pl, expect, skip, signal: testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const producer = await renderWorkflowV2(helper, "v2.ui-tree", { blockId: "ui-tree" });
-    expect(await renderUiExport(helper, producer, signal)).toStrictEqual({
+    expect(await renderUiExport(helper, producer, testCancel)).toStrictEqual({
       type: "std/map/1",
       fields: ["a", "deeper", "empty"],
       children: {
@@ -30,14 +30,14 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "the UI export of a collection root is the exported frame",
-  async ({ helper, pl, expect, skip, signal }) => {
+  async ({ helper, pl, expect, skip, signal: testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const producer = await renderWorkflowV2(helper, "v2.ui-tree", {
       blockId: "ui-collection",
       args: { collectionRoot: true },
     });
-    expect(await renderUiExport(helper, producer, signal)).toStrictEqual({
+    expect(await renderUiExport(helper, producer, testCancel)).toStrictEqual({
       type: "PFrame/1",
       fields: ["x.data", "x.spec", "y.spec"],
     });
@@ -53,27 +53,27 @@ tplTest.concurrent.for([
   { template: "v2.guard-prepare", args: { never: true } },
 ])(
   "a template that also imports the V1 workflow entry fails: its outputs are not exactly result, exports and effect ($template, $args)",
-  async ({ template, args }, { helper, pl, expect, skip, signal }) => {
+  async ({ template, args }, { helper, pl, expect, skip, signal: testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const render = await renderWorkflowV2(helper, template, {
       blockId: `guard-${template}-${String(args.never ?? "")}`,
       args,
     });
-    await expect(resultJson(render, "ran", signal)).rejects.toThrow(mixedEntries);
+    await expect(resultJson(render, "ran", testCancel)).rejects.toThrow(mixedEntries);
   },
 );
 
 tplTest.concurrent.for([{ isProduction: true }, { isProduction: false }])(
   "prepare runs before the body whether the render is a run or an auto one (isProduction $isProduction)",
-  async ({ isProduction }, { helper, pl, expect, skip, signal }) => {
+  async ({ isProduction }, { helper, pl, expect, skip, signal: testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const render = await renderWorkflowV2(helper, "v2.guard-ok-prepare", {
       blockId: `prepare-${isProduction}`,
       isProduction,
     });
-    expect(await resultJson(render, "x", signal)).eq(42);
-    expect(await resultJson(render, "isProduction", signal)).eq(isProduction);
+    expect(await resultJson(render, "x", testCancel)).eq(42);
+    expect(await resultJson(render, "isProduction", testCancel)).eq(isProduction);
   },
 );

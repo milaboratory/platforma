@@ -21,7 +21,7 @@ const baseSpec = {
 
 tplTest.concurrent(
   "should export files for p-frame without skipExportForUI annotation",
-  async ({ helper, expect, driverKit, signal }) => {
+  async ({ helper, expect, driverKit, signal: testCancel }) => {
     const spec = baseSpec;
     const fileHandle = await importFile(driverKit);
 
@@ -44,7 +44,7 @@ tplTest.concurrent(
       return data.value.resourceInfo;
     });
 
-    const finalResult = await awaitStableState(exported, signal);
+    const finalResult = await awaitStableState(exported, testCancel);
 
     expect(finalResult).toBeDefined();
     expect(finalResult?.type.version).toBe("1");
@@ -54,7 +54,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "should not export files for p-frame with hideDataFromUi annotation",
-  async ({ helper, expect, driverKit, signal }) => {
+  async ({ helper, expect, driverKit, signal: testCancel }) => {
     const spec = {
       ...baseSpec,
       annotations: { [Annotation.HideDataFromUi]: stringifyJson(true) } satisfies Annotation,
@@ -80,7 +80,7 @@ tplTest.concurrent(
       return data.value.resourceInfo;
     });
 
-    const finalResult = await awaitStableState(exported, signal);
+    const finalResult = await awaitStableState(exported, testCancel);
 
     expect(finalResult).toBeUndefined();
   },

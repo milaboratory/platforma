@@ -8,7 +8,7 @@ tplTest.concurrent.for([
   { isEph: false, name: "pure mode" },
 ])(
   "should correctly execute pframes.remove-nulls ($name)",
-  async ({ isEph }, { helper, expect, signal }) => {
+  async ({ isEph }, { helper, expect, signal: testCancel }) => {
     const result = await helper.renderTemplate(
       isEph,
       SdkTemplates["pframes.remove-nulls"],
@@ -41,7 +41,7 @@ tplTest.concurrent.for([
         const fields = a?.listInputFields();
         return Object.fromEntries(fields?.map((f) => [f, a?.traverse(f)?.getDataAsJson()]) ?? []);
       }),
-      signal,
+      testCancel,
     );
     expect(resultMapLength).toStrictEqual({
       "[1]": { a: 1 },
@@ -55,7 +55,7 @@ tplTest.concurrent.for([
   { isEph: false, name: "pure mode" },
 ])(
   "should correctly execute pframes.remove-nulls with all nulls($name)",
-  async ({ isEph }, { helper, expect, signal }) => {
+  async ({ isEph }, { helper, expect, signal: testCancel }) => {
     const result = await helper.renderTemplate(
       isEph,
       SdkTemplates["pframes.remove-nulls"],
@@ -80,7 +80,7 @@ tplTest.concurrent.for([
         const fields = a?.listInputFields();
         return Object.fromEntries(fields?.map((f) => [f, a?.traverse(f)?.getDataAsJson()]) ?? []);
       }),
-      signal,
+      testCancel,
     );
     expect(resultMapLength).toStrictEqual({});
   },
@@ -91,7 +91,7 @@ tplTest.concurrent.for([
   { isEph: false, name: "pure mode" },
 ])(
   "should correctly execute pframes.remove-nulls delayed 1 ($name)",
-  async ({ isEph }, { helper, pl, expect, signal }) => {
+  async ({ isEph }, { helper, pl, expect, signal: testCancel }) => {
     let theMap: ResourceId | undefined = undefined;
     const result = await helper.renderTemplate(
       isEph,
@@ -131,7 +131,7 @@ tplTest.concurrent.for([
         const fields = a?.listInputFields();
         return Object.fromEntries(fields?.map((f) => [f, a?.traverse(f)?.getDataAsJson()]) ?? []);
       }),
-      signal,
+      testCancel,
     );
     expect(resultMapLength).toStrictEqual({
       "[1]": { a: 1 },
@@ -145,7 +145,7 @@ tplTest.concurrent.for([
   { isEph: false, name: "pure mode" },
 ])(
   "should correctly execute pframes.remove-nulls delayed 2 ($name)",
-  async ({ isEph }, { helper, pl, expect, signal }) => {
+  async ({ isEph }, { helper, pl, expect, signal: testCancel }) => {
     let theMap: ResourceId | undefined = undefined;
     const result = await helper.renderTemplate(
       isEph,
@@ -185,7 +185,7 @@ tplTest.concurrent.for([
           data: Object.fromEntries(fields?.map((f) => [f, a?.traverse(f)?.getDataAsJson()]) ?? []),
         };
       }),
-      signal,
+      testCancel,
     );
     expect(resultMapLength).toStrictEqual({
       type: { name: "PColumnData/ResourceMap", version: "1" },

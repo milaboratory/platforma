@@ -16,7 +16,7 @@ import { tplTest } from "@platforma-sdk/test";
  */
 tplTest.concurrent(
   "exec: setting TMPDIR and TMP in the command environment is refused",
-  async ({ helper, expect, signal }) => {
+  async ({ helper, expect, signal: testCancel }) => {
     const customPath = "/tmp/block-picked-this-itself";
 
     const result = await helper.renderTemplate(
@@ -30,7 +30,7 @@ tplTest.concurrent(
 
     const error = await result
       .computeOutput("main", (a) => a?.getDataAsString())
-      .awaitStableValue(signal)
+      .awaitStableValue(testCancel)
       .catch((e: Error) => e);
 
     expect(error).toBeInstanceOf(Error);

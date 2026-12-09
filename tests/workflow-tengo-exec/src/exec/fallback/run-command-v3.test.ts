@@ -32,12 +32,12 @@ const render = (
 
 tplTest.concurrent(
   "AC1.1 RunCommand v3: a failed run sets outcome and workdirOut, no error",
-  async ({ helper, expect, signal }) => {
+  async ({ helper, expect, signal: testCancel }) => {
     const result = await render(helper, ["-c", `echo boom >&2; exit 2 # ${randomUUID()}`], 10);
 
     const outcome = await result
       .computeOutput("outcome", (a) => JSON.parse(a?.getDataAsString() ?? "null") as Outcome | null)
-      .awaitStableValue(signal);
+      .awaitStableValue(testCancel);
     expect(outcome?.result).toBe("fail");
     expect(outcome?.exitCode).toBe(2);
     expect(outcome?.failDetails).toEqual({ reason: "SoftwareError", exitCode: 2 });
@@ -50,7 +50,7 @@ tplTest.concurrent(
         error: a?.getError() !== undefined,
         files: (JSON.parse(a?.getDataAsString() ?? "{}") as { files?: string[] }).files,
       }))
-      .awaitStableValue(signal);
+      .awaitStableValue(testCancel);
     expect(wd?.error).toBe(false);
     expect(wd?.files).toContain("stderr.txt");
   },
@@ -59,14 +59,14 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "AC1.2 RunCommand v3: a failure before the process starts stays a resource error, no outcome",
-  async ({ helper, expect, signal }) => {
+  async ({ helper, expect, signal: testCancel }) => {
     // An unknown executable is not a start error on every driver: the local one starts it through
     // `env`, which exits 127, a software failure. An argument expression the backend cannot
     // evaluate fails before any process starts, on every driver.
     const result = await render(helper, ["-c", `true # ${randomUUID()}`], 10, true);
     const error = await result
       .computeOutput("outcome", (a) => a?.getDataAsString())
-      .awaitStableValue(signal)
+      .awaitStableValue(testCancel)
       .catch((e: Error) => e);
     expect(error).toBeInstanceOf(Error);
     if (process.env.DUMP_ERR) console.log("AC1.2 ERROR", (error as Error).message);
@@ -76,7 +76,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "AC1.3 RunCommand v3: the log tail respects both the line and the byte limit",
-  async ({ helper, expect, skip, signal }) => {
+  async ({ helper, expect, skip, signal: testCancel }) => {
     // On Kubernetes the log tail is the job script's own few lines, not the process output
     if (process.env.PL_TEST_K8S === "1")
       return skip("the Kubernetes log tail carries no process output");
@@ -88,7 +88,7 @@ tplTest.concurrent(
           "outcome",
           (a) => JSON.parse(a?.getDataAsString() ?? "null") as Outcome | null,
         )
-        .awaitStableValue(signal);
+        .awaitStableValue(testCancel);
       expect(outcome?.exitCode).toBe(3);
       expect(outcome?.lastLogLines.length).toBeLessThanOrEqual(errorLines);
       expect(Buffer.byteLength(outcome?.lastLogLines.join("\n") ?? "")).toBeLessThanOrEqual(

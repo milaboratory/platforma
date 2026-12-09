@@ -35,7 +35,7 @@ const xsvSettingsTwoCols = {
 
 eTplTest.concurrent(
   'batch mode: primaryJoin="inner" keeps only key intersection',
-  async ({ helper, expect, stHelper, signal }) => {
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
     // A: k1, k2, k3; B: k2, k3, k4. Inner join → k2, k3 only.
     const theResult = await runBatch(
       helper,
@@ -53,7 +53,7 @@ eTplTest.concurrent(
         a: createJsonData(tx, 1, { '["k1"]': "A1", '["k2"]': "A2", '["k3"]': "A3" }),
         b: createJsonData(tx, 1, { '["k2"]': "B2", '["k3"]': "B3", '["k4"]': "B4" }),
       }),
-      signal,
+      testCancel,
     );
 
     const hcContent = readJsonPartition(theResult.inputs["tsv.heavyChain.data"]);
@@ -74,7 +74,7 @@ const labeledSpec: PUniversalColumnSpec = {
 
 eTplTest.concurrent(
   "batch mode: header derived from spec when entry.header omitted",
-  async ({ helper, expect, stHelper, signal }) => {
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
     const theResult = await runBatch(
       helper,
       stHelper,
@@ -88,7 +88,7 @@ eTplTest.concurrent(
         }),
         data: createJsonData(tx, 1, { '["k1"]': "EVQL", '["k2"]': "QVQL" }),
       }),
-      signal,
+      testCancel,
     );
 
     const hcContent = readJsonPartition(theResult.inputs["tsv.heavyChain.data"]);
@@ -96,25 +96,28 @@ eTplTest.concurrent(
   },
 );
 
-eTplTest.concurrent('batch mode: format="csv"', async ({ helper, expect, stHelper, signal }) => {
-  const theResult = await runBatch(
-    helper,
-    stHelper,
-    (tx) => ({
-      params: jsonParams(tx, {
-        primaryEntries: [{ spec: singleAxisSpec, dataInputName: "data", header: "heavyChain" }],
-        primaryJoin: "full",
-        outputs: [{ type: "Xsv", name: "tsv", xsvType: "csv", settings: xsvSettings }],
-        batch: { size: 2, keyColumns: ["key"], format: "csv", passContent: true },
+eTplTest.concurrent(
+  'batch mode: format="csv"',
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
+    const theResult = await runBatch(
+      helper,
+      stHelper,
+      (tx) => ({
+        params: jsonParams(tx, {
+          primaryEntries: [{ spec: singleAxisSpec, dataInputName: "data", header: "heavyChain" }],
+          primaryJoin: "full",
+          outputs: [{ type: "Xsv", name: "tsv", xsvType: "csv", settings: xsvSettings }],
+          batch: { size: 2, keyColumns: ["key"], format: "csv", passContent: true },
+        }),
+        data: createJsonData(tx, 1, { '["k1"]': "EVQL", '["k2"]': "QVQL", '["k3"]': "DIQM" }),
       }),
-      data: createJsonData(tx, 1, { '["k1"]': "EVQL", '["k2"]': "QVQL", '["k3"]': "DIQM" }),
-    }),
-    signal,
-  );
+      testCancel,
+    );
 
-  const hcContent = readJsonPartition(theResult.inputs["tsv.heavyChain.data"]);
-  expect(Object.keys(hcContent).sort()).toEqual(['["k1"]', '["k2"]', '["k3"]']);
-});
+    const hcContent = readJsonPartition(theResult.inputs["tsv.heavyChain.data"]);
+    expect(Object.keys(hcContent).sort()).toEqual(['["k1"]', '["k2"]', '["k3"]']);
+  },
+);
 
 // Smoke test: opts.stepCache threads through processColumnBatch →
 // orchestrator → split template → body render without breaking anything. The
@@ -122,7 +125,7 @@ eTplTest.concurrent('batch mode: format="csv"', async ({ helper, expect, stHelpe
 // still carries the expected records.
 eTplTest.concurrent(
   "batch mode: opts.stepCache threads through without regressing output",
-  async ({ helper, expect, stHelper, signal }) => {
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
     const theResult = await runBatch(
       helper,
       stHelper,
@@ -136,7 +139,7 @@ eTplTest.concurrent(
         }),
         data: createJsonData(tx, 1, { '["k1"]': "EVQL", '["k2"]': "QVQL", '["k3"]': "DIQM" }),
       }),
-      signal,
+      testCancel,
     );
 
     const hcContent = readJsonPartition(theResult.inputs["tsv.heavyChain.data"]);
@@ -164,37 +167,40 @@ const parquetXsvSettings = {
   storageFormat: "Parquet",
 } as const;
 
-eTplTest.concurrent('batch mode: format="parquet"', async ({ helper, stHelper, signal }) => {
-  const theResult = await runBatch(
-    helper,
-    stHelper,
-    (tx) => ({
-      params: jsonParams(tx, {
-        primaryEntries: [{ spec: singleAxisSpec, dataInputName: "data", header: "heavyChain" }],
-        primaryJoin: "full",
-        outputs: [{ type: "Xsv", name: "tsv", xsvType: "parquet", settings: parquetXsvSettings }],
-        batch: { size: 2, keyColumns: ["key"], format: "parquet", passContent: false },
+eTplTest.concurrent(
+  'batch mode: format="parquet"',
+  async ({ helper, stHelper, signal: testCancel }) => {
+    const theResult = await runBatch(
+      helper,
+      stHelper,
+      (tx) => ({
+        params: jsonParams(tx, {
+          primaryEntries: [{ spec: singleAxisSpec, dataInputName: "data", header: "heavyChain" }],
+          primaryJoin: "full",
+          outputs: [{ type: "Xsv", name: "tsv", xsvType: "parquet", settings: parquetXsvSettings }],
+          batch: { size: 2, keyColumns: ["key"], format: "parquet", passContent: false },
+        }),
+        data: createJsonData(tx, 1, {
+          '["k1"]': "EVQL",
+          '["k2"]': "QVQL",
+          '["k3"]': "DIQM",
+          '["k4"]': "EIVL",
+        }),
       }),
-      data: createJsonData(tx, 1, {
-        '["k1"]': "EVQL",
-        '["k2"]': "QVQL",
-        '["k3"]': "DIQM",
-        '["k4"]': "EIVL",
-      }),
-    }),
-    signal,
-  );
+      testCancel,
+    );
 
-  // Parquet blobs aren't JSON; the structural assertion that the resource exists
-  // is enough to verify the end-to-end slice → parquet → merge → import path.
-  assertResource(theResult.inputs["tsv.heavyChain.data"]);
-});
+    // Parquet blobs aren't JSON; the structural assertion that the resource exists
+    // is enough to verify the end-to-end slice → parquet → merge → import path.
+    assertResource(theResult.inputs["tsv.heavyChain.data"]);
+  },
+);
 
 // Each isolation scope produces multiple batches that must be merged per-scope
 // (existing isolation tests only cover 1 batch per scope).
 eTplTest.concurrent(
   "batch mode: isolation + multiple batches per scope",
-  async ({ helper, expect, stHelper, signal }) => {
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
     // 2 isolation scopes (A, B) × 6 records each = 12 records total.
     // batch.size=2 → 3 batches per scope.
     const recs: Record<string, string> = {};
@@ -216,7 +222,7 @@ eTplTest.concurrent(
         }),
         data: createJsonData(tx, 2, recs),
       }),
-      signal,
+      testCancel,
     );
 
     // Output is super-partitioned by sampleId; each super-partition's inner
@@ -244,7 +250,7 @@ eTplTest.concurrent(
 // a Parquet output with isolation produced a corrupt Json-wrapped resource.
 eTplTest.concurrent(
   "batch mode: storageFormat=Parquet with isolation (super-partitioned)",
-  async ({ helper, expect, stHelper, signal }) => {
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
     const recs: Record<string, string> = {};
     for (const sample of ["A", "B"]) {
       for (let i = 0; i < 4; i++) recs[`["${sample}","k${i}"]`] = `${sample}${i}`;
@@ -262,7 +268,7 @@ eTplTest.concurrent(
         }),
         data: createJsonData(tx, 2, recs),
       }),
-      signal,
+      testCancel,
     );
 
     const hcData = theResult.inputs["tsv.heavyChain.data"];
@@ -283,7 +289,7 @@ const xsvSettingsNoStorageFormat = {
 
 eTplTest.concurrent(
   "batch mode: storageFormat defaults to Parquet when omitted",
-  async ({ helper, expect, stHelper, signal }) => {
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
     const theResult = await runBatch(
       helper,
       stHelper,
@@ -298,7 +304,7 @@ eTplTest.concurrent(
         }),
         data: createJsonData(tx, 1, { '["k1"]': "EVQL", '["k2"]': "QVQL" }),
       }),
-      signal,
+      testCancel,
     );
 
     const hcData = theResult.inputs["tsv.heavyChain.data"];
@@ -318,7 +324,7 @@ const xsvSettingsBadStorageFormat = {
 
 eTplTest.concurrent(
   "batch mode: invalid storageFormat is rejected",
-  async ({ helper, expect, stHelper, signal }) => {
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
     await expectPanic(
       helper,
       stHelper,
@@ -335,7 +341,7 @@ eTplTest.concurrent(
         data: createJsonData(tx, 1, { '["k1"]': "EVQL", '["k2"]': "QVQL" }),
       }),
       /invalid storageFormat/,
-      signal,
+      testCancel,
     );
   },
 );

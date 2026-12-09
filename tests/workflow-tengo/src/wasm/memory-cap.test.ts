@@ -13,7 +13,7 @@ import { tplTest } from "@platforma-sdk/test";
 
 tplTest.concurrent(
   "assets.importWasm — sub-cap allocations succeed",
-  async ({ pl, helper, expect, skip, signal }) => {
+  async ({ pl, helper, expect, skip, signal: testCancel }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;
@@ -25,8 +25,8 @@ tplTest.concurrent(
       () => ({}),
     );
     const [wellBelow, nearBelow] = await Promise.all([
-      result.computeOutput("wellBelow", (a) => a?.getDataAsJson()).awaitStableValue(signal),
-      result.computeOutput("nearBelow", (a) => a?.getDataAsJson()).awaitStableValue(signal),
+      result.computeOutput("wellBelow", (a) => a?.getDataAsJson()).awaitStableValue(testCancel),
+      result.computeOutput("nearBelow", (a) => a?.getDataAsJson()).awaitStableValue(testCancel),
     ]);
     expect(wellBelow as string).toMatch(/consumed/);
     expect(nearBelow as string).toMatch(/consumed/);
@@ -40,7 +40,7 @@ tplTest.concurrent(
 // The output computable rejects with a wasm trap message.
 tplTest.concurrent(
   "assets.importWasm — alloc just above the live cap traps and aborts",
-  async ({ pl, helper, expect, skip, signal }) => {
+  async ({ pl, helper, expect, skip, signal: testCancel }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;
@@ -52,14 +52,14 @@ tplTest.concurrent(
       () => ({}),
     );
     await expect(
-      result.computeOutput("unreachable", (a) => a?.getDataAsJson()).awaitStableValue(signal),
+      result.computeOutput("unreachable", (a) => a?.getDataAsJson()).awaitStableValue(testCancel),
     ).rejects.toThrow(/wasm trap|memory|allocation|consume-memory/);
   },
 );
 
 tplTest.concurrent(
   "assets.importWasm — alloc well above the live cap traps and aborts",
-  async ({ pl, helper, expect, skip, signal }) => {
+  async ({ pl, helper, expect, skip, signal: testCancel }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;
@@ -71,7 +71,7 @@ tplTest.concurrent(
       () => ({}),
     );
     await expect(
-      result.computeOutput("unreachable", (a) => a?.getDataAsJson()).awaitStableValue(signal),
+      result.computeOutput("unreachable", (a) => a?.getDataAsJson()).awaitStableValue(testCancel),
     ).rejects.toThrow(/wasm trap|memory|allocation|consume-memory/);
   },
 );
@@ -83,7 +83,7 @@ tplTest.concurrent(
 // default cap).
 tplTest.concurrent(
   "assets.importWasm — opts.memoryLimit raises the live cap above the default",
-  async ({ pl, helper, expect, skip, signal }) => {
+  async ({ pl, helper, expect, skip, signal: testCancel }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;
@@ -96,7 +96,7 @@ tplTest.concurrent(
     );
     const ack = await result
       .computeOutput("ack", (a) => a?.getDataAsJson())
-      .awaitStableValue(signal);
+      .awaitStableValue(testCancel);
     expect(ack as string).toMatch(/consumed/);
   },
 );

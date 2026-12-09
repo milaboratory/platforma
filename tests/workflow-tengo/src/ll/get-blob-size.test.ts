@@ -4,7 +4,7 @@ import * as env from "../env";
 
 tplTest.concurrent(
   "should get blob size from file in library storage",
-  async ({ driverKit, helper, expect, signal }) => {
+  async ({ driverKit, helper, expect, signal: testCancel }) => {
     const storages = await driverKit.lsDriver.getStorageList();
     const library = env.findLibraryStorage(storages);
     expect(library).toBeDefined();
@@ -29,7 +29,7 @@ tplTest.concurrent(
 
     const sizeResult = result.computeOutput("size", (a) => a?.getDataAsJson());
 
-    const size = await sizeResult.awaitStableValue(signal);
+    const size = await sizeResult.awaitStableValue(testCancel);
     expect(size).toBe(expectedSize);
   },
 );

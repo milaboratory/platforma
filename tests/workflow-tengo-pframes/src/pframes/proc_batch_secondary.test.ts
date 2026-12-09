@@ -33,7 +33,7 @@ const xsvSettingsWithSecondary = {
 
 eTplTest.concurrent(
   "batch mode: primary + secondary column via `columns` field (outer-join)",
-  async ({ helper, expect, stHelper, signal }) => {
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
     // Secondary only covers k1 and k3; k2 is absent from the secondary input.
     const theResult = await runBatch(
       helper,
@@ -59,7 +59,7 @@ eTplTest.concurrent(
         }),
         secondaryData: createJsonData(tx, 1, { '["k1"]': 0.3, '["k3"]': 0.5 }),
       }),
-      signal,
+      testCancel,
     );
 
     expect(theResult.resourceType.name).toEqual("PFrame");
@@ -85,7 +85,7 @@ eTplTest.concurrent(
 // present with correct keys across batches.
 eTplTest.concurrent(
   "batch mode: ResourceMap output — multiple batches merged into flat map",
-  async ({ helper, expect, stHelper, signal }) => {
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
     // 7 records spanning 3 batches of size 3 (last batch holds 1 record).
     const records: Record<string, string> = {};
     const expectedKeys: string[] = [];
@@ -117,7 +117,7 @@ eTplTest.concurrent(
         }),
         data1: createJsonData(tx, 1, records),
       }),
-      signal,
+      testCancel,
     );
 
     expect(rm.resourceType.name).toEqual("PColumnData/ResourceMap");
@@ -134,7 +134,7 @@ eTplTest.concurrent(
 // __value__ arrived as a JsonObject content string (the old broken behavior).
 eTplTest.concurrent(
   "batch mode: passContent=false passes a Blob file reference",
-  async ({ helper, expect, stHelper, signal }) => {
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
     const theResult = await runBatch(
       helper,
       stHelper,
@@ -152,7 +152,7 @@ eTplTest.concurrent(
           '["k4"]': "EIVL",
         }),
       }),
-      signal,
+      testCancel,
     );
 
     expect(theResult.resourceType.name).toEqual("PFrame");
@@ -171,7 +171,7 @@ eTplTest.concurrent(
 // passContent=true, so the combination must be rejected.
 eTplTest.concurrent(
   "batch mode: parquet format with passContent=true is rejected",
-  async ({ helper, expect, stHelper, signal }) => {
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
     await expectPanic(
       helper,
       stHelper,
@@ -186,7 +186,7 @@ eTplTest.concurrent(
         data1: createJsonData(tx, 1, { '["k1"]': "EVQL", '["k2"]': "QVQL" }),
       }),
       /passContent=true is not applicable to batch\.format="parquet"/,
-      signal,
+      testCancel,
     );
   },
 );
@@ -207,7 +207,7 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "batch mode: ResourceMap super-partitioned keyLength includes batch key",
-  async ({ helper, expect, stHelper, signal }) => {
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
     const recs: Record<string, string> = {};
     for (const sample of ["A", "B"]) {
       for (let i = 0; i < 3; i++) {
@@ -233,7 +233,7 @@ eTplTest.concurrent(
         }),
         data: createJsonData(tx, 2, recs),
       }),
-      signal,
+      testCancel,
     );
 
     expect(rm.resourceType.name).toEqual("PColumnData/Partitioned/ResourceMap");
@@ -245,7 +245,7 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "batch mode: ResourceMap empty-input fallback keyLength includes batch key",
-  async ({ helper, expect, stHelper, signal }) => {
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
     const rm = await runBatch(
       helper,
       stHelper,
@@ -265,7 +265,7 @@ eTplTest.concurrent(
         }),
         data: createJsonData(tx, 1, {}),
       }),
-      signal,
+      testCancel,
     );
 
     expect(rm.resourceType.name).toEqual("PColumnData/ResourceMap");

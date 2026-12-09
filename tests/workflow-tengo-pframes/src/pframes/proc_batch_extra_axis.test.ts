@@ -28,7 +28,7 @@ const xsvSettingsExtraAxis = {
 
 eTplTest.concurrent(
   "batch mode: Xsv output with an additional body-produced axis (no isolation)",
-  async ({ helper, expect, stHelper, signal }) => {
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
     const theResult = await runBatch(
       helper,
       stHelper,
@@ -42,7 +42,7 @@ eTplTest.concurrent(
         }),
         data1: createJsonData(tx, 1, { '["k1"]': "EVQL", '["k2"]': "QVQL" }),
       }),
-      signal,
+      testCancel,
     );
 
     expect(theResult.resourceType.name).toEqual("PFrame");
@@ -71,7 +71,7 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "batch mode: additional axis with isolation axis (super-partitioned)",
-  async ({ helper, expect, stHelper, signal }) => {
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
     // 2 samples × 2 keys; output keyed [sampleId (isolation), key (batch), half (new)].
     const theResult = await runBatch(
       helper,
@@ -91,7 +91,7 @@ eTplTest.concurrent(
           '["B","k2"]': "EIVL",
         }),
       }),
-      signal,
+      testCancel,
     );
 
     expect(theResult.resourceType.name).toEqual("PFrame");
@@ -125,7 +125,7 @@ const xsvSettingsAxisCollision = {
 
 eTplTest.concurrent(
   "batch mode: additional axis colliding with a value column is rejected",
-  async ({ helper, expect, stHelper, signal }) => {
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
     await expectPanic(
       helper,
       stHelper,
@@ -143,7 +143,7 @@ eTplTest.concurrent(
         data1: createJsonData(tx, 1, { '["k1"]': "EVQL", '["k2"]': "QVQL" }),
       }),
       /additional axis column .* collides with/,
-      signal,
+      testCancel,
     );
   },
 );
@@ -163,7 +163,7 @@ const xsvSettingsTagAxis = {
 
 eTplTest.concurrent(
   "batch mode: additional axis via passContent=false (pt-slicing path)",
-  async ({ helper, expect, stHelper, signal }) => {
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
     // 3 records, batch size 2 → 2 batches, so the per-scope concat path is hit.
     const theResult = await runBatch(
       helper,
@@ -178,7 +178,7 @@ eTplTest.concurrent(
         }),
         data1: createJsonData(tx, 1, { '["k1"]': "EVQL", '["k2"]': "QVQL", '["k3"]': "DIQM" }),
       }),
-      signal,
+      testCancel,
     );
 
     expect(theResult.resourceType.name).toEqual("PFrame");

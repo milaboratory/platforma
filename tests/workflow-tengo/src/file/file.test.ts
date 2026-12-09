@@ -35,7 +35,7 @@ const cases: TestInput[] = [
 
 tplTest.concurrent.for(cases)(
   "file import test: $name",
-  async ({ handleProvider }, { helper, expect, driverKit, signal }) => {
+  async ({ handleProvider }, { helper, expect, driverKit, signal: testCancel }) => {
     const importHandle = await handleProvider(driverKit);
     const result = await helper.renderTemplate(
       false,
@@ -58,11 +58,11 @@ tplTest.concurrent.for(cases)(
       })
       .withPreCalculatedValueTree();
 
-    const progressStableValue = await progress.awaitStableValue(signal);
+    const progressStableValue = await progress.awaitStableValue(testCancel);
 
     expect(progressStableValue).toBeDefined();
     expect(progressStableValue).toMatchObject({ done: true });
-    const fileStableValue = await file.awaitStableValue(signal);
+    const fileStableValue = await file.awaitStableValue(testCancel);
     expect(fileStableValue).toBeDefined();
     const fileContent = Buffer.from(
       await driverKit.blobDriver.getContent(fileStableValue!.handle),

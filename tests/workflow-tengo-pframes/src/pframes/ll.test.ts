@@ -68,7 +68,7 @@ tplTest.concurrent.for([
   },
 ])(
   "should correctly execute low level aggregation routine $name",
-  async ({ indices, expectedResult, nested, base }, { helper, expect, signal }) => {
+  async ({ indices, expectedResult, nested, base }, { helper, expect, signal: testCancel }) => {
     const result = await helper.renderTemplate(true, "pframes.ll.agg_1", ["result"], (tx) => {
       const v1 = tx.createValue(Pl.JsonObject, JSON.stringify(1));
 
@@ -110,14 +110,14 @@ tplTest.concurrent.for([
         a.listInputFields().map((f) => [f, a.traverse(f)!.getDataAsJson()]),
       );
     });
-    const finalResult = await awaitStableState(r, signal);
+    const finalResult = await awaitStableState(r, testCancel);
     expect(finalResult).toStrictEqual(expectedResult);
   },
 );
 
 eTplTest.concurrent(
   "should correctly execute low level aggregation routine with xsv parsing",
-  async ({ helper, expect, stHelper, signal }) => {
+  async ({ helper, expect, stHelper, signal: testCancel }) => {
     const xsvSettings = {
       axes: [
         {
@@ -173,7 +173,7 @@ eTplTest.concurrent(
       };
     });
     const r = stHelper.tree(result.resultEntry);
-    const finalResult = await awaitStableState(r, signal);
+    const finalResult = await awaitStableState(r, testCancel);
     assertResource(finalResult);
     const theResult = finalResult.inputs["result"];
     assertResource(theResult);

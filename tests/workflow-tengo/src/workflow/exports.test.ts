@@ -8,33 +8,33 @@ tplTest.concurrent(
   // the test itself does almost nothing (concatenates 2 strings) and should pass immediately.
   // But because of tests execution nature in CI (when we several parallel test threads each creating large resource tree)
   // it may take long for test to complete.
-  async ({ helper, expect, signal }) => {
+  async ({ helper, expect, signal: testCancel }) => {
     const wf1 = await helper.renderWorkflow("workflow.exports.wf1", false, {
       a: "a",
       b: "b",
     });
 
     const out1 = wf1.output("concat", (a) => a?.getDataAsJson());
-    expect(await awaitStableState(out1, signal)).eq("ab");
+    expect(await awaitStableState(out1, testCancel)).eq("ab");
 
     const exp1 = await awaitStableState(
       wf1.export("e1.spec", (a) => a?.getDataAsJson()),
-      signal,
+      testCancel,
     );
 
-    const ctx = await awaitStableState(wf1.context(), signal);
+    const ctx = await awaitStableState(wf1.context(), testCancel);
 
     const wf2 = await helper.renderWorkflow("workflow.exports.wf2", false, {}, { parent: ctx });
 
     const query = await awaitStableState(
       wf2.output("query", (a) => a?.getDataAsJson()),
-      signal,
+      testCancel,
     );
     console.dir(query, { depth: 5 });
 
     const join = await awaitStableState(
       wf2.output("join", (a) => a?.getDataAsJson()),
-      signal,
+      testCancel,
     );
     expect(join).eq("ab");
   },
@@ -46,7 +46,7 @@ tplTest.concurrent(
   // the test itself does almost nothing (concatenates 2 strings) and should pass immediately.
   // But because of tests execution nature in CI (when we several parallel test threads each creating large resource tree)
   // it may take long for test to complete.
-  async ({ helper, expect, signal }) => {
+  async ({ helper, expect, signal: testCancel }) => {
     const wf1 = await helper.renderWorkflow(
       "workflow.exports.wf1",
       false,
@@ -57,7 +57,7 @@ tplTest.concurrent(
       { blockId: "b1" },
     );
 
-    const ctx = await awaitStableState(wf1.context(), signal);
+    const ctx = await awaitStableState(wf1.context(), testCancel);
 
     const wf4 = await helper.renderWorkflow(
       "workflow.exports.wf4",
@@ -68,7 +68,7 @@ tplTest.concurrent(
 
     const anchorSpec = await awaitStableState(
       wf4.output("anchorSpec", (a) => a?.getDataAsJson()),
-      signal,
+      testCancel,
     );
     expect(anchorSpec).toMatchObject({
       kind: "PColumn",
@@ -77,7 +77,7 @@ tplTest.concurrent(
 
     const r1 = await awaitStableState(
       wf4.output("r1", (a) => a?.getDataAsJson()),
-      signal,
+      testCancel,
     );
     expect(r1).toMatchObject({
       kind: "PColumn",
@@ -92,12 +92,12 @@ tplTest.concurrent(
   // the test itself does almost nothing and should pass immediately.
   // But because of tests execution nature in CI (when we several parallel test threads each creating large resource tree)
   // it may take long for test to complete.
-  async ({ helper, expect, signal }) => {
+  async ({ helper, expect, signal: testCancel }) => {
     const wf2 = await helper.renderWorkflow("workflow.exports.wf3", false, {});
 
     const str = await awaitStableState(
       wf2.output("str", (a) => a?.getDataAsJson()),
-      signal,
+      testCancel,
     );
     expect(str).toStrictEqual("<undefined>");
   },
@@ -105,14 +105,14 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "a V1 bundle gets a column by its serialized value id",
-  async ({ helper, expect, signal }) => {
+  async ({ helper, expect, signal: testCancel }) => {
     const producer = await helper.renderWorkflow(
       "workflow.exports.wf1",
       false,
       { a: "a", b: "b" },
       { blockId: "serialized-producer" },
     );
-    const ctx = await awaitStableState(producer.context(), signal);
+    const ctx = await awaitStableState(producer.context(), testCancel);
     const id = JSON.stringify({ __isRef: true, blockId: "serialized-producer", name: "e1" });
     const consumer = await helper.renderWorkflow(
       "workflow.bundle-serialized",
@@ -123,13 +123,13 @@ tplTest.concurrent(
     expect(
       await awaitStableState(
         consumer.output("kind", (a) => a?.getDataAsJson()),
-        signal,
+        testCancel,
       ),
     ).eq("Json");
     expect(
       await awaitStableState(
         consumer.output("data", (a) => a?.getDataAsJson()),
-        signal,
+        testCancel,
       ),
     ).toStrictEqual(["a", "b"]);
   },
