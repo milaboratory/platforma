@@ -216,6 +216,25 @@ ramBytes := func(v) {
 	return int(m[0][1].text) * unit
 }
 
+// x as num / den: a decimal kept to 3 places
+_ratio := func(x) {
+	return is_float(x) ? { num: int(x * 1000 + 0.5), den: 1000 } : { num: x, den: 1 }
+}
+
+/**
+ * Whether x is a number that still grows a request once a decimal is kept to 3 places.
+ *
+ * @param x: any
+ * @return bool
+ */
+multiplierOk := func(x) {
+	if !is_int(x) && !is_float(x) {
+		return false
+	}
+	r := _ratio(x)
+	return r.num > r.den
+}
+
 /**
  * A RAM request times x, for .oomRetry(): a formula AST scales as a formula, a size as bytes. A
  * decimal x keeps 3 places and rounds up, as exec.formula's times() does.
@@ -225,8 +244,9 @@ ramBytes := func(v) {
  * @return map | string
  */
 scaled := func(v, x) {
-	num := is_float(x) ? int(x * 1000 + 0.5) : x
-	den := is_float(x) ? 1000 : 1
+	r := _ratio(x)
+	num := r.num
+	den := r.den
 	if is_map(v) {
 		t := { op: "times", a: v, b: { op: "const", value: num } }
 		return den == 1 ? t : { op: "dividedBy", a: t, b: { op: "const", value: den } }
@@ -461,6 +481,7 @@ export ll.toStrict({
 	pick: pick,
 	ramBytes: ramBytes,
 	scaled: scaled,
+	multiplierOk: multiplierOk,
 	biggestOomPlan: biggestOomPlan,
 	composeMessage: composeMessage,
 	historyEntry: historyEntry,

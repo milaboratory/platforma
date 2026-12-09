@@ -317,3 +317,15 @@ Test_oomRetryMultiplier := func() {
 		resources({ onCPU: { cpu: 1, ram: f.size().staticFallback("4GiB") } }).oomRetryMultiplier(3).oomRetry(1)
 	test.isEqual(string(12 * 1073741824) + "b", tripled._fallbackEntries().OOM[0].builder._ramRequest())
 }
+
+// A multiplier must still grow the request once a decimal is kept to 3 places.
+Test_multiplierOk := func() {
+	test.isTrue(fallback.multiplierOk(2))
+	test.isTrue(fallback.multiplierOk(1.5))
+	test.isTrue(fallback.multiplierOk(1.001))
+	test.isFalse(fallback.multiplierOk(1.0004), "rounds to 1")
+	test.isFalse(fallback.multiplierOk(1.0))
+	test.isFalse(fallback.multiplierOk(1))
+	test.isFalse(fallback.multiplierOk(0.5))
+	test.isFalse(fallback.multiplierOk("2"))
+}

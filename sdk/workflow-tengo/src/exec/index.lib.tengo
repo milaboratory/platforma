@@ -1997,11 +1997,11 @@ _makeBuilder := func(st) {
 		 * or a decimal kept to 3 places with the bytes rounded up (1.5: 8GiB -> 12GiB -> 18GiB).
 		 * Default 2.
 		 *
-		 * @param x: int | float - more than 1
+		 * @param x: int | float - more than 1, also once kept to 3 places (1.0004 is refused)
 		 * @return builder
 		 */
 		oomRetryMultiplier: func(x) {
-			ll.assert((is_int(x) || is_float(x)) && x > 1, "exec.builder.oomRetryMultiplier: expected a number above 1, got %v", x)
+			ll.assert(fallback.multiplierOk(x), "exec.builder.oomRetryMultiplier: expected a number above 1 (to 3 decimal places), got %v", x)
 			st.oomRetryMultiplier = x
 			return self
 		},
