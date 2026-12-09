@@ -18,7 +18,7 @@ vi.setConfig({ testTimeout: 15 * TEST_TIMEOUT });
 
 eTplTest.concurrent(
   "batch mode: maxBatches step 2 — too many isolation scopes panics",
-  async ({ helper, expect, stHelper }) => {
+  async ({ helper, expect, stHelper, signal }) => {
     // Input with 2 isolation scopes (A, B) and maxBatches=1 → panic.
     await expectPanic(
       helper,
@@ -40,6 +40,7 @@ eTplTest.concurrent(
         data1: createJsonData(tx, 2, { '["A","k1"]': "EVQL", '["B","k1"]': "DIQM" }),
       }),
       /isolation scope count \(2\) exceeds batch\.maxBatches \(1\)/,
+      signal,
     );
   },
 );
@@ -56,33 +57,38 @@ const filterSpec: PUniversalColumnSpec = {
 
 eTplTest.concurrent(
   "batch mode: ResolvedPrimaryRef filter narrows the key space (inner-join)",
-  async ({ helper, expect, stHelper }) => {
+  async ({ helper, expect, stHelper, signal }) => {
     // Primary has 5 keys. Filter covers only k2 and k4 — output is restricted
     // to those two; k1, k3, k5 are dropped.
-    const theResult = await runBatch(helper, stHelper, (tx) => ({
-      params: jsonParams(tx, {
-        primaryEntries: [
-          {
-            spec: singleAxisSpec,
-            dataInputName: "primaryData",
-            filterSpec,
-            filterDataInputName: "filterData",
-            header: "heavyChain",
-          },
-        ],
-        primaryJoin: "full",
-        outputs: [{ type: "Xsv", name: "tsv", xsvType: "tsv", settings: xsvSettings }],
-        batch: { size: 10, keyColumns: ["key"], format: "tsv", passContent: true },
+    const theResult = await runBatch(
+      helper,
+      stHelper,
+      (tx) => ({
+        params: jsonParams(tx, {
+          primaryEntries: [
+            {
+              spec: singleAxisSpec,
+              dataInputName: "primaryData",
+              filterSpec,
+              filterDataInputName: "filterData",
+              header: "heavyChain",
+            },
+          ],
+          primaryJoin: "full",
+          outputs: [{ type: "Xsv", name: "tsv", xsvType: "tsv", settings: xsvSettings }],
+          batch: { size: 10, keyColumns: ["key"], format: "tsv", passContent: true },
+        }),
+        primaryData: createJsonData(tx, 1, {
+          '["k1"]': "EVQL",
+          '["k2"]': "QVQL",
+          '["k3"]': "DIQM",
+          '["k4"]': "EIVL",
+          '["k5"]': "DVQL",
+        }),
+        filterData: createJsonData(tx, 1, { '["k2"]': "keep", '["k4"]': "keep" }),
       }),
-      primaryData: createJsonData(tx, 1, {
-        '["k1"]': "EVQL",
-        '["k2"]': "QVQL",
-        '["k3"]': "DIQM",
-        '["k4"]': "EIVL",
-        '["k5"]': "DVQL",
-      }),
-      filterData: createJsonData(tx, 1, { '["k2"]': "keep", '["k4"]': "keep" }),
-    }));
+      signal,
+    );
 
     const hcContent = readJsonPartition(theResult.inputs["tsv.heavyChain.data"]);
     expect(Object.keys(hcContent).sort()).toEqual(['["k2"]', '["k4"]']);
@@ -92,7 +98,7 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "batch mode: maxBatches step 4 — batch size inflates when total batch count exceeds limit",
-  async ({ helper, expect, stHelper }) => {
+  async ({ helper, expect, stHelper, signal }) => {
     // 12 records, size=1 → would normally produce 12 batches. maxBatches=3
     // caps that to 3, so effective batch size inflates to ceil(12/3)=4. All 12
     // records must still appear — inflation is graceful, not lossy.
@@ -104,21 +110,26 @@ eTplTest.concurrent(
       expectedKeys.push(k);
     }
 
-    const theResult = await runBatch(helper, stHelper, (tx) => ({
-      params: jsonParams(tx, {
-        primaryEntries: [{ spec: singleAxisSpec, dataInputName: "data1", header: "heavyChain" }],
-        primaryJoin: "full",
-        outputs: [{ type: "Xsv", name: "tsv", xsvType: "tsv", settings: xsvSettings }],
-        batch: {
-          size: 1,
-          keyColumns: ["key"],
-          format: "tsv",
-          passContent: true,
-          maxBatches: 3,
-        },
+    const theResult = await runBatch(
+      helper,
+      stHelper,
+      (tx) => ({
+        params: jsonParams(tx, {
+          primaryEntries: [{ spec: singleAxisSpec, dataInputName: "data1", header: "heavyChain" }],
+          primaryJoin: "full",
+          outputs: [{ type: "Xsv", name: "tsv", xsvType: "tsv", settings: xsvSettings }],
+          batch: {
+            size: 1,
+            keyColumns: ["key"],
+            format: "tsv",
+            passContent: true,
+            maxBatches: 3,
+          },
+        }),
+        data1: createJsonData(tx, 1, records),
       }),
-      data1: createJsonData(tx, 1, records),
-    }));
+      signal,
+    );
 
     const hcContent = readJsonPartition(theResult.inputs["tsv.heavyChain.data"]);
     expect(Object.keys(hcContent).length).toEqual(12);
@@ -147,7 +158,7 @@ const xsvSettingsBatchTagParquet = {
 
 eTplTest.concurrent(
   "batch mode: maxBatches step 4 — inflated batch count and boundaries are observable",
-  async ({ helper, expect, stHelper }) => {
+  async ({ helper, expect, stHelper, signal }) => {
     // Companion to the test above, which can only see that no records were lost:
     // it passes even if maxBatches is ignored entirely, because merging erases
     // the batch decomposition. Here the body tags every row with its batch's
@@ -161,22 +172,27 @@ eTplTest.concurrent(
       records[`["k${i.toString().padStart(2, "0")}"]`] = `SEQ${i}`;
     }
 
-    const theResult = await runBatch(helper, stHelper, (tx) => ({
-      params: jsonParams(tx, {
-        bodyMode: "batchTag",
-        primaryEntries: [{ spec: singleAxisSpec, dataInputName: "data1", header: "heavyChain" }],
-        primaryJoin: "full",
-        outputs: [{ type: "Xsv", name: "tsv", xsvType: "tsv", settings: xsvSettingsBatchTag }],
-        batch: {
-          size: 1,
-          keyColumns: ["key"],
-          format: "tsv",
-          passContent: true,
-          maxBatches: 3,
-        },
+    const theResult = await runBatch(
+      helper,
+      stHelper,
+      (tx) => ({
+        params: jsonParams(tx, {
+          bodyMode: "batchTag",
+          primaryEntries: [{ spec: singleAxisSpec, dataInputName: "data1", header: "heavyChain" }],
+          primaryJoin: "full",
+          outputs: [{ type: "Xsv", name: "tsv", xsvType: "tsv", settings: xsvSettingsBatchTag }],
+          batch: {
+            size: 1,
+            keyColumns: ["key"],
+            format: "tsv",
+            passContent: true,
+            maxBatches: 3,
+          },
+        }),
+        data1: createJsonData(tx, 1, records),
       }),
-      data1: createJsonData(tx, 1, records),
-    }));
+      signal,
+    );
 
     const tags = readJsonPartition(theResult.inputs["tsv.batchTag.data"]);
     expect(Object.keys(tags)).toHaveLength(12);
@@ -206,7 +222,7 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "batch mode: maxBatches inflation on the parquet blob path (passContent=false)",
-  async ({ helper, expect, stHelper }) => {
+  async ({ helper, expect, stHelper, signal }) => {
     // Same measurement as the test above, on the other splitting path. With
     // passContent=false the orchestrator hands the body one joined file plus a
     // row count, and the split template recomputes batchCount from that *actual*
@@ -225,25 +241,30 @@ eTplTest.concurrent(
       records[`["k${i.toString().padStart(2, "0")}"]`] = `SEQ${i}`;
     }
 
-    const theResult = await runBatch(helper, stHelper, (tx) => ({
-      params: jsonParams(tx, {
-        bodyMode: "batchTagBlob",
-        primaryEntries: [{ spec: singleAxisSpec, dataInputName: "data1", header: "heavyChain" }],
-        primaryJoin: "full",
-        outputs: [
-          { type: "Xsv", name: "pq", xsvType: "parquet", settings: xsvSettingsBatchTagParquet },
-          { type: "Xsv", name: "tsv", xsvType: "tsv", settings: xsvSettingsBatchTag },
-        ],
-        batch: {
-          size: 1,
-          keyColumns: ["key"],
-          format: "parquet",
-          passContent: false,
-          maxBatches: 3,
-        },
+    const theResult = await runBatch(
+      helper,
+      stHelper,
+      (tx) => ({
+        params: jsonParams(tx, {
+          bodyMode: "batchTagBlob",
+          primaryEntries: [{ spec: singleAxisSpec, dataInputName: "data1", header: "heavyChain" }],
+          primaryJoin: "full",
+          outputs: [
+            { type: "Xsv", name: "pq", xsvType: "parquet", settings: xsvSettingsBatchTagParquet },
+            { type: "Xsv", name: "tsv", xsvType: "tsv", settings: xsvSettingsBatchTag },
+          ],
+          batch: {
+            size: 1,
+            keyColumns: ["key"],
+            format: "parquet",
+            passContent: false,
+            maxBatches: 3,
+          },
+        }),
+        data1: createJsonData(tx, 1, records),
       }),
-      data1: createJsonData(tx, 1, records),
-    }));
+      signal,
+    );
 
     // The parquet output imported end-to-end (slice → parquet → merge → import).
     const pqData = theResult.inputs["pq.batchTag.data"];
@@ -272,7 +293,7 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "batch mode: maxBatches binds on the filtered row count, not the unfiltered input",
-  async ({ helper, expect, stHelper }) => {
+  async ({ helper, expect, stHelper, signal }) => {
     // The batch count must follow the post-filter rows, not the pre-filter
     // column. Primary has 24 keys; the filter keeps 12 (k00..k11). With size=1
     // and maxBatches=6 the 12 survivors must split into 6 batches of 2:
@@ -292,31 +313,36 @@ eTplTest.concurrent(
       filter[`["k${i.toString().padStart(2, "0")}"]`] = "keep";
     }
 
-    const theResult = await runBatch(helper, stHelper, (tx) => ({
-      params: jsonParams(tx, {
-        bodyMode: "batchTag",
-        primaryEntries: [
-          {
-            spec: singleAxisSpec,
-            dataInputName: "primaryData",
-            filterSpec,
-            filterDataInputName: "filterData",
-            header: "heavyChain",
+    const theResult = await runBatch(
+      helper,
+      stHelper,
+      (tx) => ({
+        params: jsonParams(tx, {
+          bodyMode: "batchTag",
+          primaryEntries: [
+            {
+              spec: singleAxisSpec,
+              dataInputName: "primaryData",
+              filterSpec,
+              filterDataInputName: "filterData",
+              header: "heavyChain",
+            },
+          ],
+          primaryJoin: "full",
+          outputs: [{ type: "Xsv", name: "tsv", xsvType: "tsv", settings: xsvSettingsBatchTag }],
+          batch: {
+            size: 1,
+            keyColumns: ["key"],
+            format: "tsv",
+            passContent: true,
+            maxBatches: 6,
           },
-        ],
-        primaryJoin: "full",
-        outputs: [{ type: "Xsv", name: "tsv", xsvType: "tsv", settings: xsvSettingsBatchTag }],
-        batch: {
-          size: 1,
-          keyColumns: ["key"],
-          format: "tsv",
-          passContent: true,
-          maxBatches: 6,
-        },
+        }),
+        primaryData: createJsonData(tx, 1, primary),
+        filterData: createJsonData(tx, 1, filter),
       }),
-      primaryData: createJsonData(tx, 1, primary),
-      filterData: createJsonData(tx, 1, filter),
-    }));
+      signal,
+    );
 
     const tags = readJsonPartition(theResult.inputs["tsv.batchTag.data"]);
     // Only the 12 filtered keys reach the body; k12..k23 are dropped.
@@ -346,7 +372,7 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "batch mode: maxBatches binds on the filtered row count on the file path (passContent=false)",
-  async ({ helper, expect, stHelper }) => {
+  async ({ helper, expect, stHelper, signal }) => {
     // Same check as the test above, on the default passContent=false path. That
     // path is different code: the split template reads the count from
     // countContent and slices a saved file via pt, instead of counting lines in
@@ -362,31 +388,36 @@ eTplTest.concurrent(
       filter[`["k${i.toString().padStart(2, "0")}"]`] = "keep";
     }
 
-    const theResult = await runBatch(helper, stHelper, (tx) => ({
-      params: jsonParams(tx, {
-        bodyMode: "batchTagBlobTsv",
-        primaryEntries: [
-          {
-            spec: singleAxisSpec,
-            dataInputName: "primaryData",
-            filterSpec,
-            filterDataInputName: "filterData",
-            header: "heavyChain",
+    const theResult = await runBatch(
+      helper,
+      stHelper,
+      (tx) => ({
+        params: jsonParams(tx, {
+          bodyMode: "batchTagBlobTsv",
+          primaryEntries: [
+            {
+              spec: singleAxisSpec,
+              dataInputName: "primaryData",
+              filterSpec,
+              filterDataInputName: "filterData",
+              header: "heavyChain",
+            },
+          ],
+          primaryJoin: "full",
+          outputs: [{ type: "Xsv", name: "tsv", xsvType: "tsv", settings: xsvSettingsBatchTag }],
+          batch: {
+            size: 1,
+            keyColumns: ["key"],
+            format: "tsv",
+            passContent: false,
+            maxBatches: 6,
           },
-        ],
-        primaryJoin: "full",
-        outputs: [{ type: "Xsv", name: "tsv", xsvType: "tsv", settings: xsvSettingsBatchTag }],
-        batch: {
-          size: 1,
-          keyColumns: ["key"],
-          format: "tsv",
-          passContent: false,
-          maxBatches: 6,
-        },
+        }),
+        primaryData: createJsonData(tx, 1, primary),
+        filterData: createJsonData(tx, 1, filter),
       }),
-      primaryData: createJsonData(tx, 1, primary),
-      filterData: createJsonData(tx, 1, filter),
-    }));
+      signal,
+    );
 
     const tags = readJsonPartition(theResult.inputs["tsv.batchTag.data"]);
     // Only the 12 filtered keys reach the body; k12..k23 are dropped.

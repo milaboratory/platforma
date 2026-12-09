@@ -30,8 +30,8 @@ type Described = {
   data: { state: string; value?: unknown; type?: string; isSet?: boolean };
 };
 
-const json = async <T>(render: V2Render, name: string): Promise<T> =>
-  (await resultJson(render, name, TIMEOUT)) as T;
+const json = async <T>(render: V2Render, name: string, signal: AbortSignal): Promise<T> =>
+  (await resultJson(render, name, signal)) as T;
 
 const sortedKeys = (d: Described) => [...d.keys].sort();
 
@@ -100,7 +100,7 @@ const renderTablePool = (helper: Parameters<typeof renderWorkflowV2>[0], block: 
 
 tplTest.concurrent(
   "an anchored query under the v2 workflow finds the anchor, a spec-only value by the anchor's domain and a value by a context-domain criterion",
-  async ({ helper, pl, expect, skip }) => {
+  async ({ helper, pl, expect, skip, signal }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const pool = await renderPool(helper, "anchored-pool", [4, 5]);
@@ -110,15 +110,15 @@ tplTest.concurrent(
       upstream: [{ block: "anchored-pool", render: pool }],
     });
 
-    expect(await json(consumer, "anchorSpec")).toMatchObject({
+    expect(await json(consumer, "anchorSpec", signal)).toMatchObject({
       name: "pl7.app/test/numbers",
       domain: { "pl7.app/test/set": "anchored-pool" },
     });
-    expect(await json(consumer, "anchorData")).toStrictEqual([4, 5]);
-    expect(await json(consumer, "labelSpec")).toMatchObject({ name: "pl7.app/test/label" });
-    expect(await json(consumer, "mouseCountsData")).toStrictEqual([2]);
+    expect(await json(consumer, "anchorData", signal)).toStrictEqual([4, 5]);
+    expect(await json(consumer, "labelSpec", signal)).toMatchObject({ name: "pl7.app/test/label" });
+    expect(await json(consumer, "mouseCountsData", signal)).toStrictEqual([2]);
 
-    const decoded = await json<Record<string, Described>>(consumer, "decoded");
+    const decoded = await json<Record<string, Described>>(consumer, "decoded", signal);
     expect(decoded.anchor).toMatchObject({
       specName: "pl7.app/test/numbers",
       ref: ref("anchored-pool", "numbers"),
@@ -140,7 +140,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "wf.query finds every value a producer exports, each ref decoded as {block, workflow, name}, with data where the producer has data",
-  async ({ helper, pl, expect, skip }) => {
+  async ({ helper, pl, expect, skip, signal }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const pool = await renderPool(helper, "choice-pool", [6, 7]);
@@ -154,7 +154,7 @@ tplTest.concurrent(
       upstream: [{ block: "choice-pool", render: pool }],
     });
 
-    const decoded = await json<Record<string, Described[]>>(consumer, "decoded");
+    const decoded = await json<Record<string, Described[]>>(consumer, "decoded", signal);
     const all = byRefName(decoded.all);
     expect(all.map((d) => d.ref)).toStrictEqual([
       ref("choice-pool", "humanCounts"),
@@ -179,7 +179,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "a spec-only value decodes with no data key through resolve and through query, beside a value with data",
-  async ({ helper, pl, expect, skip }) => {
+  async ({ helper, pl, expect, skip, signal }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const pool = await renderPool(helper, "speconly-pool", [11, 12]);
@@ -207,7 +207,7 @@ tplTest.concurrent(
       numbers: Described;
       label: Described;
       labelByQuery: Described[];
-    }>(consumer, "decoded");
+    }>(consumer, "decoded", signal);
 
     expect(decoded.numbers).toMatchObject({
       specName: "pl7.app/test/numbers",
@@ -233,7 +233,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "a spec-only value in a PColumn bundle has no data, added as a ref and found by an anchored query, beside the anchor's data",
-  async ({ helper, pl, expect, skip }) => {
+  async ({ helper, pl, expect, skip, signal }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const pool = await renderPool(helper, "bundle-speconly-pool", [13]);
@@ -250,7 +250,7 @@ tplTest.concurrent(
       upstream: [{ block: "bundle-speconly-pool", render: pool }],
     });
 
-    const decoded = await json<Record<string, Described>>(consumer, "decoded");
+    const decoded = await json<Record<string, Described>>(consumer, "decoded", signal);
     expect(decoded.anchor).toMatchObject({
       specName: "pl7.app/test/numbers",
       data: { state: "value", value: [13] },
@@ -271,7 +271,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "the table builder fails the table run for a spec-only primary or a spec-only column, beside a table built from a column with data",
-  async ({ helper, pl, expect, skip, driverKit }) => {
+  async ({ helper, pl, expect, skip, driverKit, signal }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const tablePool = await renderTablePool(helper, "table-speconly-pool");
@@ -284,7 +284,7 @@ tplTest.concurrent(
       args: { primary: scoreRef },
       upstream,
     });
-    const content = await resultFileContent(control, "table", driverKit, TIMEOUT);
+    const content = await resultFileContent(control, "table", driverKit, signal);
     expect(content.trim().split("\n")).toStrictEqual(["ID\tScore", "A\t10", "B\t20", "C\t30"]);
 
     const noData = /unsupported p-column data type: \{[^}]*BResolveSingleNoResult/;
@@ -293,14 +293,14 @@ tplTest.concurrent(
       [{ primary: scoreRef, column: specOnlyRef }, "table-speconly-column"],
     ] as const) {
       const render = await renderWorkflowV2(helper, "v2.table", { blockId, args, upstream });
-      await expect(resultFileContent(render, "table", driverKit, TIMEOUT)).rejects.toThrow(noData);
+      await expect(resultFileContent(render, "table", driverKit, signal)).rejects.toThrow(noData);
     }
   },
 );
 
 tplTest.concurrent(
   "not requested, absent and pending data are three distinct decoded states on one chain, each beside a found value",
-  async ({ helper, pl, expect, skip }) => {
+  async ({ helper, pl, expect, skip, signal }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const pool = await renderPool(helper, "states-pool", [14, 15], true);
@@ -327,7 +327,7 @@ tplTest.concurrent(
       pending: Described;
       choice: Described[];
       choiceNotRequested: Described[];
-    }>(consumer, "decoded");
+    }>(consumer, "decoded", signal);
 
     // through resolve (single)
     expect(decoded.found).toMatchObject({
@@ -363,7 +363,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "a ref a query returned resolves again directly and as a table builder primary, and a resolved column made from the hit is a table primary",
-  async ({ helper, pl, expect, skip, driverKit }) => {
+  async ({ helper, pl, expect, skip, driverKit, signal }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const pool = await renderPool(helper, "reuse-pool", [8, 9]);
@@ -376,14 +376,16 @@ tplTest.concurrent(
       ],
     });
 
-    expect(await json(consumer, "numbersHitCount")).eq(1);
-    expect(await json(consumer, "scoreHitCount")).eq(1);
-    expect(await json(consumer, "numbersRef")).toStrictEqual(ref("reuse-pool", "numbers"));
-    expect(await json(consumer, "directSpec")).toMatchObject({ name: "pl7.app/test/numbers" });
-    expect(await json(consumer, "directData")).toStrictEqual([8, 9]);
-    const content = await resultFileContent(consumer, "table", driverKit, TIMEOUT);
+    expect(await json(consumer, "numbersHitCount", signal)).eq(1);
+    expect(await json(consumer, "scoreHitCount", signal)).eq(1);
+    expect(await json(consumer, "numbersRef", signal)).toStrictEqual(ref("reuse-pool", "numbers"));
+    expect(await json(consumer, "directSpec", signal)).toMatchObject({
+      name: "pl7.app/test/numbers",
+    });
+    expect(await json(consumer, "directData", signal)).toStrictEqual([8, 9]);
+    const content = await resultFileContent(consumer, "table", driverKit, signal);
     expect(content.trim().split("\n")).toStrictEqual(["ID\tScore", "A\t10", "B\t20", "C\t30"]);
-    const hitContent = await resultFileContent(consumer, "hitTable", driverKit, TIMEOUT);
+    const hitContent = await resultFileContent(consumer, "hitTable", driverKit, signal);
     expect(hitContent.trim().split("\n")).toStrictEqual(["ID\tScore", "A\t10", "B\t20", "C\t30"]);
   },
 );
@@ -392,6 +394,7 @@ tplTest.concurrent(
 async function renderFamilies(
   helper: Parameters<typeof renderWorkflowV2>[0],
   suffix: string,
+  signal: AbortSignal,
   extra: Record<string, unknown> = {},
 ) {
   const v1 = await helper.renderWorkflow(
@@ -400,7 +403,7 @@ async function renderFamilies(
     { a: "a", b: "b" },
     { blockId: `families-v1-${suffix}` },
   );
-  const ctx1 = await awaitStableState(v1.context(), TIMEOUT);
+  const ctx1 = await awaitStableState(v1.context(), signal);
   const pool = await renderPool(helper, `families-v2-${suffix}`, [16, 17]);
 
   const request = {
@@ -419,15 +422,15 @@ async function renderFamilies(
 
 tplTest.concurrent(
   "both resolver families in one template, interleaved, each find their own value over their own chain",
-  async ({ helper, pl, expect, skip }) => {
+  async ({ helper, pl, expect, skip, signal }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
-    const render = await renderFamilies(helper, "both");
+    const render = await renderFamilies(helper, "both", signal);
 
-    expect(await resultJson(render, "resolve1Data", TIMEOUT)).toStrictEqual(["a", "b"]);
-    expect(await resultJson(render, "resolve2Data", TIMEOUT)).toStrictEqual([16, 17]);
+    expect(await resultJson(render, "resolve1Data", signal)).toStrictEqual(["a", "b"]);
+    expect(await resultJson(render, "resolve2Data", signal)).toStrictEqual([16, 17]);
 
-    const decoded = (await resultJson(render, "decoded", TIMEOUT)) as {
+    const decoded = (await resultJson(render, "decoded", signal)) as {
       resolve1: Described;
       resolve2: Described;
       query1: Described[];
@@ -454,11 +457,11 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "asking for a resolver family other than 1 or 2 stops the render",
-  async ({ helper, pl, expect, skip }) => {
+  async ({ helper, pl, expect, skip, signal }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
-    const render = await renderFamilies(helper, "unknown", { unknownFamily: true });
-    await expect(resultJson(render, "resolve2Data", TIMEOUT)).rejects.toThrow(
+    const render = await renderFamilies(helper, "unknown", signal, { unknownFamily: true });
+    await expect(resultJson(render, "resolve2Data", signal)).rejects.toThrow(
       /unknown resolver family/,
     );
   },
@@ -466,7 +469,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "an auto workflow applies prepare: the resolved value reaches the body and isProduction is false",
-  async ({ helper, pl, expect, skip }) => {
+  async ({ helper, pl, expect, skip, signal }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const pool = await renderPool(helper, "auto-pool", [10]);
@@ -477,16 +480,16 @@ tplTest.concurrent(
       upstream: [{ block: "auto-pool", render: pool }],
     });
 
-    expect(await json(auto, "isProduction")).eq(false);
-    expect(await json(auto, "preparedSpecName")).eq("pl7.app/test/numbers");
-    expect(await json(auto, "preparedData")).toStrictEqual([10]);
-    expect(await json(auto, "preparedRef")).toStrictEqual(ref("auto-pool", "numbers"));
+    expect(await json(auto, "isProduction", signal)).eq(false);
+    expect(await json(auto, "preparedSpecName", signal)).eq("pl7.app/test/numbers");
+    expect(await json(auto, "preparedData", signal)).toStrictEqual([10]);
+    expect(await json(auto, "preparedRef", signal)).toStrictEqual(ref("auto-pool", "numbers"));
   },
 );
 
 tplTest.concurrent(
   "a PColumn bundle with an anchor, a ref and an anchored query under the v2 workflow finds each value",
-  async ({ helper, pl, expect, skip }) => {
+  async ({ helper, pl, expect, skip, signal }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const pool = await renderPool(helper, "bundle-pool", [18, 19]);
@@ -503,7 +506,7 @@ tplTest.concurrent(
       upstream: [{ block: "bundle-pool", render: pool }],
     });
 
-    const decoded = (await json<Record<string, unknown>>(consumer, "decoded")) as {
+    const decoded = (await json<Record<string, unknown>>(consumer, "decoded", signal)) as {
       anchor: Described;
       ref: Described;
       multi: Described[];
@@ -533,12 +536,12 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "family 1 resolve leaves the caller's options map unchanged",
-  async ({ helper, pl, expect, skip }) => {
+  async ({ helper, pl, expect, skip, signal }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
-    const render = await renderFamilies(helper, "opts");
-    expect(await resultJson(render, "resolve1WithOptsData", TIMEOUT)).toStrictEqual(["a", "b"]);
-    expect(await resultJson(render, "opts1After", TIMEOUT)).toStrictEqual({
+    const render = await renderFamilies(helper, "opts", signal);
+    expect(await resultJson(render, "resolve1WithOptsData", signal)).toStrictEqual(["a", "b"]);
+    expect(await resultJson(render, "opts1After", signal)).toStrictEqual({
       spec: true,
       data: true,
     });
@@ -568,7 +571,7 @@ const renderCalls = (
 
 tplTest.concurrent(
   "a decoded ref is exactly {block, workflow, name} through query and resolve, and it resolves again to the same value",
-  async ({ helper, pl, expect, skip }) => {
+  async ({ helper, pl, expect, skip, signal }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const block = "exactref-pool";
@@ -577,7 +580,11 @@ tplTest.concurrent(
       resolved: { resolve: ref(block, "numbers") },
       queried: { query: numbersQuery(block) },
     });
-    const decoded = await json<{ resolved: Described; queried: Described[] }>(consumer, "decoded");
+    const decoded = await json<{ resolved: Described; queried: Described[] }>(
+      consumer,
+      "decoded",
+      signal,
+    );
     expect(decoded.resolved.ref).toStrictEqual({ block, workflow: "main", name: "numbers" });
     expect(decoded.queried).toHaveLength(1);
     expect(decoded.queried[0].ref).toStrictEqual({ block, workflow: "main", name: "numbers" });
@@ -587,9 +594,13 @@ tplTest.concurrent(
       args: { query: numbersQuery(block) },
       upstream: [pool],
     });
-    expect(await json(again, "hitCount")).eq(1);
-    expect(await json(again, "hitRef")).toStrictEqual({ block, workflow: "main", name: "numbers" });
-    const againDecoded = await json<{ again: Described }>(again, "decoded");
+    expect(await json(again, "hitCount", signal)).eq(1);
+    expect(await json(again, "hitRef", signal)).toStrictEqual({
+      block,
+      workflow: "main",
+      name: "numbers",
+    });
+    const againDecoded = await json<{ again: Described }>(again, "decoded", signal);
     expect(againDecoded.again.ref).toStrictEqual({ block, workflow: "main", name: "numbers" });
     expect(againDecoded.again.data).toStrictEqual({ state: "value", value: [21, 22] });
   },
@@ -597,7 +608,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "wf.resolve of a ref that matches nothing fails the render, beside a ref that finds its value",
-  async ({ helper, pl, expect, skip }) => {
+  async ({ helper, pl, expect, skip, signal }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const block = "missing-pool";
@@ -605,19 +616,19 @@ tplTest.concurrent(
     const found = await renderCalls(helper, "missing-control", pool, {
       found: { resolve: ref(block, "numbers") },
     });
-    const decoded = await json<{ found: Described }>(found, "decoded");
+    const decoded = await json<{ found: Described }>(found, "decoded", signal);
     expect(decoded.found.data).toStrictEqual({ state: "value", value: [23] });
 
     const missing = await renderCalls(helper, "missing-consumer", pool, {
       missing: { resolve: ref(block, "nothing") },
     });
-    await expect(json(missing, "decoded")).rejects.toThrow(MISSING);
+    await expect(json(missing, "decoded", signal)).rejects.toThrow(MISSING);
   },
 );
 
 tplTest.concurrent(
   "wf.query with single gives the one match as an item, and fails the render on zero matches and on two",
-  async ({ helper, pl, expect, skip }) => {
+  async ({ helper, pl, expect, skip, signal }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const a = { block: "single-pool-a", render: await renderPool(helper, "single-pool-a", [24]) };
@@ -630,7 +641,7 @@ tplTest.concurrent(
       args: { calls: { one: { query: numbersQuery("single-pool-a"), options: single } } },
       upstream,
     });
-    const decoded = await json<{ one: Described }>(one, "decoded");
+    const decoded = await json<{ one: Described }>(one, "decoded", signal);
     expect(decoded.one.ref).toStrictEqual({
       block: "single-pool-a",
       workflow: "main",
@@ -643,7 +654,7 @@ tplTest.concurrent(
       args: { calls: { zero: { query: nothingQuery, options: single } } },
       upstream,
     });
-    await expect(json(zero, "decoded")).rejects.toThrow(MISSING);
+    await expect(json(zero, "decoded", signal)).rejects.toThrow(MISSING);
 
     // both producers export a value named "numbers" with this column name
     const two = await renderWorkflowV2(helper, "v2.query", {
@@ -653,13 +664,13 @@ tplTest.concurrent(
       },
       upstream,
     });
-    await expect(json(two, "decoded")).rejects.toThrow(AMBIGUOUS);
+    await expect(json(two, "decoded", signal)).rejects.toThrow(AMBIGUOUS);
   },
 );
 
 tplTest.concurrent(
   "wf.query without single and with zero matches is an empty list, beside a query that finds its value",
-  async ({ helper, pl, expect, skip }) => {
+  async ({ helper, pl, expect, skip, signal }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const block = "empty-pool";
@@ -668,7 +679,11 @@ tplTest.concurrent(
       none: { query: nothingQuery },
       found: { query: numbersQuery(block) },
     });
-    const decoded = await json<{ none: Described[]; found: Described[] }>(consumer, "decoded");
+    const decoded = await json<{ none: Described[]; found: Described[] }>(
+      consumer,
+      "decoded",
+      signal,
+    );
     expect(decoded.none).toStrictEqual([]);
     expect(decoded.found.map((d) => d.data)).toStrictEqual([{ state: "value", value: [26] }]);
   },
@@ -702,7 +717,7 @@ tplTest.concurrent.for([
   },
 ])(
   "a v2 query option $kind fails the render",
-  async ({ kind, call, message }, { helper, pl, expect, skip }) => {
+  async ({ kind, call, message }, { helper, pl, expect, skip, signal }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const block = `option-pool-${kind}`;
@@ -710,7 +725,7 @@ tplTest.concurrent.for([
     const render = await renderCalls(helper, `option-consumer-${kind}`, pool, {
       x: call(ref(block, "numbers")),
     });
-    await expect(json(render, "decoded")).rejects.toThrow(message);
+    await expect(json(render, "decoded", signal)).rejects.toThrow(message);
   },
 );
 
@@ -721,20 +736,22 @@ tplTest.concurrent.for([
   { kind: "slashInWorkflow", malformed: { block: "b", workflow: "main/x", name: "numbers" } },
 ])(
   "wf.resolve of a ref with $kind fails the render",
-  async ({ kind, malformed }, { helper, pl, expect, skip }) => {
+  async ({ kind, malformed }, { helper, pl, expect, skip, signal }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const render = await renderWorkflowV2(helper, "v2.query", {
       blockId: `malformed-${kind}`,
       args: { calls: { x: { resolve: malformed } } },
     });
-    await expect(json(render, "decoded")).rejects.toThrow(/a ref is \{block, workflow, name\}/);
+    await expect(json(render, "decoded", signal)).rejects.toThrow(
+      /a ref is \{block, workflow, name\}/,
+    );
   },
 );
 
 tplTest.concurrent(
   "an anchored item that is not expectMultiple fails the render on zero matches and on two, beside one that finds its value",
-  async ({ helper, pl, expect, skip }) => {
+  async ({ helper, pl, expect, skip, signal }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const block = "anchored-single-pool";
@@ -751,20 +768,20 @@ tplTest.concurrent(
       });
 
     const found = await anchoredItem("anchored-single-found", byAnchor("pl7.app/test/label"));
-    expect(await json(found, "spec")).toMatchObject({ name: "pl7.app/test/label" });
+    expect(await json(found, "spec", signal)).toMatchObject({ name: "pl7.app/test/label" });
 
     const zero = await anchoredItem("anchored-single-zero", byAnchor("pl7.app/test/nothing"));
-    await expect(json(zero, "spec")).rejects.toThrow(MISSING);
+    await expect(json(zero, "spec", signal)).rejects.toThrow(MISSING);
 
     // the pool exports two "counts" values, for species human and mouse
     const two = await anchoredItem("anchored-single-two", byAnchor("pl7.app/test/counts"));
-    await expect(json(two, "spec")).rejects.toThrow(AMBIGUOUS);
+    await expect(json(two, "spec", signal)).rejects.toThrow(AMBIGUOUS);
   },
 );
 
 tplTest.concurrent(
   "a value exported by a workflow other than main decodes with that workflow in its ref, and resolves by it",
-  async ({ helper, pl, expect, skip }) => {
+  async ({ helper, pl, expect, skip, signal }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const block = "otherwf-pool";
@@ -775,7 +792,11 @@ tplTest.concurrent(
       args: { calls: { resolved: { resolve: numbers }, queried: { query: numbersQuery(block) } } },
       upstream: [pool],
     });
-    const decoded = await json<{ resolved: Described; queried: Described[] }>(consumer, "decoded");
+    const decoded = await json<{ resolved: Described; queried: Described[] }>(
+      consumer,
+      "decoded",
+      signal,
+    );
     expect(decoded.resolved.ref).toStrictEqual(numbers);
     expect(decoded.resolved.data).toStrictEqual({ state: "value", value: [31] });
     expect(decoded.queried.map((d) => d.ref)).toStrictEqual([numbers]);
@@ -784,13 +805,13 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "family 1 resolve of an address nothing exports decodes to nothing, without failing the render",
-  async ({ helper, pl, expect, skip }) => {
+  async ({ helper, pl, expect, skip, signal }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
-    const render = await renderFamilies(helper, "missing", {
+    const render = await renderFamilies(helper, "missing", signal, {
       missing1: { blockId: "families-v1-missing", name: "absent" },
     });
-    const decoded = (await resultJson(render, "decoded", TIMEOUT)) as Record<string, unknown>;
+    const decoded = (await resultJson(render, "decoded", signal)) as Record<string, unknown>;
     expect(decoded.missing1).eq("none");
     expect((decoded.resolve1 as Described).data).toStrictEqual({
       state: "value",
@@ -801,7 +822,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "a v2 table with a ref primary and a column query anchored to it finds the query's columns",
-  async ({ helper, pl, expect, skip, driverKit }) => {
+  async ({ helper, pl, expect, skip, driverKit, signal }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const tablePool = await renderTablePool(helper, "table-query-pool");
@@ -814,7 +835,7 @@ tplTest.concurrent(
       },
       upstream: [{ block: "table-query-pool", render: tablePool }],
     });
-    const content = await resultFileContent(render, "table", driverKit, TIMEOUT);
+    const content = await resultFileContent(render, "table", driverKit, signal);
     expect(content.trim().split("\n")).toStrictEqual([
       "ID\tScore\tScore again",
       "A\t10\t10",
@@ -838,7 +859,7 @@ tplTest.concurrent.for([
   { kind: "a bundle's single", template: "v2.bundle", args: { single: serializedId } },
 ])(
   "a serialized value id given as $kind fails the render under the v2 query API",
-  async ({ kind, template, args }, { helper, pl, expect, skip }) => {
+  async ({ kind, template, args }, { helper, pl, expect, skip, signal }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const render = await renderWorkflowV2(helper, template, {
@@ -846,7 +867,7 @@ tplTest.concurrent.for([
       args,
     });
     const output = template === "v2.table" ? "table" : "decoded";
-    await expect(json(render, output)).rejects.toThrow(
+    await expect(json(render, output, signal)).rejects.toThrow(
       /serialized value ids are not supported by this query API/,
     );
   },

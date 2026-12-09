@@ -26,7 +26,7 @@ const ON_K8S = process.env.PL_TEST_K8S === "1";
 tplTest.concurrent(
   "two python softwares sharing an interpreter get their own virtual environments",
   { timeout: 60 * TEST_TIMEOUT },
-  async ({ helper, expect, skip }) => {
+  async ({ helper, expect, skip, signal }) => {
     if (ON_K8S) {
       skip("the venv-identity fixture is a local binary package with no docker artifact");
       return;
@@ -41,10 +41,10 @@ tplTest.concurrent(
 
     const venvA = await result
       .computeOutput("venvA", (a) => a?.getDataAsString())
-      .awaitStableValue();
+      .awaitStableValue(signal);
     const venvB = await result
       .computeOutput("venvB", (a) => a?.getDataAsString())
-      .awaitStableValue();
+      .awaitStableValue(signal);
 
     expect(venvA, "entrypoint A reported no virtual environment").toBeDefined();
     expect(venvB, "entrypoint B reported no virtual environment").toBeDefined();

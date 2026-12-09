@@ -1,27 +1,27 @@
 import { Pl } from "@milaboratories/pl-middle-layer";
 import { awaitStableState, tplTest } from "@platforma-sdk/test";
 
-tplTest.concurrent("test resolve in pure template", async ({ helper, expect }) => {
+tplTest.concurrent("test resolve in pure template", async ({ helper, expect, signal }) => {
   const result = await helper.renderTemplate(false, "resolve.pure-template", ["main"], (tx) => ({
     a: tx.createValue(Pl.JsonObject, JSON.stringify("A")),
     b: tx.createValue(Pl.JsonObject, JSON.stringify("B")),
   }));
   const mainResult = result.computeOutput("main", (a) => a?.getDataAsJson());
 
-  expect(await mainResult.awaitStableValue()).eq("ABcd");
+  expect(await mainResult.awaitStableValue(signal)).eq("ABcd");
 });
 
-tplTest.concurrent("test resolve in ephemeral template", async ({ helper, expect }) => {
+tplTest.concurrent("test resolve in ephemeral template", async ({ helper, expect, signal }) => {
   const result = await helper.renderTemplate(true, "resolve.eph-template", ["main"], (tx) => ({
     a: tx.createValue(Pl.JsonObject, JSON.stringify("A")),
     b: tx.createValue(Pl.JsonObject, JSON.stringify("B")),
   }));
   const mainResult = result.computeOutput("main", (a) => a?.getDataAsJson());
 
-  expect(await mainResult.awaitStableValue()).eq("ABcd");
+  expect(await mainResult.awaitStableValue(signal)).eq("ABcd");
 });
 
-tplTest.concurrent("test resolve in workflow", async ({ helper, expect }) => {
+tplTest.concurrent("test resolve in workflow", async ({ helper, expect, signal }) => {
   const result = await helper.renderWorkflow("resolve.wf", false, {
     a: "A",
     b: "B",
@@ -29,12 +29,12 @@ tplTest.concurrent("test resolve in workflow", async ({ helper, expect }) => {
 
   const mainResult = result.output("main", (a) => a?.getDataAsJson());
 
-  expect(await mainResult.awaitStableValue()).eq("ABcd");
+  expect(await mainResult.awaitStableValue(signal)).eq("ABcd");
 });
 
 tplTest.concurrent(
   "should return undefined on no result in resolve",
-  async ({ helper, expect }) => {
+  async ({ helper, expect, signal }) => {
     const result = await helper.renderWorkflow("resolve.wf_no_res", false, {
       errIfMissing: false,
     });
@@ -43,13 +43,13 @@ tplTest.concurrent(
 
     console.dir(mainResult, { depth: 5 });
 
-    expect(await mainResult.awaitStableValue()).eq("success");
+    expect(await mainResult.awaitStableValue(signal)).eq("success");
   },
 );
 
 tplTest.concurrent(
   "end-to-end: resolve PrimaryRef, pass to ephemeral template, awaitState proceeds",
-  async ({ helper, expect }) => {
+  async ({ helper, expect, signal }) => {
     // Setup: workflow that exports PColumns (e2 has spec + null data)
     const setup = await helper.renderWorkflow(
       "workflow.exports.wf1",
@@ -57,7 +57,7 @@ tplTest.concurrent(
       { a: "a", b: "b" },
       { blockId: "b1" },
     );
-    const ctx = await awaitStableState(setup.context());
+    const ctx = await awaitStableState(setup.context(), signal);
 
     // Consumer: resolve PrimaryRef via wf.resolve() deep-walk,
     // pass resolved column to ephemeral template with awaitState
@@ -68,7 +68,10 @@ tplTest.concurrent(
       { parent: ctx, blockId: "b2" },
     );
 
-    const result = await awaitStableState(consumer.output("main", (a) => a?.getDataAsJson()));
+    const result = await awaitStableState(
+      consumer.output("main", (a) => a?.getDataAsJson()),
+      signal,
+    );
     expect(result).eq("resolved_and_ready");
   },
 );

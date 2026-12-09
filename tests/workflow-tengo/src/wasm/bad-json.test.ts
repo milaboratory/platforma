@@ -9,55 +9,60 @@ import { tplTest } from "@platforma-sdk/test";
 // asserted in the Go-side wasm unit tests where the error message is
 // directly inspectable.
 
-async function runBadInput(helper: any, expect: any, badInput: string): Promise<void> {
+async function runBadInput(
+  helper: any,
+  expect: any,
+  badInput: string,
+  signal: AbortSignal,
+): Promise<void> {
   const result = await helper.renderTemplate(true, "wasm.bad-json", ["unreachable"], (tx: any) => ({
     badInput: tx.createValue(Pl.JsonObject, stringifyJson(badInput)),
   }));
   await expect(
-    result.computeOutput("unreachable", (a: any) => a?.getDataAsJson()).awaitStableValue(),
+    result.computeOutput("unreachable", (a: any) => a?.getDataAsJson()).awaitStableValue(signal),
   ).rejects.toThrow(/from-json|expected value|missing field|EOF/);
 }
 
 tplTest.concurrent(
   "assets.importWasm — empty string input aborts the render",
-  async ({ pl, helper, expect, skip }) => {
+  async ({ pl, helper, expect, skip, signal }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;
     }
-    await runBadInput(helper, expect, "");
+    await runBadInput(helper, expect, "", signal);
   },
 );
 
 tplTest.concurrent(
   "assets.importWasm — truncated JSON input aborts the render",
-  async ({ pl, helper, expect, skip }) => {
+  async ({ pl, helper, expect, skip, signal }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;
     }
-    await runBadInput(helper, expect, '{"columns": [');
+    await runBadInput(helper, expect, '{"columns": [', signal);
   },
 );
 
 tplTest.concurrent(
   "assets.importWasm — non-JSON garbage input aborts the render",
-  async ({ pl, helper, expect, skip }) => {
+  async ({ pl, helper, expect, skip, signal }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;
     }
-    await runBadInput(helper, expect, "hello, not json");
+    await runBadInput(helper, expect, "hello, not json", signal);
   },
 );
 
 tplTest.concurrent(
   "assets.importWasm — schema-mismatched JSON input aborts the render",
-  async ({ pl, helper, expect, skip }) => {
+  async ({ pl, helper, expect, skip, signal }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;
     }
-    await runBadInput(helper, expect, '{"not_columns": 42}');
+    await runBadInput(helper, expect, '{"not_columns": 42}', signal);
   },
 );

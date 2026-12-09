@@ -10,7 +10,7 @@ import { tplTest } from "@platforma-sdk/test";
 // column rules that out.
 tplTest.concurrent(
   "assets.importWasm — sibling instances hold independent state",
-  async ({ pl, helper, expect, skip }) => {
+  async ({ pl, helper, expect, skip, signal }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;
@@ -24,10 +24,10 @@ tplTest.concurrent(
     );
 
     const [countA, countB, aFromA, bFromB] = await Promise.all([
-      result.computeOutput("countA", (a) => a?.getDataAsJson()).awaitStableValue(),
-      result.computeOutput("countB", (a) => a?.getDataAsJson()).awaitStableValue(),
-      result.computeOutput("aFindFromA", (a) => a?.getDataAsJson()).awaitStableValue(),
-      result.computeOutput("bFindFromB", (a) => a?.getDataAsJson()).awaitStableValue(),
+      result.computeOutput("countA", (a) => a?.getDataAsJson()).awaitStableValue(signal),
+      result.computeOutput("countB", (a) => a?.getDataAsJson()).awaitStableValue(signal),
+      result.computeOutput("aFindFromA", (a) => a?.getDataAsJson()).awaitStableValue(signal),
+      result.computeOutput("bFindFromB", (a) => a?.getDataAsJson()).awaitStableValue(signal),
     ]);
 
     expect(countA).toBe("5");

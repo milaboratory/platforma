@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 import { tplTest } from "@platforma-sdk/test";
 
-tplTest.concurrent("pkg-loads-and-installs", async ({ helper, expect }) => {
+tplTest.concurrent("pkg-loads-and-installs", async ({ helper, expect, signal }) => {
   const result = await helper.renderTemplate(
     false,
     "exec.pkg.pkg-install",
@@ -10,13 +10,13 @@ tplTest.concurrent("pkg-loads-and-installs", async ({ helper, expect }) => {
   );
   const installedOutput = result.computeOutput("installed", (a) => a?.getDataAsJson());
 
-  const installed = await installedOutput.awaitStableValue();
+  const installed = await installedOutput.awaitStableValue(signal);
 
   expect(installed).toHaveProperty("origin");
   expect(installed).toHaveProperty("path");
 });
 
-tplTest.concurrent("pkg-file-is-exported", async ({ helper, expect, driverKit }) => {
+tplTest.concurrent("pkg-file-is-exported", async ({ helper, expect, driverKit, signal }) => {
   const result = await helper.renderTemplate(
     false,
     "exec.pkg.pkg-file-export",
@@ -26,7 +26,7 @@ tplTest.concurrent("pkg-file-is-exported", async ({ helper, expect, driverKit })
 
   // Wait for asset content
   const assetContentOutput = result.computeOutput("pkgFileContent", (a) => a?.getDataAsJson());
-  const assetContent = await assetContentOutput.awaitStableValue();
+  const assetContent = await assetContentOutput.awaitStableValue(signal);
 
   // Wait for asset file and download it's data
   const assetFileOutput = result.computeOutput("pkgFile", (a, ctx) => {
@@ -37,7 +37,7 @@ tplTest.concurrent("pkg-file-is-exported", async ({ helper, expect, driverKit })
     return driverKit.blobDriver.getOnDemandBlob(a.persist(), ctx).handle;
   });
 
-  const assetFile = await assetFileOutput.awaitStableValue();
+  const assetFile = await assetFileOutput.awaitStableValue(signal);
 
   const assetData = Buffer.from(await driverKit.blobDriver.getContent(assetFile!)).toString(
     "utf-8",

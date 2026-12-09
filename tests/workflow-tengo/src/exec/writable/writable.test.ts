@@ -28,7 +28,7 @@ tplTest.concurrent.for([
   { mode: "add" as const, writable: false },
 ])(
   "exec.builder.$mode { writable: $writable } — pt overwrites input.tsv",
-  async ({ mode, writable }, { helper, pl, expect, skip }) => {
+  async ({ mode, writable }, { helper, pl, expect, skip, signal }) => {
     if (!pl.supportsWritableWorkdirFiles) {
       skip(
         `backend ${pl.serverInfo.coreVersion} predates workdir fill perm honoring (pl #1830); needs >3.5.0`,
@@ -47,7 +47,7 @@ tplTest.concurrent.for([
     );
 
     const out = result.computeOutput("result", (a) => a?.getDataAsString());
-    const settled = await out.awaitStableValue().catch((e: Error) => e);
+    const settled = await out.awaitStableValue(signal).catch((e: Error) => e);
 
     if (writable) {
       // RW: backend lands data.tsv as 0o600, pt opens for write, no error.

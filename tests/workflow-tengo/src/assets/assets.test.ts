@@ -2,7 +2,7 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 import { tplTest } from "@platforma-sdk/test";
 
-tplTest.concurrent("software-metadata-loads", async ({ helper, expect }) => {
+tplTest.concurrent("software-metadata-loads", async ({ helper, expect, signal }) => {
   const result = await helper.renderTemplate(
     false,
     "assets.import-software",
@@ -11,7 +11,7 @@ tplTest.concurrent("software-metadata-loads", async ({ helper, expect }) => {
   );
   const mainResult = result.computeOutput("main", (a) => a?.getDataAsJson());
 
-  const val = (await mainResult.awaitStableValue()) as {
+  const val = (await mainResult.awaitStableValue(signal)) as {
     name: string;
     version: string;
     descriptor: any;
@@ -24,11 +24,11 @@ tplTest.concurrent("software-metadata-loads", async ({ helper, expect }) => {
   expect(val).toHaveProperty("descriptor");
 });
 
-tplTest.concurrent("asset-metadata-loads", async ({ helper, expect }) => {
+tplTest.concurrent("asset-metadata-loads", async ({ helper, expect, signal }) => {
   const result = await helper.renderTemplate(false, "assets.import-asset", ["main"], (tx) => ({}));
   const mainResult = result.computeOutput("main", (a) => a?.getDataAsJson());
 
-  const val = (await mainResult.awaitStableValue()) as {
+  const val = (await mainResult.awaitStableValue(signal)) as {
     name: string;
     version: string;
     descriptor: any;
@@ -40,7 +40,7 @@ tplTest.concurrent("asset-metadata-loads", async ({ helper, expect }) => {
   expect(val).toHaveProperty("descriptor");
 });
 
-tplTest.concurrent("real-asset-download", async ({ helper, expect, driverKit }) => {
+tplTest.concurrent("real-asset-download", async ({ helper, expect, driverKit, signal }) => {
   const result = await helper.renderTemplate(
     false,
     "assets.real-asset-download",
@@ -50,7 +50,7 @@ tplTest.concurrent("real-asset-download", async ({ helper, expect, driverKit }) 
 
   // Wait for asset content
   const assetContentOutput = result.computeOutput("main", (a) => a?.getData()?.toString());
-  const assetContent = await assetContentOutput.awaitStableValue();
+  const assetContent = await assetContentOutput.awaitStableValue(signal);
 
   expect(assetContent).toEqual("file1.txt content\n");
 });

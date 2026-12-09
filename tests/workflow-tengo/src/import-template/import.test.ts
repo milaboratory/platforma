@@ -1,7 +1,7 @@
 import { Pl } from "@milaboratories/pl-middle-layer";
 import { tplTest } from "@platforma-sdk/test";
 
-tplTest.concurrent("test import template in pure template", async ({ helper, expect }) => {
+tplTest.concurrent("test import template in pure template", async ({ helper, expect, signal }) => {
   const result = await helper.renderTemplate(
     false,
     "import-template.pure-template",
@@ -20,10 +20,10 @@ tplTest.concurrent("test import template in pure template", async ({ helper, exp
     return result;
   });
 
-  expect(await mainResult.awaitStableValue()).eq("AB");
+  expect(await mainResult.awaitStableValue(signal)).eq("AB");
 });
 
-tplTest.concurrent("test import template in workflow", async ({ helper, expect }) => {
+tplTest.concurrent("test import template in workflow", async ({ helper, expect, signal }) => {
   const wf = await helper.renderWorkflow("import-template.workflow", false, { a: "c", b: "d" });
 
   const output = wf.output("main", (a, ctx) => {
@@ -32,5 +32,5 @@ tplTest.concurrent("test import template in workflow", async ({ helper, expect }
     return result;
   });
 
-  expect(await output.awaitStableValue()).eq("cd");
+  expect(await output.awaitStableValue(signal)).eq("cd");
 });

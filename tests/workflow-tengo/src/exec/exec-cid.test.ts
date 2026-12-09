@@ -9,7 +9,7 @@ import { tplTest } from "@platforma-sdk/test";
 
 tplTest.concurrent(
   "AC3.1 exec without fallbacks: the exec.exec inputs are unchanged",
-  async ({ helper, expect }) => {
+  async ({ helper, expect, signal }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.cid_inputs",
@@ -19,7 +19,7 @@ tplTest.concurrent(
 
     const keys = await result
       .computeOutput("keys", (a) => a?.getDataAsJson<string[]>())
-      .awaitStableValue();
+      .awaitStableValue(signal);
     expect(keys).toEqual([
       "assetCache",
       "assetDescriptors",
@@ -40,7 +40,7 @@ tplTest.concurrent(
 
     const dump = await result
       .computeOutput("dump", (a) => a?.getDataAsJson<string>())
-      .awaitStableValue();
+      .awaitStableValue(signal);
     expect(dump).toContain(
       'runOptions=json/object:{"args":["-c","cat in.txt \\u003e out.txt; echo done"],"cmd":null,"envs":{"A":"1"},"nErrorLines":200,"queue":"medium","secrets":{},"software":',
     );
@@ -61,7 +61,7 @@ const CID_BEFORE_FALLBACKS = "736d56c2025fb05b646ef548d3fe7840";
 
 tplTest.concurrent(
   "AC3.1 exec without fallbacks: the exec.exec render has the CID it had before",
-  async ({ helper, expect }) => {
+  async ({ helper, expect, signal }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.cid_render",
@@ -69,7 +69,7 @@ tplTest.concurrent(
       () => ({}),
     );
     expect(
-      await result.computeOutput("cid", (a) => a?.getDataAsJson<string>()).awaitStableValue(),
+      await result.computeOutput("cid", (a) => a?.getDataAsJson<string>()).awaitStableValue(signal),
     ).toBe(CID_BEFORE_FALLBACKS);
   },
 );
@@ -80,7 +80,7 @@ const CID_WITH_FALLBACKS = "cff12d1e7dd0957a1ef5ba826daa5f84";
 
 tplTest.concurrent(
   "exec with fallbacks: the exec.exec render's CID is stable",
-  async ({ helper, expect }) => {
+  async ({ helper, expect, signal }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.cid_render",
@@ -90,7 +90,7 @@ tplTest.concurrent(
       }),
     );
     expect(
-      await result.computeOutput("cid", (a) => a?.getDataAsJson<string>()).awaitStableValue(),
+      await result.computeOutput("cid", (a) => a?.getDataAsJson<string>()).awaitStableValue(signal),
     ).toBe(CID_WITH_FALLBACKS);
   },
 );
@@ -98,7 +98,7 @@ tplTest.concurrent(
 // A handler's settings are part of the identity: another RAM for the handler, another exec
 tplTest.concurrent(
   "exec with fallbacks: a handler's RAM changes the CID",
-  async ({ helper, expect }) => {
+  async ({ helper, expect, signal }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.cid_render",
@@ -110,7 +110,7 @@ tplTest.concurrent(
     );
     const cid = await result
       .computeOutput("cid", (a) => a?.getDataAsJson<string>())
-      .awaitStableValue();
+      .awaitStableValue(signal);
     expect(cid).not.toBe(CID_WITH_FALLBACKS);
     expect(cid).not.toBe(CID_BEFORE_FALLBACKS);
   },

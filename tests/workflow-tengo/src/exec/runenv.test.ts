@@ -1,7 +1,7 @@
 import { Pl } from "@milaboratories/pl-middle-layer";
 import { tplTest } from "@platforma-sdk/test";
 
-tplTest.concurrent("run-fake-java", async ({ helper, expect }) => {
+tplTest.concurrent("run-fake-java", async ({ helper, expect, signal }) => {
   const customTestText = "hello from fake java";
 
   const result = await helper.renderTemplate(false, "exec.run.fake_java", ["main"], (tx) => ({
@@ -9,7 +9,7 @@ tplTest.concurrent("run-fake-java", async ({ helper, expect }) => {
   }));
   const mainResult = result.computeOutput("main", (a) => a?.getDataAsString());
 
-  const output = await mainResult.awaitStableValue();
+  const output = await mainResult.awaitStableValue(signal);
   expect(output).toBeDefined();
 
   const lines = output!.split("\n");
@@ -24,7 +24,7 @@ tplTest.concurrent("run-fake-java", async ({ helper, expect }) => {
   expect(lines[4].trim()).toBe(`arg[3] = "${customTestText}"`);
 });
 
-tplTest.concurrent("run-fake-python", async ({ helper, expect }) => {
+tplTest.concurrent("run-fake-python", async ({ helper, expect, signal }) => {
   const customTestText = "hello from fake python";
 
   const result = await helper.renderTemplate(false, "exec.run.fake_python", ["main"], (tx) => ({
@@ -32,7 +32,7 @@ tplTest.concurrent("run-fake-python", async ({ helper, expect }) => {
   }));
   const mainResult = result.computeOutput("main", (a) => a?.getDataAsString());
 
-  const output = await mainResult.awaitStableValue();
+  const output = await mainResult.awaitStableValue(signal);
   expect(output).toBeDefined();
 
   const lines = output!.split("\n");

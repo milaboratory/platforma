@@ -31,7 +31,7 @@ function checkPattern(
 
 tplTest.concurrent(
   "assets.importWasm — echoBytes preserves length and content across sizes",
-  async ({ pl, helper, expect, skip }) => {
+  async ({ pl, helper, expect, skip, signal }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;
@@ -45,12 +45,12 @@ tplTest.concurrent(
     );
 
     const [zero, one, k64, m1, m2, m3minus2] = await Promise.all([
-      result.computeOutput("zero", (a) => a?.getDataAsJson()).awaitStableValue(),
-      result.computeOutput("one", (a) => a?.getDataAsJson()).awaitStableValue(),
-      result.computeOutput("k64", (a) => a?.getDataAsJson()).awaitStableValue(),
-      result.computeOutput("m1", (a) => a?.getDataAsJson()).awaitStableValue(),
-      result.computeOutput("m2", (a) => a?.getDataAsJson()).awaitStableValue(),
-      result.computeOutput("m3minus2", (a) => a?.getDataAsJson()).awaitStableValue(),
+      result.computeOutput("zero", (a) => a?.getDataAsJson()).awaitStableValue(signal),
+      result.computeOutput("one", (a) => a?.getDataAsJson()).awaitStableValue(signal),
+      result.computeOutput("k64", (a) => a?.getDataAsJson()).awaitStableValue(signal),
+      result.computeOutput("m1", (a) => a?.getDataAsJson()).awaitStableValue(signal),
+      result.computeOutput("m2", (a) => a?.getDataAsJson()).awaitStableValue(signal),
+      result.computeOutput("m3minus2", (a) => a?.getDataAsJson()).awaitStableValue(signal),
     ]);
 
     checkPattern(zero as string, 0, expect);
@@ -74,7 +74,7 @@ tplTest.concurrent(
 // platform/core/transaction/assertions.go.
 tplTest.concurrent(
   "assets.importWasm — echoBytes payload over the resource-data cap fails the render",
-  async ({ pl, helper, expect, skip }) => {
+  async ({ pl, helper, expect, skip, signal }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;
@@ -87,7 +87,7 @@ tplTest.concurrent(
         ["m3"],
         () => ({}),
       );
-      await result.computeOutput("m3", (a) => a?.getDataAsJson()).awaitStableValue();
+      await result.computeOutput("m3", (a) => a?.getDataAsJson()).awaitStableValue(signal);
     }).rejects.toThrow(/resource 'data' field could not be larger|3 MiB/);
   },
 );

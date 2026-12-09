@@ -7,7 +7,7 @@ import { Templates } from "../..";
 tplTest.concurrent.for([
   { isEph: true, name: "ephemeral" },
   { isEph: false, name: "pure" },
-])("test await simple state ($name)", async ({ isEph }, { pl, helper, expect }) => {
+])("test await simple state ($name)", async ({ isEph }, { pl, helper, expect, signal }) => {
   let inputResource: ResourceId = 0n as ResourceId; // hack
   const result = await helper.renderTemplate(
     true,
@@ -47,182 +47,195 @@ tplTest.concurrent.for([
     await tx.commit();
   });
   await mainResult.refreshState();
-  expect(await mainResult.awaitStableValue()).eq("A");
+  expect(await mainResult.awaitStableValue(signal)).eq("A");
 });
 
 tplTest.concurrent.for([
   { isEph: true, name: "ephemeral" },
   { isEph: false, name: "pure" },
-])("await simple state with duplicate ($name)", async ({ isEph }, { pl, helper, expect }) => {
-  let inputResource: ResourceId = 0n as ResourceId; // hack
-  let r1: ResourceId = 0n as ResourceId; // hack; original
-  let r2: ResourceId = 0n as ResourceId; // hack; duplicate
-  const uuid = crypto.randomUUID();
+])(
+  "await simple state with duplicate ($name)",
+  async ({ isEph }, { pl, helper, expect, signal }) => {
+    let inputResource: ResourceId = 0n as ResourceId; // hack
+    let r1: ResourceId = 0n as ResourceId; // hack; original
+    let r2: ResourceId = 0n as ResourceId; // hack; duplicate
+    const uuid = crypto.randomUUID();
 
-  const result = await helper.renderTemplate(
-    true,
-    Templates["tpl.await-state-1"],
-    ["main"],
-    async (tx) => {
-      inputResource = await toGlobalResourceId(
-        isEph
-          ? tx.createEphemeral(resourceType("TestRes", "1"))
-          : tx.createStruct(resourceType("TestRes", "1")),
-      );
-      r1 = await toGlobalResourceId(
-        isEph
-          ? tx.createEphemeral(resourceType("TestRes", "1"))
-          : tx.createStruct(resourceType("TestRes", "1")),
-      );
-      const r1f1 = field(r1, "f1");
-      tx.createField(r1f1, "Input");
-      tx.setField(r1f1, tx.createValue(Pl.JsonObject, JSON.stringify({ uuid })));
-      tx.lockInputs(r1);
-      return {
-        input1: inputResource,
-        r1: r1,
-      };
-    },
-  );
-  const mainResult = result.computeOutput("main", (a) => a?.getDataAsJson());
-  await mainResult.refreshState();
-  expect(await mainResult.getValue()).toBeUndefined();
-
-  await pl.withWriteTx("Test", async (tx) => {
-    const nestedField = field(inputResource, "nestedField");
-    tx.createField(nestedField, "Input");
-    r2 = await toGlobalResourceId(
-      isEph
-        ? tx.createEphemeral(resourceType("TestRes", "1"))
-        : tx.createStruct(resourceType("TestRes", "1")),
+    const result = await helper.renderTemplate(
+      true,
+      Templates["tpl.await-state-1"],
+      ["main"],
+      async (tx) => {
+        inputResource = await toGlobalResourceId(
+          isEph
+            ? tx.createEphemeral(resourceType("TestRes", "1"))
+            : tx.createStruct(resourceType("TestRes", "1")),
+        );
+        r1 = await toGlobalResourceId(
+          isEph
+            ? tx.createEphemeral(resourceType("TestRes", "1"))
+            : tx.createStruct(resourceType("TestRes", "1")),
+        );
+        const r1f1 = field(r1, "f1");
+        tx.createField(r1f1, "Input");
+        tx.setField(r1f1, tx.createValue(Pl.JsonObject, JSON.stringify({ uuid })));
+        tx.lockInputs(r1);
+        return {
+          input1: inputResource,
+          r1: r1,
+        };
+      },
     );
-    tx.createField(field(r2, "f1"), "Input");
-    tx.lockInputs(inputResource);
-    tx.lockInputs(r2);
-    tx.setField(nestedField, r2);
+    const mainResult = result.computeOutput("main", (a) => a?.getDataAsJson());
+    await mainResult.refreshState();
+    expect(await mainResult.getValue()).toBeUndefined();
 
-    await tx.commit();
-  });
-  await mainResult.refreshState();
-  expect(await mainResult.getValue()).toBeUndefined();
-
-  await pl.withWriteTx("Test", async (tx) => {
-    tx.setField(field(r2, "f1"), tx.createValue(Pl.JsonObject, JSON.stringify({ uuid })));
-    await tx.commit();
-  });
-  await mainResult.refreshState();
-  expect(await mainResult.awaitStableValue()).eq("A");
-});
-
-tplTest.concurrent.for([
-  { isEph: true, name: "ephemeral" },
-  { isEph: false, name: "pure" },
-])("await simple state with field error ($name)", async ({ isEph }, { pl, helper, expect }) => {
-  let inputResource: ResourceId = 0n as ResourceId; // hack
-  let r1: ResourceId = 0n as ResourceId; // hack
-
-  const result = await helper.renderTemplate(
-    true,
-    Templates["tpl.await-state-1"],
-    ["main"],
-    async (tx) => {
-      inputResource = await toGlobalResourceId(
-        isEph
-          ? tx.createEphemeral(resourceType("TestRes", "1"))
-          : tx.createStruct(resourceType("TestRes", "1")),
-      );
+    await pl.withWriteTx("Test", async (tx) => {
       const nestedField = field(inputResource, "nestedField");
       tx.createField(nestedField, "Input");
-      r1 = await toGlobalResourceId(
+      r2 = await toGlobalResourceId(
         isEph
           ? tx.createEphemeral(resourceType("TestRes", "1"))
           : tx.createStruct(resourceType("TestRes", "1")),
       );
-      const r1f1 = field(r1, "f1");
-      tx.createField(r1f1, "Input");
-      tx.lockInputs(r1);
-      // setting nestedField to reference f1 of r1
-      tx.setField(nestedField, r1f1);
-      return {
-        input1: inputResource,
-      };
-    },
-  );
-  const mainResult = result.computeOutput("main", (a) => a?.getDataAsJson());
-  await mainResult.refreshState();
-  expect(await mainResult.getValue()).toBeUndefined();
+      tx.createField(field(r2, "f1"), "Input");
+      tx.lockInputs(inputResource);
+      tx.lockInputs(r2);
+      tx.setField(nestedField, r2);
 
-  await pl.withWriteTx("Test", async (tx) => {
-    const r1f1 = field(r1, "f1");
-    tx.setFieldError(r1f1, tx.createError("the_test_error"));
-    await tx.commit();
-  });
-  await mainResult.refreshState();
-  await expect(async () => await mainResult.awaitStableValue()).rejects.toThrow(/the_test_error/);
-});
+      await tx.commit();
+    });
+    await mainResult.refreshState();
+    expect(await mainResult.getValue()).toBeUndefined();
+
+    await pl.withWriteTx("Test", async (tx) => {
+      tx.setField(field(r2, "f1"), tx.createValue(Pl.JsonObject, JSON.stringify({ uuid })));
+      await tx.commit();
+    });
+    await mainResult.refreshState();
+    expect(await mainResult.awaitStableValue(signal)).eq("A");
+  },
+);
 
 tplTest.concurrent.for([
   { isEph: true, name: "ephemeral" },
   { isEph: false, name: "pure" },
-])("await simple state with resource error ($name)", async ({ isEph }, { pl, helper, expect }) => {
-  let inputResource: ResourceId = 0n as ResourceId; // hack
-  let r1: ResourceId = 0n as ResourceId; // hack
-  let r2: ResourceId = 0n as ResourceId; // hack
-  const uuid = crypto.randomUUID();
+])(
+  "await simple state with field error ($name)",
+  async ({ isEph }, { pl, helper, expect, signal }) => {
+    let inputResource: ResourceId = 0n as ResourceId; // hack
+    let r1: ResourceId = 0n as ResourceId; // hack
 
-  const result = await helper.renderTemplate(
-    true,
-    Templates["tpl.await-state-1"],
-    ["main"],
-    async (tx) => {
-      inputResource = await toGlobalResourceId(
+    const result = await helper.renderTemplate(
+      true,
+      Templates["tpl.await-state-1"],
+      ["main"],
+      async (tx) => {
+        inputResource = await toGlobalResourceId(
+          isEph
+            ? tx.createEphemeral(resourceType("TestRes", "1"))
+            : tx.createStruct(resourceType("TestRes", "1")),
+        );
+        const nestedField = field(inputResource, "nestedField");
+        tx.createField(nestedField, "Input");
+        r1 = await toGlobalResourceId(
+          isEph
+            ? tx.createEphemeral(resourceType("TestRes", "1"))
+            : tx.createStruct(resourceType("TestRes", "1")),
+        );
+        const r1f1 = field(r1, "f1");
+        tx.createField(r1f1, "Input");
+        tx.lockInputs(r1);
+        // setting nestedField to reference f1 of r1
+        tx.setField(nestedField, r1f1);
+        return {
+          input1: inputResource,
+        };
+      },
+    );
+    const mainResult = result.computeOutput("main", (a) => a?.getDataAsJson());
+    await mainResult.refreshState();
+    expect(await mainResult.getValue()).toBeUndefined();
+
+    await pl.withWriteTx("Test", async (tx) => {
+      const r1f1 = field(r1, "f1");
+      tx.setFieldError(r1f1, tx.createError("the_test_error"));
+      await tx.commit();
+    });
+    await mainResult.refreshState();
+    await expect(async () => await mainResult.awaitStableValue(signal)).rejects.toThrow(
+      /the_test_error/,
+    );
+  },
+);
+
+tplTest.concurrent.for([
+  { isEph: true, name: "ephemeral" },
+  { isEph: false, name: "pure" },
+])(
+  "await simple state with resource error ($name)",
+  async ({ isEph }, { pl, helper, expect, signal }) => {
+    let inputResource: ResourceId = 0n as ResourceId; // hack
+    let r1: ResourceId = 0n as ResourceId; // hack
+    let r2: ResourceId = 0n as ResourceId; // hack
+    const uuid = crypto.randomUUID();
+
+    const result = await helper.renderTemplate(
+      true,
+      Templates["tpl.await-state-1"],
+      ["main"],
+      async (tx) => {
+        inputResource = await toGlobalResourceId(
+          isEph
+            ? tx.createEphemeral(resourceType("TestRes", "1"))
+            : tx.createStruct(resourceType("TestRes", "1")),
+        );
+        // r1 resource will keep input template from ready state, and prevent automatic error propagation mechanism from engaging
+        r1 = await toGlobalResourceId(
+          isEph
+            ? tx.createEphemeral(resourceType("TestRes", "1"))
+            : tx.createStruct(resourceType("TestRes", "1"), uuid),
+        );
+        tx.createField(field(r1, "f1"), "Input");
+        tx.lockInputs(r1);
+        return {
+          input1: inputResource,
+          r1,
+        };
+      },
+    );
+    const mainResult = result.computeOutput("main", (a) => a?.getDataAsJson());
+    await mainResult.refreshState();
+    expect(await mainResult.getValue()).toBeUndefined();
+
+    await pl.withWriteTx("Test", async (tx) => {
+      const nestedField = field(inputResource, "nestedField");
+      tx.createField(nestedField, "Input");
+      r2 = await toGlobalResourceId(
         isEph
           ? tx.createEphemeral(resourceType("TestRes", "1"))
           : tx.createStruct(resourceType("TestRes", "1")),
       );
-      // r1 resource will keep input template from ready state, and prevent automatic error propagation mechanism from engaging
-      r1 = await toGlobalResourceId(
-        isEph
-          ? tx.createEphemeral(resourceType("TestRes", "1"))
-          : tx.createStruct(resourceType("TestRes", "1"), uuid),
-      );
-      tx.createField(field(r1, "f1"), "Input");
-      tx.lockInputs(r1);
-      return {
-        input1: inputResource,
-        r1,
-      };
-    },
-  );
-  const mainResult = result.computeOutput("main", (a) => a?.getDataAsJson());
-  await mainResult.refreshState();
-  expect(await mainResult.getValue()).toBeUndefined();
+      tx.createField(field(r2, "f1"), "Input");
+      tx.lockInputs(inputResource);
+      tx.lockInputs(r2);
+      tx.setField(nestedField, r2);
 
-  await pl.withWriteTx("Test", async (tx) => {
-    const nestedField = field(inputResource, "nestedField");
-    tx.createField(nestedField, "Input");
-    r2 = await toGlobalResourceId(
-      isEph
-        ? tx.createEphemeral(resourceType("TestRes", "1"))
-        : tx.createStruct(resourceType("TestRes", "1")),
+      await tx.commit();
+    });
+    await mainResult.refreshState();
+    expect(await mainResult.getValue()).toBeUndefined();
+
+    await pl.withWriteTx("Test", async (tx) => {
+      tx.setResourceError(r2, tx.createError("the_test_error"));
+      await tx.commit();
+    });
+    await mainResult.refreshState();
+    await expect(async () => await mainResult.awaitStableValue(signal)).rejects.toThrow(
+      /the_test_error/,
     );
-    tx.createField(field(r2, "f1"), "Input");
-    tx.lockInputs(inputResource);
-    tx.lockInputs(r2);
-    tx.setField(nestedField, r2);
-
-    await tx.commit();
-  });
-  await mainResult.refreshState();
-  expect(await mainResult.getValue()).toBeUndefined();
-
-  await pl.withWriteTx("Test", async (tx) => {
-    tx.setResourceError(r2, tx.createError("the_test_error"));
-    await tx.commit();
-  });
-  await mainResult.refreshState();
-  await expect(async () => await mainResult.awaitStableValue()).rejects.toThrow(/the_test_error/);
-});
+  },
+);
 
 tplTest.concurrent("test error field absent", async ({ pl, helper, expect }) => {
   let inputResource: ResourceId = 0n as ResourceId; // hack
@@ -252,7 +265,7 @@ tplTest.concurrent("test error field absent", async ({ pl, helper, expect }) => 
   );
 });
 
-tplTest.concurrent("test await state with wildcards #1", async ({ pl, helper, expect }) => {
+tplTest.concurrent("test await state with wildcards #1", async ({ pl, helper, expect, signal }) => {
   let inputResource: ResourceId = 0n as ResourceId; // hack
   const result = await helper.renderTemplate(
     true,
@@ -288,10 +301,10 @@ tplTest.concurrent("test await state with wildcards #1", async ({ pl, helper, ex
     await tx.commit();
   });
   await mainResult.refreshState();
-  expect(await mainResult.awaitStableValue()).eq("A");
+  expect(await mainResult.awaitStableValue(signal)).eq("A");
 });
 
-tplTest.concurrent("test await state with wildcards #2", async ({ pl, helper, expect }) => {
+tplTest.concurrent("test await state with wildcards #2", async ({ pl, helper, expect, signal }) => {
   let inputResource: ResourceId = 0n as ResourceId; // hack
   const result = await helper.renderTemplate(
     true,
@@ -340,10 +353,10 @@ tplTest.concurrent("test await state with wildcards #2", async ({ pl, helper, ex
   });
   await mainResult.refreshState();
 
-  expect(await mainResult.awaitStableValue()).eq("AA");
+  expect(await mainResult.awaitStableValue(signal)).eq("AA");
 });
 
-tplTest.concurrent("test await state with match #1", async ({ pl, helper, expect }) => {
+tplTest.concurrent("test await state with match #1", async ({ pl, helper, expect, signal }) => {
   let inputResource1: ResourceId = 0n as ResourceId; // hack
   const result = await helper.renderTemplate(
     true,
@@ -387,12 +400,12 @@ tplTest.concurrent("test await state with match #1", async ({ pl, helper, expect
     await tx.commit();
   });
   await mainResult.refreshState();
-  expect(await mainResult.awaitStableValue()).eq("1:1");
+  expect(await mainResult.awaitStableValue(signal)).eq("1:1");
 });
 
 tplTest.concurrent(
   "test await state with match, check behaviour with errors",
-  async ({ pl, helper, expect }) => {
+  async ({ pl, helper, expect, signal }) => {
     let inputResource1: ResourceId = 0n as ResourceId; // hack
     const result = await helper.renderTemplate(
       true,
@@ -439,13 +452,13 @@ tplTest.concurrent(
       await tx.commit();
     });
     await mainResult.refreshState();
-    expect(async () => await mainResult.awaitStableValue()).rejects.toThrow(/the_test_error/);
+    expect(async () => await mainResult.awaitStableValue(signal)).rejects.toThrow(/the_test_error/);
   },
 );
 
 tplTest.concurrent(
   "PrimarySpecsReady: body runs when specs ready, data still computing",
-  async ({ pl, helper, expect }) => {
+  async ({ pl, helper, expect, signal }) => {
     let inputResource: ResourceId = 0n as ResourceId;
     let columnResource: ResourceId = 0n as ResourceId;
 
@@ -502,6 +515,6 @@ tplTest.concurrent(
 
     // spec is ready, data is still computing — body should run
     await mainResult.refreshState();
-    expect(await mainResult.awaitStableValue()).eq("specs_ready");
+    expect(await mainResult.awaitStableValue(signal)).eq("specs_ready");
   },
 );

@@ -2,8 +2,6 @@ import { awaitStableState, ML, TestWorkflowResults, tplTest } from "@platforma-s
 import { vi } from "vitest";
 import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 
-const AWAIT_TIMEOUT = 30_000;
-
 vi.setConfig({ testTimeout: 18 * TEST_TIMEOUT });
 
 const SETUP_TEMPLATE = "workflow.context-domain-filter.setup";
@@ -60,14 +58,14 @@ const cdTest = tplTest.extend<{
     opts?: { rawOnly?: boolean },
   ) => Promise<TestWorkflowResults>;
 }>({
-  parentContext: async ({ helper }, use) => {
+  parentContext: async ({ helper, signal }, use) => {
     const setup = await helper.renderWorkflow(
       SETUP_TEMPLATE,
       false,
       { columns: TEST_COLUMNS },
       { blockId: "b1" },
     );
-    await use(await awaitStableState(setup.context(), AWAIT_TIMEOUT));
+    await use(await awaitStableState(setup.context(), signal));
   },
   runQuery: async ({ helper, parentContext }, use) => {
     await use((query, opts = {}) =>
@@ -81,29 +79,36 @@ const cdTest = tplTest.extend<{
   },
 });
 
-async function awaitMatchedColumnCount(queryResult: TestWorkflowResults): Promise<number> {
+async function awaitMatchedColumnCount(
+  queryResult: TestWorkflowResults,
+  signal: AbortSignal,
+): Promise<number> {
   const fields = await awaitStableState(
     queryResult.output("resultSpec", (accessor) => {
       if (!accessor?.getIsReadyOrError()) return undefined;
       return accessor.listInputFields();
     }),
-    AWAIT_TIMEOUT,
+    signal,
   );
   return fields?.length ?? 0;
 }
 
 async function awaitMatchedColumnSpec(
   queryResult: TestWorkflowResults,
+  signal: AbortSignal,
 ): Promise<Pick<ML.PColumnSpec, "contextDomain"> | undefined> {
   return awaitStableState(
     queryResult.output("resultSpec", (accessor) =>
       accessor?.getDataAsJson<Pick<ML.PColumnSpec, "contextDomain">>(),
     ),
-    AWAIT_TIMEOUT,
+    signal,
   );
 }
 
-async function awaitIsNoResult(queryResult: TestWorkflowResults): Promise<boolean> {
+async function awaitIsNoResult(
+  queryResult: TestWorkflowResults,
+  signal: AbortSignal,
+): Promise<boolean> {
   const typeName = await awaitStableState(
     queryResult.output("result", (accessor, computable) => {
       if (!accessor?.getIsReadyOrError()) {
@@ -112,33 +117,33 @@ async function awaitIsNoResult(queryResult: TestWorkflowResults): Promise<boolea
       }
       return accessor.getField("ref")?.value?.resourceType?.name;
     }),
-    AWAIT_TIMEOUT,
+    signal,
   );
   return typeName?.includes("NoResult") ?? false;
 }
 
 cdTest.concurrent(
   "contextDomain filter: multi-result returns only matching columns",
-  async ({ runQuery, expect }) => {
+  async ({ runQuery, expect, signal }) => {
     const queryResult = await runQuery({
       name: "pl7.app/cdtest",
       contextDomain: { species: "human" },
       matchStrategy: "expectMultiple",
     });
 
-    expect(await awaitMatchedColumnCount(queryResult)).eq(2);
+    expect(await awaitMatchedColumnCount(queryResult, signal)).eq(2);
   },
 );
 
 cdTest.concurrent(
   "contextDomain filter: single result with exact contextDomain match",
-  async ({ runQuery, expect }) => {
+  async ({ runQuery, expect, signal }) => {
     const queryResult = await runQuery({
       name: "pl7.app/cdtest",
       contextDomain: { species: "human", tissue: "blood" },
     });
 
-    const spec = await awaitMatchedColumnSpec(queryResult);
+    const spec = await awaitMatchedColumnSpec(queryResult, signal);
     expect(spec).toBeDefined();
     expect(spec!.contextDomain).toMatchObject({
       species: "human",
@@ -149,32 +154,32 @@ cdTest.concurrent(
 
 cdTest.concurrent(
   "contextDomain filter: no match returns empty result",
-  async ({ runQuery, expect }) => {
+  async ({ runQuery, expect, signal }) => {
     const queryResult = await runQuery({
       name: "pl7.app/cdtest",
       contextDomain: { species: "rat" },
       matchStrategy: "expectMultiple",
     });
 
-    expect(await awaitMatchedColumnCount(queryResult)).eq(0);
+    expect(await awaitMatchedColumnCount(queryResult, signal)).eq(0);
   },
 );
 
 cdTest.concurrent(
   "contextDomain filter: no match in single mode returns NoResult",
-  async ({ runQuery, expect }) => {
+  async ({ runQuery, expect, signal }) => {
     const queryResult = await runQuery(
       { name: "pl7.app/cdtest", contextDomain: { species: "rat" } },
       { rawOnly: true },
     );
 
-    expect(await awaitIsNoResult(queryResult)).toBe(true);
+    expect(await awaitIsNoResult(queryResult, signal)).toBe(true);
   },
 );
 
 cdTest.concurrent(
   "contextDomain filter: axis-level contextDomain with partial match",
-  async ({ runQuery, expect }) => {
+  async ({ runQuery, expect, signal }) => {
     const queryResult = await runQuery({
       name: "pl7.app/cdtest",
       contextDomain: { species: "mouse" },
@@ -189,13 +194,13 @@ cdTest.concurrent(
       matchStrategy: "expectMultiple",
     });
 
-    expect(await awaitMatchedColumnCount(queryResult)).eq(1);
+    expect(await awaitMatchedColumnCount(queryResult, signal)).eq(1);
   },
 );
 
 cdTest.concurrent(
   "contextDomain filter: axis-level contextDomain with positional match",
-  async ({ runQuery, expect }) => {
+  async ({ runQuery, expect, signal }) => {
     const queryResult = await runQuery({
       name: "pl7.app/cdtest",
       contextDomain: { species: "mouse" },
@@ -209,6 +214,6 @@ cdTest.concurrent(
       matchStrategy: "expectMultiple",
     });
 
-    expect(await awaitMatchedColumnCount(queryResult)).eq(1);
+    expect(await awaitMatchedColumnCount(queryResult, signal)).eq(1);
   },
 );

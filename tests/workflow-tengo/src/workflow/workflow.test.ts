@@ -2,33 +2,33 @@ import { tplTest } from "@platforma-sdk/test";
 
 tplTest.concurrent(
   "should return results when run body of the workflow",
-  async ({ helper, expect }) => {
+  async ({ helper, expect, signal }) => {
     const prod = await helper.renderWorkflow("workflow.wf1", false, {
       testValue: "Truman Prod",
     });
 
-    expect(await prod.output("outputResult", (a) => a?.getDataAsJson()).awaitStableValue()).eq(
-      "Truman Prod Show Run",
-    );
+    expect(
+      await prod.output("outputResult", (a) => a?.getDataAsJson()).awaitStableValue(signal),
+    ).eq("Truman Prod Show Run");
   },
 );
 
 tplTest.concurrent(
   "should return results when pre run of the workflow",
-  async ({ helper, expect }) => {
+  async ({ helper, expect, signal }) => {
     const prerun = await helper.renderWorkflow("workflow.wf1", true, {
       testValue: "Truman PreRun",
     });
 
-    expect(await prerun.output("outputResult", (a) => a?.getDataAsJson()).awaitStableValue()).eq(
-      "Truman PreRun Show Run",
-    );
+    expect(
+      await prerun.output("outputResult", (a) => a?.getDataAsJson()).awaitStableValue(signal),
+    ).eq("Truman PreRun Show Run");
   },
 );
 
 tplTest.concurrent(
   "should return dummy result and ctx for staging if pre-run template not specified",
-  async ({ helper, expect }) => {
+  async ({ helper, expect, signal }) => {
     const prerun = await helper.renderWorkflow("workflow.wf2", true, {
       testValue: "Truman PreRun",
     });
@@ -40,7 +40,7 @@ tplTest.concurrent(
           if (!ready) ctx.markUnstable("not_ready");
           return ready;
         })
-        .awaitStableValue(),
+        .awaitStableValue(signal),
     ).eq(true);
 
     expect(
@@ -50,7 +50,7 @@ tplTest.concurrent(
           if (!ready) ctx.markUnstable("not_ready");
           return ready;
         })
-        .awaitStableValue(),
+        .awaitStableValue(signal),
     ).eq(true);
   },
 );

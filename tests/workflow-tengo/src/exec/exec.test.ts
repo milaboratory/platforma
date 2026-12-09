@@ -8,7 +8,7 @@ import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
  * Checks, that default limits are applied based
  * on queue block developer choses when bulding the command
  */
-tplTest.concurrent("run-hello-world-go", async ({ helper, expect }) => {
+tplTest.concurrent("run-hello-world-go", async ({ helper, expect, signal }) => {
   const helloText = "Hello from go!";
 
   const result = await helper.renderTemplate(false, "exec.run.hello_go", ["main"], (tx) => ({
@@ -16,7 +16,7 @@ tplTest.concurrent("run-hello-world-go", async ({ helper, expect }) => {
   }));
   const mainResult = result.computeOutput("main", (a) => a?.getDataAsString());
 
-  expect(await mainResult.awaitStableValue()).eq(helloText + "\n");
+  expect(await mainResult.awaitStableValue(signal)).eq(helloText + "\n");
 });
 
 /*
@@ -33,13 +33,13 @@ tplTest.concurrent.for([
   { missing: "ram", expected: "exec.builder: a ram request is required" },
 ])(
   "an exec without a $missing request is refused",
-  async ({ missing, expected }, { helper, expect }) => {
+  async ({ missing, expected }, { helper, expect, signal }) => {
     const result = await helper.renderTemplate(false, "exec.run.no_requests", ["out"], (tx) => ({
       missing: tx.createValue(Pl.JsonObject, JSON.stringify(missing)),
     }));
     const error = await result
       .computeOutput("out", (a) => a?.getDataAsString())
-      .awaitStableValue()
+      .awaitStableValue(signal)
       .catch((e: Error) => e);
     expect(error).toBeInstanceOf(Error);
     expect((error as Error).message).toContain(expected);
@@ -54,7 +54,7 @@ tplTest.concurrent.for([
 ])(
   "queue-default-limits ($queue)",
   { timeout: 36 * TEST_TIMEOUT },
-  async ({ queue, defaultCpuCores, defaultRamBytes }, { helper, expect }) => {
+  async ({ queue, defaultCpuCores, defaultRamBytes }, { helper, expect, signal }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.run.echo_ui_queue_limits",
@@ -67,7 +67,7 @@ tplTest.concurrent.for([
 
     const limits = await result
       .computeOutput("limits", (a) => a?.getDataAsString())
-      .awaitStableValue();
+      .awaitStableValue(signal);
     const [cpu, ram] = limits!.split(",");
 
     expect(Number(cpu)).gt(0).lte(defaultCpuCores);
@@ -81,7 +81,7 @@ tplTest.concurrent.for([
  */
 tplTest.concurrent.for([{ gpuMemory: "16GiB" }])(
   "gpu-limits (gpuMemory=$gpuMemory)",
-  async ({ gpuMemory }, { helper, expect }) => {
+  async ({ gpuMemory }, { helper, expect, signal }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.run.hello_gpu_limits",
@@ -93,7 +93,7 @@ tplTest.concurrent.for([{ gpuMemory: "16GiB" }])(
 
     const gpuOut = await result
       .computeOutput("gpuMemory", (a) => a?.getDataAsString()?.trim())
-      .awaitStableValue();
+      .awaitStableValue(signal);
     console.log(`GPU test output: "${gpuOut}"`);
     expect(gpuOut).eq(gpuMemory);
   },
@@ -116,7 +116,7 @@ tplTest.concurrent.for([{ gpuMemory: "16GiB" }])(
 tplTest.concurrent.for([{ scratchFreeSpace: "1GiB", expectedGiB: env.expectedScratchGiB(1) }])(
   "scratch-space (scratchFreeSpace=$scratchFreeSpace)",
   { timeout: 12 * TEST_TIMEOUT },
-  async ({ scratchFreeSpace, expectedGiB }, { helper, pl, expect, skip }) => {
+  async ({ scratchFreeSpace, expectedGiB }, { helper, pl, expect, skip, signal }) => {
     if (!pl.hasCapability("scratchSpace:v1")) {
       skip("deployment has no scratch storage (pl started without --has-scratch-space)");
     }
@@ -132,7 +132,7 @@ tplTest.concurrent.for([{ scratchFreeSpace: "1GiB", expectedGiB: env.expectedScr
 
     const scratchOut = await result
       .computeOutput("scratch", (a) => a?.getDataAsString()?.trim())
-      .awaitStableValue();
+      .awaitStableValue(signal);
     console.log(`scratch test output: "${scratchOut}"`);
 
     const [gib, path] = (scratchOut ?? "").split(" ");
@@ -164,7 +164,7 @@ tplTest.concurrent.for([
 ])(
   "scratch-formula (withFallback=$withFallback)",
   { timeout: 12 * TEST_TIMEOUT },
-  async ({ withFallback, expectedGiB }, { helper, pl, expect, skip }) => {
+  async ({ withFallback, expectedGiB }, { helper, pl, expect, skip, signal }) => {
     if (!pl.hasCapability("scratchSpace:v1")) {
       skip("deployment has no scratch storage (pl started without --has-scratch-space)");
     }
@@ -180,7 +180,7 @@ tplTest.concurrent.for([
 
     const scratchOut = await result
       .computeOutput("scratch", (a) => a?.getDataAsString()?.trim())
-      .awaitStableValue();
+      .awaitStableValue(signal);
     console.log(`scratch formula output (withFallback=${withFallback}): "${scratchOut}"`);
     expect(scratchOut).eq(expectedGiB);
   },
@@ -189,7 +189,7 @@ tplTest.concurrent.for([
 /**
  * Requests a secret and checks its value is not empty.
  */
-tplTest.concurrent("check-secret", async ({ helper, expect }) => {
+tplTest.concurrent("check-secret", async ({ helper, expect, signal }) => {
   const result = await helper.renderTemplate(
     false,
     "exec.run.use_secret",
@@ -199,11 +199,11 @@ tplTest.concurrent("check-secret", async ({ helper, expect }) => {
   const customEnvResult = result.computeOutput("customEnv", (a) => a?.getDataAsString());
   const defaultEnvResult = result.computeOutput("defaultEnv", (a) => a?.getDataAsString());
 
-  const secretValue1 = await customEnvResult.awaitStableValue();
+  const secretValue1 = await customEnvResult.awaitStableValue(signal);
   expect(secretValue1).not.toBe("");
   expect(secretValue1).not.toBeNull();
 
-  const secretValue2 = await defaultEnvResult.awaitStableValue();
+  const secretValue2 = await defaultEnvResult.awaitStableValue(signal);
   expect(secretValue2).not.toBe("");
   expect(secretValue2).not.toBeNull();
 });
@@ -211,7 +211,7 @@ tplTest.concurrent("check-secret", async ({ helper, expect }) => {
 /*
  * Checks that we preserve original image entrypoint when executing software in docker
  */
-tplTest.concurrent("check-docker-entrypoint-preserved", async ({ helper, expect }) => {
+tplTest.concurrent("check-docker-entrypoint-preserved", async ({ helper, expect, signal }) => {
   const result = await helper.renderTemplate(
     false,
     "exec.run.docker_constraints",
@@ -222,13 +222,13 @@ tplTest.concurrent("check-docker-entrypoint-preserved", async ({ helper, expect 
   );
   const mainResult = result.computeOutput("main", (a) => a?.getDataAsString());
 
-  expect(await mainResult.awaitStableValue()).eq("");
+  expect(await mainResult.awaitStableValue(signal)).eq("");
 });
 
 /*
  * Checks that we use cmd parameter from package.json when executing software in docker
  */
-tplTest.concurrent("check-docker-cmd-preserved", async ({ helper, expect }) => {
+tplTest.concurrent("check-docker-cmd-preserved", async ({ helper, expect, signal }) => {
   const result = await helper.renderTemplate(
     false,
     "exec.run.docker_constraints",
@@ -239,10 +239,10 @@ tplTest.concurrent("check-docker-cmd-preserved", async ({ helper, expect }) => {
   );
   const mainResult = result.computeOutput("main", (a) => a?.getDataAsString());
 
-  expect(await mainResult.awaitStableValue()).eq("");
+  expect(await mainResult.awaitStableValue(signal)).eq("");
 });
 
-tplTest.concurrent("run-empty-conda-env", async ({ helper, expect }) => {
+tplTest.concurrent("run-empty-conda-env", async ({ helper, expect, signal }) => {
   const helloText = "2.3.2";
 
   const result = await helper.renderTemplate(false, "exec.run.conda_empty_run", ["main"], (tx) => ({
@@ -250,7 +250,7 @@ tplTest.concurrent("run-empty-conda-env", async ({ helper, expect }) => {
   }));
   const mainResult = result.computeOutput("main", (a) => a?.getDataAsString());
 
-  expect(await mainResult.awaitStableValue()).eq(helloText + "\n");
+  expect(await mainResult.awaitStableValue(signal)).eq(helloText + "\n");
 });
 
 /*
@@ -274,7 +274,7 @@ tplTest.concurrent.for([
   { cpuLimit: 1, ramLimit: 20971520 },
 ])(
   "run-hello-world-go (limits) CPU=$cpuLimit, RAM=$ramLimit",
-  async ({ cpuLimit, ramLimit }, { helper, expect }) => {
+  async ({ cpuLimit, ramLimit }, { helper, expect, signal }) => {
     const helloText = "Hello from go!";
 
     const result = await helper.renderTemplate(
@@ -289,7 +289,7 @@ tplTest.concurrent.for([
     );
     const mainResult = result.computeOutput("main", (a) => a?.getDataAsString());
 
-    expect(await mainResult.awaitStableValue()).eq(helloText + "\n");
+    expect(await mainResult.awaitStableValue(signal)).eq(helloText + "\n");
   },
 );
 
@@ -310,13 +310,13 @@ tplTest.concurrent.for([
 //       a?.getDataAsString()
 //     );
 
-//     expect(await mainResult.awaitStableValue()).eq(helloText + '\n');
+//     expect(await mainResult.awaitStableValue(signal)).eq(helloText + '\n');
 //   }
 // );
 
 tplTest.concurrent(
   "should run bash from the template, echo a string to stdout and returns a value resource",
-  async ({ helper, expect }) => {
+  async ({ helper, expect, signal }) => {
     const helloText = "Hello from bash";
 
     const result = await helper.renderTemplate(false, "exec.run.echo_to_value", ["main"], (tx) => ({
@@ -324,13 +324,13 @@ tplTest.concurrent(
     }));
     const mainResult = result.computeOutput("main", (a) => a?.getDataAsString());
 
-    expect(await mainResult.awaitStableValue()).eq(helloText);
+    expect(await mainResult.awaitStableValue(signal)).eq(helloText);
   },
 );
 
 tplTest.concurrent(
   "should run bash from the template, echo a string to stdout and returns a stream log",
-  async ({ driverKit, helper, expect }) => {
+  async ({ driverKit, helper, expect, signal }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.run.echo_to_stream",
@@ -344,13 +344,13 @@ tplTest.concurrent(
       return driverKit.logDriver.getLastLogs(entry, 10);
     });
 
-    expect(await mainResult.awaitStableValue()).eq("Hello from bash\n");
+    expect(await mainResult.awaitStableValue(signal)).eq("Hello from bash\n");
   },
 );
 
 tplTest.concurrent(
   "should run bash from the template, cat a file from a directory and returns its content as a value resource",
-  async ({ driverKit, helper, expect }) => {
+  async ({ driverKit, helper, expect, signal }) => {
     const storages = await driverKit.lsDriver.getStorageList();
     const library = env.findLibraryStorage(storages);
     expect(library).toBeDefined();
@@ -369,13 +369,13 @@ tplTest.concurrent(
 
     const mainResult = result.computeOutput("main", (a) => a?.getDataAsString());
 
-    expect(await mainResult.awaitStableValue()).eq("42");
+    expect(await mainResult.awaitStableValue(signal)).eq("42");
   },
 );
 
 tplTest.concurrent(
   "should run bash from the template, cat a file created by content and gets a content from stdout",
-  async ({ driverKit, helper, expect }) => {
+  async ({ driverKit, helper, expect, signal }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.run.cat_on_value",
@@ -385,53 +385,61 @@ tplTest.concurrent(
 
     const mainResult = result.computeOutput("main", (a) => a?.getDataAsString());
 
-    expect(await mainResult.awaitStableValue()).eq(
+    expect(await mainResult.awaitStableValue(signal)).eq(
       ">asd\nATGCTA\n>asdasd\nASD\n>asdasd\nD\n>asdasd\nAD\n",
     );
   },
 );
 
-tplTest.concurrent("should save file set by regex", async ({ driverKit, helper, expect }) => {
-  const result = await helper.renderTemplate(
-    false,
-    "exec.run.save_file_set",
-    ["p", "x", "all"],
-    (tx) => ({}),
-  );
+tplTest.concurrent(
+  "should save file set by regex",
+  async ({ driverKit, helper, expect, signal }) => {
+    const result = await helper.renderTemplate(
+      false,
+      "exec.run.save_file_set",
+      ["p", "x", "all"],
+      (tx) => ({}),
+    );
 
-  const p = await result.computeOutput("p", (p) => p?.listInputFields()).awaitStableValue();
-  const x = await result.computeOutput("x", (x) => x?.listInputFields()).awaitStableValue();
-  const all = await result.computeOutput("all", (all) => all?.listInputFields()).awaitStableValue();
+    const p = await result.computeOutput("p", (p) => p?.listInputFields()).awaitStableValue(signal);
+    const x = await result.computeOutput("x", (x) => x?.listInputFields()).awaitStableValue(signal);
+    const all = await result
+      .computeOutput("all", (all) => all?.listInputFields())
+      .awaitStableValue(signal);
 
-  expect(p?.sort()).toEqual(["p1", "p2", "p3", "p4"].sort());
-  expect(x?.sort()).toEqual(["x1", "x2"].sort());
-  // expect(all?.sort()).toContainAll(['p1', 'p2', 'p3', 'p4', 'x1', 'x2'].sort());
-});
+    expect(p?.sort()).toEqual(["p1", "p2", "p3", "p4"].sort());
+    expect(x?.sort()).toEqual(["x1", "x2"].sort());
+    // expect(all?.sort()).toContainAll(['p1', 'p2', 'p3', 'p4', 'x1', 'x2'].sort());
+  },
+);
 
-tplTest.concurrent("should run workdir processor", async ({ driverKit, helper, expect }) => {
-  const result = await helper.renderTemplate(
-    false,
-    "exec.run.with_wd_processor",
-    ["p"],
-    (tx) => ({}),
-  );
+tplTest.concurrent(
+  "should run workdir processor",
+  async ({ driverKit, helper, expect, signal }) => {
+    const result = await helper.renderTemplate(
+      false,
+      "exec.run.with_wd_processor",
+      ["p"],
+      (tx) => ({}),
+    );
 
-  const p = await result.computeOutput("p", (p) => p?.listInputFields()).awaitStableValue();
+    const p = await result.computeOutput("p", (p) => p?.listInputFields()).awaitStableValue(signal);
 
-  const data = await result
-    .computeOutput("p", (p) => p?.traverse("data")?.getDataAsString())
-    .awaitStableValue();
+    const data = await result
+      .computeOutput("p", (p) => p?.traverse("data")?.getDataAsString())
+      .awaitStableValue(signal);
 
-  // const file = await result
-  //   .computeOutput('p', (p) => driverKit.blobDriver.get p?.traverse('file')?.)
-  //   .awaitStableValue();
+    // const file = await result
+    //   .computeOutput('p', (p) => driverKit.blobDriver.get p?.traverse('file')?.)
+    //   .awaitStableValue(signal);
 
-  expect(data).eq("text1\n");
-});
+    expect(data).eq("text1\n");
+  },
+);
 
 tplTest.concurrent(
   "should run exec and eval all arguments as expressions",
-  async ({ helper, expect }) => {
+  async ({ helper, expect, signal }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.run.arg_with_var",
@@ -441,7 +449,7 @@ tplTest.concurrent(
 
     const out = await result
       .computeOutput("out", (out) => out?.getDataAsString())
-      .awaitStableValue();
+      .awaitStableValue(signal);
 
     expect(out).toBe("4{2}");
   },

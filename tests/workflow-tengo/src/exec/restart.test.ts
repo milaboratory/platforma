@@ -43,7 +43,7 @@ function workdirPath(location: string): string {
 }
 
 /** The first render: a command whose post-run working directory is returned, then deleted or kept. */
-async function firstRender(helper: Helper, deleteWorkdir: boolean | "file") {
+async function firstRender(helper: Helper, deleteWorkdir: boolean | "file", signal: AbortSignal) {
   const first = await helper.renderTemplate(
     true,
     "exec.fallback.run_v3",
@@ -59,7 +59,7 @@ async function firstRender(helper: Helper, deleteWorkdir: boolean | "file") {
       if (a === undefined || storage === undefined) return undefined;
       return { id: a.id, location: (JSON.parse(storage) as { Location: string }).Location };
     })
-    .awaitStableValue();
+    .awaitStableValue(signal);
   const dir = workdirPath(wd!.location);
   // the location comes from the backend: never delete outside the work storage
   expect(dir.startsWith(path.resolve(WORK_ROOT!) + path.sep)).toBe(true);
@@ -68,7 +68,7 @@ async function firstRender(helper: Helper, deleteWorkdir: boolean | "file") {
   // only a file the command wrote and the plan saves as a file, the directory kept: an Error
   // outcome, not a restart
   if (deleteWorkdir === "file") fs.rmSync(path.join(dir, "extra.txt"));
-  const outcome = await first.computeOutput("outcome", (a) => a?.id).awaitStableValue();
+  const outcome = await first.computeOutput("outcome", (a) => a?.id).awaitStableValue(signal);
   return { workdir: wd!.id, outcome: outcome! };
 }
 
@@ -109,6 +109,7 @@ async function secondRender(
   helper: Helper,
   first: Awaited<ReturnType<typeof firstRender>>,
   opts: SecondOptions,
+  signal: AbortSignal,
 ) {
   const result = await helper.renderTemplate(
     true,
@@ -130,28 +131,27 @@ async function secondRender(
   // an error here is the job's, reported on the whole result: the backend has WorkdirSave v3 then
   const v3 = await result
     .computeOutput("workdirSaveV3", (a) => a?.getDataAsJson<boolean>())
-    .awaitStableValue()
+    .awaitStableValue(signal)
     .catch(() => true);
   if (!v3) return undefined;
 
   const out = await result
     .computeOutput("out", (a) => a?.getDataAsString())
-    .awaitStableValue()
+    .awaitStableValue(signal)
     .catch((e: Error) => e);
   if (out instanceof Error) return { out };
 
   const attempts = await result
     .computeOutput("attempts", (a) => a?.getDataAsJson<Attempt[]>())
-    .awaitStableValue();
+    .awaitStableValue(signal);
   const processed = opts.withProcessor
     ? await result
         .computeOutput("processed", (a) => a?.traverse("out")?.getDataAsString())
-        .awaitStableValue()
+        .awaitStableValue(signal)
     : undefined;
   let collection: Collection | undefined;
   if (opts.withCollection) {
-    const deadline = Date.now() + 60_000;
-    while (Date.now() < deadline) {
+    while (!signal.aborted) {
       collection = await result.computeOutput("collection", (a) => readCollection(a)).getValue();
       if (collection?.streamHash) break;
       await new Promise((res) => setTimeout(res, 250));
@@ -164,10 +164,15 @@ const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
 tplTest.skipIf(WORK_ROOT === undefined)(
   "exec restart: a saved working directory is handed out, no restart",
-  async ({ helper, expect, skip }) => {
-    const r = await secondRender(helper, await firstRender(helper, false), {
-      infraAttemptLimit: 3,
-    });
+  async ({ helper, expect, skip, signal }) => {
+    const r = await secondRender(
+      helper,
+      await firstRender(helper, false, signal),
+      {
+        infraAttemptLimit: 3,
+      },
+      signal,
+    );
     if (r === undefined) return skip("no WorkdirSave v3 on the backend");
     expect(r.out).toBe("first\n");
     expect(r.attempts).toEqual([{ attempt: 0, plan: "root", result: "success", exitCode: 0 }]);
@@ -177,8 +182,13 @@ tplTest.skipIf(WORK_ROOT === undefined)(
 
 tplTest.skipIf(WORK_ROOT === undefined)(
   "exec restart: a lost working directory runs the same plan again",
-  async ({ helper, expect, skip }) => {
-    const r = await secondRender(helper, await firstRender(helper, true), { infraAttemptLimit: 3 });
+  async ({ helper, expect, skip, signal }) => {
+    const r = await secondRender(
+      helper,
+      await firstRender(helper, true, signal),
+      { infraAttemptLimit: 3 },
+      signal,
+    );
     if (r === undefined) return skip("no WorkdirSave v3 on the backend");
     expect(r.out).toBe("restarted\n");
     // the restart is the job's next attempt, numbered by the backend
@@ -195,11 +205,16 @@ tplTest.skipIf(WORK_ROOT === undefined)(
 // sibling outputs fail with it, decision D12), and nothing runs again.
 tplTest.skipIf(WORK_ROOT === undefined)(
   "exec restart: a saved file gone from a kept directory fails the job, no restart",
-  async ({ helper, expect, skip }) => {
-    const r = await secondRender(helper, await firstRender(helper, "file"), {
-      infraAttemptLimit: 3,
-      saveOutFile: true,
-    });
+  async ({ helper, expect, skip, signal }) => {
+    const r = await secondRender(
+      helper,
+      await firstRender(helper, "file", signal),
+      {
+        infraAttemptLimit: 3,
+        saveOutFile: true,
+      },
+      signal,
+    );
     if (r === undefined) return skip("no WorkdirSave v3 on the backend");
     expect(r.out).toBeInstanceOf(Error);
     expect((r.out as Error).message).toContain("extra.txt");
@@ -211,8 +226,13 @@ tplTest.skipIf(WORK_ROOT === undefined)(
 
 tplTest.skipIf(WORK_ROOT === undefined)(
   "exec restart: the infrastructure attempt limit ends the job with the error",
-  async ({ helper, expect, skip }) => {
-    const r = await secondRender(helper, await firstRender(helper, true), { infraAttemptLimit: 1 });
+  async ({ helper, expect, skip, signal }) => {
+    const r = await secondRender(
+      helper,
+      await firstRender(helper, true, signal),
+      { infraAttemptLimit: 1 },
+      signal,
+    );
     if (r === undefined) return skip("no WorkdirSave v3 on the backend");
     expect(r.out).toBeInstanceOf(Error);
     expect((r.out as Error).message).toContain(
@@ -229,11 +249,16 @@ tplTest.skipIf(WORK_ROOT === undefined)(
 // main save; the wd-retrier probes the directory instead of waiting for the main save forever.
 tplTest.skipIf(WORK_ROOT === undefined).for([{ lost: false }, { lost: true }])(
   "exec restart: with a workdir processor (lost: $lost)",
-  async ({ lost }, { helper, expect, skip }) => {
-    const r = await secondRender(helper, await firstRender(helper, lost), {
-      infraAttemptLimit: 3,
-      withProcessor: true,
-    });
+  async ({ lost }, { helper, expect, skip, signal }) => {
+    const r = await secondRender(
+      helper,
+      await firstRender(helper, lost, signal),
+      {
+        infraAttemptLimit: 3,
+        withProcessor: true,
+      },
+      signal,
+    );
     if (r === undefined) return skip("no WorkdirSave v3 on the backend");
     const text = lost ? "restarted\n" : "first\n";
     expect(r.out).toBe(text);
@@ -249,12 +274,17 @@ tplTest.skipIf(WORK_ROOT === undefined).for([{ lost: false }, { lost: true }])(
 // (spec §14.3), and the backend gives it the job's next attempt number.
 tplTest.skipIf(WORK_ROOT === undefined)(
   "exec restart: a fallback attempt is restarted under its own plan",
-  async ({ helper, expect, skip }) => {
-    const r = await secondRender(helper, await firstRender(helper, true), {
-      infraAttemptLimit: 3,
-      attempt: 1,
-      withCollection: true,
-    });
+  async ({ helper, expect, skip, signal }) => {
+    const r = await secondRender(
+      helper,
+      await firstRender(helper, true, signal),
+      {
+        infraAttemptLimit: 3,
+        attempt: 1,
+        withCollection: true,
+      },
+      signal,
+    );
     if (r === undefined) return skip("no WorkdirSave v3 on the backend");
     expect(r.out).toBe("restarted\n");
     expect(r.attempts).toEqual([
@@ -277,13 +307,18 @@ tplTest.skipIf(WORK_ROOT === undefined)(
 
 tplTest.skipIf(WORK_ROOT === undefined)(
   "exec restart: the infrastructure budget is per job, across attempts",
-  async ({ helper, expect, skip }) => {
-    const r = await secondRender(helper, await firstRender(helper, true), {
-      infraAttemptLimit: 2,
-      infraAttempts: 1,
-      attempt: 1,
-      restart: 1,
-    });
+  async ({ helper, expect, skip, signal }) => {
+    const r = await secondRender(
+      helper,
+      await firstRender(helper, true, signal),
+      {
+        infraAttemptLimit: 2,
+        infraAttempts: 1,
+        attempt: 1,
+        restart: 1,
+      },
+      signal,
+    );
     if (r === undefined) return skip("no WorkdirSave v3 on the backend");
     expect(r.out).toBeInstanceOf(Error);
     expect((r.out as Error).message).toContain("infrastructure attempt limit (2) reached");
@@ -297,7 +332,7 @@ tplTest.skipIf(WORK_ROOT === undefined)(
 // Review finding M2: a job starting on a collection that holds an earlier job's attempts.
 tplTest(
   "exec streams: attempt 0 of a job removes an earlier job's attempts from the collection",
-  async ({ helper, expect }) => {
+  async ({ helper, expect, signal }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.stale_collection",
@@ -307,11 +342,12 @@ tplTest(
       }),
     );
     expect(
-      await result.computeOutput("started", (a) => a?.getDataAsJson<boolean>()).awaitStableValue(),
+      await result
+        .computeOutput("started", (a) => a?.getDataAsJson<boolean>())
+        .awaitStableValue(signal),
     ).toBe(true);
-    const deadline = Date.now() + 30_000;
     let fields: string[] = [];
-    while (Date.now() < deadline) {
+    while (!signal.aborted) {
       fields =
         (await result.computeOutput("collection", (a) => a?.listDynamicFields()).getValue()) ?? [];
       if (!fields.includes("attempt1")) break;
@@ -320,7 +356,7 @@ tplTest(
     expect(fields.sort()).toEqual(["attempt0", "stream"]);
     const attempt0 = await result
       .computeOutput("collection", (a) => a?.traverse("attempt0")?.getDataAsString())
-      .awaitStableValue();
+      .awaitStableValue(signal);
     expect(attempt0).toBe(JSON.stringify("new manager"));
   },
 );

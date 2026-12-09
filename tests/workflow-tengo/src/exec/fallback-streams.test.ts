@@ -72,7 +72,7 @@ const withoutJobScript = (text: string) =>
 // seam): the streams behave the same.
 tplTest.for([{ forceSaveV1: false }, { forceSaveV1: true }])(
   "AC2.6/AC2.7 exec fallbacks: the stream follows the running attempt, each attempt ends on its own file (forceSaveV1: $forceSaveV1)",
-  async ({ forceSaveV1 }, { pl, helper, driverKit, expect }) => {
+  async ({ forceSaveV1 }, { pl, helper, driverKit, expect, signal }) => {
     const logsClient = createLogsClient(pl, new ConsoleLoggerAdapter());
 
     // the current driver: the composite handle of a collection, read as a viewer reads it
@@ -113,8 +113,7 @@ tplTest.for([{ forceSaveV1: false }, { forceSaveV1: true }])(
     const samples: Sample[] = [];
     const composites: string[] = [];
     const errComposites: string[] = [];
-    const deadline = Date.now() + 180_000;
-    while (Date.now() < deadline) {
+    while (!signal.aborted) {
       const s = await sample().catch((): Sample => ({ kind: "none" }));
       samples.push(s);
       const c = await composite("stdoutStream").catch(() => undefined);
@@ -145,7 +144,7 @@ tplTest.for([{ forceSaveV1: false }, { forceSaveV1: true }])(
 
     const attempts = await result
       .computeOutput("attempts", (a) => a?.getDataAsJson<Attempt[]>())
-      .awaitStableValue();
+      .awaitStableValue(signal);
     expect(attempts).toEqual([
       { attempt: 0, plan: "root", result: "fail", reason: "SoftwareError", exitCode: 2 },
       { attempt: 1, plan: "handler", result: "success", exitCode: 0 },
@@ -158,7 +157,7 @@ tplTest.for([{ forceSaveV1: false }, { forceSaveV1: true }])(
         fields: a?.listInputFields(),
         type: a?.traverse("stdout.txt")?.resourceType.name,
       }))
-      .awaitStableValue();
+      .awaitStableValue(signal);
     expect(logs?.fields).toEqual(["stdout.txt"]);
     expect(logs?.type).toMatch(/^Blob/);
     // a collection is never final: read it once, not until stable
@@ -171,11 +170,11 @@ tplTest.for([{ forceSaveV1: false }, { forceSaveV1: true }])(
     const expected = Array.from({ length: 10 }, (_, i) => `fallback-${i + 1}\n`).join("");
     const content = await result
       .computeOutput("stdoutContent", (a) => a?.getDataAsString())
-      .awaitStableValue();
+      .awaitStableValue(signal);
     expect(content).toBe(expected);
 
     let state = undefined as ReturnType<typeof streamState> | undefined;
-    while (Date.now() < deadline) {
+    while (!signal.aborted) {
       state = await result.computeOutput("stdoutStream", (a) => streamState(a)).getValue();
       if (state?.attempt0Stream.hash && state.attempt1Stream.hash && state.stream.hash) break;
       await sleep(250);
@@ -199,7 +198,7 @@ tplTest.for([{ forceSaveV1: false }, { forceSaveV1: true }])(
     });
     // after success, the same text from the attempts' files
     let final: { handle: string; text: string } | undefined;
-    while (Date.now() < deadline) {
+    while (!signal.aborted) {
       final = await composite("stdoutStream").catch(() => undefined);
       if (final?.handle.startsWith("log+ready://")) break;
       await sleep(250);
@@ -219,7 +218,7 @@ tplTest.for([{ forceSaveV1: false }, { forceSaveV1: true }])(
 
 tplTest(
   "AC3.3 exec fallbacks: without RunCommand v3, getAttempts() resolves and the stream is a bare manager",
-  async ({ helper, expect }) => {
+  async ({ helper, expect, signal }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.streams",
@@ -235,12 +234,12 @@ tplTest(
 
     const attempts = await result
       .computeOutput("attempts", (a) => a?.getDataAsJson<Attempt[]>())
-      .awaitStableValue();
+      .awaitStableValue(signal);
     expect(attempts).toEqual([{ attempt: 0, plan: "root", result: "success" }]);
 
     const content = await result
       .computeOutput("stdoutContent", (a) => a?.getDataAsString())
-      .awaitStableValue();
+      .awaitStableValue(signal);
     expect(content).toBe("root\n");
 
     const state = await result.computeOutput("stdoutStream", (a) => streamState(a)).getValue();
@@ -253,7 +252,7 @@ tplTest(
 // did; the composite handle still ends ready, not live forever
 tplTest(
   "exec fallbacks: an attempt that wrote nothing to a stream does not keep the log live",
-  async ({ helper, driverKit, expect }) => {
+  async ({ helper, driverKit, expect, signal }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.streams",
@@ -265,9 +264,8 @@ tplTest(
       }),
     );
     const delimiter = "--- attempt 0 (root) failed: SoftwareError, exit code 2 ---\n";
-    const deadline = Date.now() + 120_000;
     let last: { handle: string; text: string } | undefined;
-    while (Date.now() < deadline) {
+    while (!signal.aborted) {
       const handle = await result
         .computeOutput("errStream", (a, ctx) => {
           const entry = a?.persist();
@@ -292,7 +290,7 @@ tplTest(
 // ends on the last attempt's saved file instead of staying on its dead live stream
 tplTest(
   "exec fallbacks: a failed job's stream ends on the last attempt's file",
-  async ({ helper, driverKit, expect }) => {
+  async ({ helper, driverKit, expect, signal }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.stream_of_failed_job",
@@ -316,7 +314,7 @@ tplTest(
       );
     const attempts = await result
       .computeOutput("attempts", (a) => a?.getDataAsJson<Attempt[]>())
-      .awaitStableValue()
+      .awaitStableValue(signal)
       .catch((e: Error) => e);
     expect(attempts).toBeInstanceOf(Error);
     expect((attempts as Error).message).toContain("#1 handler fail SoftwareError (exit 3)");
@@ -329,9 +327,8 @@ tplTest(
       attempt0Stream: node(a?.traverse("attempt0", "stream")),
       attempt1Stream: node(a?.traverse("attempt1", "stream")),
     });
-    const deadline = Date.now() + 60_000;
     let state: ReturnType<typeof read> | undefined;
-    while (Date.now() < deadline) {
+    while (!signal.aborted) {
       state = await stdoutStream((a) => read(a)).getValue();
       if (state?.stream.hash && state.outcome1 !== undefined && state.attempt0Stream.hash) break;
       await sleep(250);
@@ -352,7 +349,7 @@ tplTest(
 
     // the current driver: the composite log of a failed job, read as a viewer reads it
     let composite: { handle: string; text: string } | string | undefined;
-    while (Date.now() < deadline) {
+    while (!signal.aborted) {
       composite = await stdoutStream((a, ctx) => {
         const entry = a?.persist();
         return entry === undefined ? undefined : driverKit.logDriver.getLogHandle(entry, ctx);
@@ -382,7 +379,7 @@ tplTest(
 // Review 2, m1: on RunCommand v2 getAttempts() follows the run: a failed run has no attempts
 tplTest(
   "AC3.3 exec fallbacks: without RunCommand v3, a failed run's getAttempts() is an error",
-  async ({ helper, expect }) => {
+  async ({ helper, expect, signal }) => {
     const result = await helper.renderTemplate(
       false,
       "exec.fallback.streams",
@@ -397,7 +394,7 @@ tplTest(
     );
     const attempts = await result
       .computeOutput("attempts", (a) => a?.getDataAsJson<Attempt[]>())
-      .awaitStableValue()
+      .awaitStableValue(signal)
       .catch((e: Error) => e);
     expect(attempts).toBeInstanceOf(Error);
     expect((attempts as Error).message).toContain("Exited with code 1.");
@@ -411,7 +408,7 @@ tplTest(
 // final content
 tplTest(
   "exec fallbacks: a failed attempt's unsaveable stream does not fail the fallback",
-  async ({ helper, driverKit, expect, skip }) => {
+  async ({ helper, driverKit, expect, skip, signal }) => {
     const capability = await helper.renderTemplate(
       false,
       "exec.fallback.capability",
@@ -420,7 +417,7 @@ tplTest(
     );
     const v3 = await capability
       .computeOutput("workdirSaveV3", (a) => a?.getDataAsJson<boolean>())
-      .awaitStableValue();
+      .awaitStableValue(signal);
     // without WorkdirSave v3 such a failure spreads to the job's outputs (decision D9)
     if (!v3) return skip("no WorkdirSave v3 on the backend");
 
@@ -436,20 +433,19 @@ tplTest(
     );
     const content = await result
       .computeOutput("stdoutContent", (a) => a?.getDataAsString())
-      .awaitStableValue();
+      .awaitStableValue(signal);
     expect(content).toBe("fallback-1\n");
     const attempts = await result
       .computeOutput("attempts", (a) => a?.getDataAsJson<Attempt[]>())
-      .awaitStableValue();
+      .awaitStableValue(signal);
     expect(attempts?.map((a) => a.plan)).toEqual(["root", "handler"]);
 
     // stderr: the root's could not be saved, the handler's is empty. The collection's `stream`
     // ends on the winner's file, not on a live tail; the composite log is the delimiter only, and
     // ready
-    const deadline = Date.now() + 60_000;
     let state: ReturnType<typeof streamState> | undefined;
     let composite: { handle: string; text: string } | undefined;
-    while (Date.now() < deadline) {
+    while (!signal.aborted) {
       state = await result.computeOutput("errStream", (a) => streamState(a)).getValue();
       const handle = await result
         .computeOutput("errStream", (a, ctx) => {

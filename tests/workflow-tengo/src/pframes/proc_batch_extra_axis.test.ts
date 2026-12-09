@@ -28,17 +28,22 @@ const xsvSettingsExtraAxis = {
 
 eTplTest.concurrent(
   "batch mode: Xsv output with an additional body-produced axis (no isolation)",
-  async ({ helper, expect, stHelper }) => {
-    const theResult = await runBatch(helper, stHelper, (tx) => ({
-      params: jsonParams(tx, {
-        bodyMode: "extraAxis",
-        primaryEntries: [{ spec: singleAxisSpec, dataInputName: "data1", header: "heavyChain" }],
-        primaryJoin: "full",
-        outputs: [{ type: "Xsv", name: "tsv", xsvType: "tsv", settings: xsvSettingsExtraAxis }],
-        batch: { size: 2, keyColumns: ["key"], format: "tsv", passContent: true },
+  async ({ helper, expect, stHelper, signal }) => {
+    const theResult = await runBatch(
+      helper,
+      stHelper,
+      (tx) => ({
+        params: jsonParams(tx, {
+          bodyMode: "extraAxis",
+          primaryEntries: [{ spec: singleAxisSpec, dataInputName: "data1", header: "heavyChain" }],
+          primaryJoin: "full",
+          outputs: [{ type: "Xsv", name: "tsv", xsvType: "tsv", settings: xsvSettingsExtraAxis }],
+          batch: { size: 2, keyColumns: ["key"], format: "tsv", passContent: true },
+        }),
+        data1: createJsonData(tx, 1, { '["k1"]': "EVQL", '["k2"]': "QVQL" }),
       }),
-      data1: createJsonData(tx, 1, { '["k1"]': "EVQL", '["k2"]': "QVQL" }),
-    }));
+      signal,
+    );
 
     expect(theResult.resourceType.name).toEqual("PFrame");
 
@@ -66,23 +71,28 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "batch mode: additional axis with isolation axis (super-partitioned)",
-  async ({ helper, expect, stHelper }) => {
+  async ({ helper, expect, stHelper, signal }) => {
     // 2 samples × 2 keys; output keyed [sampleId (isolation), key (batch), half (new)].
-    const theResult = await runBatch(helper, stHelper, (tx) => ({
-      params: jsonParams(tx, {
-        bodyMode: "extraAxis",
-        primaryEntries: [{ spec: twoAxisSpec, dataInputName: "data1", header: "heavyChain" }],
-        primaryJoin: "full",
-        outputs: [{ type: "Xsv", name: "tsv", xsvType: "tsv", settings: xsvSettingsExtraAxis }],
-        batch: { size: 2, keyColumns: ["key"], format: "tsv", passContent: true },
+    const theResult = await runBatch(
+      helper,
+      stHelper,
+      (tx) => ({
+        params: jsonParams(tx, {
+          bodyMode: "extraAxis",
+          primaryEntries: [{ spec: twoAxisSpec, dataInputName: "data1", header: "heavyChain" }],
+          primaryJoin: "full",
+          outputs: [{ type: "Xsv", name: "tsv", xsvType: "tsv", settings: xsvSettingsExtraAxis }],
+          batch: { size: 2, keyColumns: ["key"], format: "tsv", passContent: true },
+        }),
+        data1: createJsonData(tx, 2, {
+          '["A","k1"]': "EVQL",
+          '["A","k2"]': "QVQL",
+          '["B","k1"]': "DIQM",
+          '["B","k2"]': "EIVL",
+        }),
       }),
-      data1: createJsonData(tx, 2, {
-        '["A","k1"]': "EVQL",
-        '["A","k2"]': "QVQL",
-        '["B","k1"]': "DIQM",
-        '["B","k2"]': "EIVL",
-      }),
-    }));
+      signal,
+    );
 
     expect(theResult.resourceType.name).toEqual("PFrame");
 
@@ -115,7 +125,7 @@ const xsvSettingsAxisCollision = {
 
 eTplTest.concurrent(
   "batch mode: additional axis colliding with a value column is rejected",
-  async ({ helper, expect, stHelper }) => {
+  async ({ helper, expect, stHelper, signal }) => {
     await expectPanic(
       helper,
       stHelper,
@@ -133,6 +143,7 @@ eTplTest.concurrent(
         data1: createJsonData(tx, 1, { '["k1"]': "EVQL", '["k2"]': "QVQL" }),
       }),
       /additional axis column .* collides with/,
+      signal,
     );
   },
 );
@@ -152,18 +163,23 @@ const xsvSettingsTagAxis = {
 
 eTplTest.concurrent(
   "batch mode: additional axis via passContent=false (pt-slicing path)",
-  async ({ helper, expect, stHelper }) => {
+  async ({ helper, expect, stHelper, signal }) => {
     // 3 records, batch size 2 → 2 batches, so the per-scope concat path is hit.
-    const theResult = await runBatch(helper, stHelper, (tx) => ({
-      params: jsonParams(tx, {
-        bodyMode: "extraAxisBlob",
-        primaryEntries: [{ spec: singleAxisSpec, dataInputName: "data1", header: "heavyChain" }],
-        primaryJoin: "full",
-        outputs: [{ type: "Xsv", name: "tsv", xsvType: "tsv", settings: xsvSettingsTagAxis }],
-        batch: { size: 2, keyColumns: ["key"], format: "tsv", passContent: false },
+    const theResult = await runBatch(
+      helper,
+      stHelper,
+      (tx) => ({
+        params: jsonParams(tx, {
+          bodyMode: "extraAxisBlob",
+          primaryEntries: [{ spec: singleAxisSpec, dataInputName: "data1", header: "heavyChain" }],
+          primaryJoin: "full",
+          outputs: [{ type: "Xsv", name: "tsv", xsvType: "tsv", settings: xsvSettingsTagAxis }],
+          batch: { size: 2, keyColumns: ["key"], format: "tsv", passContent: false },
+        }),
+        data1: createJsonData(tx, 1, { '["k1"]': "EVQL", '["k2"]': "QVQL", '["k3"]': "DIQM" }),
       }),
-      data1: createJsonData(tx, 1, { '["k1"]': "EVQL", '["k2"]': "QVQL", '["k3"]': "DIQM" }),
-    }));
+      signal,
+    );
 
     expect(theResult.resourceType.name).toEqual("PFrame");
 

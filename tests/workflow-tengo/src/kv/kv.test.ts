@@ -1,7 +1,7 @@
 import { resourceType } from "@milaboratories/pl-middle-layer";
 import { tplTest } from "@platforma-sdk/test";
 
-tplTest.concurrent("test reading kv existing", async ({ helper, expect }) => {
+tplTest.concurrent("test reading kv existing", async ({ helper, expect, signal }) => {
   const result = await helper.renderTemplate(true, "kv.kv", ["output1"], (tx) => {
     const eph = tx.createEphemeral(resourceType("TestEph", "1"));
     tx.setKValue(eph, "a", "Truman Show");
@@ -11,10 +11,10 @@ tplTest.concurrent("test reading kv existing", async ({ helper, expect }) => {
     };
   });
   const mainResult = result.computeOutput("output1", (a) => a?.getDataAsJson());
-  expect(await mainResult.awaitStableValue()).eq("Truman Show");
+  expect(await mainResult.awaitStableValue(signal)).eq("Truman Show");
 });
 
-tplTest.concurrent("test reading kv absent", async ({ helper, expect }) => {
+tplTest.concurrent("test reading kv absent", async ({ helper, expect, signal }) => {
   const result = await helper.renderTemplate(true, "kv.kv", ["output1"], (tx) => {
     const eph = tx.createEphemeral(resourceType("TestEph", "1"));
     tx.lockInputs(eph);
@@ -23,10 +23,10 @@ tplTest.concurrent("test reading kv absent", async ({ helper, expect }) => {
     };
   });
   const mainResult = result.computeOutput("output1", (a) => a?.getDataAsJson());
-  expect(await mainResult.awaitStableValue()).eq("undefined");
+  expect(await mainResult.awaitStableValue(signal)).eq("undefined");
 });
 
-tplTest.concurrent("test reading kv absent", async ({ helper, expect }) => {
+tplTest.concurrent("test reading kv absent", async ({ helper, expect, signal }) => {
   const result = await helper.renderTemplate(true, "kv.kv", ["output1"], (tx) => {
     const eph = tx.createEphemeral(resourceType("TestEph", "1"));
     tx.lockInputs(eph);
@@ -35,10 +35,10 @@ tplTest.concurrent("test reading kv absent", async ({ helper, expect }) => {
     };
   });
   const mainResult = result.computeOutput("output1", (a) => a?.getDataAsJson());
-  expect(await mainResult.awaitStableValue()).eq("undefined");
+  expect(await mainResult.awaitStableValue(signal)).eq("undefined");
 });
 
-tplTest.concurrent("test writing kv", async ({ helper, expect }) => {
+tplTest.concurrent("test writing kv", async ({ helper, expect, signal }) => {
   const result = await helper.renderTemplate(true, "kv.kv", ["output2"], (tx) => {
     const eph = tx.createEphemeral(resourceType("TestEph", "1"));
     tx.lockInputs(eph);
@@ -47,5 +47,5 @@ tplTest.concurrent("test writing kv", async ({ helper, expect }) => {
     };
   });
   const mainResult = result.computeOutput("output2", (b) => b?.getKeyValueAsString("b"));
-  expect(await mainResult.awaitStableValue()).eq("The Value");
+  expect(await mainResult.awaitStableValue(signal)).eq("The Value");
 });

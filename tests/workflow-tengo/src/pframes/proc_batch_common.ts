@@ -92,10 +92,11 @@ export async function runBatch(
   helper: TplTestHelpers,
   stHelper: SimpleTreeHelper,
   build: RenderInputs,
+  signal: AbortSignal,
 ): Promise<SimpleNodeResource> {
   const rendered = await helper.renderTemplate(true, "pframes.proc_batch", ["result"], build);
   const tree = stHelper.tree(rendered.resultEntry);
-  const finalResult = await awaitStableState(tree, TIMEOUT);
+  const finalResult = await awaitStableState(tree, signal);
   assertResource(finalResult);
   const theResult = finalResult.inputs["result"];
   assertResource(theResult);
@@ -117,8 +118,9 @@ export async function expectPanic(
   expect: ExpectStatic,
   build: RenderInputs,
   pattern: RegExp,
+  signal: AbortSignal,
 ) {
   const rendered = await helper.renderTemplate(true, "pframes.proc_batch", ["result"], build);
   const tree = stHelper.tree(rendered.resultEntry);
-  await expect(awaitStableState(tree, TIMEOUT)).rejects.toThrow(pattern);
+  await expect(awaitStableState(tree, signal)).rejects.toThrow(pattern);
 }

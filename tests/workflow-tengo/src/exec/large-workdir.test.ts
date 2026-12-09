@@ -24,7 +24,7 @@ import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
  */
 tplTest.concurrent(
   "run-in-workdir-with-10k-files",
-  async ({ helper, expect }) => {
+  async ({ helper, expect, signal }) => {
     const helloText = `Hello from a workdir with 10000 files (${Math.random()})`;
 
     const result = await helper.renderTemplate(false, "exec.run.large_workdir", ["main"], (tx) => ({
@@ -32,7 +32,7 @@ tplTest.concurrent(
     }));
     const mainResult = result.computeOutput("main", (a) => a?.getDataAsString());
 
-    expect(await mainResult.awaitStableValue()).eq(helloText + "\n");
+    expect(await mainResult.awaitStableValue(signal)).eq(helloText + "\n");
   },
   // Building 10000 workdir entries means 10000 value resources plus the map
   // that holds them, all in one transaction. That is slow on the backend, so

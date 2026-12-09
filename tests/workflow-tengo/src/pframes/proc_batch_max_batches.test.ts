@@ -56,26 +56,31 @@ function batchesFrom(tags: Record<string, unknown>): Map<string, string[]> {
 
 eTplTest.concurrent(
   "batch mode: maxBatches caps batch count on partitioned input (passContent=false)",
-  async ({ helper, expect, stHelper }) => {
+  async ({ helper, expect, stHelper, signal }) => {
     // The sequence-embeddings configuration: format="tsv", passContent=false.
     // Before the fix this produced 12 batches of 1 — the cap was computed
     // against a partition count of 1, so it never engaged.
-    const theResult = await runBatch(helper, stHelper, (tx) => ({
-      params: jsonParams(tx, {
-        bodyMode: "batchTagBlobTsv",
-        partitionedTsv: PARTITIONED_TSV,
-        primaryEntries: [{ spec: singleAxisSpec, dataInputName: "unused", header: "heavyChain" }],
-        primaryJoin: "full",
-        outputs: [{ type: "Xsv", name: "tsv", xsvType: "tsv", settings: xsvSettingsBatchTag }],
-        batch: {
-          size: 1,
-          keyColumns: ["key"],
-          format: "tsv",
-          passContent: false,
-          maxBatches: 3,
-        },
+    const theResult = await runBatch(
+      helper,
+      stHelper,
+      (tx) => ({
+        params: jsonParams(tx, {
+          bodyMode: "batchTagBlobTsv",
+          partitionedTsv: PARTITIONED_TSV,
+          primaryEntries: [{ spec: singleAxisSpec, dataInputName: "unused", header: "heavyChain" }],
+          primaryJoin: "full",
+          outputs: [{ type: "Xsv", name: "tsv", xsvType: "tsv", settings: xsvSettingsBatchTag }],
+          batch: {
+            size: 1,
+            keyColumns: ["key"],
+            format: "tsv",
+            passContent: false,
+            maxBatches: 3,
+          },
+        }),
       }),
-    }));
+      signal,
+    );
 
     const tags = readJsonPartition(theResult.inputs["tsv.batchTag.data"]);
     expect(Object.keys(tags)).toHaveLength(12);
@@ -88,28 +93,33 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "batch mode: maxBatches caps batch count on partitioned input (passContent=true)",
-  async ({ helper, expect, stHelper }) => {
+  async ({ helper, expect, stHelper, signal }) => {
     // The passContent=true path never recomputed batchCount at all, so it took
     // the undercounted value straight from the orchestrator: 1 batch of 1 row,
     // with the remaining 11 rows silently dropped (the slice loop clamps
     // endLine but never extends batchCount). Asserting all 12 keys survive is
     // the data-loss regression guard; the batch grouping is the cap check.
-    const theResult = await runBatch(helper, stHelper, (tx) => ({
-      params: jsonParams(tx, {
-        bodyMode: "batchTag",
-        partitionedTsv: PARTITIONED_TSV,
-        primaryEntries: [{ spec: singleAxisSpec, dataInputName: "unused", header: "heavyChain" }],
-        primaryJoin: "full",
-        outputs: [{ type: "Xsv", name: "tsv", xsvType: "tsv", settings: xsvSettingsBatchTag }],
-        batch: {
-          size: 1,
-          keyColumns: ["key"],
-          format: "tsv",
-          passContent: true,
-          maxBatches: 3,
-        },
+    const theResult = await runBatch(
+      helper,
+      stHelper,
+      (tx) => ({
+        params: jsonParams(tx, {
+          bodyMode: "batchTag",
+          partitionedTsv: PARTITIONED_TSV,
+          primaryEntries: [{ spec: singleAxisSpec, dataInputName: "unused", header: "heavyChain" }],
+          primaryJoin: "full",
+          outputs: [{ type: "Xsv", name: "tsv", xsvType: "tsv", settings: xsvSettingsBatchTag }],
+          batch: {
+            size: 1,
+            keyColumns: ["key"],
+            format: "tsv",
+            passContent: true,
+            maxBatches: 3,
+          },
+        }),
       }),
-    }));
+      signal,
+    );
 
     const tags = readJsonPartition(theResult.inputs["tsv.batchTag.data"]);
     expect(Object.keys(tags)).toHaveLength(12);

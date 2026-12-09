@@ -56,7 +56,7 @@ const inputSpec: PUniversalColumnSpec = {
 
 eTplTest.concurrent(
   "should correctly execute pframes.processColumn without aggregation",
-  async ({ helper, expect, stHelper }) => {
+  async ({ helper, expect, stHelper, signal }) => {
     const result = await helper.renderTemplate(true, "pframes.proc_1", ["result"], (tx) => {
       const tsvContent1 = tx.createValue(Pl.JsonObject, JSON.stringify("a\tb\n1\t2\n2\t1\n"));
       const tsvContent2 = tx.createValue(Pl.JsonObject, JSON.stringify("a\tb\n3\t2\n1\t3\n"));
@@ -84,7 +84,7 @@ eTplTest.concurrent(
       };
     });
     const r = stHelper.tree(result.resultEntry);
-    const finalResult = await awaitStableState(r, TIMEOUT);
+    const finalResult = await awaitStableState(r, signal);
     // console.dir(finalResult, { depth: null });
     assertResource(finalResult);
     const theResult = finalResult.inputs["result"];
@@ -112,7 +112,7 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "should correctly execute pframes.processColumn with aggregation 1",
-  async ({ helper, expect, stHelper }) => {
+  async ({ helper, expect, stHelper, signal }) => {
     const result = await helper.renderTemplate(true, "pframes.proc_1", ["result"], (tx) => {
       const tsvContent1 = tx.createValue(Pl.JsonObject, JSON.stringify("a\tb\n1\t2\n2\t1\n"));
       const tsvContent2 = tx.createValue(Pl.JsonObject, JSON.stringify("a\tb\n3\t2\n1\t3\n"));
@@ -141,7 +141,7 @@ eTplTest.concurrent(
       };
     });
     const r = stHelper.tree(result.resultEntry);
-    const finalResult = await awaitStableState(r, TIMEOUT);
+    const finalResult = await awaitStableState(r, signal);
     // console.dir(finalResult, { depth: null });
     assertResource(finalResult);
     const theResult = finalResult.inputs["result"];
@@ -169,7 +169,7 @@ eTplTest.concurrent(
 
 eTplTest.concurrent(
   "should correctly execute pframes.processColumn with aggregation 2",
-  async ({ helper, expect, stHelper }) => {
+  async ({ helper, expect, stHelper, signal }) => {
     const result = await helper.renderTemplate(true, "pframes.proc_1", ["result"], (tx) => {
       const tsvContent1 = tx.createValue(Pl.JsonObject, JSON.stringify("a\tb\n1\t2\n2\t1\n"));
       const tsvContent2 = tx.createValue(Pl.JsonObject, JSON.stringify("a\tb\n3\t2\n1\t3\n"));
@@ -198,7 +198,7 @@ eTplTest.concurrent(
       };
     });
     const r = stHelper.tree(result.resultEntry);
-    const finalResult = await awaitStableState(r, TIMEOUT);
+    const finalResult = await awaitStableState(r, signal);
     // console.dir(finalResult, { depth: null });
     assertResource(finalResult);
     const theResult = finalResult.inputs["result"];

@@ -10,12 +10,12 @@ import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
  */
 tplTest.concurrent(
   "exec.builder.mkDir creates real nested directories (MILAB-6460)",
-  async ({ helper, expect }) => {
+  async ({ helper, expect, signal }) => {
     const result = await helper.renderTemplate(false, "exec.workdir.mkdir", ["dirs"], () => ({}));
 
     const listing = await result
       .computeOutput("dirs", (a) => a?.getDataAsString())
-      .awaitStableValue();
+      .awaitStableValue(signal);
 
     expect(listing).toBeTypeOf("string");
 

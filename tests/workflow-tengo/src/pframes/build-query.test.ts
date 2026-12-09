@@ -130,23 +130,28 @@ const FIXTURES: Fixture[] = [
 ];
 
 for (const fixture of FIXTURES) {
-  eTplTest.concurrent(`buildQuery: ${fixture.name}`, async ({ helper, expect, stHelper }) => {
-    const result = await helper.renderTemplate(true, "pframes.build-query", ["result"], (tx) => ({
-      params: tx.createValue(Pl.JsonObject, JSON.stringify(fixture.input)),
-    }));
+  eTplTest.concurrent(
+    `buildQuery: ${fixture.name}`,
+    async ({ helper, expect, stHelper, signal }) => {
+      const result = await helper.renderTemplate(true, "pframes.build-query", ["result"], (tx) => ({
+        params: tx.createValue(Pl.JsonObject, JSON.stringify(fixture.input)),
+      }));
 
-    const r = stHelper.tree(result.resultEntry);
-    const finalResult = await awaitStableState(r, TIMEOUT);
-    assertResource(finalResult);
+      const r = stHelper.tree(result.resultEntry);
+      const finalResult = await awaitStableState(r, signal);
+      assertResource(finalResult);
 
-    const tengoNode = finalResult.inputs["result"];
-    assertJson(tengoNode);
-    const tengoOutput = tengoNode.content;
+      const tengoNode = finalResult.inputs["result"];
+      assertJson(tengoNode);
+      const tengoOutput = tengoNode.content;
 
-    await using driver = new SpecDriver();
-    const wasmOutput = driver.buildQuery(fixture.input);
+      await using driver = new SpecDriver();
+      const wasmOutput = driver.buildQuery(fixture.input);
 
-    // JSON round-trip strips field-order quirks before comparison.
-    expect(JSON.parse(JSON.stringify(tengoOutput))).toEqual(JSON.parse(JSON.stringify(wasmOutput)));
-  });
+      // JSON round-trip strips field-order quirks before comparison.
+      expect(JSON.parse(JSON.stringify(tengoOutput))).toEqual(
+        JSON.parse(JSON.stringify(wasmOutput)),
+      );
+    },
+  );
 }
