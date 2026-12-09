@@ -6,9 +6,11 @@
 //                          .cpuFloor(), .cpuIntercept(), .cpuSlope() and .cpuCeiling() change it
 //     POLARS_MAX_THREADS = between(system.cpu, 2, 8)
 //
-// Defaults: intercept 4 GiB, slope 10, floor 4 GiB. .memIntercept(), .memSlope() and
-// .memFloor() replace them. The intercept is at least RAM_INTERCEPT_MIN_GIB. The slope is an
-// integer, at least RAM_SLOPE_MIN. Slope 0 gives a flat request of max(intercept, floor).
+// Defaults: intercept 2 GiB, slope 7, floor 2 GiB where the step retries after an OOM
+// (exec.builder().oomRetry(): 2x, then 4x); intercept 4 GiB, slope 10, floor 4 GiB where it
+// cannot (see ramFormula). .memIntercept(), .memSlope() and .memFloor() replace them. A given
+// intercept is at least RAM_INTERCEPT_MIN_GIB. The slope is an integer, at least
+// RAM_SLOPE_MIN. Slope 0 gives a flat request of max(intercept, floor).
 //
 // Measured need per GiB of input, per plan shape, at 8 Polars threads. The plans come from
 // the MiXCR blocks. The plans of other blocks can need more or less.
@@ -24,8 +26,9 @@
 // count.
 //
 // The measurements use uncompressed TSV bytes. f.size() gives stored blob bytes, which
-// for a parquet input are fewer than the bytes the plan decodes. RAM_SLOPE is 10, not 5,
-// to cover that difference.
+// for a parquet input are fewer than the bytes the plan decodes. RAM_SLOPE_NO_RETRY is 10, not
+// 5, to cover that difference. RAM_SLOPE is 7, about 1.4x the steepest shape (whole numbers
+// only); a well-compressed input that needs more finishes on a retry (2x, then 4x).
 //
 // The RAM request has no upper limit. The backend clamps a request that is larger than a
 // node can give.
@@ -62,11 +65,15 @@ f := import(":exec.formula")
 ll := import(":ll")
 units := import(":units")
 
-RAM_INTERCEPT_GIB := 4
-RAM_INTERCEPT_MIN_GIB := 4
-RAM_SLOPE := 10
+RAM_INTERCEPT_GIB := 2
+RAM_INTERCEPT_MIN_GIB := 2
+RAM_SLOPE := 7
 RAM_SLOPE_MIN := 0
-RAM_FLOOR_GIB := 4
+RAM_FLOOR_GIB := 2
+// Defaults where the step cannot retry after an OOM.
+RAM_INTERCEPT_NO_RETRY_GIB := 4
+RAM_SLOPE_NO_RETRY := 10
+RAM_FLOOR_NO_RETRY_GIB := 4
 
 SCRATCH_PER_READ_FRAME := 16
 SCRATCH_SORT := 16
@@ -144,26 +151,35 @@ assertRamFloor := func(floor) {
 }
 
 /**
- * The default RAM formula: max(intercept + slope * size, floor).
+ * The auto-sized RAM formula: max(intercept + slope * size, floor).
  *
- * @param opts: map - each key is optional, and undefined gives the default:
- *          floor: int - bytes, from .memFloor(). Default RAM_FLOOR_GIB.
- *          slope: int - GiB of RAM per GiB of input, from .memSlope(). Default RAM_SLOPE.
- *          intercept: int - bytes, from .memIntercept(). Default RAM_INTERCEPT_GIB.
+ * A step that retries after an OOM (exec.builder().oomRetry()) starts from the lower defaults;
+ * one that cannot retry keeps the *_NO_RETRY ones, because nothing catches a request that is
+ * too small.
+ *
+ * @param opts: map - each key but canRetry is optional, and undefined gives the default:
+ *          floor: int - bytes, from .memFloor()
+ *          slope: int - GiB of RAM per GiB of input, from .memSlope()
+ *          intercept: int - bytes, from .memIntercept()
+ *          canRetry: bool - the step retries after an OOM
  * @return formula
  */
 ramFormula := func(opts) {
 	ll.assert(is_map(opts), "pt.sizing.ramFormula: expected an options map, got %v", opts)
+	ll.assert(is_bool(opts.canRetry), "pt.sizing.ramFormula: canRetry must be a bool, got %v", opts.canRetry)
 
-	floor := is_undefined(opts.floor) ? RAM_FLOOR_GIB * units.GiB : opts.floor
-	slope := is_undefined(opts.slope) ? RAM_SLOPE : opts.slope
-	intercept := is_undefined(opts.intercept) ? RAM_INTERCEPT_GIB * units.GiB : opts.intercept
+	floor := (opts.canRetry ? RAM_FLOOR_GIB : RAM_FLOOR_NO_RETRY_GIB) * units.GiB
+	intercept := (opts.canRetry ? RAM_INTERCEPT_GIB : RAM_INTERCEPT_NO_RETRY_GIB) * units.GiB
+	slope := opts.canRetry ? RAM_SLOPE : RAM_SLOPE_NO_RETRY
+	floor = is_undefined(opts.floor) ? floor : opts.floor
+	slope = is_undefined(opts.slope) ? slope : opts.slope
+	intercept = is_undefined(opts.intercept) ? intercept : opts.intercept
 	assertRamFloor(floor)
 	assertRamSlope(slope)
 	assertRamIntercept(intercept)
 
-	// The formula never asks for less than max(intercept, floor). The static fallback must
-	// not ask for less either.
+	// The formula never asks for less than max(intercept, floor). The static fallback must not
+	// ask for less either.
 	fallback := intercept > floor ? intercept : floor
 
 	return f.size({ default: 0 }).times(slope).plus(f.const(intercept)).
@@ -330,6 +346,9 @@ export {
 	RAM_SLOPE:         RAM_SLOPE,
 	RAM_SLOPE_MIN:     RAM_SLOPE_MIN,
 	RAM_FLOOR_GIB:     RAM_FLOOR_GIB,
+	RAM_INTERCEPT_NO_RETRY_GIB: RAM_INTERCEPT_NO_RETRY_GIB,
+	RAM_FLOOR_NO_RETRY_GIB:     RAM_FLOOR_NO_RETRY_GIB,
+	RAM_SLOPE_NO_RETRY:         RAM_SLOPE_NO_RETRY,
 	CPU_MIN:           CPU_MIN,
 	CPU_MAX:           CPU_MAX,
 	SCRATCH_PER_READ_FRAME:  SCRATCH_PER_READ_FRAME,

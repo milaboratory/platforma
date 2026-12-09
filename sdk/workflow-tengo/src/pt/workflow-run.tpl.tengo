@@ -1,6 +1,7 @@
 assets := import(":assets")
 exec := import(":exec")
 ll := import(":ll")
+limits := import(":exec.limits")
 util := import(":pt.util")
 sizing := import(":pt.sizing")
 pframesUtil := import(":pframes.util")
@@ -68,9 +69,13 @@ self.body(func(inputs) {
     // The total input volume sets the cpu, mem and scratchFreeSpace requests. An explicit
     // request from the block always wins. :pt.sizing holds the formulas, the measured
     // slopes and the thread limit.
+    // An auto-sized step retries after an OOM where the backend and the queue support it
+    // (exec.builder().oomRetry(): 2x, then 4x), and then starts from a lower request. An
+    // explicit .mem() runs once, as given.
+    oomRetry := is_undefined(mem) && limits.oomFallbacksSupported(queue)
     ramReq := mem
     if is_undefined(ramReq) {
-        ramReq = sizing.ramFormula({ floor: memFloor, slope: memSlope, intercept: memIntercept })
+        ramReq = sizing.ramFormula({ floor: memFloor, slope: memSlope, intercept: memIntercept, canRetry: oomRetry })
     }
     cpuReq := cpu
     if is_undefined(cpuReq) {
@@ -127,6 +132,10 @@ self.body(func(inputs) {
     if len(outFrames) > 0 {
         ptImportFrameTpl := assets.importTemplate(":pt.import-dir")
         ptCmd.processWorkdir(workdirProcessorName, ptImportFrameTpl, outFrames)
+    }
+
+    if oomRetry {
+        ptCmd.oomRetry()
     }
 
     ptRun := ptCmd.run()
