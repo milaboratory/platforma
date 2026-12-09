@@ -194,6 +194,9 @@ _newState := func() {
 
 		// fallbacks(): reason -> [{ attrs, name, builder }], see :exec.fallback
 		fallbacks: undefined,
+		// oomRetry(): OOM retries left, and the number of this retry (0: the root)
+		oomRetries: 0,
+		oomRetryNo: 0,
 
 		// test seams: render as on a backend without RunCommand v3 (_forceRunCommandV2()), or
 		// without WorkdirSave v3 (_forceWorkdirSaveV1()); plan as on a backend that does or does
@@ -1969,6 +1972,24 @@ _makeBuilder := func(st) {
 		},
 
 		/**
+		 * Retries an OOM with twice the RAM, then twice that again, up to `retries` times
+		 * (default 2): OOM fallbacks "oomRetry1", "oomRetry2", ... made at run() from this builder
+		 * as it then stands. A RAM formula doubles as a formula, its static fallback with it. The
+		 * other fallbacks stay on every retry; OOM ones cannot be combined with it. Where the
+		 * backend reports no OOM, or the queue has no RunCommand v3, the last retry runs in place
+		 * of the root, as for any OOM fallback (see fallbacks()).
+		 *
+		 * @param retries: int - optional, at least 1
+		 * @return builder
+		 */
+		oomRetry: func(...retries) {
+			n := len(retries) > 0 ? retries[0] : 2
+			ll.assert(is_int(n) && n >= 1, "exec.builder.oomRetry: retries must be an int of at least 1, got %v", n)
+			st.oomRetries = n
+			return self
+		},
+
+		/**
 		 * Checks the fallback tree: no handler is its own ancestor, and every handler, at any
 		 * depth, saves the same files, file contents, file sets and file set contents, streams
 		 * the same files and runs the same workdir processors as this builder. Panics listing
@@ -2035,18 +2056,19 @@ _makeBuilder := func(st) {
 		_plan: func() {
 			planned := self._planWithoutFallbacks(false)
 			p := planned.st
+			fbs := self._fallbackEntries()
 
-			if is_undefined(p.fallbacks) {
+			if is_undefined(fbs) {
 				return planned
 			}
 			if p.forceRunCommandV2 || is_undefined(limits.getRunCommandV3Type(p.queue)) {
 				return self._planWithoutRunCommandV3(planned)
 			}
 			oomReported := is_undefined(p.oomFailReason) ? feats.oomFailReason : p.oomFailReason
-			if !is_undefined(p.fallbacks.OOM) && !oomReported {
+			if !is_undefined(fbs.OOM) && !oomReported {
 				return self._planWithoutOomFailReason()
 			}
-			return _withFallbacks(planned, p.fallbacks)
+			return _withFallbacks(planned, fbs)
 		},
 
 		/**
@@ -2077,7 +2099,7 @@ _makeBuilder := func(st) {
 					}
 				}
 			}
-			for reason, entries in st.fallbacks {
+			for reason, entries in self._fallbackEntries() {
 				if reason == "OOM" || !is_undefined(handlers[reason]) {
 					continue
 				}
@@ -2213,8 +2235,24 @@ _makeBuilder := func(st) {
 			return !st.forceRunCommandV2 && !is_undefined(limits.getRunCommandV3Type(st.queue))
 		},
 
+		// the fallbacks of fallbacks(), with the OOM retry of oomRetry()
 		_fallbackEntries: func() {
-			return st.fallbacks
+			if st.oomRetries == 0 {
+				return st.fallbacks
+			}
+			ll.assert(is_undefined(st.fallbacks) || is_undefined(st.fallbacks.OOM),
+				"exec.builder: oomRetry() cannot be combined with OOM fallbacks")
+			r := _cloneState(st)
+			_lastBuilderId += 1
+			r.id = _lastBuilderId
+			r.oomRetries -= 1
+			r.oomRetryNo += 1
+			for k in ["ramRequest", "memFormulaFallback", "memFormulaAst"] {
+				if !is_undefined(r[k]) { r[k] = fallback.doubled(r[k]) }
+			}
+			entries := is_undefined(st.fallbacks) ? {} : maps.clone(st.fallbacks)
+			entries.OOM = [{ attrs: {}, name: "oomRetry" + string(r.oomRetryNo), builder: _makeBuilder(r) }]
+			return entries
 		},
 
 		_outputShape: func() {

@@ -239,3 +239,63 @@ Test_biggestOomPlan := func() {
 	// with no request known, the last plan
 	test.isEqual("b", fallback.biggestOomPlan([{ key: "a" }, { key: "b" }]))
 }
+
+Test_oomRetry_offByDefault := func() {
+	test.isTrue(is_undefined(_shell("x")._fallbackEntries()), "no fallbacks without .oomRetry()")
+}
+
+// .oomRetry() adds an OOM chain of copies with twice the RAM of the step before: ×2, ×4.
+Test_oomRetry_doublesStaticRam := func() {
+	root := _shell("x").mem("8GiB").oomRetry()
+
+	r1 := root._fallbackEntries().OOM
+	test.isEqual(1, len(r1))
+	test.isEqual("oomRetry1", fallback.planKey("OOM", 0, r1[0]))
+	test.isEqual(string(16 * 1073741824) + "b", r1[0].builder._ramRequest())
+
+	r2 := r1[0].builder._fallbackEntries().OOM
+	test.isEqual("oomRetry2", fallback.planKey("OOM", 0, r2[0]))
+	test.isEqual(string(32 * 1073741824) + "b", r2[0].builder._ramRequest())
+
+	test.isTrue(is_undefined(r2[0].builder._fallbackEntries()), "two retries by default")
+
+	// without oomFailReason or RunCommand v3 the biggest retry runs as the root
+	test.isEqual("oomRetry2", root._biggestOomFallback().plan)
+	test.isEqual([], root._verifyErrors())
+}
+
+Test_oomRetry_count := func() {
+	r1 := _shell("x").mem(1073741824).oomRetry(1)._fallbackEntries().OOM
+	test.isEqual(string(2 * 1073741824) + "b", r1[0].builder._ramRequest())
+	test.isTrue(is_undefined(r1[0].builder._fallbackEntries()), "one retry")
+}
+
+// The handlers of other reasons stay on every retry.
+Test_oomRetry_keepsOtherReasons := func() {
+	reindex := _shell("reindex")
+	root := _shell("x").fallbacks({ SoftwareError: [{ exitCode: 2, builder: reindex }] }).oomRetry()
+
+	entries := root._fallbackEntries()
+	test.isEqual(reindex._execBuilderId(), entries.SoftwareError[0].builder._execBuilderId())
+	retry := entries.OOM[0].builder._fallbackEntries()
+	test.isEqual(reindex._execBuilderId(), retry.SoftwareError[0].builder._execBuilderId())
+	test.isFalse(is_undefined(retry.OOM), "the retry retries once more")
+}
+
+// A RAM formula doubles as a formula, and its static fallback doubles with it.
+Test_oomRetry_doublesFormula := func() {
+	f := exec.formula
+	root := exec.builder().cmd("sh").saveFile("out.tsv").saveStdoutStream().
+		resources({ onCPU: { cpu: 1, ram: f.size().times(2).staticFallback("4GiB") } }).oomRetry()
+
+	retry := root._fallbackEntries().OOM[0].builder
+	test.isEqual(string(8 * 1073741824) + "b", retry._ramRequest())
+}
+
+Test_doubled := func() {
+	test.isEqual(string(4 * 1073741824) + "b", fallback.doubled("2GiB"))
+	test.isEqual("2048b", fallback.doubled(1024))
+	ast := { op: "metric", metric: "size" }
+	test.isEqual({ op: "times", a: ast, b: { op: "const", value: 2 } }, fallback.doubled(ast))
+	test.isEqual(600, exec.formula.evaluateWith(fallback.doubled(ast), { size: 300 }))
+}
