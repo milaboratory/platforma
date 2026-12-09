@@ -39,6 +39,7 @@ import { deriveDataFromStorage } from "@platforma-sdk/model";
 // oxlint-disable-next-line jest/no-disabled-tests
 test.skip("v3: disconnect:runBlock throws DisconnectedError when connection drops mid-operation", async ({
   expect,
+  signal: testCancel,
 }) => {
   await expect(() =>
     withMlAndProxy(async (ml, _wd, proxy) => {
@@ -70,7 +71,7 @@ test.skip("v3: disconnect:runBlock throws DisconnectedError when connection drop
       await proxy.disconnectAll();
 
       await result;
-      await awaitBlockDone(prj, block2Id);
+      await awaitBlockDone(prj, block2Id, testCancel);
     }),
   ).rejects.toThrow(DisconnectedError);
 });
@@ -243,229 +244,238 @@ test("v3: duplicate project - name deduplication test", async ({ expect }) => {
   });
 });
 
-test("v3: simple project manipulations test", { timeout: 8 * TEST_TIMEOUT }, async ({ expect }) => {
-  await withMl(async (ml) => {
-    const projectList = ml.projectList;
-    expect(await projectList.awaitStableValue()).toEqual([]);
-    const prj1Id = await ml.createProject({ label: "Project 1" });
-    const projectListValue1 = await projectList.getValue();
-    expect(projectListValue1).toMatchObject([
-      {
-        id: prj1Id,
+test(
+  "v3: simple project manipulations test",
+  { timeout: 8 * TEST_TIMEOUT },
+  async ({ expect, signal: testCancel }) => {
+    await withMl(async (ml) => {
+      const projectList = ml.projectList;
+      expect(await projectList.awaitStableValue()).toEqual([]);
+      const prj1Id = await ml.createProject({ label: "Project 1" });
+      const projectListValue1 = await projectList.getValue();
+      expect(projectListValue1).toMatchObject([
+        {
+          id: prj1Id,
+          meta: { label: "Project 1" },
+          opened: false,
+        },
+      ]);
+
+      const lastModInitial = projectListValue1![0].lastModified.valueOf();
+
+      await ml.openProject(prj1Id);
+      const prj = ml.getOpenedProject(prj1Id);
+
+      expect(await prj.overview.awaitStableValue()).toMatchObject({
         meta: { label: "Project 1" },
-        opened: false,
-      },
-    ]);
+        authorMarker: undefined,
+        blocks: [],
+      });
+      await ml.setProjectMeta(
+        prj1Id,
+        { label: "New Project Label" },
+        { authorId: "test_author", localVersion: 1 },
+      );
+      await prj.overview.refreshState();
+      expect(await prj.overview.awaitStableValue()).toMatchObject({
+        meta: { label: "New Project Label" },
+        authorMarker: { authorId: "test_author", localVersion: 1 },
+        blocks: [],
+      });
 
-    const lastModInitial = projectListValue1![0].lastModified.valueOf();
+      const block1Id = await prj.addBlock("Block 1", enterNumberSpec);
+      const block2Id = await prj.addBlock("Block 2", enterNumberSpec);
+      const block3Id = await prj.addBlock("Block 3", sumNumbersSpec);
 
-    await ml.openProject(prj1Id);
-    const prj = ml.getOpenedProject(prj1Id);
+      expect(await prj.overview.awaitStableValue()).toMatchObject({
+        meta: { label: "New Project Label" },
+        authorMarker: undefined,
+      });
 
-    expect(await prj.overview.awaitStableValue()).toMatchObject({
-      meta: { label: "Project 1" },
-      authorMarker: undefined,
-      blocks: [],
+      const overviewSnapshot0 = await prj.overview.awaitStableValue();
+
+      overviewSnapshot0.blocks.forEach((block) => {
+        expect(block.sections).toBeDefined();
+        expect(block.canRun).toEqual(false);
+        expect(block.currentBlockPack).toBeDefined();
+        expect(block.navigationState).toStrictEqual({ href: "/" });
+      });
+
+      const _block1StableState0 = await prj.getBlockState(block1Id).awaitStableValue();
+      const _block2StableState0 = await prj.getBlockState(block2Id).awaitStableValue();
+      const _block3StableState0 = await prj.getBlockState(block3Id).awaitStableValue();
+
+      expect(_block1StableState0.outputs!["activeArgs"]).toStrictEqual({
+        ok: true,
+        value: undefined,
+        stable: true,
+      });
+
+      await prj.setNavigationState(block1Id, { href: "/section1" });
+      await prj.mutateBlockStorage(block1Id, {
+        operation: "update-block-data",
+        value: { numbers: [1, 2, 3] },
+      });
+      await prj.mutateBlockStorage(block2Id, {
+        operation: "update-block-data",
+        value: { numbers: [3, 4, 5] },
+      });
+      await prj.mutateBlockStorage(block3Id, {
+        operation: "update-block-data",
+        value: { sources: [outputRef(block1Id, "numbers"), outputRef(block2Id, "numbers")] },
+      });
+      await prj.runBlock(block3Id);
+      await awaitBlockDone(prj, block3Id, testCancel);
+      const overviewSnapshot1 = await prj.overview.awaitStableValue();
+      expect(overviewSnapshot1.lastModified.valueOf()).toBeGreaterThan(lastModInitial);
+
+      overviewSnapshot1.blocks.forEach((block) => {
+        expect(block.settings).toMatchObject(InitialBlockSettings);
+        expect(block.sections).toBeDefined();
+        expect(block.outputsError).toBeUndefined();
+        expect(block.exportsError).toBeUndefined();
+        expect(block.canRun).toEqual(false);
+        expect(block.stale).toEqual(false);
+        expect(block.currentBlockPack).toBeDefined();
+        if (block.id === block1Id)
+          expect(block.navigationState).toStrictEqual({ href: "/section1" });
+        else expect(block.navigationState).toStrictEqual({ href: "/" });
+      });
+      // console.dir(overviewSnapshot1, { depth: 5 });
+      const block1StableFrontend = await prj.getBlockFrontend(block1Id).awaitStableValue();
+      expect(block1StableFrontend.url).toBeDefined();
+      expect(block1StableFrontend.sdkVersion).toBeDefined();
+      const block2StableFrontend = await prj.getBlockFrontend(block2Id).awaitStableValue();
+      expect(block2StableFrontend.url).toMatch(/^block-ui:\/\//);
+      expect(block2StableFrontend.sdkVersion).toBeDefined();
+      const block3StableFrontend = await prj.getBlockFrontend(block3Id).awaitStableValue();
+      expect(block3StableFrontend.url).toBeDefined();
+      expect(block3StableFrontend.sdkVersion).toBeDefined();
+      // console.dir({ block1StableFrontend, block2StableFrontend, block3StableFrontend }, { depth: 5 });
+
+      const block1StableState1 = await prj.getBlockState(block1Id).awaitStableValue();
+      const _block2StableState1 = await prj.getBlockState(block2Id).awaitStableValue();
+      const block3StableState1 = await prj.getBlockState(block3Id).awaitStableValue();
+      expect(block1StableState1.navigationState).toStrictEqual({ href: "/section1" });
+      expect(_block2StableState1.navigationState).toStrictEqual({ href: "/" });
+      expect(block3StableState1.navigationState).toStrictEqual({ href: "/" });
+      console.dir(block1StableState1, { depth: 5 });
+      console.dir(_block2StableState1, { depth: 5 });
+      console.dir(block3StableState1, { depth: 5 });
+
+      expect(block1StableState1.outputs!["activeArgs"]).toStrictEqual({
+        ok: true,
+        value: { numbers: [1, 2, 3] },
+        stable: true,
+      });
+
+      expect(block3StableState1.outputs!["sum"]).toStrictEqual({
+        ok: true,
+        value: 18,
+        stable: true,
+      });
+
+      const overviewSnapshot3 = await prj.overview.awaitStableValue();
+      expect(overviewSnapshot3.blocks.find((b) => b.id === block3Id)?.stale).toEqual(false);
+      expect(overviewSnapshot3.blocks.find((b) => b.id === block2Id)?.stale).toEqual(false);
+
+      await prj.mutateBlockStorage(block2Id, {
+        operation: "update-block-data",
+        value: { numbers: [3, 4, 5] },
+      });
+
+      const overviewSnapshot4 = await prj.overview.awaitStableValue();
+      expect(overviewSnapshot4.blocks.find((b) => b.id === block3Id)?.stale).toEqual(false);
+      expect(overviewSnapshot4.blocks.find((b) => b.id === block2Id)?.stale).toEqual(false);
+
+      await prj.resetBlockArgsAndUiState(block2Id);
+      await prj.setBlockSettings(block2Id, { versionLock: "patch" });
+
+      const block2State = await prj.getBlockState(block2Id).getValue();
+      // V3 blocks store state directly without nested args/uiState structure
+      console.log("block2State:----------------------------");
+      console.dir(block2State, { depth: 5 });
+      expect(deriveDataFromStorage(block2State.blockStorage)).toStrictEqual({
+        numbers: [],
+        labels: [],
+        description: "",
+      });
+
+      const overviewSnapshot2 = await prj.overview.awaitStableValue();
+      expect(overviewSnapshot2.blocks.find((b) => b.id === block3Id)?.canRun).toEqual(false);
+      expect(overviewSnapshot2.blocks.find((b) => b.id === block3Id)?.stale).toEqual(true);
+      expect(overviewSnapshot2.blocks.find((b) => b.id === block2Id)?.stale).toEqual(true);
+      expect(overviewSnapshot2.blocks.find((b) => b.id === block2Id)?.settings).toEqual({
+        versionLock: "patch",
+      });
     });
-    await ml.setProjectMeta(
-      prj1Id,
-      { label: "New Project Label" },
-      { authorId: "test_author", localVersion: 1 },
-    );
-    await prj.overview.refreshState();
-    expect(await prj.overview.awaitStableValue()).toMatchObject({
-      meta: { label: "New Project Label" },
-      authorMarker: { authorId: "test_author", localVersion: 1 },
-      blocks: [],
+  },
+);
+
+test(
+  "v3: reorder & rename blocks",
+  { timeout: 4 * TEST_TIMEOUT },
+  async ({ expect, signal: testCancel }) => {
+    await withMl(async (ml) => {
+      const projectList = ml.projectList;
+      expect(await projectList.awaitStableValue()).toEqual([]);
+      const prj1Id = await ml.createProject({ label: "Project 1" });
+
+      await ml.openProject(prj1Id);
+      const prj = ml.getOpenedProject(prj1Id);
+
+      const block1Id = await prj.addBlock("Block 1", enterNumberSpec);
+      const block2Id = await prj.addBlock("Block 2", enterNumberSpec);
+      const block3Id = await prj.addBlock("Block 3", sumNumbersSpec);
+
+      const overviewSnapshot0 = await prj.overview.awaitStableValue();
+
+      overviewSnapshot0.blocks.forEach((block) => {
+        expect(block.sections).toBeDefined();
+        expect(block.canRun).toEqual(false);
+        expect(block.currentBlockPack).toBeDefined();
+        expect(block.navigationState).toStrictEqual({ href: "/" });
+      });
+
+      await prj.setNavigationState(block1Id, { href: "/section1" });
+      await prj.mutateBlockStorage(block1Id, {
+        operation: "update-block-data",
+        value: { numbers: [1, 2, 3] },
+      });
+      await prj.mutateBlockStorage(block2Id, {
+        operation: "update-block-data",
+        value: { numbers: [3, 4, 5] },
+      });
+
+      await prj.mutateBlockStorage(block3Id, {
+        operation: "update-block-data",
+        value: { sources: [outputRef(block1Id, "numbers"), outputRef(block2Id, "numbers")] },
+      });
+      await prj.runBlock(block3Id);
+      await awaitBlockDone(prj, block3Id, testCancel);
+
+      const overviewSnapshot1 = await prj.overview.awaitStableValue();
+      expect(overviewSnapshot1).toMatchObject({
+        blocks: [
+          { id: block1Id, calculationStatus: "Done" },
+          { id: block2Id, calculationStatus: "Done" },
+          { id: block3Id, calculationStatus: "Done" },
+        ],
+      });
+
+      await prj.reorderBlocks([block2Id, block3Id, block1Id]);
+
+      const overviewSnapshot2 = await prj.overview.awaitStableValue();
+      expect(overviewSnapshot2).toMatchObject({
+        blocks: [
+          { id: block2Id, calculationStatus: "Done" },
+          { id: block3Id, calculationStatus: "Limbo" },
+          { id: block1Id, calculationStatus: "Done" },
+        ],
+      });
     });
-
-    const block1Id = await prj.addBlock("Block 1", enterNumberSpec);
-    const block2Id = await prj.addBlock("Block 2", enterNumberSpec);
-    const block3Id = await prj.addBlock("Block 3", sumNumbersSpec);
-
-    expect(await prj.overview.awaitStableValue()).toMatchObject({
-      meta: { label: "New Project Label" },
-      authorMarker: undefined,
-    });
-
-    const overviewSnapshot0 = await prj.overview.awaitStableValue();
-
-    overviewSnapshot0.blocks.forEach((block) => {
-      expect(block.sections).toBeDefined();
-      expect(block.canRun).toEqual(false);
-      expect(block.currentBlockPack).toBeDefined();
-      expect(block.navigationState).toStrictEqual({ href: "/" });
-    });
-
-    const _block1StableState0 = await prj.getBlockState(block1Id).awaitStableValue();
-    const _block2StableState0 = await prj.getBlockState(block2Id).awaitStableValue();
-    const _block3StableState0 = await prj.getBlockState(block3Id).awaitStableValue();
-
-    expect(_block1StableState0.outputs!["activeArgs"]).toStrictEqual({
-      ok: true,
-      value: undefined,
-      stable: true,
-    });
-
-    await prj.setNavigationState(block1Id, { href: "/section1" });
-    await prj.mutateBlockStorage(block1Id, {
-      operation: "update-block-data",
-      value: { numbers: [1, 2, 3] },
-    });
-    await prj.mutateBlockStorage(block2Id, {
-      operation: "update-block-data",
-      value: { numbers: [3, 4, 5] },
-    });
-    await prj.mutateBlockStorage(block3Id, {
-      operation: "update-block-data",
-      value: { sources: [outputRef(block1Id, "numbers"), outputRef(block2Id, "numbers")] },
-    });
-    await prj.runBlock(block3Id);
-    await awaitBlockDone(prj, block3Id);
-    const overviewSnapshot1 = await prj.overview.awaitStableValue();
-    expect(overviewSnapshot1.lastModified.valueOf()).toBeGreaterThan(lastModInitial);
-
-    overviewSnapshot1.blocks.forEach((block) => {
-      expect(block.settings).toMatchObject(InitialBlockSettings);
-      expect(block.sections).toBeDefined();
-      expect(block.outputsError).toBeUndefined();
-      expect(block.exportsError).toBeUndefined();
-      expect(block.canRun).toEqual(false);
-      expect(block.stale).toEqual(false);
-      expect(block.currentBlockPack).toBeDefined();
-      if (block.id === block1Id) expect(block.navigationState).toStrictEqual({ href: "/section1" });
-      else expect(block.navigationState).toStrictEqual({ href: "/" });
-    });
-    // console.dir(overviewSnapshot1, { depth: 5 });
-    const block1StableFrontend = await prj.getBlockFrontend(block1Id).awaitStableValue();
-    expect(block1StableFrontend.url).toBeDefined();
-    expect(block1StableFrontend.sdkVersion).toBeDefined();
-    const block2StableFrontend = await prj.getBlockFrontend(block2Id).awaitStableValue();
-    expect(block2StableFrontend.url).toMatch(/^block-ui:\/\//);
-    expect(block2StableFrontend.sdkVersion).toBeDefined();
-    const block3StableFrontend = await prj.getBlockFrontend(block3Id).awaitStableValue();
-    expect(block3StableFrontend.url).toBeDefined();
-    expect(block3StableFrontend.sdkVersion).toBeDefined();
-    // console.dir({ block1StableFrontend, block2StableFrontend, block3StableFrontend }, { depth: 5 });
-
-    const block1StableState1 = await prj.getBlockState(block1Id).awaitStableValue();
-    const _block2StableState1 = await prj.getBlockState(block2Id).awaitStableValue();
-    const block3StableState1 = await prj.getBlockState(block3Id).awaitStableValue();
-    expect(block1StableState1.navigationState).toStrictEqual({ href: "/section1" });
-    expect(_block2StableState1.navigationState).toStrictEqual({ href: "/" });
-    expect(block3StableState1.navigationState).toStrictEqual({ href: "/" });
-    console.dir(block1StableState1, { depth: 5 });
-    console.dir(_block2StableState1, { depth: 5 });
-    console.dir(block3StableState1, { depth: 5 });
-
-    expect(block1StableState1.outputs!["activeArgs"]).toStrictEqual({
-      ok: true,
-      value: { numbers: [1, 2, 3] },
-      stable: true,
-    });
-
-    expect(block3StableState1.outputs!["sum"]).toStrictEqual({
-      ok: true,
-      value: 18,
-      stable: true,
-    });
-
-    const overviewSnapshot3 = await prj.overview.awaitStableValue();
-    expect(overviewSnapshot3.blocks.find((b) => b.id === block3Id)?.stale).toEqual(false);
-    expect(overviewSnapshot3.blocks.find((b) => b.id === block2Id)?.stale).toEqual(false);
-
-    await prj.mutateBlockStorage(block2Id, {
-      operation: "update-block-data",
-      value: { numbers: [3, 4, 5] },
-    });
-
-    const overviewSnapshot4 = await prj.overview.awaitStableValue();
-    expect(overviewSnapshot4.blocks.find((b) => b.id === block3Id)?.stale).toEqual(false);
-    expect(overviewSnapshot4.blocks.find((b) => b.id === block2Id)?.stale).toEqual(false);
-
-    await prj.resetBlockArgsAndUiState(block2Id);
-    await prj.setBlockSettings(block2Id, { versionLock: "patch" });
-
-    const block2State = await prj.getBlockState(block2Id).getValue();
-    // V3 blocks store state directly without nested args/uiState structure
-    console.log("block2State:----------------------------");
-    console.dir(block2State, { depth: 5 });
-    expect(deriveDataFromStorage(block2State.blockStorage)).toStrictEqual({
-      numbers: [],
-      labels: [],
-      description: "",
-    });
-
-    const overviewSnapshot2 = await prj.overview.awaitStableValue();
-    expect(overviewSnapshot2.blocks.find((b) => b.id === block3Id)?.canRun).toEqual(false);
-    expect(overviewSnapshot2.blocks.find((b) => b.id === block3Id)?.stale).toEqual(true);
-    expect(overviewSnapshot2.blocks.find((b) => b.id === block2Id)?.stale).toEqual(true);
-    expect(overviewSnapshot2.blocks.find((b) => b.id === block2Id)?.settings).toEqual({
-      versionLock: "patch",
-    });
-  });
-});
-
-test("v3: reorder & rename blocks", { timeout: 4 * TEST_TIMEOUT }, async ({ expect }) => {
-  await withMl(async (ml) => {
-    const projectList = ml.projectList;
-    expect(await projectList.awaitStableValue()).toEqual([]);
-    const prj1Id = await ml.createProject({ label: "Project 1" });
-
-    await ml.openProject(prj1Id);
-    const prj = ml.getOpenedProject(prj1Id);
-
-    const block1Id = await prj.addBlock("Block 1", enterNumberSpec);
-    const block2Id = await prj.addBlock("Block 2", enterNumberSpec);
-    const block3Id = await prj.addBlock("Block 3", sumNumbersSpec);
-
-    const overviewSnapshot0 = await prj.overview.awaitStableValue();
-
-    overviewSnapshot0.blocks.forEach((block) => {
-      expect(block.sections).toBeDefined();
-      expect(block.canRun).toEqual(false);
-      expect(block.currentBlockPack).toBeDefined();
-      expect(block.navigationState).toStrictEqual({ href: "/" });
-    });
-
-    await prj.setNavigationState(block1Id, { href: "/section1" });
-    await prj.mutateBlockStorage(block1Id, {
-      operation: "update-block-data",
-      value: { numbers: [1, 2, 3] },
-    });
-    await prj.mutateBlockStorage(block2Id, {
-      operation: "update-block-data",
-      value: { numbers: [3, 4, 5] },
-    });
-
-    await prj.mutateBlockStorage(block3Id, {
-      operation: "update-block-data",
-      value: { sources: [outputRef(block1Id, "numbers"), outputRef(block2Id, "numbers")] },
-    });
-    await prj.runBlock(block3Id);
-    await awaitBlockDone(prj, block3Id, 15000);
-
-    const overviewSnapshot1 = await prj.overview.awaitStableValue();
-    expect(overviewSnapshot1).toMatchObject({
-      blocks: [
-        { id: block1Id, calculationStatus: "Done" },
-        { id: block2Id, calculationStatus: "Done" },
-        { id: block3Id, calculationStatus: "Done" },
-      ],
-    });
-
-    await prj.reorderBlocks([block2Id, block3Id, block1Id]);
-
-    const overviewSnapshot2 = await prj.overview.awaitStableValue();
-    expect(overviewSnapshot2).toMatchObject({
-      blocks: [
-        { id: block2Id, calculationStatus: "Done" },
-        { id: block3Id, calculationStatus: "Limbo" },
-        { id: block1Id, calculationStatus: "Done" },
-      ],
-    });
-  });
-});
+  },
+);
 
 test("v3: dependency test", { timeout: 4 * TEST_TIMEOUT }, async ({ expect }) => {
   await withMl(async (ml) => {
@@ -556,7 +566,7 @@ test("v3: dependency test", { timeout: 4 * TEST_TIMEOUT }, async ({ expect }) =>
 test(
   "v3: column links reach the block state, not the overview",
   { timeout: 4 * TEST_TIMEOUT },
-  async ({ expect }) => {
+  async ({ expect, signal: testCancel }) => {
     await withMl(async (ml) => {
       const prjId = await ml.createProject({ label: "Project 1" });
       await ml.openProject(prjId);
@@ -583,7 +593,7 @@ test(
       ]);
 
       await prj.runBlock(block2Id);
-      await awaitBlockDone(prj, block2Id);
+      await awaitBlockDone(prj, block2Id, testCancel);
 
       const overview = await prj.overview.awaitStableValue();
       for (const block of overview.blocks) expect(block).not.toHaveProperty("columnLinks");
@@ -605,7 +615,7 @@ test(
   },
 );
 
-test("v3: limbo test", async ({ expect }) => {
+test("v3: limbo test", async ({ expect, signal: testCancel }) => {
   await withMl(async (ml) => {
     const prj1Id = await ml.createProject({ label: "Project 1" });
     await ml.openProject(prj1Id);
@@ -627,7 +637,7 @@ test("v3: limbo test", async ({ expect }) => {
     });
     // V3 Heavy blocks need to be run to produce outputs
     await prj.runBlock(block1Id);
-    await awaitBlockDone(prj, block1Id);
+    await awaitBlockDone(prj, block1Id, testCancel);
 
     await prj.mutateBlockStorage(block2Id, {
       operation: "update-block-data",
@@ -640,7 +650,7 @@ test("v3: limbo test", async ({ expect }) => {
     expect(overview1.blocks[1].canRun).toEqual(true); // block2 can run
 
     await prj.runBlock(block2Id);
-    await awaitBlockDone(prj, block2Id);
+    await awaitBlockDone(prj, block2Id, testCancel);
 
     const block2StableState1 = await prj.getBlockState(block2Id).getValue();
     expect(block2StableState1.outputs!["sum"]).toStrictEqual({
@@ -662,7 +672,7 @@ test("v3: limbo test", async ({ expect }) => {
       value: { numbers: [2, 3] },
     });
     await prj.runBlock(block1Id);
-    await awaitBlockDone(prj, block1Id);
+    await awaitBlockDone(prj, block1Id, testCancel);
 
     const overview3 = await prj.overview.awaitStableValue();
     const [overview3Block1, overview3Block2] = overview3.blocks;
@@ -670,7 +680,7 @@ test("v3: limbo test", async ({ expect }) => {
     expect(overview3Block2.calculationStatus).toEqual("Limbo");
 
     await prj.runBlock(block2Id);
-    await awaitBlockDone(prj, block2Id);
+    await awaitBlockDone(prj, block2Id, testCancel);
 
     const block2StableState2 = await prj.getBlockState(block2Id).getValue();
     expect(block2StableState2.outputs!["sum"]).toStrictEqual({
@@ -959,7 +969,7 @@ test("v3: block error test", async ({ expect }) => {
 
 blockTest(
   "v3: should create download-file block, render it and gets outputs from its config",
-  async ({ rawPrj: project, ml, expect }) => {
+  async ({ rawPrj: project, ml, expect, signal: testCancel }) => {
     const blockId = await project.addBlock("DownloadFile", downloadFileSpec);
 
     const inputHandle = await lsDriverGetFileHandleFromAssets(
@@ -978,7 +988,7 @@ blockTest(
     while (true) {
       const state = (await awaitStableState(
         project.getBlockState(blockId),
-        25000,
+        testCancel,
       )) as InferBlockState<typeof downloadFileModel>;
       // console.dir(state, { depth: 5 });
 
@@ -1031,7 +1041,7 @@ blockTest(
 blockTest(
   "v3: transfer-files concurrent downloads",
   { timeout: 120 * TEST_TIMEOUT },
-  async ({ rawPrj: project, ml, tmpFolder, expect }) => {
+  async ({ rawPrj: project, ml, tmpFolder, expect, signal: testCancel }) => {
     const blockId = await project.addBlock("TransferFiles", transferFilesSpec);
 
     // Create test files with known content (text and binary)
@@ -1216,7 +1226,7 @@ blockTest(
     while (true) {
       const state = (await awaitStableState(
         project.getBlockState(blockId),
-        25000,
+        testCancel,
       )) as InferBlockState<typeof transferFilesModel>;
 
       const blockFrontend = await project.getBlockFrontend(blockId).awaitStableValue();
@@ -1283,7 +1293,7 @@ blockTest(
 blockTest(
   "v3: transfer-files big files",
   { timeout: 120 * TEST_TIMEOUT },
-  async ({ rawPrj: project, ml, tmpFolder, expect }) => {
+  async ({ rawPrj: project, ml, tmpFolder, expect, signal: testCancel }) => {
     const blockId = await project.addBlock("TransferFiles", transferFilesSpec);
 
     // Helper function to create random buffer
@@ -1383,7 +1393,7 @@ blockTest(
     while (true) {
       const state = (await awaitStableState(
         project.getBlockState(blockId),
-        25000,
+        testCancel,
       )) as InferBlockState<typeof transferFilesModel>;
 
       const blockFrontend = await project.getBlockFrontend(blockId).awaitStableValue();
@@ -1541,7 +1551,7 @@ blockTest(
 blockTest(
   "v3: should create blob-url-custom-protocol block, render it and gets outputs from its config",
   { timeout: 18 * TEST_TIMEOUT },
-  async ({ rawPrj: project, ml, expect }) => {
+  async ({ rawPrj: project, ml, expect, signal: testCancel }) => {
     const blockId = await project.addBlock("DownloadBlobUrl", downloadBlobURLSpec);
 
     const inputTgzHandle = await lsDriverGetFileHandleFromAssets(
@@ -1563,7 +1573,7 @@ blockTest(
     while (true) {
       const state = (await awaitStableState(
         project.getBlockState(blockId),
-        13000,
+        testCancel,
       )) as InferBlockState<typeof downloadBlobURLModel>;
       // console.dir(state, { depth: 5 });
 
@@ -1598,7 +1608,7 @@ blockTest(
 
 blockTest(
   "v3: should create upload-file block, render it and upload a file to pl server",
-  async ({ rawPrj: project, ml, expect }) => {
+  async ({ rawPrj: project, ml, expect, signal: testCancel }) => {
     const blockId = await project.addBlock("UpdateFile", uploadFileSpec);
 
     const inputHandle = await lsDriverGetFileHandleFromAssets(
@@ -1619,7 +1629,7 @@ blockTest(
     while (true) {
       const state = (await awaitStableState(
         project.getBlockState(blockId),
-        25000,
+        testCancel,
       )) as InferBlockState<typeof uploadFileModel>;
 
       // console.dir(state, { depth: 5 });
@@ -1641,7 +1651,7 @@ blockTest(
   // a bare timeout. The sibling that only renders a block already takes 90s, and the two that
   // download take 600s.
   { timeout: 60 * TEST_TIMEOUT },
-  async ({ rawPrj: project, ml, helpers: _helpers, expect }) => {
+  async ({ rawPrj: project, ml, helpers: _helpers, expect, signal: testCancel }) => {
     const blockId = await project.addBlock("ReadLogs", readLogsSpec);
 
     const inputHandle = await lsDriverGetFileHandleFromAssets(
@@ -1667,7 +1677,7 @@ blockTest(
     while (true) {
       const state = (await awaitStableState(
         project.getBlockState(blockId),
-        25000,
+        testCancel,
       )) as InferBlockState<typeof readLogsModel>;
 
       // console.dir(state, { depth: 5 });
