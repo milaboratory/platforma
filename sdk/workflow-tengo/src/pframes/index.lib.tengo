@@ -559,6 +559,10 @@ __primitiveValueTypes := { "Int": true, "Long": true, "Float": true, "Double": t
  *                                              // Caches on iteration level, both before and after xsv conversion.
  *                                              // Useful for resuming after premature termination or restarts.
  *
+ *                      maxGroupsPerShard?: number
+ *                                              // Groups processed in one template run. Larger inputs are split
+ *                                              // over child runs. Default: derived from the output column count.
+ *
  *                      extra?: Map<string, Ref>,
  *                                              // Additional parameters passed to each body invocation
  *                                              // Keys match template input names
@@ -637,6 +641,10 @@ processColumn := func(input, bodyTpl, outputs, ...opts) {
 
 	if !is_undefined(opts.stepCache) && opts.stepCache > 0 {
 		processTemplateParams.stepCache = opts.stepCache
+	}
+
+	if !is_undefined(opts.maxGroupsPerShard) {
+		processTemplateParams.maxGroupsPerShard = opts.maxGroupsPerShard
 	}
 
 	if !is_undefined(opts.cpu) {

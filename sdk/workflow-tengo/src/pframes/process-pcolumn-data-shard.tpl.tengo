@@ -1,0 +1,14 @@
+// One shard of a sharded process-pcolumn-data run: processes a subset of the
+// groups. Takes the same inputs as process-pcolumn-data and never shards again.
+
+self := import(":tpl.light")
+
+impl := import(":pframes.process-pcolumn-data-impl")
+
+self.awaitState("InputsLocked")
+self.awaitState("data", "InputsLocked")
+self.awaitState("params", "ResourceReady")
+
+self.body(func(inputs) {
+	return impl.process(inputs, self.rawInputs())
+})

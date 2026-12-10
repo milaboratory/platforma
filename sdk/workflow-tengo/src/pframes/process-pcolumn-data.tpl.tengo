@@ -1,13 +1,177 @@
 // pframes ll aggregate
+//
+// A template run has a fixed time budget on the backend, and the work here grows
+// with groups x output columns. Small inputs are processed in this run. Large
+// inputs are split by group into shards: each shard is a child template that
+// processes its groups, and the shard outputs are merged into the same outputs.
 
 self := import(":tpl.light")
 
+ll := import(":ll")
+render := import(":render")
+smart := import(":smart")
+maps := import(":maps")
+assets := import(":assets")
+text := import("text")
+json := import("json")
+pConstants := import(":pframes.constants")
+pUtil := import(":pframes.util")
 impl := import(":pframes.process-pcolumn-data-impl")
+
+shardTpl := assets.importTemplate(":pframes.process-pcolumn-data-shard")
+mergeTpl := assets.importTemplate(":pframes.merge-pcolumn-data")
+
+// Budget of one run, in units of one group with one output column.
+SHARD_MAX_WEIGHT := 2000
+
+// Returns the number of groups one run may process, or 0 if the input cannot be sharded.
+groupsPerShard := func(params) {
+	weight := 1
+	for output in params.outputs {
+		if output.type == "TsvContent" {
+			// parsed as a whole after all groups; shard outputs cannot be merged by key
+			return 0
+		} else if output.type == "Xsv" {
+			if is_undefined(output.flattenWithDelimiter) {
+				// not produced by processColumn
+				return 0
+			}
+			weight += len(output.settings.columns)
+		} else {
+			weight += 1
+		}
+	}
+
+	if !is_undefined(params.maxGroupsPerShard) {
+		ll.assert(is_int(params.maxGroupsPerShard) && params.maxGroupsPerShard > 0,
+			"maxGroupsPerShard must be a positive integer, got: %v", params.maxGroupsPerShard)
+		return params.maxGroupsPerShard
+	}
+	n := SHARD_MAX_WEIGHT / weight
+	return n < 1 ? 1 : n
+}
+
+// Maps each group key to the names of the input fields in that group,
+// or returns undefined if the input type is not sharded.
+groupFields := func(params, data) {
+	isResourceMap := data.checkResourceType(pConstants.RTYPE_P_COLUMN_DATA_RESOURCE_MAP)
+	isBinaryPartitioned := data.checkResourceType(pConstants.RTYPE_P_COLUMN_DATA_BINARY_PARTITIONED)
+	isPartitioned := isBinaryPartitioned ||
+		data.checkResourceType(pConstants.RTYPE_P_COLUMN_DATA_JSON_PARTITIONED) ||
+		data.checkResourceType(pConstants.RTYPE_P_COLUMN_DATA_PARQUET_PARTITIONED)
+	mappingMode := is_undefined(params.aggregationIndices)
+
+	if !isResourceMap && !(isPartitioned && !mappingMode) {
+		// Json data is one resource; invalid combinations are reported by impl
+		return undefined
+	}
+
+	meta := data.getDataAsJson()
+	keyLength := isResourceMap ? meta.keyLength : meta.partitionKeyLength
+	if !is_int(keyLength) {
+		return undefined
+	}
+	groupIndices := mappingMode ? undefined : pUtil.calculateGroupAxesIndices(keyLength, params.aggregationIndices)
+
+	result := {}
+	for name in maps.getKeys(data.inputs()) {
+		sGroupKey := name
+		if !mappingMode {
+			sKey := name
+			if isBinaryPartitioned {
+				dotIdx := text.last_index(name, ".")
+				if dotIdx == -1 {
+					return undefined
+				}
+				sKey = name[:dotIdx]
+			}
+			key := json.decode(sKey)
+			groupKey := []
+			for i in groupIndices {
+				if len(key) <= i {
+					return undefined
+				}
+				groupKey = append(groupKey, key[i])
+			}
+			sGroupKey = json.encode(groupKey)
+		}
+		if is_undefined(result[sGroupKey]) {
+			result[sGroupKey] = []
+		}
+		result[sGroupKey] = append(result[sGroupKey], name)
+	}
+	return result
+}
+
+// Renders one merge per output key over the matching output of every shard.
+mergeOutputs := func(shards, path) {
+	inputs := {}
+	for i, shard in shards {
+		inputs["src_" + text.pad_left(string(i), 6, "0")] = shard.resolveOutput(path)
+	}
+	return render.createEphemeral(mergeTpl, inputs).output("result")
+}
 
 self.awaitState("InputsLocked")
 self.awaitState("data", "InputsLocked")
 self.awaitState("params", "ResourceReady")
 
 self.body(func(inputs) {
-	return impl.process(inputs, self.rawInputs())
+	rawInputs := self.rawInputs()
+	params := inputs.params
+	data := inputs.data
+
+	if !is_map(params) || !is_array(params.outputs) || is_undefined(data) {
+		return impl.process(inputs, rawInputs)
+	}
+
+	shardSize := groupsPerShard(params)
+	// there are never more groups than input fields
+	if shardSize == 0 || len(data.inputs()) <= shardSize {
+		return impl.process(inputs, rawInputs)
+	}
+	groups := groupFields(params, data)
+	if is_undefined(groups) || len(groups) <= shardSize {
+		return impl.process(inputs, rawInputs)
+	}
+
+	// Shard over sorted group keys, so the split is the same on every run.
+	dataInfo := data.info()
+	dataInputs := data.inputs()
+	sortedGroupKeys := maps.getKeys(groups)
+	shards := []
+	for start := 0; start < len(sortedGroupKeys); start += shardSize {
+		end := start + shardSize
+		if end > len(sortedGroupKeys) {
+			end = len(sortedGroupKeys)
+		}
+
+		shardData := smart.structBuilder(dataInfo.Type, string(dataInfo.Data))
+		for sGroupKey in sortedGroupKeys[start:end] {
+			for name in groups[sGroupKey] {
+				shardData.createInputField(name).set(dataInputs[name])
+			}
+		}
+
+		shardInputs := { data: shardData.lockAndBuild() }
+		for name, field in rawInputs {
+			if name != "data" {
+				shardInputs[name] = field
+			}
+		}
+		shards = append(shards, render.createEphemeral(shardTpl, shardInputs))
+	}
+
+	result := {}
+	for output in params.outputs {
+		if output.type == "Xsv" {
+			for column in output.settings.columns {
+				key := output.name + output.flattenWithDelimiter + pUtil.xsvColumnId(column)
+				result[key] = mergeOutputs(shards, [key])
+			}
+		} else {
+			result[output.name] = mergeOutputs(shards, [output.name])
+		}
+	}
+	return result
 })

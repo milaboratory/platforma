@@ -23,6 +23,7 @@ self.body(func(inputs) {
 	}, bodyTpl, outputsToCollect, maps.merge({
 		aggregate: params.aggregate,
 		passAggregationAxesNames: !is_undefined(params.aggregate),
+		maxGroupsPerShard: params.maxGroupsPerShard,
 		traceSteps: [{
 			type: "Xsv",
 			id: "tsv",
