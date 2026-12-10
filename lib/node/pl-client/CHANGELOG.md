@@ -1,5 +1,12 @@
 # @milaboratories/pl-client
 
+## 3.28.7
+
+### Patch Changes
+
+- @milaboratories/pl-model-common@1.61.1
+- @milaboratories/ts-helpers@1.9.2
+
 ## 3.28.6
 
 ### Patch Changes

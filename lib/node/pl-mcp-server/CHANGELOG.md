@@ -1,5 +1,15 @@
 # @milaboratories/pl-mcp-server
 
+## 58.0.1
+
+### Patch Changes
+
+- Updated dependencies [3232c73]
+  - @milaboratories/helpers@1.15.0
+  - @milaboratories/pl-middle-layer@2.14.5
+  - @milaboratories/pl-model-common@1.61.1
+  - @platforma-sdk/model@1.98.5
+
 ## 58.0.0
 
 ### Patch Changes

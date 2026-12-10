@@ -1,5 +1,15 @@
 # @platforma-sdk/model
 
+## 1.98.5
+
+### Patch Changes
+
+- Updated dependencies [3232c73]
+  - @milaboratories/helpers@1.15.0
+  - @milaboratories/pl-model-common@1.61.1
+  - @milaboratories/pl-model-middle-layer@1.41.7
+  - @milaboratories/ptabler-expression-js@1.2.56
+
 ## 1.98.0
 
 ### Minor Changes

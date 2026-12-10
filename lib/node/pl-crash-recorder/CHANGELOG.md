@@ -1,5 +1,11 @@
 # @milaboratories/pl-flight-recorder
 
+## 0.3.18
+
+### Patch Changes
+
+- @milaboratories/pl-model-common@1.61.1
+
 ## 0.3.17
 
 ### Patch Changes

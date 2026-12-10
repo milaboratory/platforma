@@ -1,5 +1,17 @@
 # @platforma-sdk/test
 
+## 1.98.5
+
+### Patch Changes
+
+- Updated dependencies [3232c73]
+  - @milaboratories/computable@2.9.11
+  - @milaboratories/pl-middle-layer@2.14.5
+  - @milaboratories/pl-tree@1.18.18
+  - @milaboratories/test-helpers@1.2.10
+  - @platforma-sdk/model@1.98.5
+  - @milaboratories/pl-client@3.28.7
+
 ## 1.98.4
 
 ### Patch Changes

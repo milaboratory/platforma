@@ -1,5 +1,13 @@
 # @milaboratories/columns-collection-driver
 
+## 0.3.6
+
+### Patch Changes
+
+- Updated dependencies [3232c73]
+  - @milaboratories/helpers@1.15.0
+  - @milaboratories/pl-model-common@1.61.1
+
 ## 0.3.5
 
 ### Patch Changes

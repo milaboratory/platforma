@@ -1,5 +1,15 @@
 # @milaboratories/pl-tree
 
+## 1.18.18
+
+### Patch Changes
+
+- Updated dependencies [3232c73]
+  - @milaboratories/computable@2.9.11
+  - @milaboratories/ts-helpers@1.9.2
+  - @milaboratories/pl-client@3.28.7
+  - @milaboratories/pl-errors@1.5.5
+
 ## 1.18.17
 
 ### Patch Changes

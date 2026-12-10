@@ -1,5 +1,12 @@
 # @milaboratories/pl-errors
 
+## 1.5.5
+
+### Patch Changes
+
+- @milaboratories/ts-helpers@1.9.2
+- @milaboratories/pl-client@3.28.7
+
 ## 1.5.4
 
 ### Patch Changes
