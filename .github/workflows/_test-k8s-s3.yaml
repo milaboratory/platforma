@@ -22,7 +22,7 @@ jobs:
       NAMESPACE: platforma-e2e-ci
       HELM_RELEASE_NAME: pl-sdk-k8s-${{ github.run_id }}
       HTPASSWD_SECRET: pl-sdk-k8s-${{ github.run_id }}-htpasswd
-      PL_IMAGE_REPOSITORY: 511903394050.dkr.ecr.eu-central-1.amazonaws.com/pl
+      PL_IMAGE_REPOSITORY: ${{ secrets.PL_E2E_IMAGE_REPOSITORY }}
       PL_IMAGE_TAG: main
       # turbo runs two test packages at a time against the one backend.
       PL_TEST_CONCURRENCY: "2"
