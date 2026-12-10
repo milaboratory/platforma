@@ -2918,6 +2918,9 @@ importers:
 
   lib/node/computable:
     dependencies:
+      '@milaboratories/helpers':
+        specifier: workspace:*
+        version: link:../../util/helpers
       '@milaboratories/pl-error-like':
         specifier: workspace:*
         version: link:../../model/pl-error-like

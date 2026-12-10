@@ -17,6 +17,7 @@ import {
   updateCellStateWithoutValue,
 } from "./computable_state";
 import { Aborted, notEmpty } from "@milaboratories/ts-helpers";
+import { thrownMessage } from "@milaboratories/helpers";
 import { randomUUID } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
 import { ensureErrorLike, type ErrorLike } from "@milaboratories/pl-error-like";
@@ -80,26 +81,6 @@ function throwComputableError(errors: unknown[]): never {
 
 /** Represents any computable error, single or multiple */
 export type AnyComputableError = ComputableError | AggregateComputableError;
-
-/**
- * Text of a value thrown inside a computable: the message of an error (or of anything carrying a
- * string message), a thrown string as is, and a safe string form of anything else.
- */
-function thrownMessage(thrown: unknown): string {
-  if (typeof thrown === "string") return thrown;
-  if (
-    typeof thrown === "object" &&
-    thrown !== null &&
-    "message" in thrown &&
-    typeof thrown.message === "string"
-  )
-    return thrown.message;
-  try {
-    return JSON.stringify(thrown) ?? String(thrown);
-  } catch {
-    return Object.prototype.toString.call(thrown);
-  }
-}
 
 /** Error class for a single error encountered during computable calculation */
 export class ComputableError extends Error {
