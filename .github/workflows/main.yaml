@@ -182,6 +182,12 @@ jobs:
           dir: ${{ runner.temp }}/npm-release/npm-tarballs
           access-public: 'true'
           npm-auth-token: ${{ secrets.GITHUB_TOKEN }}
+        env:
+          # Temporary: sigstore's Rekor v1 is failing uploads (status.sigstore.dev,
+          # 2026-12-11), and npm aborts a publish whose provenance it cannot log.
+          # npm turns provenance on by itself under trusted publishing only while
+          # the setting is left at its default. Remove once Rekor works again.
+          NPM_CONFIG_PROVENANCE: 'false'
 
       - name: Get GitHub App User ID
         id: get-user-id
