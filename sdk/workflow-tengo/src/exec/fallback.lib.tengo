@@ -29,11 +29,12 @@ ROOT_PLAN := "root"
 
 /**
  * Failure reasons a policy may handle, with the attributes a handler entry may narrow on and the
- * type each one has. Reasons no backend reports yet (TimeIsUp, WorkdirOutOfSpace,
- * ScratchOutOfSpace) are accepted, so a handler starts working the day the backend attributes
- * them. OOM has no exit code to narrow on: a kill reports none on Kubernetes. InfraError is not
- * offered: the exec restarts the same plan itself (see infraRestartAllowed), and a block has
- * nothing to run instead of it.
+ * type each one has. TimeIsUp is a run the backend killed at its time limit (exec.hasRunTimeLimit:
+ * a backend without time limits never reports it). Reasons no backend reports yet
+ * (WorkdirOutOfSpace, ScratchOutOfSpace) are accepted, so a handler starts working the day the
+ * backend attributes them. OOM has no exit code to narrow on: a kill reports none on Kubernetes.
+ * InfraError is not offered: the exec restarts the same plan itself (see infraRestartAllowed), and
+ * a block has nothing to run instead of it.
  */
 REASONS := {
 	SoftwareError: { exitCode: "int", messageMatch: "string" },
