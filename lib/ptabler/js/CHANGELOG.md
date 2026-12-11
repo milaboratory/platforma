@@ -1,5 +1,11 @@
 # @milaboratories/ptabler-expression-js
 
+## 1.2.57
+
+### Patch Changes
+
+- @platforma-open/milaboratories.software-ptabler.schema@1.15.41
+
 ## 1.2.56
 
 ### Patch Changes

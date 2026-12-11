@@ -1,5 +1,15 @@
 # @platforma-sdk/model
 
+## 1.98.6
+
+### Patch Changes
+
+- 5a0d26a: Blocks no longer set `requiresFieldErrors`, so desktop apps with an older middle layer load them again. The middle layer now reports `fieldErrorsSupport` in the render context's feature flags. Without it, `TreeNodeAccessor.getField` reads the field as models before 1.98 did, with `traverse` and `ignoreError`: a column whose data failed is not reported as failed there.
+- Updated dependencies [5a0d26a]
+  - @milaboratories/pl-model-common@1.61.2
+  - @milaboratories/pl-model-middle-layer@1.41.8
+  - @milaboratories/ptabler-expression-js@1.2.57
+
 ## 1.98.5
 
 ### Patch Changes

@@ -1,5 +1,12 @@
 # @milaboratories/pl-flight-recorder
 
+## 0.3.19
+
+### Patch Changes
+
+- Updated dependencies [5a0d26a]
+  - @milaboratories/pl-model-common@1.61.2
+
 ## 0.3.18
 
 ### Patch Changes

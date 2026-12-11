@@ -1,5 +1,22 @@
 # @platforma-sdk/workflow-tengo
 
+## 7.5.0
+
+### Minor Changes
+
+- 77e85eb: Exec time limits: `exec.builder().timeLimit(v)` and the `timeLimit` key of `.resources({ ... })` bound how
+  long one run may take once the software starts (seconds, or a duration string such as `"30m"`, `"24h"`,
+  `"1h30m"`). The limit travels in the compute quota as whole seconds; a backend that enforces it
+  (`exec.hasRunTimeLimit`) kills a run that goes over and reports `TimeIsUp`, which a `.fallbacks()` handler
+  can catch — for example with a copy of the builder that has a larger limit. Without a limit the backend's
+  default applies; a backend without time limits ignores the field.
+
+### Patch Changes
+
+- 0d7c7a4: The exec time limit travels in the compute quota as `timeLimitSeconds`, the key the backend reads.
+  - @platforma-open/milaboratories.software-ptabler@2.3.2
+  - @platforma-open/milaboratories.software-ptexter@1.2.8
+
 ## 7.4.0
 
 ### Minor Changes

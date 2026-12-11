@@ -1,5 +1,28 @@
 # @milaboratories/pl-middle-layer
 
+## 2.14.6
+
+### Patch Changes
+
+- 5a0d26a: Blocks no longer set `requiresFieldErrors`, so desktop apps with an older middle layer load them again. The middle layer now reports `fieldErrorsSupport` in the render context's feature flags. Without it, `TreeNodeAccessor.getField` reads the field as models before 1.98 did, with `traverse` and `ignoreError`: a column whose data failed is not reported as failed there.
+- Updated dependencies [0d7c7a4]
+- Updated dependencies [77e85eb]
+- Updated dependencies [5a0d26a]
+  - @platforma-sdk/workflow-tengo@7.5.0
+  - @platforma-sdk/model@1.98.6
+  - @milaboratories/pl-model-common@1.61.2
+  - @milaboratories/columns-collection-driver@0.3.7
+  - @milaboratories/pl-model-middle-layer@1.41.8
+  - @milaboratories/pf-spec-driver@1.6.10
+  - @milaboratories/pf-driver@1.9.28
+  - @milaboratories/pl-client@3.28.8
+  - @milaboratories/pl-crash-recorder@0.3.19
+  - @milaboratories/pl-drivers@2.2.5
+  - @platforma-sdk/block-tools@2.24.6
+  - @milaboratories/pl-model-backend@1.4.64
+  - @milaboratories/pl-errors@1.5.6
+  - @milaboratories/pl-tree@1.18.19
+
 ## 2.14.5
 
 ### Patch Changes
