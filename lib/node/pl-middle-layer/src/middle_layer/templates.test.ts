@@ -14,7 +14,7 @@ import type { TemplateApplyReport } from "../model/template_apply";
 import type { ProjectId } from "../model/project_model";
 import type { ShareId } from "../model/sharing_model";
 import { SharingStateField, hiddenField } from "../model/sharing_model";
-import { withMl } from "../test/with_ml";
+import { withMlKeepingRoots } from "../test/with_ml";
 import { createTemplate } from "../mutator/template";
 import type { MiddleLayer } from "./middle_layer";
 import type { StoredTemplateData, TemplateId, TemplateListEntry } from "./template_list";
@@ -36,6 +36,10 @@ import { ensureTemplateListRid } from "./template_list";
  * Needs a backend, like every `withMl` test in this package, and no gate: `PL_ADDRESS` is
  * either configured or the client fails to connect.
  */
+
+// Every share here goes to everyone, so each test's share tree also finds the shares of the tests
+// before it. A root deleted test by test takes its share with it while a later test reads them.
+const withMl = withMlKeepingRoots();
 
 const KIND = "@platforma-open/milaboratories.demo.kind@^1.0.0" as BlockKindSelectorReference;
 
