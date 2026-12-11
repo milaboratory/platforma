@@ -1,0 +1,35 @@
+/**
+ * A one-step pt workflow with the memory settings of the caller.
+ *
+ * inputs.tsv: string - the input table
+ * inputs.settings: map - setter name to its argument, applied as given: mem, memFloor, memSlope,
+ *        memIntercept. Absent keys are not called.
+ */
+
+self := import("@platforma-sdk/workflow-tengo:tpl")
+pt := import("@platforma-sdk/workflow-tengo:pt")
+file := import("@platforma-sdk/workflow-tengo:file")
+
+self.defineOutputs("out")
+
+self.body(func(inputs) {
+	wf := pt.workflow().name("pt-oom-retry-test")
+	df := wf.frame(inputs.tsv, { xsvType: "tsv" })
+	df.select(pt.col("a"), pt.col("a").sqrt().alias("a_sqrt")).save("output.tsv")
+
+	s := inputs.settings
+	if !is_undefined(s.mem) {
+		wf.mem(s.mem)
+	}
+	if !is_undefined(s.memFloor) {
+		wf.memFloor(s.memFloor)
+	}
+	if !is_undefined(s.memSlope) {
+		wf.memSlope(s.memSlope)
+	}
+	if !is_undefined(s.memIntercept) {
+		wf.memIntercept(s.memIntercept)
+	}
+
+	return { out: file.exportFile(wf.run().getFile("output.tsv")) }
+})
