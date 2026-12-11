@@ -143,3 +143,24 @@ test("getField asks the runtime for the field of its own resource", () => {
     [HANDLE, { field: "col.spec", assertFieldType: "Input" }],
   ]);
 });
+
+test("getField falls back to traverse on a runtime without getField", () => {
+  const VALUE_HANDLE = "value-handle" as AccessorHandle;
+  const resolveWithCommon = vi.fn(() => VALUE_HANDLE);
+  const acc = accessorWithCtx({ resolveWithCommon }, ["outputs"]);
+
+  const field = acc.getField({ field: "col.data", assertFieldType: "Input" });
+
+  expect(resolveWithCommon.mock.calls).toEqual([
+    [HANDLE, {}, { field: "col.data", assertFieldType: "Input", ignoreError: true }],
+  ]);
+  expect(field?.value?.handle).toBe(VALUE_HANDLE);
+  expect(field?.value?.resolvePath).toEqual(["outputs", "col.data"]);
+  expect(field?.error).toBeUndefined();
+});
+
+test("getField gives undefined on a runtime without getField when traverse finds no value", () => {
+  const acc = accessorWithCtx({ resolveWithCommon: () => undefined });
+
+  expect(acc.getField("col.data")).toBeUndefined();
+});

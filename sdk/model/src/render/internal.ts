@@ -64,8 +64,11 @@ export interface GlobalCfgRenderCtxMethods<AHandle = AccessorHandle, FHandle = F
     ...steps: (FieldTraversalStep | string)[]
   ): AHandle | undefined;
 
-  /** The field with its error; `undefined` when the resource has no such field. */
-  getField(handle: AHandle, step: GetFieldStep): { value?: AHandle; error?: AHandle } | undefined;
+  /**
+   * The field with its error; `undefined` when the resource has no such field.
+   * Middle layers before 2.14 do not offer it.
+   */
+  getField?(handle: AHandle, step: GetFieldStep): { value?: AHandle; error?: AHandle } | undefined;
 
   getResourceType(handle: AHandle): ResourceType;
 
