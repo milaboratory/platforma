@@ -66,9 +66,9 @@ export interface GlobalCfgRenderCtxMethods<AHandle = AccessorHandle, FHandle = F
 
   /**
    * The field with its error; `undefined` when the resource has no such field.
-   * Middle layers before 2.14 do not offer it.
+   * Offered when `featureFlags.fieldErrorsSupport` is set.
    */
-  getField?(handle: AHandle, step: GetFieldStep): { value?: AHandle; error?: AHandle } | undefined;
+  getField(handle: AHandle, step: GetFieldStep): { value?: AHandle; error?: AHandle } | undefined;
 
   getResourceType(handle: AHandle): ResourceType;
 
@@ -225,6 +225,7 @@ export const GlobalCfgRenderCtxFeatureFlags = {
   pTablePartitionFiltersSupport: true as const,
   pFrameInSetFilterSupport: true as const,
   lazyColumnStatusSupport: true as const,
+  fieldErrorsSupport: true as const,
 };
 
 export interface GlobalCfgRenderCtx extends GlobalCfgRenderCtxMethods, ServiceDispatch {

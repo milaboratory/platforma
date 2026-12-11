@@ -158,16 +158,17 @@ export class TreeNodeAccessor {
    * such field. An error in the field is returned here; {@link traverse}
    * throws it.
    *
-   * A middle layer before 2.14 cannot give the error: there the field is read
-   * as models before 1.98 read it, with `traverse` and `ignoreError`. A field
-   * that holds only an error then throws, and the error never comes back here.
+   * A runtime without `fieldErrorsSupport` cannot give the error: there the
+   * field is read as models before 1.98 read it, with `traverse` and
+   * `ignoreError`. A field that holds only an error then throws, and the error
+   * never comes back here.
    */
   public getField(
     step: GetFieldStep | string,
   ): { value?: TreeNodeAccessor; error?: TreeNodeAccessor } | undefined {
     const fieldStep = typeof step === "string" ? { field: step } : step;
     const ctx = getCfgRenderCtx();
-    if (ctx.getField === undefined) {
+    if (!ctx.featureFlags?.fieldErrorsSupport) {
       const value = this.traverse({ ...fieldStep, ignoreError: true });
       return value === undefined ? undefined : { value };
     }
