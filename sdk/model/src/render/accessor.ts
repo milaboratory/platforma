@@ -157,12 +157,22 @@ export class TreeNodeAccessor {
    * neither while it is not resolved yet. `undefined` when the resource has no
    * such field. An error in the field is returned here; {@link traverse}
    * throws it.
+   *
+   * A runtime without `fieldErrorsSupport` cannot give the error: there the
+   * field is read as models before 1.98 read it, with `traverse` and
+   * `ignoreError`. A field that holds only an error then throws, and the error
+   * never comes back here.
    */
   public getField(
     step: GetFieldStep | string,
   ): { value?: TreeNodeAccessor; error?: TreeNodeAccessor } | undefined {
     const fieldStep = typeof step === "string" ? { field: step } : step;
-    const field = getCfgRenderCtx().getField(this.handle, fieldStep);
+    const ctx = getCfgRenderCtx();
+    if (!ctx.featureFlags?.fieldErrorsSupport) {
+      const value = this.traverse({ ...fieldStep, ignoreError: true });
+      return value === undefined ? undefined : { value };
+    }
+    const field = ctx.getField(this.handle, fieldStep);
     if (field === undefined) return undefined;
     const resolvePath = [...this.resolvePath, fieldStep.field];
     return {
