@@ -1,5 +1,11 @@
 # @platforma-sdk/workflow-tengo
 
+## 7.5.1
+
+### Patch Changes
+
+- 617a9ad: `pframes.processColumn` splits inputs with many groups over child template runs, so one run no longer exceeds the backend's 1-minute template limit. Option `maxGroupsPerShard` overrides the shard size.
+
 ## 7.5.0
 
 ### Minor Changes
