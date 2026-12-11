@@ -59,7 +59,7 @@ async function triggerBlockPackUpdate(prj: Project): Promise<void> {
 // Target version = v3
 // =============================================================================
 
-test("v3: fresh block has correct initial dataVersion", async ({ expect }) => {
+test("v3: fresh block has correct initial dataVersion", async ({ expect, signal: testCancel }) => {
   await withMl(async (ml, workFolder) => {
     const prj1Id = await ml.createProject({ label: "Fresh Block Test" });
     await ml.openProject(prj1Id);
@@ -89,10 +89,14 @@ test("v3: fresh block has correct initial dataVersion", async ({ expect }) => {
     });
 
     // Wait for the watcher's separate tree to sync the fresh block's storage
-    const blockDump = await projectWatcher.waitForBlockDump(block1Id, (d) => {
-      const data = d?.blockStorage?.data;
-      return isBlockStorage(data) && data.__dataVersion === "v3";
-    });
+    const blockDump = await projectWatcher.waitForBlockDump(
+      block1Id,
+      (d) => {
+        const data = d?.blockStorage?.data;
+        return isBlockStorage(data) && data.__dataVersion === "v3";
+      },
+      testCancel,
+    );
     console.log(
       "[Fresh Block Test] blockStorage dump:",
       JSON.stringify(blockDump.blockStorage, null, 2),
@@ -105,7 +109,7 @@ test("v3: fresh block has correct initial dataVersion", async ({ expect }) => {
   });
 });
 
-test("v3: migration from v1 to v3 (two migrations)", async ({ expect }) => {
+test("v3: migration from v1 to v3 (two migrations)", async ({ expect, signal: testCancel }) => {
   await withMl(async (ml, workFolder) => {
     const prj1Id = await ml.createProject({ label: "Migration v1→v3 Test" });
     await ml.openProject(prj1Id);
@@ -159,10 +163,14 @@ test("v3: migration from v1 to v3 (two migrations)", async ({ expect }) => {
     expect(storageInfo3.dataVersion).toBe("v3");
 
     // Wait for the watcher's separate tree to reflect the migrated blockStorage
-    const blockDump3 = await projectWatcher.waitForBlockDump(block1Id, (d) => {
-      const data = d?.blockStorage?.data;
-      return isBlockStorage(data) && data.__dataVersion === "v3";
-    });
+    const blockDump3 = await projectWatcher.waitForBlockDump(
+      block1Id,
+      (d) => {
+        const data = d?.blockStorage?.data;
+        return isBlockStorage(data) && data.__dataVersion === "v3";
+      },
+      testCancel,
+    );
     console.log("[v1→v3 Test] Step 4 - After migration:");
     console.log("  blockStorage:", JSON.stringify(blockDump3.blockStorage?.data, null, 2));
 
@@ -187,7 +195,7 @@ test("v3: migration from v1 to v3 (two migrations)", async ({ expect }) => {
   });
 });
 
-test("v3: migration from v2 to v3 (one migration)", async ({ expect }) => {
+test("v3: migration from v2 to v3 (one migration)", async ({ expect, signal: testCancel }) => {
   await withMl(async (ml, workFolder) => {
     const prj1Id = await ml.createProject({ label: "Migration v2→v3 Test" });
     await ml.openProject(prj1Id);
@@ -241,10 +249,14 @@ test("v3: migration from v2 to v3 (one migration)", async ({ expect }) => {
     expect(storageInfo3.dataVersion).toBe("v3");
 
     // Wait for the watcher's separate tree to reflect the migrated blockStorage
-    const blockDump3 = await projectWatcher.waitForBlockDump(block1Id, (d) => {
-      const data = d?.blockStorage?.data;
-      return isBlockStorage(data) && data.__dataVersion === "v3";
-    });
+    const blockDump3 = await projectWatcher.waitForBlockDump(
+      block1Id,
+      (d) => {
+        const data = d?.blockStorage?.data;
+        return isBlockStorage(data) && data.__dataVersion === "v3";
+      },
+      testCancel,
+    );
     console.log("[v2→v3 Test] Step 4 - After migration:");
     console.log("  blockStorage:", JSON.stringify(blockDump3.blockStorage?.data, null, 2));
 
@@ -269,7 +281,10 @@ test("v3: migration from v2 to v3 (one migration)", async ({ expect }) => {
   });
 });
 
-test("v3: no migration needed when already at target version", async ({ expect }) => {
+test("v3: no migration needed when already at target version", async ({
+  expect,
+  signal: testCancel,
+}) => {
   await withMl(async (ml, workFolder) => {
     const prj1Id = await ml.createProject({ label: "No Migration Test" });
     await ml.openProject(prj1Id);
@@ -325,10 +340,14 @@ test("v3: no migration needed when already at target version", async ({ expect }
       expect(storageInfo3.dataVersion).toBe("v3");
 
       // Wait for the watcher's separate tree to reflect the (unchanged) v3 blockStorage
-      const blockDump3 = await projectWatcher.waitForBlockDump(block1Id, (d) => {
-        const data = d?.blockStorage?.data;
-        return isBlockStorage(data) && data.__dataVersion === "v3";
-      });
+      const blockDump3 = await projectWatcher.waitForBlockDump(
+        block1Id,
+        (d) => {
+          const data = d?.blockStorage?.data;
+          return isBlockStorage(data) && data.__dataVersion === "v3";
+        },
+        testCancel,
+      );
       console.log("[No Migration Test] Step 4 - After update (no migration):");
       console.log("  blockStorage:", JSON.stringify(blockDump3.blockStorage?.data, null, 2));
 
@@ -518,7 +537,10 @@ test("v3: fresh block with correct version survives block pack update", async ({
   });
 });
 
-test("v3: unknown version edge case - resets to initial data", async ({ expect }) => {
+test("v3: unknown version edge case - resets to initial data", async ({
+  expect,
+  signal: testCancel,
+}) => {
   // This test verifies behavior when block has an unknown version key.
   // The migration should reset to initial data with the target version.
   await withMl(async (ml, workFolder) => {
@@ -568,10 +590,14 @@ test("v3: unknown version edge case - resets to initial data", async ({ expect }
       console.log("[Edge Case Test] After migration reset, dataVersion:", storageInfo3.dataVersion);
 
       // Wait for the watcher's separate tree to reflect the reset blockStorage
-      const blockDump3 = await projectWatcher.waitForBlockDump(block1Id, (d) => {
-        const data = d?.blockStorage?.data;
-        return isBlockStorage(data) && data.__dataVersion === "v3";
-      });
+      const blockDump3 = await projectWatcher.waitForBlockDump(
+        block1Id,
+        (d) => {
+          const data = d?.blockStorage?.data;
+          return isBlockStorage(data) && data.__dataVersion === "v3";
+        },
+        testCancel,
+      );
       console.log("[Edge Case Test] Step 4 - After migration reset:");
       console.log("  blockStorage:", JSON.stringify(blockDump3.blockStorage?.data, null, 2));
 

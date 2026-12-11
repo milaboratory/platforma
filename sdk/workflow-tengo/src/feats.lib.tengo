@@ -99,6 +99,12 @@ export ll.toStrict({
 	// the temporary directory sits on a fast device or on the working directory's own filesystem.
 	hasScratchSpace:          _isEnabled("scratchSpace"),
 
+	// true when every runner of the backend fails a command killed for memory with the OOM fail
+	// reason. Without it an OOM reads as UnknownError (k8s backends before 5.1, or one whose job
+	// watch reads no pods), so OOM fallbacks would never fire: the exec starts from its biggest
+	// OOM plan instead.
+	oomFailReason:            _isEnabled("oomFailReason"),
+
 	// true when backend populates the multi-step 'progress' map output field
 	// on Blob* import/upload resources. When false, the SDK synthesizes the
 	// same map shape locally (single entry "01" → handle).

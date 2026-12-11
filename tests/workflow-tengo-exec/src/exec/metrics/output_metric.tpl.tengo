@@ -1,0 +1,77 @@
+/**
+ * Output metrics (run.metric / run.stdoutMetric, MILAB-6912): a first job saves a JSON report
+ * and prints JSON on stdout, a second one saves a report of the same name; the RAM and CPU
+ * formulas of a third job read them.
+ *
+ *   ram: (clones 40.7 -> 40, plus the other report's 8, plus "x": null -> its default 2) MiB
+ *        x 1.5 + 512 MiB = 587 MiB
+ *   cpu: reads 3 - 1 = 2
+ *
+ * inputs.nonce: string - keeps the jobs of one test run apart from the others
+ * inputs.fallback: bool, optional - the third job is the SoftwareError fallback of a root that
+ *   exits 2, so only the fallback plan reads the outputs
+ */
+
+self := import("@platforma-sdk/workflow-tengo:tpl")
+exec := import("@platforma-sdk/workflow-tengo:exec")
+assets := import("@platforma-sdk/workflow-tengo:assets")
+
+f := exec.formula
+
+self.defineOutputs(["limits", "attempts"])
+
+shellSw := assets.importSoftware("@platforma-open/milaboratories.software-test-utils:shell")
+
+self.body(func(inputs) {
+	report := exec.builder().
+		inLightQueue().
+		software(shellSw).
+		cpu(1).
+		mem("64MiB").
+		arg("-c").
+		arg("printf '{\"clones\": 40.7, \"x\": null}' > report.json; printf '{\"reads\": 3}' # " + inputs.nonce).
+		saveFileContent("report.json").
+		saveStdoutContent().
+		run()
+
+	other := exec.builder().
+		inLightQueue().
+		software(shellSw).
+		cpu(1).
+		mem("64MiB").
+		arg("-c").
+		arg("printf '{\"clones\": 8}' > report.json # " + inputs.nonce).
+		saveFileContent("report.json").
+		run()
+
+	clones := report.metric("clones", "report.json").plus(other.metric("clones", "report.json"))
+	extra := report.metric("extra", "report.json", { key: "x", default: 2 })
+	ram := clones.plus(extra).times(f.mib(1)).times(1.5).plus(f.mib(512))
+	cpu := report.stdoutMetric("reads").minus(1)
+
+	sized := exec.builder().
+		inLightQueue().
+		software(shellSw).
+		arg("-c").
+		arg("printf '%s,%s' \"$RAM\" \"$CPU\" > limits.txt # " + inputs.nonce).
+		envWithVar("RAM", "{system.ram.bytes}").
+		envWithVar("CPU", "{system.cpu}").
+		resources({ onCPU: { ram: ram, cpu: cpu } }).
+		saveFileContent("limits.txt")
+
+	job := sized
+	if inputs.fallback == true {
+		job = exec.builder().
+			inLightQueue().
+			software(shellSw).
+			cpu(1).
+			mem("64MiB").
+			arg("-c").
+			arg("echo root > limits.txt; exit 2 # " + inputs.nonce).
+			saveFileContent("limits.txt").
+			fallbacks({ SoftwareError: [{ exitCode: 2, name: "sized", builder: sized }] })
+	}
+
+	run := job.run()
+	return { limits: run.getFileContent("limits.txt"), attempts: run.getAttempts() }
+})

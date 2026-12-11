@@ -24,6 +24,15 @@ jobs:
       HTPASSWD_SECRET: pl-sdk-k8s-${{ github.run_id }}-htpasswd
       PL_IMAGE_REPOSITORY: 511903394050.dkr.ecr.eu-central-1.amazonaws.com/pl
       PL_IMAGE_TAG: main
+      # turbo runs two test packages at a time against the one backend.
+      PL_TEST_CONCURRENCY: "2"
+      TEST_FILTERS: >-
+        --filter=@platforma-sdk/workflow-tengo-tests
+        --filter=@platforma-sdk/workflow-tengo-exec-tests
+        --filter=@milaboratories/pl-client
+        --filter=@milaboratories/pl-tree
+        --filter=@milaboratories/drivers-ml-blocks-integration
+        --filter=@platforma-sdk/test
       PL_ADDRESS: http://pl-sdk-k8s-${{ github.run_id }}-platforma.platforma-e2e-ci.svc.cluster.local:6345?request-timeout=3000
     steps:
       - name: Generate GitHub App token
@@ -132,6 +141,8 @@ jobs:
           # Each command is a Job, so a case spends most of the default 60s scheduling pods
           # and pulling images.
           LONG_TEST_TIMEOUT: "300000"
+          # The base test budget of every package, 4x the local 5000. A slow test sets a multiple of it.
+          PL_TEST_TIMEOUT: "20000"
           DOCKER_BUILD_SUMMARY: "false"
           # The backend reads in-repo software as images. The build pushes them to Quay, as
           # `_test.yaml` does, and writes the containers.pl-open.science name into the .sw.json;
@@ -142,12 +153,8 @@ jobs:
           PL_DOCKER_REGISTRY: containers.pl-open.science/milaboratories/pl-containers
           PL_DOCKER_REGISTRY_PUSH_TO: quay.io/milaboratories/pl-containers
         run: |
-          pnpm run pl_team:test \
-            --filter=@platforma-sdk/workflow-tengo-tests \
-            --filter=@milaboratories/pl-client \
-            --filter=@milaboratories/pl-tree \
-            --filter=@milaboratories/drivers-ml-blocks-integration \
-            --filter=@platforma-sdk/test
+          # shellcheck disable=SC2086
+          pnpm run pl_team:test ${TEST_FILTERS}
 
       - name: Collect diagnostics
         if: failure()
@@ -199,6 +206,6 @@ jobs:
         if: always()
         run: |
           kubectl get pvc -n "${NAMESPACE}" --no-headers -o custom-columns=N:.metadata.name 2>/dev/null \
-            | grep "^${HELM_RELEASE_NAME}" \
+            | grep "^${HELM_RELEASE_NAME}-" \
             | xargs -r kubectl delete pvc -n "${NAMESPACE}" --wait=false --ignore-not-found || true
           kubectl delete secret "${HTPASSWD_SECRET}" --namespace "${NAMESPACE}" --ignore-not-found

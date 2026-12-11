@@ -92,7 +92,9 @@ AWAIT_TEMPLATES := {
 	],
 	"PColumnBundle": [
 		[{ wildcard: "*" }, { match: "^ref$" }, "ResourceReady"], // optional ref field
-		[{ wildcard: "*" }, "spec", "ResourceReady"]
+		[{ wildcard: "*" }, "spec", "ResourceReady"],
+		// the data map of a multi-hit BQuery result; single results have no such field
+		[{ wildcard: "*" }, { match: "^dataMap$" }, "InputsLocked"]
 	],
 	"PColumnBundleWithPartitions": [
 		[{ wildcard: "*" }, { match: "^ref$" }, "ResourceReady"], // optional ref field
@@ -380,6 +382,8 @@ tpl := func(ops) {
 		 * Usage examples:
 		 *   awaitState("AllInputsSet") - all inputs of the inputs map must be set
 		 *   awaitState("inputName1", "ResourceReady") - resource in the input inputName1 must be ready
+		 *   awaitState("inputName1,?", "ResourceReady") - the same, or no input inputName1 at all
+		 *                              (an optional input); meta inputs are found by name too
 		 *   awaitState("inputName1", "nestedField", "Set") - nested input field in the input
 		 *                              inputName1 must exist and point to some resource
 		 *   awaitState("inputName1", { wildcard: "*" }, "InputsLocked") - nested resource by the
@@ -409,7 +413,7 @@ tpl := func(ops) {
 		 *   BQueryResultSingle - Waits for 'ref' and 'spec' of a single BQuery result.
 		 *   BQueryResultMulti - Waits for 'spec' and 'data' of a multi-result BQuery.
 		 *   BQueryResultMultiNoData - Waits for 'spec' of a multi-result BQuery (no data).
-		 *   PColumnBundle - Waits for all 'ref's and 'spec's in a PColumnBundle.
+		 *   PColumnBundle - Waits for all 'ref's and 'spec's in a PColumnBundle, and the data maps of its multi-result queries (not their data).
 		 *   PColumnBundleWithPartitions - Waits for all 'ref's, 'spec's, and 'data' in a PColumnBundle.
 		 */
 		awaitState: func(...pathAndState) {
@@ -458,7 +462,7 @@ tpl := func(ops) {
 		 *   BQueryResultSingle - Waits for 'ref' and 'spec' of a single BQuery result.
 		 *   BQueryResultMulti - Waits for 'spec' and 'data' of a multi-result BQuery.
 		 *   BQueryResultMultiNoData - Waits for 'spec' of a multi-result BQuery (no data).
-		 *   PColumnBundle - Waits for all 'ref's and 'spec's in a PColumnBundle.
+		 *   PColumnBundle - Waits for all 'ref's and 'spec's in a PColumnBundle, and the data maps of its multi-result queries (not their data).
 		 *   PColumnBundleWithPartitions - Waits for all 'ref's, 'spec's, and 'data' in a PColumnBundle.
 		 */
 		awaitStateIfEphemeral: func(...pathAndState) {

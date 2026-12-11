@@ -1,5 +1,64 @@
 # @milaboratories/pl-model-common
 
+## 1.61.1
+
+### Patch Changes
+
+- Updated dependencies [3232c73]
+  - @milaboratories/helpers@1.15.0
+
+## 1.61.0
+
+### Minor Changes
+
+- bf22672: A column whose data failed no longer fails the PFrame it is in, and a table shows it with the `error` status. The data of a column failed when its `.data` field holds an error, with or without a value.
+  The field is read in one place, `readLeafData` in `@milaboratories/pl-model-common`, by both the middle layer and the block model, so a column the middle layer puts into a PFrame empty is the column the model reports as failed. It gives the data resource, `unset` for a field that is not there or has no value yet, or `errored` with the error resource.
+  Middle layer: a column given to `createPFrame`, `createPTable` or `createPTableV2` by id enters the frame with no values when its data failed, the way a column whose data is still to come already does. Before, one failed column failed the call for every column given with it, for example after an out-of-memory in one step of the block that produces them. A column whose `.spec` field holds an error still fails the call.
+  Model: a table built with `createPlDataTableV3` shows such a column with the `error` status. Before, a field with an error and no value made the table output throw, and a field with an error and a value was shown as ready. `getData()` gives `undefined` for such a column, where a field with an error and no value made it throw before, and the new `hasDataError()` of a column whose data can be read tells failed data from data still to come. `splitByAxes` gives `undefined` for an input whose data failed, as for one whose data is still to come; a block that reads `getData()` or calls `splitByAxes` asks `hasDataError()` to tell the user about the failure. The error is found by the read the table already makes for its visible columns, so no column is read that was not read before, and `getDataStatus()` still does not read the data. New `getColumnDataState` tells ready, pending and failed data apart; `hasColumnData` behaves as before for data that did not fail.
+  New `TreeNodeAccessor.getField(step)` gives a field with its error, `{ value?, error? }`, or `undefined` when the resource has no such field; `traverse` and `resolve` throw the error as before. It is backed by a new `getField` method of the render context, and `AccessorLike` requires it.
+  New `requiresFieldErrors` block flag, set for every block the SDK builds: a block built with this SDK runs only in a desktop app whose middle layer offers the read, and an older one refuses it.
+
+## 1.60.0
+
+### Minor Changes
+
+- 6829a2c: `BlockId`: a branded string for the id of a block within its project, with `asBlockId` to brand a string already known to be one.
+
+## 1.59.0
+
+### Minor Changes
+
+- 0f8e73f: Experiment designs as result-pool objects
+
+  A block can publish an experiment design as its own object, and an analysis block can pick
+  one the way it picks a dataset. The design carries the tensors derived from its graph
+  (trajectories, partitions, panels, recurrence) and the names meant for a reader; it carries
+  no edges, so nothing downstream has to learn the graph vocabulary.
+
+  - `pl-model-common`: the spec and data types; `DesignTensorLocalKey`, a tensor inside one
+    design, which every reader of the data takes (`designTensorKeys`, `designTensor`,
+    `designTensorLabel`, `designSamples`, `designTensorSamples`); `designAnalyses`, which groups
+    the tensors an analysis block runs in one pass, with `designFactors` for the columns that tell
+    one group's members apart; and `DesignTensorId` (a design's pool address plus a local key)
+    with its create, parse and guard functions, for a choice that leaves the design.
+  - `@platforma-sdk/model`: `ExperimentDesign` with the `ref` a block stores and the `id` a
+    `DesignTensorId` carries, `experimentDesign(ref)`, `listExperimentDesigns()` and
+    `deriveExperimentDesignOptions()` for a block model.
+  - `workflow-tengo`: `experiment-design.publish({ label, sampleAxis, data })`, and
+    `ID_DOMAIN` for the publisher's own design id.
+
+## 1.58.0
+
+### Minor Changes
+
+- a8e8cbd: getLogHandle on a `StreamCollection/1` (the `fileStreams` entry of an exec with fallbacks) returns a composite log handle: every attempt's log in order, each failed attempt followed by a delimiter line built from its outcome (`--- attempt 0 (root) failed: SoftwareError, exit code 2 ---`), the last attempt live while it runs. `readText` and `lastLines` read it as one text, with offsets in the joined text. The handle keeps the `log+live://` / `log+ready://` prefixes, so `PlLogView` and `isLiveLog` work unchanged; `isCompositeLogHandle` tells it apart. A bare `StreamManager/2` gets the same handle as before. A stream whose file the run never wrote (the workflow SDK sets a JSON stand-in as its final content) reads as no log.
+
+## 1.57.0
+
+### Minor Changes
+
+- 067b04b: A dataset's enrichment is named by its column id. `DatasetOption.enrichments` and `DatasetSelection.enrichments` hold `{ id, label }` entries (`DatasetEnrichment`), where `id` is the id of the discovered column. `tableBuilder.addColumn` / `addColumns` take a column id — a block output or a discovered column — and `{ id, label }` entries. `EnrichmentRef`, `EnrichmentStep`, `LabeledEnrichmentRef`, `createEnrichmentRef` and `isEnrichmentRef` are removed; `tableBuilder` no longer takes `{ __isEnrichment: "v1" }` maps. A dataset selection saved with enrichments in the old format has to be picked again.
+
 ## 1.56.0
 
 ### Minor Changes

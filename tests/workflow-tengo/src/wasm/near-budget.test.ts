@@ -1,5 +1,6 @@
 import { tplTest } from "@platforma-sdk/test";
 import { vi } from "vitest";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 
 // 63 sibling instances inside one render. Just below the per-render
 // Store budget (MaxWasmStoresPerRender = 64). Each instance does a
@@ -7,11 +8,11 @@ import { vi } from "vitest";
 // instantiation + memory accounting under realistic usage, not a
 // best-case path. We assert: all 63 succeeded; the sampled lookup
 // results contain the expected column metadata; no errors leaked.
-vi.setConfig({ testTimeout: 60_000 });
+vi.setConfig({ testTimeout: 12 * TEST_TIMEOUT });
 
 tplTest.concurrent(
   "assets.importWasm — 63 sibling instances in one render all succeed",
-  async ({ pl, helper, expect, skip }) => {
+  async ({ pl, helper, expect, skip, testCancel }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;
@@ -25,8 +26,8 @@ tplTest.concurrent(
     );
 
     const [okCount, samplesJson] = await Promise.all([
-      result.computeOutput("okCount", (a) => a?.getDataAsJson()).awaitStableValue(),
-      result.computeOutput("lookupSamples", (a) => a?.getDataAsJson()).awaitStableValue(),
+      result.computeOutput("okCount", (a) => a?.getDataAsJson()).awaitStableValue(testCancel),
+      result.computeOutput("lookupSamples", (a) => a?.getDataAsJson()).awaitStableValue(testCancel),
     ]);
 
     expect(okCount).toBe("63");

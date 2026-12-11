@@ -171,8 +171,7 @@ export function projectFieldName(blockId: string, fieldName: ProjectField["field
   return `${blockId}-${fieldName}`;
 }
 
-export async function awaitBlockDone(prj: Project, blockId: string, timeout: number = 5000) {
-  const abortSignal = AbortSignal.timeout(timeout);
+export async function awaitBlockDone(prj: Project, blockId: string, testCancel: AbortSignal) {
   const overview = prj.overview;
   const state = prj.getBlockState(blockId);
   while (true) {
@@ -182,7 +181,7 @@ export async function awaitBlockDone(prj: Project, blockId: string, timeout: num
     if (blockOverview.outputErrors) return;
     if (blockOverview.calculationStatus === "Done") return;
     try {
-      await overview.awaitChange(abortSignal);
+      await overview.awaitChange(testCancel);
     } catch (e: any) {
       console.dir(await state.getValue(), { depth: 5 });
       throw new Error("Aborted.", { cause: e });
@@ -332,7 +331,7 @@ export async function createProjectWatcher<Dump>(
     predicate: BlockDumpPredicate;
     resolve: (dump: BlockDumpPresent) => void;
     reject: (err: Error) => void;
-    timer: NodeJS.Timeout;
+    stopListening: () => void;
   };
   const waiters = new Set<Waiter>();
   let aborted = abortController.signal.aborted;
@@ -348,13 +347,13 @@ export async function createProjectWatcher<Dump>(
       try {
         matches = w.predicate(dump);
       } catch (e) {
-        clearTimeout(w.timer);
+        w.stopListening();
         waiters.delete(w);
         w.reject(ensureError(e));
         continue;
       }
       if (matches && dump !== undefined) {
-        clearTimeout(w.timer);
+        w.stopListening();
         waiters.delete(w);
         w.resolve(dump);
       }
@@ -401,15 +400,13 @@ export async function createProjectWatcher<Dump>(
     waitForBlockDump: (
       blockId: string,
       predicate: BlockDumpPredicate,
-      waitOptions?: { timeoutMs?: number },
+      testCancel: AbortSignal,
     ): Promise<BlockDumpPresent> => {
       if (aborted) {
         return Promise.reject(
           new Error(`waitForBlockDump(${blockId}) called after projectWatcher.abort()`),
         );
       }
-
-      const timeoutMs = waitOptions?.timeoutMs ?? 5000;
 
       // Fast path: condition already satisfied against the current dump
       const current = getBlockDump(blockId);
@@ -420,32 +417,36 @@ export async function createProjectWatcher<Dump>(
       }
 
       return new Promise<BlockDumpPresent>((resolve, reject) => {
+        const onCancel = () => {
+          waiters.delete(waiter);
+          const last = getBlockDump(blockId);
+          const lastVersion = (last?.blockStorage?.data as Record<string, unknown> | undefined)
+            ?.__dataVersion;
+          reject(
+            new Error(
+              `waitForBlockDump(${blockId}) aborted by the test signal; ` +
+                `last __dataVersion=${JSON.stringify(lastVersion)}`,
+              { cause: testCancel.reason },
+            ),
+          );
+        };
         const waiter: Waiter = {
           blockId,
           predicate,
           resolve,
           reject,
-          timer: setTimeout(() => {
-            waiters.delete(waiter);
-            const last = getBlockDump(blockId);
-            const lastVersion = (last?.blockStorage?.data as Record<string, unknown> | undefined)
-              ?.__dataVersion;
-            reject(
-              new Error(
-                `waitForBlockDump(${blockId}) timed out after ${timeoutMs}ms; ` +
-                  `last __dataVersion=${JSON.stringify(lastVersion)}`,
-              ),
-            );
-          }, timeoutMs),
+          stopListening: () => testCancel.removeEventListener("abort", onCancel),
         };
         waiters.add(waiter);
+        testCancel.addEventListener("abort", onCancel, { once: true });
+        if (testCancel.aborted) onCancel();
       });
     },
     abort: async (): Promise<void> => {
       aborted = true;
       abortController.abort();
       for (const w of waiters) {
-        clearTimeout(w.timer);
+        w.stopListening();
         w.reject(new Error("createProjectWatcher aborted while waitForBlockDump was pending"));
       }
       waiters.clear();
@@ -473,10 +474,9 @@ export function outputRef(blockId: string, name: string, requireEnrichments?: tr
 export async function awaitBlockStateStable(
   prj: Project,
   blockId: string,
-  timeout: number = 5000,
+  testCancel: AbortSignal,
 ): Promise<BlockStateInternalV3> {
-  const abortSignal = AbortSignal.timeout(timeout);
   const blockState = prj.getBlockState(blockId);
-  await blockState.awaitStableValue(abortSignal);
+  await blockState.awaitStableValue(testCancel);
   return await blockState.getValue();
 }

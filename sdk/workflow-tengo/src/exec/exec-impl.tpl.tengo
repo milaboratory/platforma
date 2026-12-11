@@ -26,6 +26,7 @@ saveChain := import(":exec.save-chain")
 
 delayedCompAlloc := import(":exec.delayed-compute-allocation")
 tplutil := import(":tpl.util")
+execQuota := import(":exec.quota")
 
 routerTpl := assets.importTemplate(":exec.outcome-router")
 v2AttemptsTpl := assets.importTemplate(":exec.v2-attempts")
@@ -58,6 +59,9 @@ EXTENDED_PLAN_OPTIONS_SCHEMA := maps.merge(runcmd.RUN_CMD_PLAN_OPTIONS_SCHEMA, {
 
 // awaits the whole input map to become ready
 self.awaitState("ResourceReady")
+// the outputs of the custom metric templates, when exec.tpl left formulas that read them
+// (exec.prepare): a meta input, so the wait is here and not in the pure exec.tpl
+self.awaitState(execConstants.META_INPUT_CUSTOM_METRICS + ",?", { wildcard: "*" }, "ResourceReady")
 
 inputSchema := {
 	filesToAdd: { any: validation.resource() },
@@ -108,15 +112,17 @@ inputSchema := {
 	"fallbackPolicy,?": "any",
 	"attemptCtx,?": {
 		attempt: "number",
-		jobId: "string",
 		plan: "string",
 		restart: "number",
-		"unstartedAttempts,?": "number",
+		"restarted,?": "bool",
 		history: ["any"]
 	},
+	// the outcome of the run this attempt continues: the backend numbers the job's attempts from it
+	"previousOutcome,?": "any",
 	"streamCollections,?": "any",
 	"execImplTpl,?": "any",
-	// RunCommand v2 only: the fallback plan run in place of the root, for the attempts output
+	// the fallback plan run in place of the root (a backend without RunCommand v3, or one that does
+	// not report OOM), for the attempts output
 	"runPlan,?": "string",
 
 	// Meta inputs
@@ -130,6 +136,8 @@ inputSchema := {
 	}
 }
 
+inputSchema[execConstants.META_INPUT_PENDING_FORMULAS + ",?"] = "any"
+inputSchema[execConstants.META_INPUT_CUSTOM_METRICS + ",?"] = "any"
 inputSchema[execConstants.META_INPUT_FORCE_RUN_COMMAND_V2 + ",?"] = "any"
 inputSchema[execConstants.META_INPUT_FORCE_WORKDIR_SAVE_V1 + ",?"] = "any"
 
@@ -235,9 +243,14 @@ self.body(func(inputs) {
 
 	wdBuilder := workdir.builder()
 
-	// The quota is already fully computed by the pure exec.tpl (resource formulas
-	// are evaluated there). This ephemeral impl just consumes it.
+	// The quota is computed by the pure exec.tpl (resource formulas are evaluated there), except
+	// the formulas that read custom metrics: those are evaluated here, over the metric outputs
+	// this template waited for (exec.quota).
 	quota := inputs.quota
+	pendingFormulas := inputs[execConstants.META_INPUT_PENDING_FORMULAS]
+	if !is_undefined(pendingFormulas) {
+		quota = execQuota.applyPendingFormulas(quota, pendingFormulas, inputs[execConstants.META_INPUT_CUSTOM_METRICS])
+	}
 
 	wdBuilder.inQueue(quota.queue).cpu(quota.cpu).mem(quota.ram)
 
@@ -376,14 +389,16 @@ self.body(func(inputs) {
 	mainRunBuilder.stderr(runOptions.stderr)
 	mainRunBuilder.nErrorLines(runOptions.nErrorLines)
 	queue := runOptions.queue
-	// The outcome router serves fallbacks and the restart of a lost working directory. An exec
-	// with neither, on a backend without WorkdirSave v3, keeps the RunCommand v2 path: the router
+	// The outcome router serves fallbacks and restarts after an infrastructure failure (RunCommand
+	// v3 only: on the v2 path an infrastructure failure is the job's error). An exec without
+	// fallbacks, on a backend without WorkdirSave v3, keeps the RunCommand v2 path: the router
 	// would only add renders between the command and its save, and their latency (an existing
 	// exec-heavy pframes test timed out on it in CI).
 	routed := !is_undefined(inputs.fallbackPlans) || !is_undefined(inputs.attemptCtx) ||
 		(is_undefined(inputs[execConstants.META_INPUT_FORCE_WORKDIR_SAVE_V1]) &&
 			saveChain.hasWorkdirSaveV3(queue, settings))
-	useV3 := is_undefined(inputs[execConstants.META_INPUT_FORCE_RUN_COMMAND_V2]) &&
+	// pl 5.0.x lists RunCommand v3, but its v3 schema refuses the "actionContext" link; pl 5.1.0 is the first to report oomFailReason
+	useV3 := feats.oomFailReason && is_undefined(inputs[execConstants.META_INPUT_FORCE_RUN_COMMAND_V2]) &&
 		!is_undefined(limits.getRunCommandV3Type(queue)) && routed
 	if !useV3 {
 		return _runV2(inputs, mainRunBuilder, wdBefore)
@@ -396,11 +411,16 @@ self.body(func(inputs) {
 
 	ctx := inputs.attemptCtx // undefined on attempt 0
 	attempt := is_undefined(ctx) ? 0 : ctx.attempt
-	// attempt 0 leaves jobId unset: the backend takes the RunCommand's own id
-	mainRunBuilder.v3(attempt, is_undefined(ctx) ? undefined : ctx.jobId, is_undefined(ctx) ? undefined : {
-		restart: ctx.restart,
-		unstartedAttempts: ctx.unstartedAttempts
-	})
+	// the backend numbers the job's attempts: a job's first command has no previous run, a fallback
+	// or a restart continues one
+	if is_undefined(self.rawInputs().previousOutcome) {
+		mainRunBuilder.v3()
+	} else {
+		mainRunBuilder.v3({
+			outcome: self.rawInputs().previousOutcome.getValue(),
+			restarted: !is_undefined(ctx) && ctx.restarted == true
+		})
+	}
 	run := mainRunBuilder.build()
 
 	raw := self.rawInputs()
@@ -415,7 +435,7 @@ self.body(func(inputs) {
 		settings: raw.settings.getValue(),
 		implInputs: implInputs
 	}
-	for name in ["wdProcessors", "fallbackPlans", "fallbackPolicy", "attemptCtx", "streamCollections", "execImplTpl"] {
+	for name in ["wdProcessors", "fallbackPlans", "fallbackPolicy", "attemptCtx", "streamCollections", "execImplTpl", "runPlan"] {
 		if !is_undefined(raw[name]) {
 			routerInputs[name] = raw[name].getValue()
 		}

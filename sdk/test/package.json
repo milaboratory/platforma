@@ -1,6 +1,6 @@
 {
   "name": "@platforma-sdk/test",
-  "version": "1.90.10",
+  "version": "1.98.5",
   "description": "Typescript Block Test Helpers",
   "license": "UNLICENSED",
   "files": [
@@ -32,6 +32,7 @@
     "@milaboratories/pl-client": "workspace:*",
     "@milaboratories/pl-middle-layer": "workspace:*",
     "@milaboratories/pl-tree": "workspace:*",
+    "@milaboratories/test-helpers": "workspace:*",
     "@platforma-sdk/model": "workspace:*",
     "@vitest/coverage-istanbul": "catalog:",
     "vitest": "catalog:"

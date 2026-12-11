@@ -1,5 +1,76 @@
 # @milaboratories/pl-model-backend
 
+## 1.4.63
+
+### Patch Changes
+
+- @milaboratories/pl-client@3.28.7
+
+## 1.4.62
+
+### Patch Changes
+
+- Updated dependencies [2fa2d1f]
+  - @milaboratories/pl-client@3.28.6
+
+## 1.4.61
+
+### Patch Changes
+
+- @milaboratories/pl-client@3.28.5
+
+## 1.4.60
+
+### Patch Changes
+
+- Updated dependencies [6ed24dc]
+  - @milaboratories/pl-client@3.28.4
+
+## 1.4.59
+
+### Patch Changes
+
+- Updated dependencies [337792c]
+  - @milaboratories/pl-client@3.28.3
+
+## 1.4.58
+
+### Patch Changes
+
+- @milaboratories/pl-client@3.28.2
+
+## 1.4.57
+
+### Patch Changes
+
+- @milaboratories/pl-client@3.28.1
+
+## 1.4.56
+
+### Patch Changes
+
+- Updated dependencies [2bcfded]
+  - @milaboratories/pl-client@3.28.0
+
+## 1.4.55
+
+### Patch Changes
+
+- @milaboratories/pl-client@3.27.2
+
+## 1.4.54
+
+### Patch Changes
+
+- @milaboratories/pl-client@3.27.1
+
+## 1.4.53
+
+### Patch Changes
+
+- Updated dependencies [30071dc]
+  - @milaboratories/pl-client@3.27.0
+
 ## 1.4.52
 
 ### Patch Changes

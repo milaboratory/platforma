@@ -1,5 +1,89 @@
 # @milaboratories/pl-errors
 
+## 1.5.5
+
+### Patch Changes
+
+- @milaboratories/ts-helpers@1.9.2
+- @milaboratories/pl-client@3.28.7
+
+## 1.5.4
+
+### Patch Changes
+
+- Updated dependencies [2fa2d1f]
+  - @milaboratories/pl-client@3.28.6
+
+## 1.5.3
+
+### Patch Changes
+
+- @milaboratories/pl-client@3.28.5
+
+## 1.5.2
+
+### Patch Changes
+
+- Updated dependencies [6ed24dc]
+  - @milaboratories/pl-client@3.28.4
+
+## 1.5.1
+
+### Patch Changes
+
+- Updated dependencies [337792c]
+  - @milaboratories/pl-client@3.28.3
+  - @milaboratories/ts-helpers@1.9.1
+
+## 1.5.0
+
+### Minor Changes
+
+- d71bf58: MCP: create a block from initialization params.
+
+  - `add_block` takes `params` (the initialization params of the block's kind), `blockIds` (ids used inside the params mapped to block ids of the project) and `before`, and accepts a block kind reference as `spec`. It adds only blocks on the current block API; a refused block creates nothing. The record-typed arguments `params` and `blockIds` carry `propertyNames: {"type":"string"}` in their advertised schema.
+  - New tool `get_block_params` returns a block's configuration as its kind's initialization params.
+  - `Project.addBlock` takes `AddBlockOps` (`init`, `requireModelAPIVersion`); new `Project.getBlockInitializationParams`. Both take block ids as `BlockId` (pl-model-common): `init.blockIds` maps to `BlockId` values.
+  - New error `BlockInitParamsRejectedError`.
+
+## 1.4.73
+
+### Patch Changes
+
+- @milaboratories/pl-client@3.28.2
+
+## 1.4.72
+
+### Patch Changes
+
+- @milaboratories/pl-client@3.28.1
+
+## 1.4.71
+
+### Patch Changes
+
+- Updated dependencies [2bcfded]
+  - @milaboratories/pl-client@3.28.0
+
+## 1.4.70
+
+### Patch Changes
+
+- @milaboratories/pl-client@3.27.2
+
+## 1.4.69
+
+### Patch Changes
+
+- @milaboratories/pl-client@3.27.1
+
+## 1.4.68
+
+### Patch Changes
+
+- Updated dependencies [30071dc]
+  - @milaboratories/pl-client@3.27.0
+
 ## 1.4.67
 
 ### Patch Changes

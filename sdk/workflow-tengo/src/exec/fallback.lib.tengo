@@ -32,9 +32,9 @@ ROOT_PLAN := "root"
  * type each one has. TimeIsUp is a run the backend killed at its time limit (exec.hasRunTimeLimit:
  * a backend without time limits never reports it). Reasons no backend reports yet
  * (WorkdirOutOfSpace, ScratchOutOfSpace) are accepted, so a handler starts working the day the
- * backend attributes them. OOM has no exit code to narrow on: a kill reports none on Kubernetes. Unallocated is never
- * handleable: the RunCommand errors instead. InfraError is not offered: a block has nothing to run
- * instead of a failure of the infrastructure.
+ * backend attributes them. OOM has no exit code to narrow on: a kill reports none on Kubernetes.
+ * InfraError is not offered: the exec restarts the same plan itself (see infraRestartAllowed), and
+ * a block has nothing to run instead of it.
  */
 REASONS := {
 	SoftwareError: { exitCode: "int", messageMatch: "string" },
@@ -46,10 +46,29 @@ REASONS := {
 	ScratchOutOfSpace: {}
 }
 
+/**
+ * Out-of-memory errors a program reports itself, as SoftwareError: it ran out of the memory it
+ * gave itself (a full Java heap) or failed to allocate, before the kernel had to kill it.
+ * oomRetry() retries these as it retries an OOM.
+ */
+MEMORY_ERRORS := [
+	// MiXCR and MiTool on a full heap: "Not enough memory for run command..."
+	{ exitCode: 2, messageMatch: "Not enough memory" },
+	// any other Java program on a full heap
+	{ messageMatch: "java\\.lang\\.OutOfMemoryError" },
+	// Python, also numpy's _ArrayMemoryError and pyarrow's ArrowMemoryError
+	{ exitCode: 1, messageMatch: "(?m)^\\S*MemoryError\\b" }
+]
+
 _ENTRY_KEYS := { name: true, builder: true }
 
 // Reasons for which the process never started.
-_NEVER_STARTED := { GPUMissed: true, Unallocated: true }
+_NEVER_STARTED := { GPUMissed: true, InfraError: true }
+
+// INFRA_ERROR is the reason of a launch the infrastructure failed (refused, its image not
+// pulled). Not offered to blocks: the exec restarts the same plan while the job's
+// infrastructure budget lasts.
+INFRA_ERROR := "InfraError"
 
 /**
  * @return bool: whether v is an exec builder (exec.builder())
@@ -212,6 +231,46 @@ ramBytes := func(v) {
 	return int(m[0][1].text) * unit
 }
 
+// x as num / den: a decimal kept to 3 places
+_ratio := func(x) {
+	return is_float(x) ? { num: int(x * 1000 + 0.5), den: 1000 } : { num: x, den: 1 }
+}
+
+/**
+ * Whether x is a number that still grows a request once a decimal is kept to 3 places.
+ *
+ * @param x: any
+ * @return bool
+ */
+multiplierOk := func(x) {
+	if !is_int(x) && !is_float(x) {
+		return false
+	}
+	r := _ratio(x)
+	return r.num > r.den
+}
+
+/**
+ * A RAM request times x, for .oomRetry(): a formula AST scales as a formula, a size as bytes. A
+ * decimal x keeps 3 places and rounds up, as exec.formula's times() does.
+ *
+ * @param v: map | int | string - a RAM formula AST, or a request ramBytes() understands
+ * @param x: int | float - the multiplier
+ * @return map | string
+ */
+scaled := func(v, x) {
+	r := _ratio(x)
+	num := r.num
+	den := r.den
+	if is_map(v) {
+		t := { op: "times", a: v, b: { op: "const", value: num } }
+		return den == 1 ? t : { op: "dividedBy", a: t, b: { op: "const", value: den } }
+	}
+	bytes := ramBytes(v)
+	ll.assert(!is_undefined(bytes), "exec.builder.oomRetry: cannot scale the RAM request %v", v)
+	return string((bytes * num + den - 1) / den) + "b"
+}
+
 /**
  * The OOM plan with the most RAM, for a backend without RunCommand v3: there no failure is seen,
  * so the plan most likely to fit runs instead of the root.
@@ -284,13 +343,18 @@ pick := func(policy, failDetails, lastLogLines) {
 }
 
 /**
- * @param oc: map - the outcome JSON of a failed attempt
- * @return bool - whether its process never started (GPUMissed): such an attempt cost nothing and
- *         does not count against the attempt cap
+ * Whether a job may restart after an infrastructure failure (InfraError, or a working directory
+ * lost after the run): the restart spends one more infrastructure attempt, which must stay under
+ * the backend's limit. Outcomes of a backend without the counts allow none.
+ *
+ * @param infraAttempts: int | undefined - outcome.infraAttempts
+ * @param infraAttemptLimit: int | undefined - outcome.infraAttemptLimit
+ * @return bool
  */
-neverStarted := func(oc) {
-	return !is_undefined(oc.failDetails) && !is_undefined(oc.failDetails.reason) &&
-		!is_undefined(_NEVER_STARTED[oc.failDetails.reason])
+infraRestartAllowed := func(infraAttempts, infraAttemptLimit) {
+	limit := is_undefined(infraAttemptLimit) ? 1 : infraAttemptLimit
+	spent := is_undefined(infraAttempts) ? 0 : infraAttempts
+	return spent + 1 < limit
 }
 
 /**
@@ -382,7 +446,8 @@ _describeEntry := func(e) {
  * @param why: string - what ended the job, shown on the last entry
  */
 historyText := func(hist, attemptLimit, why) {
-	// restarts repeat an attempt's index: count attempts, not entries
+	// the backend numbers every launch; a workdirMissing entry takes the place of its launch's
+	// success entry and shares its number: count launches, not entries
 	attempts := {}
 	for e in hist {
 		attempts[string(e.attempt)] = true
@@ -392,7 +457,7 @@ historyText := func(hist, attemptLimit, why) {
 		decision := why
 		if i + 1 < len(hist) {
 			next := hist[i + 1]
-			if e.result == "workdirMissing" {
+			if e.result == "workdirMissing" || e.reason == INFRA_ERROR {
 				decision = "restart"
 			} else if is_undefined(e.reason) {
 				decision = fmt.sprintf("handler %q", next.plan)
@@ -422,13 +487,17 @@ exhaustedMessage := func(oc, hist, why, ...attemptLimit) {
 export ll.toStrict({
 	ROOT_PLAN: ROOT_PLAN,
 	REASONS: REASONS,
+	MEMORY_ERRORS: MEMORY_ERRORS,
+	INFRA_ERROR: INFRA_ERROR,
+	infraRestartAllowed: infraRestartAllowed,
 	isBuilder: isBuilder,
 	validate: validate,
 	planKey: planKey,
 	flatten: flatten,
 	pick: pick,
-	neverStarted: neverStarted,
 	ramBytes: ramBytes,
+	scaled: scaled,
+	multiplierOk: multiplierOk,
 	biggestOomPlan: biggestOomPlan,
 	composeMessage: composeMessage,
 	historyEntry: historyEntry,

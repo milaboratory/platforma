@@ -7,6 +7,7 @@ import type {
   CommonFieldTraverseOps as CommonFieldTraverseOpsFromSDK,
   DataInfo,
   FieldTraversalStep as FieldTraversalStepFromSDK,
+  GetFieldStep as GetFieldStepFromSDK,
   PColumn,
   PColumnValues,
   PFrameDef,
@@ -54,7 +55,11 @@ import {
 } from "@milaboratories/pl-model-common";
 import { getServiceInjectors } from "./service_injectors";
 import { MainAccessorName, StagingAccessorName } from "@platforma-sdk/model";
-import { buildColumnRegistry, resolvePColumnById } from "./column_registry";
+import {
+  buildColumnRegistry,
+  resolvePColumnById,
+  resolvePFrameColumnById,
+} from "./column_registry";
 import type { ColumnRegistry, PObjectId } from "@milaboratories/pl-model-common";
 import { collapseSpecOverrideNode } from "./spec_override_collapse";
 
@@ -138,6 +143,15 @@ export class ComputableContextHelper implements JsRenderInternal.GlobalCfgRender
     ...steps: (FieldTraversalStepFromSDK | string)[]
   ): string | undefined {
     return this.wrapAccessor(this.getAccessor(handle).traverseWithCommon(commonOptions, ...steps));
+  }
+
+  getField(
+    handle: string,
+    step: GetFieldStepFromSDK,
+  ): { value?: string; error?: string } | undefined {
+    const field = this.getAccessor(handle).getField(step);
+    if (field === undefined) return undefined;
+    return { value: this.wrapAccessor(field.value), error: this.wrapAccessor(field.error) };
   }
 
   getResourceType(handle: string): ResourceTypeFromSDK {
@@ -473,7 +487,13 @@ export class ComputableContextHelper implements JsRenderInternal.GlobalCfgRender
     def: PFrameDef<PObjectId | PColumn<string | PColumnValues | DataInfo<string>>>,
   ): PFrameHandle {
     using guard = new PoolEntryGuard(
-      this.env.driverKit.pFrameDriver.createPFrame(def.map((c) => this.resolvePColumn(c))),
+      this.env.driverKit.pFrameDriver.createPFrame(
+        def.map((c) =>
+          typeof c === "string"
+            ? resolvePFrameColumnById(this.getColumnRegistry(), c)
+            : this.resolvePColumn(c),
+        ),
+      ),
     );
     this.requireComputableCtx.addOnDestroy(guard.entry.unref);
     return guard.keep().key;
@@ -702,6 +722,16 @@ export class ComputableContextHelper implements JsRenderInternal.GlobalCfgRender
             ...steps.map(
               (step) => parent.importObjectViaJson(step) as FieldTraversalStepFromSDK | string,
             ),
+          ),
+          undefined,
+        );
+      });
+
+      exportCtxFunction("getField", (handle, step) => {
+        return parent.exportObjectUniversal(
+          this.getField(
+            vm.getString(handle),
+            parent.importObjectViaJson(step) as GetFieldStepFromSDK,
           ),
           undefined,
         );
