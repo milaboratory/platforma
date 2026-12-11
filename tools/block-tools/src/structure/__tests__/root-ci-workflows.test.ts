@@ -28,6 +28,26 @@ const VARS: BlockVars = {
 
 const BUILD = ".github/workflows/build.yaml";
 const MARK_STABLE = ".github/workflows/mark-stable.yaml";
+const TURBO = "turbo.json";
+
+const RELAYER_INPUT = `
+      env: |
+        { "PL_DOCKER_RELAYER": "chunkah" }
+`;
+
+type TurboJson = { tasks: { build: { env: string[] } } };
+
+function buildEnv(turboJson: string): string[] {
+  const parsed: TurboJson = JSON.parse(turboJson);
+  return parsed.tasks.build.env;
+}
+
+/** The workflow with `input` added as the last `with:` input of the `run` job. */
+function withInput(workflow: string, input: string): string {
+  const end = "        }\n    secrets:";
+  if (!workflow.includes(end)) throw new Error("build workflow: end of `with:` not found");
+  return workflow.replace(end, `        }\n${input}    secrets:`);
+}
 
 describe("root CI workflows (fixed, generated)", () => {
   test("init writes both workflows with derived identity + shared constants", () => {
@@ -133,6 +153,103 @@ describe("root CI workflows (fixed, generated)", () => {
     });
     expect(fs.read(BUILD).match(/npm-own-registry-scopes: '@platforma-open'/g)).toHaveLength(1);
     expect(fs.read(STRUCTURE_META_FILE)).toBe(JSON.stringify({ version: meta.version }));
+  });
+
+  test("by default the workflow sets no docker relayer", () => {
+    const { fs, ctx } = simulateInit({ vars: VARS });
+    expect(ctx.dockerRelayer).toBeUndefined();
+    expect(fs.read(BUILD)).not.toContain("PL_DOCKER_RELAYER");
+    expect(fs.read(STRUCTURE_META_FILE)).not.toContain("dockerRelayer");
+  });
+
+  test("refresh keeps a docker relayer added by hand and records it in .structure", () => {
+    const { fs } = simulateInit({ vars: VARS });
+    const meta = readStructureMeta(fs);
+    // The workflow edit a block made by hand before the option existed.
+    const handEdited = withInput(fs.read(BUILD), RELAYER_INPUT);
+    expect(handEdited).toContain(RELAYER_INPUT);
+    fs.write(BUILD, handEdited);
+
+    const ctx = discoverRunContext({ fs, isSdkInternal: false });
+    expect(ctx.dockerRelayer).toBe("chunkah");
+    const result = engineRun(STRUCTURE, fs, ctx, { templates: TEMPLATES });
+
+    // Neither file is rewritten: the hand edit is already canonical.
+    expect(result.changes.filter((c) => c.path === BUILD || c.path === TURBO)).toEqual([]);
+    expect(fs.read(BUILD)).toBe(handEdited);
+    expect(buildEnv(fs.read(TURBO))).toContain("PL_DOCKER_RELAYER");
+    expect(fs.read(STRUCTURE_META_FILE)).toBe(
+      JSON.stringify({ version: meta.version, dockerRelayer: "chunkah" }),
+    );
+
+    // Fixpoint: the next refresh reads the option from .structure.
+    const next = engineRun(STRUCTURE, fs, discoverRunContext({ fs, isSdkInternal: false }), {
+      templates: TEMPLATES,
+    });
+    expect(next.changes.filter((c) => c.path === BUILD || c.path === TURBO)).toEqual([]);
+    expect(fs.read(BUILD)).toBe(handEdited);
+  });
+
+  test("refresh keeps a hand-added docker relayer in other spacing, next to an expression", () => {
+    const { fs } = simulateInit({ vars: VARS });
+    fs.write(
+      BUILD,
+      withInput(
+        fs.read(BUILD),
+        `
+      env: |
+        { "PL_DOCKER_RELAYER" : "chunkah", "EXTRA": \${{ toJSON(vars.EXTRA) }} }
+`,
+      ),
+    );
+
+    const ctx = discoverRunContext({ fs, isSdkInternal: false });
+    expect(ctx.dockerRelayer).toBe("chunkah");
+    engineRun(STRUCTURE, fs, ctx, { templates: TEMPLATES });
+    expect(fs.read(BUILD)).toContain(RELAYER_INPUT);
+    expect(readStructureMeta(fs).dockerRelayer).toBe("chunkah");
+  });
+
+  test("a commented-out docker relayer does not turn re-layering on", () => {
+    const { fs } = simulateInit({ vars: VARS });
+    fs.write(
+      BUILD,
+      withInput(
+        fs.read(BUILD),
+        `
+      # env: |
+      #   { "PL_DOCKER_RELAYER": "chunkah" }
+`,
+      ),
+    );
+
+    const ctx = discoverRunContext({ fs, isSdkInternal: false });
+    expect(ctx.dockerRelayer).toBeUndefined();
+    engineRun(STRUCTURE, fs, ctx, { templates: TEMPLATES });
+    expect(fs.read(BUILD)).not.toContain("PL_DOCKER_RELAYER");
+    expect(fs.read(STRUCTURE_META_FILE)).not.toContain("dockerRelayer");
+  });
+
+  test("a build workflow that is not valid YAML stops discovery with the file name", () => {
+    const { fs } = simulateInit({ vars: VARS });
+    fs.write(BUILD, "jobs: [unclosed");
+    expect(() => discoverRunContext({ fs, isSdkInternal: false })).toThrow(BUILD);
+  });
+
+  test('dockerRelayer: "chunkah" in .structure adds the input on refresh', () => {
+    const { fs } = simulateInit({ vars: VARS });
+    const meta = readStructureMeta(fs);
+    fs.write(STRUCTURE_META_FILE, JSON.stringify({ ...meta, dockerRelayer: "chunkah" }));
+    engineRun(STRUCTURE, fs, discoverRunContext({ fs, isSdkInternal: false }), {
+      templates: TEMPLATES,
+    });
+    expect(fs.read(BUILD)).toContain(withInput("        }\n    secrets:", RELAYER_INPUT));
+    expect(readStructureMeta(fs).dockerRelayer).toBe("chunkah");
+  });
+
+  test("the build task env lists PL_DOCKER_RELAYER for every block", () => {
+    const { fs } = simulateInit({ vars: VARS });
+    expect(buildEnv(fs.read(TURBO))).toContain("PL_DOCKER_RELAYER");
   });
 
   test("sdk-internal blocks get neither workflow file", () => {
