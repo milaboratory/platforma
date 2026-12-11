@@ -1,6 +1,7 @@
 import { Command, Option } from "commander";
 import { createInterface } from "node:readline";
 import { connectClient } from "../../base_command";
+import { authenticatedLogin } from "../../connection";
 import { addOptions, GlobalOptions, AdminAuthOptions } from "../../cmd-opts";
 import {
   ensureUserProjectList,
@@ -52,6 +53,12 @@ export default function adminDeleteUserCommand(): Command {
 
     const pl = await connectClient(flags);
     try {
+      // The same check for a stored session, whose login is known only after connecting.
+      if (authenticatedLogin(pl) === user) {
+        throw new Error(
+          `Refusing to delete "${user}" — it is the account this session authenticates as.`,
+        );
+      }
       const source = await openUserRoot(pl, user);
       // No project list means the account never opened the app, so it owns nothing — a state to
       // delete straight through, not to fail on.

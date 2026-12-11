@@ -206,9 +206,18 @@ catalogs:
     '@milaboratories/tengo-tester':
       specifier: ^1.6.4
       version: 1.6.4
+    '@modelcontextprotocol/client':
+      specifier: ^2.4.0
+      version: 2.4.0
+    '@modelcontextprotocol/node':
+      specifier: ^2.1.2
+      version: 2.1.2
     '@modelcontextprotocol/sdk':
       specifier: ^1.32.2
       version: 1.32.2
+    '@modelcontextprotocol/server':
+      specifier: ^2.4.0
+      version: 2.4.0
     '@noble/hashes':
       specifier: ^2.0.1
       version: 2.4.0
@@ -390,8 +399,8 @@ catalogs:
       specifier: 0.75.0
       version: 0.75.0
     quickjs-emscripten:
-      specifier: 0.32.0
-      version: 0.32.0
+      specifier: npm:@milaboratories-poc/quickjs-emscripten@0.32.1-bytecode.1
+      version: 0.32.1-bytecode.1
     resize-observer-polyfill:
       specifier: ^1.5.1
       version: 1.5.1
@@ -476,6 +485,10 @@ catalogs:
     zod:
       specifier: ~3.25.76
       version: 3.25.76
+  zod4:
+    zod:
+      specifier: ^4.6.7
+      version: 4.6.7
 
 importers:
 
@@ -2918,6 +2931,9 @@ importers:
 
   lib/node/computable:
     dependencies:
+      '@milaboratories/helpers':
+        specifier: workspace:*
+        version: link:../../util/helpers
       '@milaboratories/pl-error-like':
         specifier: workspace:*
         version: link:../../model/pl-error-like
@@ -3144,6 +3160,9 @@ importers:
       '@milaboratories/build-configs':
         specifier: workspace:*
         version: link:../../../tools/build-configs
+      '@milaboratories/test-helpers':
+        specifier: workspace:*
+        version: link:../../util/test-helpers
       '@milaboratories/ts-builder':
         specifier: workspace:*
         version: link:../../../tools/ts-builder
@@ -3358,15 +3377,27 @@ importers:
 
   lib/node/pl-mcp-server:
     dependencies:
-      '@modelcontextprotocol/sdk':
+      '@milaboratories/helpers':
+        specifier: workspace:*
+        version: link:../../util/helpers
+      '@milaboratories/pl-model-common':
+        specifier: workspace:*
+        version: link:../../model/common
+      '@modelcontextprotocol/node':
         specifier: 'catalog:'
-        version: 1.32.2(supports-color@10.2.2)(zod@3.25.76)
+        version: 2.1.2(@modelcontextprotocol/server@2.4.0)
+      '@modelcontextprotocol/server':
+        specifier: 'catalog:'
+        version: 2.4.0
+      es-toolkit:
+        specifier: 'catalog:'
+        version: 1.53.0
       quickjs-emscripten:
         specifier: 'catalog:'
-        version: 0.32.0
+        version: '@milaboratories-poc/quickjs-emscripten@0.32.1-bytecode.1'
       zod:
-        specifier: 'catalog:'
-        version: 3.25.76
+        specifier: catalog:zod4
+        version: 4.6.7
     devDependencies:
       '@milaboratories/build-configs':
         specifier: workspace:*
@@ -3377,15 +3408,15 @@ importers:
       '@milaboratories/pl-middle-layer':
         specifier: workspace:*
         version: link:../pl-middle-layer
-      '@milaboratories/pl-model-common':
-        specifier: workspace:*
-        version: link:../../model/common
       '@milaboratories/ts-builder':
         specifier: workspace:*
         version: link:../../../tools/ts-builder
       '@milaboratories/ts-configs':
         specifier: workspace:*
         version: link:../../../tools/ts-configs
+      '@modelcontextprotocol/client':
+        specifier: 'catalog:'
+        version: 2.4.0
       '@platforma-sdk/model':
         specifier: workspace:*
         version: link:../../../sdk/model
@@ -3481,7 +3512,7 @@ importers:
         version: 11.5.3
       quickjs-emscripten:
         specifier: 'catalog:'
-        version: 0.32.0
+        version: '@milaboratories-poc/quickjs-emscripten@0.32.1-bytecode.1'
       semver:
         specifier: 'catalog:'
         version: 7.8.5
@@ -3844,6 +3875,33 @@ importers:
         specifier: 'catalog:'
         version: 4.1.12(@types/node@24.19.2)(@vitest/coverage-istanbul@4.1.12)(jsdom@27.4.0(@noble/hashes@2.4.0)(supports-color@10.2.2))(vite@8.3.5(@types/node@24.19.2)(sass@1.83.4)(yaml@2.9.1))
 
+  lib/ui/web-haptics-polyfill:
+    devDependencies:
+      '@milaboratories/build-configs':
+        specifier: workspace:*
+        version: link:../../../tools/build-configs
+      '@milaboratories/ts-builder':
+        specifier: workspace:*
+        version: link:../../../tools/ts-builder
+      '@milaboratories/ts-configs':
+        specifier: workspace:*
+        version: link:../../../tools/ts-configs
+      '@vitest/coverage-istanbul':
+        specifier: 'catalog:'
+        version: 4.1.12(supports-color@10.2.2)(vitest@4.1.12)
+      jsdom:
+        specifier: 'catalog:'
+        version: 27.4.0(@noble/hashes@2.4.0)(supports-color@10.2.2)
+      shx:
+        specifier: 'catalog:'
+        version: 0.4.0
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
+      vitest:
+        specifier: 'catalog:'
+        version: 4.1.12(@types/node@24.19.2)(@vitest/coverage-istanbul@4.1.12)(jsdom@27.4.0(@noble/hashes@2.4.0)(supports-color@10.2.2))(vite@8.3.5(@types/node@24.19.2)(sass@1.83.4)(yaml@2.9.1))
+
   lib/util/helpers:
     devDependencies:
       '@milaboratories/build-configs':
@@ -4022,6 +4080,9 @@ importers:
       '@milaboratories/pl-tree':
         specifier: workspace:*
         version: link:../../lib/node/pl-tree
+      '@milaboratories/test-helpers':
+        specifier: workspace:*
+        version: link:../../lib/util/test-helpers
       '@platforma-sdk/model':
         specifier: workspace:*
         version: link:../model
@@ -4065,6 +4126,9 @@ importers:
       '@milaboratories/uikit':
         specifier: workspace:*
         version: link:../../lib/ui/uikit
+      '@milaboratories/web-haptics-polyfill':
+        specifier: workspace:*
+        version: link:../../lib/ui/web-haptics-polyfill
       '@platforma-sdk/model':
         specifier: workspace:*
         version: link:../model
@@ -4300,7 +4364,7 @@ importers:
         version: link:../../sdk/test
       quickjs-emscripten:
         specifier: 'catalog:'
-        version: 0.32.0
+        version: '@milaboratories-poc/quickjs-emscripten@0.32.1-bytecode.1'
       undici:
         specifier: 'catalog:'
         version: 7.30.2
@@ -4308,6 +4372,9 @@ importers:
       '@milaboratories/build-configs':
         specifier: workspace:*
         version: link:../../tools/build-configs
+      '@milaboratories/test-helpers':
+        specifier: workspace:*
+        version: link:../../lib/util/test-helpers
       '@milaboratories/ts-builder':
         specifier: workspace:*
         version: link:../../tools/ts-builder
@@ -4378,6 +4445,9 @@ importers:
       '@milaboratories/pl-middle-layer':
         specifier: workspace:*
         version: link:../../lib/node/pl-middle-layer
+      '@modelcontextprotocol/client':
+        specifier: 'catalog:'
+        version: 2.4.0
       '@modelcontextprotocol/sdk':
         specifier: 'catalog:'
         version: 1.32.2(supports-color@10.2.2)(zod@3.25.76)
@@ -4394,6 +4464,9 @@ importers:
       '@milaboratories/ts-configs':
         specifier: workspace:*
         version: link:../../tools/ts-configs
+      '@platforma-sdk/block-tools':
+        specifier: workspace:*
+        version: link:../../tools/block-tools
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.2
@@ -4526,15 +4599,186 @@ importers:
 
   tests/workflow-tengo:
     dependencies:
-      '@platforma-open/milaboratories.software-conda-empty':
-        specifier: 'catalog:'
-        version: 1.0.1
       '@platforma-sdk/workflow-tengo':
         specifier: workspace:*
         version: link:../../sdk/workflow-tengo
       '@platforma-tests/wasm-table-fixture':
         specifier: workspace:*
         version: link:wasm-fixture
+    devDependencies:
+      '@milaboratories/build-configs':
+        specifier: workspace:*
+        version: link:../../tools/build-configs
+      '@milaboratories/computable':
+        specifier: workspace:*
+        version: link:../../lib/node/computable
+      '@milaboratories/helpers':
+        specifier: workspace:*
+        version: link:../../lib/util/helpers
+      '@milaboratories/pl-drivers':
+        specifier: workspace:*
+        version: link:../../lib/node/pl-drivers
+      '@milaboratories/pl-middle-layer':
+        specifier: workspace:*
+        version: link:../../lib/node/pl-middle-layer
+      '@milaboratories/pl-tree':
+        specifier: workspace:*
+        version: link:../../lib/node/pl-tree
+      '@milaboratories/test-helpers':
+        specifier: workspace:*
+        version: link:../../lib/util/test-helpers
+      '@milaboratories/ts-builder':
+        specifier: workspace:*
+        version: link:../../tools/ts-builder
+      '@milaboratories/ts-configs':
+        specifier: workspace:*
+        version: link:../../tools/ts-configs
+      '@milaboratories/ts-helpers':
+        specifier: workspace:*
+        version: link:../../lib/node/ts-helpers
+      '@platforma-open/milaboratories.software-test-utils':
+        specifier: 'catalog:'
+        version: 1.2.1
+      '@platforma-sdk/tengo-builder':
+        specifier: workspace:*
+        version: link:../../tools/tengo-builder
+      '@platforma-sdk/test':
+        specifier: workspace:*
+        version: link:../../sdk/test
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.19.2
+      '@vitest/coverage-istanbul':
+        specifier: 'catalog:'
+        version: 4.1.12(supports-color@10.2.2)(vitest@4.1.12)
+      dedent:
+        specifier: 'catalog:'
+        version: 1.7.2
+      es-toolkit:
+        specifier: 'catalog:'
+        version: 1.53.0
+      shx:
+        specifier: 'catalog:'
+        version: 0.4.0
+      vitest:
+        specifier: 'catalog:'
+        version: 4.1.12(@types/node@24.19.2)(@vitest/coverage-istanbul@4.1.12)(jsdom@27.4.0(@noble/hashes@2.4.0)(supports-color@10.2.2))(vite@8.3.5(@types/node@24.19.2)(sass@1.83.4)(yaml@2.9.1))
+
+  tests/workflow-tengo-exec:
+    dependencies:
+      '@platforma-open/milaboratories.software-conda-empty':
+        specifier: 'catalog:'
+        version: 1.0.1
+      '@platforma-open/milaboratories.software-test-utils':
+        specifier: 'catalog:'
+        version: 1.2.1
+      '@platforma-open/milaboratories.software-venv-identity-test':
+        specifier: workspace:*
+        version: link:../software/venv-identity
+      '@platforma-sdk/workflow-tengo':
+        specifier: workspace:*
+        version: link:../../sdk/workflow-tengo
+    devDependencies:
+      '@milaboratories/build-configs':
+        specifier: workspace:*
+        version: link:../../tools/build-configs
+      '@milaboratories/computable':
+        specifier: workspace:*
+        version: link:../../lib/node/computable
+      '@milaboratories/helpers':
+        specifier: workspace:*
+        version: link:../../lib/util/helpers
+      '@milaboratories/pl-drivers':
+        specifier: workspace:*
+        version: link:../../lib/node/pl-drivers
+      '@milaboratories/pl-middle-layer':
+        specifier: workspace:*
+        version: link:../../lib/node/pl-middle-layer
+      '@milaboratories/pl-tree':
+        specifier: workspace:*
+        version: link:../../lib/node/pl-tree
+      '@milaboratories/test-helpers':
+        specifier: workspace:*
+        version: link:../../lib/util/test-helpers
+      '@milaboratories/ts-builder':
+        specifier: workspace:*
+        version: link:../../tools/ts-builder
+      '@milaboratories/ts-configs':
+        specifier: workspace:*
+        version: link:../../tools/ts-configs
+      '@platforma-sdk/tengo-builder':
+        specifier: workspace:*
+        version: link:../../tools/tengo-builder
+      '@platforma-sdk/test':
+        specifier: workspace:*
+        version: link:../../sdk/test
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.19.2
+      '@vitest/coverage-istanbul':
+        specifier: 'catalog:'
+        version: 4.1.12(supports-color@10.2.2)(vitest@4.1.12)
+      dedent:
+        specifier: 'catalog:'
+        version: 1.7.2
+      shx:
+        specifier: 'catalog:'
+        version: 0.4.0
+      vitest:
+        specifier: 'catalog:'
+        version: 4.1.12(@types/node@24.19.2)(@vitest/coverage-istanbul@4.1.12)(jsdom@27.4.0(@noble/hashes@2.4.0)(supports-color@10.2.2))(vite@8.3.5(@types/node@24.19.2)(sass@1.83.4)(yaml@2.9.1))
+
+  tests/workflow-tengo-mnz:
+    dependencies:
+      '@platforma-open/milaboratories.software-test-utils':
+        specifier: 'catalog:'
+        version: 1.2.1
+      '@platforma-sdk/workflow-tengo':
+        specifier: workspace:*
+        version: link:../../sdk/workflow-tengo
+    devDependencies:
+      '@milaboratories/build-configs':
+        specifier: workspace:*
+        version: link:../../tools/build-configs
+      '@milaboratories/pl-middle-layer':
+        specifier: workspace:*
+        version: link:../../lib/node/pl-middle-layer
+      '@milaboratories/test-helpers':
+        specifier: workspace:*
+        version: link:../../lib/util/test-helpers
+      '@milaboratories/ts-builder':
+        specifier: workspace:*
+        version: link:../../tools/ts-builder
+      '@milaboratories/ts-configs':
+        specifier: workspace:*
+        version: link:../../tools/ts-configs
+      '@platforma-sdk/tengo-builder':
+        specifier: workspace:*
+        version: link:../../tools/tengo-builder
+      '@platforma-sdk/test':
+        specifier: workspace:*
+        version: link:../../sdk/test
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.19.2
+      '@vitest/coverage-istanbul':
+        specifier: 'catalog:'
+        version: 4.1.12(supports-color@10.2.2)(vitest@4.1.12)
+      shx:
+        specifier: 'catalog:'
+        version: 0.4.0
+      vitest:
+        specifier: 'catalog:'
+        version: 4.1.12(@types/node@24.19.2)(@vitest/coverage-istanbul@4.1.12)(jsdom@27.4.0(@noble/hashes@2.4.0)(supports-color@10.2.2))(vite@8.3.5(@types/node@24.19.2)(sass@1.83.4)(yaml@2.9.1))
+
+  tests/workflow-tengo-pframes:
+    dependencies:
+      '@platforma-open/milaboratories.software-test-utils':
+        specifier: 'catalog:'
+        version: 1.2.1
+      '@platforma-sdk/workflow-tengo':
+        specifier: workspace:*
+        version: link:../../sdk/workflow-tengo
     devDependencies:
       '@milaboratories/build-configs':
         specifier: workspace:*
@@ -4572,12 +4816,52 @@ importers:
       '@milaboratories/ts-helpers':
         specifier: workspace:*
         version: link:../../lib/node/ts-helpers
+      '@platforma-sdk/tengo-builder':
+        specifier: workspace:*
+        version: link:../../tools/tengo-builder
+      '@platforma-sdk/test':
+        specifier: workspace:*
+        version: link:../../sdk/test
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.19.2
+      '@vitest/coverage-istanbul':
+        specifier: 'catalog:'
+        version: 4.1.12(supports-color@10.2.2)(vitest@4.1.12)
+      dedent:
+        specifier: 'catalog:'
+        version: 1.7.2
+      shx:
+        specifier: 'catalog:'
+        version: 0.4.0
+      vitest:
+        specifier: 'catalog:'
+        version: 4.1.12(@types/node@24.19.2)(@vitest/coverage-istanbul@4.1.12)(jsdom@27.4.0(@noble/hashes@2.4.0)(supports-color@10.2.2))(vite@8.3.5(@types/node@24.19.2)(sass@1.83.4)(yaml@2.9.1))
+
+  tests/workflow-tengo-ptabler:
+    dependencies:
       '@platforma-open/milaboratories.software-test-utils':
         specifier: 'catalog:'
         version: 1.2.1
-      '@platforma-open/milaboratories.software-venv-identity-test':
+      '@platforma-sdk/workflow-tengo':
         specifier: workspace:*
-        version: link:../software/venv-identity
+        version: link:../../sdk/workflow-tengo
+    devDependencies:
+      '@milaboratories/build-configs':
+        specifier: workspace:*
+        version: link:../../tools/build-configs
+      '@milaboratories/pl-middle-layer':
+        specifier: workspace:*
+        version: link:../../lib/node/pl-middle-layer
+      '@milaboratories/test-helpers':
+        specifier: workspace:*
+        version: link:../../lib/util/test-helpers
+      '@milaboratories/ts-builder':
+        specifier: workspace:*
+        version: link:../../tools/ts-builder
+      '@milaboratories/ts-configs':
+        specifier: workspace:*
+        version: link:../../tools/ts-configs
       '@platforma-sdk/tengo-builder':
         specifier: workspace:*
         version: link:../../tools/tengo-builder
@@ -4975,6 +5259,9 @@ importers:
       shx:
         specifier: 'catalog:'
         version: 0.4.0
+      vitest:
+        specifier: 'catalog:'
+        version: 4.1.12(@types/node@24.19.2)(@vitest/coverage-istanbul@4.1.12)(jsdom@27.4.0(@noble/hashes@2.4.0)(supports-color@10.2.2))(vite@8.3.5(@types/node@24.19.2)(sass@1.83.4)(yaml@2.9.1))
 
   tools/ts-configs:
     devDependencies:
@@ -5586,21 +5873,6 @@ packages:
     resolution: {integrity: sha512-+Sg6GCR/wy1oSmQDFq4LQDAhm3ETKnorxN+y5nbLULOR3P0c14f2Wurzj3/xqPXtasLFfHd5iRFQ7AJt4KH2cw==}
     engines: {node: '>=8'}
 
-  '@jitl/quickjs-ffi-types@0.32.0':
-    resolution: {integrity: sha512-v9T+GQpmk43VDJ7d72sf0Nexhk+ArvtUihW27dy7lqAl0zBObFKtSBBIm5RBjwIhE8VwsPPm9PNuvPvNqLWUEg==}
-
-  '@jitl/quickjs-wasmfile-debug-asyncify@0.32.0':
-    resolution: {integrity: sha512-EX8zbXwGqCgAE764M+qvkHtyXDi/FUoMBea0JnES7vCM3P7a2+EOZOjGv85wtZ2sJhI1oJ+nekmqpOODFDY+hw==}
-
-  '@jitl/quickjs-wasmfile-debug-sync@0.32.0':
-    resolution: {integrity: sha512-LeYWrPGC1uNCTBWvibo3ZLJj0CSVNYUXvJpXMCmuQ5Sap2cCACc3uvGvYV4homHHBAzfw5akoTqMMS4YFRtw+Q==}
-
-  '@jitl/quickjs-wasmfile-release-asyncify@0.32.0':
-    resolution: {integrity: sha512-3oSwPfja12ICz4aIblB58cuY8JlEq5Txt8Cut4VLo+LH47QN+mzCnSgnbB03hWzg1LBcc+VyyI9UOag7a1NF+Q==}
-
-  '@jitl/quickjs-wasmfile-release-sync@0.32.0':
-    resolution: {integrity: sha512-BKNDI/TPBfGlLNGYpLrhcDGXmIk4xHm4MRAisOBnOzpXVn9HZWsfmMAc9WMBrAHjvvds6HOikKeaOBKdPdpVrg==}
-
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
 
@@ -5630,6 +5902,28 @@ packages:
     resolution: {integrity: sha512-uwPAhccfFJlsfCxMYTwOdVfOz3xqyj8xYL3zJj8f0pb30tLohnnFPhLuqp4/qoEz8sNxe4SESZedcBojRefIzg==}
     engines: {node: '>=18'}
     hasBin: true
+
+  '@milaboratories-poc/quickjs-emscripten-core@0.32.1-bytecode.1':
+    resolution: {integrity: sha512-rIOtn3dH4YAZ+u4Xv+Bx7DY3f413abVrkUYm7rBOGNZxUe8h80ob7Ih9libh/rnDgzWyFcMacYdCB4ZXt77qJg==}
+
+  '@milaboratories-poc/quickjs-emscripten@0.32.1-bytecode.1':
+    resolution: {integrity: sha512-JJt3/3FuhHiLyeMsAupZsoMS9ST78Kv6+OEUvXKbYg/U6C1Stka0mnALZwLfv6WhPpabVPWYGvnOye+j8HfkzA==}
+    engines: {node: '>=16.0.0'}
+
+  '@milaboratories-poc/quickjs-ffi-types@0.32.1-bytecode.1':
+    resolution: {integrity: sha512-qWPi9IKaFFJxRs+r6A377d8eIc75ktt8hb+bL0RR4lt6kZcQFfnHwmqgxvMRN8r/4D3DZgHOebp7iYmWuIHBiQ==}
+
+  '@milaboratories-poc/quickjs-wasmfile-debug-asyncify@0.32.1-bytecode.1':
+    resolution: {integrity: sha512-ZU1f9iJtA+PVV4Cr7XiUOfXIpq0gjV4tRBt5/Fz9ebFKWledduAdQqlwD7edafl4DPsKx/O4SL+iB5WKNlksOQ==}
+
+  '@milaboratories-poc/quickjs-wasmfile-debug-sync@0.32.1-bytecode.1':
+    resolution: {integrity: sha512-MGx1aGvbWrmnSnLI9Fiy45Dtz/jJwwUMCVqYiRaWg/04nQXA9FgqmrOYjaSuEhGa2tHJmGBzDKNcod79/j/uiw==}
+
+  '@milaboratories-poc/quickjs-wasmfile-release-asyncify@0.32.1-bytecode.1':
+    resolution: {integrity: sha512-+irUDGwL6tSlRvPMEaRtGUv8/kTz8S5Yz2fxdJ+xFHUDCFUwRmb2H/MdYWEJq4K3kw44I606g5CZ86y0lECgkg==}
+
+  '@milaboratories-poc/quickjs-wasmfile-release-sync@0.32.1-bytecode.1':
+    resolution: {integrity: sha512-G8pLZF7+lP8GFRKl8TAPSbLA4NCwh3a+W3EH/Y/MSyzg9EvcjZZ1lrymr/0sFPH5mQNFJ4jG4wYvZa9LadGXqA==}
 
   '@milaboratories/helpers@1.14.5':
     resolution: {integrity: sha512-Kiy0g7sEmFQxDwtnmTrdJ8XdUK0IDAB5ZnPCNEbK7lPGHIa+xG3kzfeR4y44QBdrYaK0NwG63D8Fc7dlv9KItg==}
@@ -5661,6 +5955,20 @@ packages:
     os: [darwin, linux, win32]
     hasBin: true
 
+  '@modelcontextprotocol/client@2.4.0':
+    resolution: {integrity: sha512-LgrD2OphHuG12vfKFKz6SOnq7bKHQmhGJIAYdD+MZBn2npHEyry6uD8zvktodtl5CQM85MO0anUyD9JwmUmxww==}
+    engines: {node: '>=20'}
+
+  '@modelcontextprotocol/core@2.4.0':
+    resolution: {integrity: sha512-z8QBKqdfXLPzkLQuG4xp8hrVEMm1PZ1IgxMN2sMbJiFiAKOWXnAzogXn2W4aqIBlP1ea6U5yiqVquvUNM1Cj6Q==}
+    engines: {node: '>=20'}
+
+  '@modelcontextprotocol/node@2.1.2':
+    resolution: {integrity: sha512-IIcIqBpr6NCQQs5DgJTgvbSOAw+3iaR/uquqg+e0nXCdudfjPg/80x0TseUnQx14AUAtE4fsJCEpJKPyb6WPVA==}
+    engines: {node: '>=20'}
+    peerDependencies:
+      '@modelcontextprotocol/server': ^2.4.0
+
   '@modelcontextprotocol/sdk@1.32.2':
     resolution: {integrity: sha512-SWsVtH/0vULSQStoZ6xxH2K09Li8fXYTMC64ZeogCdpZ3XSi1eCPOByV1OpuJxuI3OcmHhosDWYyii07tpPsLw==}
     engines: {node: '>=18'}
@@ -5670,6 +5978,10 @@ packages:
     peerDependenciesMeta:
       '@cfworker/json-schema':
         optional: true
+
+  '@modelcontextprotocol/server@2.4.0':
+    resolution: {integrity: sha512-rgR9yxSaAJ+bcsi/XroT/S2AfPiIWloXAnrdfYSCms9ivVju0ishu/wW0J21Ho6+ZOR1r7RyeRbjiRuF87ix5Q==}
+    engines: {node: '>=20'}
 
   '@napi-rs/lzma-linux-x64-gnu@1.5.1':
     resolution: {integrity: sha512-oTXEIha4SsuXdTA4Iyskj0kpdx2yVXdhd75c2v3xGrHFfVMsbhTPZU/nMPL4sWKo4pBHm3aucLaqGlF696dTyQ==}
@@ -8820,13 +9132,6 @@ packages:
   queue-microtask@1.2.3:
     resolution: {integrity: sha512-NuaNSa6flKT5JaSYQzJok04JzTL1CA6aGhv5rfLW3PgqA+M2ChpZQnAC8h8i4ZFkBS8X5RqkDBHA7r4hej3K9A==}
 
-  quickjs-emscripten-core@0.32.0:
-    resolution: {integrity: sha512-QFnPfjFey8EqknSrSxe1hZrf1/8z7/6s1QzGOmKo6++02r7QRRX7ZoyNaZh7JuVjWsVW87KnQrbZqnHkOAzUyg==}
-
-  quickjs-emscripten@0.32.0:
-    resolution: {integrity: sha512-So0Sqw869y/S2oE3Nuc0uT3Dhqgvsj8FSrwBdsuTosVsG8ME5/OcudU1GxsrIFdFABgy17GHnTVO9TYV/bLQcA==}
-    engines: {node: '>=16.0.0'}
-
   range-parser@1.3.0:
     resolution: {integrity: sha512-hek2mFQpPuI4E1BBKrSto+BU3e3x4xuarsbiwr3+lf7p44juvFMV0XFWQAP3xUyqXA4RrXLIoaSUGbSt056ZMw==}
     engines: {node: '>= 0.6'}
@@ -9715,6 +10020,9 @@ packages:
   zod@3.25.76:
     resolution: {integrity: sha512-gzUt/qt81nXsFGKIFcC3YnfEAx5NkunCfnDlvuBSSFS02bcXu4Lmea0AFIUwbLWxWPx3d9p8S5QoaujKcNQxcQ==}
 
+  zod@4.6.7:
+    resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
+
 snapshots:
 
   '@acemir/cssom@0.9.32': {}
@@ -10513,24 +10821,6 @@ snapshots:
 
   '@istanbuljs/schema@0.1.6': {}
 
-  '@jitl/quickjs-ffi-types@0.32.0': {}
-
-  '@jitl/quickjs-wasmfile-debug-asyncify@0.32.0':
-    dependencies:
-      '@jitl/quickjs-ffi-types': 0.32.0
-
-  '@jitl/quickjs-wasmfile-debug-sync@0.32.0':
-    dependencies:
-      '@jitl/quickjs-ffi-types': 0.32.0
-
-  '@jitl/quickjs-wasmfile-release-asyncify@0.32.0':
-    dependencies:
-      '@jitl/quickjs-ffi-types': 0.32.0
-
-  '@jitl/quickjs-wasmfile-release-sync@0.32.0':
-    dependencies:
-      '@jitl/quickjs-ffi-types': 0.32.0
-
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:
       '@jridgewell/sourcemap-codec': 1.6.0
@@ -10581,6 +10871,36 @@ snapshots:
       - encoding
       - supports-color
 
+  '@milaboratories-poc/quickjs-emscripten-core@0.32.1-bytecode.1':
+    dependencies:
+      '@milaboratories-poc/quickjs-ffi-types': 0.32.1-bytecode.1
+
+  '@milaboratories-poc/quickjs-emscripten@0.32.1-bytecode.1':
+    dependencies:
+      '@milaboratories-poc/quickjs-emscripten-core': 0.32.1-bytecode.1
+      '@milaboratories-poc/quickjs-wasmfile-debug-asyncify': 0.32.1-bytecode.1
+      '@milaboratories-poc/quickjs-wasmfile-debug-sync': 0.32.1-bytecode.1
+      '@milaboratories-poc/quickjs-wasmfile-release-asyncify': 0.32.1-bytecode.1
+      '@milaboratories-poc/quickjs-wasmfile-release-sync': 0.32.1-bytecode.1
+
+  '@milaboratories-poc/quickjs-ffi-types@0.32.1-bytecode.1': {}
+
+  '@milaboratories-poc/quickjs-wasmfile-debug-asyncify@0.32.1-bytecode.1':
+    dependencies:
+      '@milaboratories-poc/quickjs-ffi-types': 0.32.1-bytecode.1
+
+  '@milaboratories-poc/quickjs-wasmfile-debug-sync@0.32.1-bytecode.1':
+    dependencies:
+      '@milaboratories-poc/quickjs-ffi-types': 0.32.1-bytecode.1
+
+  '@milaboratories-poc/quickjs-wasmfile-release-asyncify@0.32.1-bytecode.1':
+    dependencies:
+      '@milaboratories-poc/quickjs-ffi-types': 0.32.1-bytecode.1
+
+  '@milaboratories-poc/quickjs-wasmfile-release-sync@0.32.1-bytecode.1':
+    dependencies:
+      '@milaboratories-poc/quickjs-ffi-types': 0.32.1-bytecode.1
+
   '@milaboratories/helpers@1.14.5': {}
 
   '@milaboratories/pframes-rs-node@1.3.1(@milaboratories/pl-model-common@lib+model+common)(@milaboratories/pl-model-middle-layer@lib+model+middle-layer)(supports-color@10.2.2)':
@@ -10609,6 +10929,26 @@ snapshots:
 
   '@milaboratories/tengo-tester@1.6.4': {}
 
+  '@modelcontextprotocol/client@2.4.0':
+    dependencies:
+      '@modelcontextprotocol/core': 2.4.0
+      cross-spawn: 7.0.6
+      eventsource: 3.0.7
+      eventsource-parser: 3.1.1
+      jose: 6.2.13
+      pkce-challenge: 5.0.1
+      zod: 4.6.7
+
+  '@modelcontextprotocol/core@2.4.0':
+    dependencies:
+      zod: 4.6.7
+
+  '@modelcontextprotocol/node@2.1.2(@modelcontextprotocol/server@2.4.0)':
+    dependencies:
+      '@hono/node-server': 2.1.8(hono@4.13.18)
+      '@modelcontextprotocol/server': 2.4.0
+      hono: 4.13.18
+
   '@modelcontextprotocol/sdk@1.32.2(supports-color@10.2.2)(zod@3.25.76)':
     dependencies:
       '@hono/node-server': 2.1.8(hono@4.13.18)
@@ -10630,6 +10970,11 @@ snapshots:
       zod-to-json-schema: 3.25.2(zod@3.25.76)
     transitivePeerDependencies:
       - supports-color
+
+  '@modelcontextprotocol/server@2.4.0':
+    dependencies:
+      '@modelcontextprotocol/core': 2.4.0
+      zod: 4.6.7
 
   '@napi-rs/lzma-linux-x64-gnu@1.5.1':
     optional: true
@@ -13390,18 +13735,6 @@ snapshots:
 
   queue-microtask@1.2.3: {}
 
-  quickjs-emscripten-core@0.32.0:
-    dependencies:
-      '@jitl/quickjs-ffi-types': 0.32.0
-
-  quickjs-emscripten@0.32.0:
-    dependencies:
-      '@jitl/quickjs-wasmfile-debug-asyncify': 0.32.0
-      '@jitl/quickjs-wasmfile-debug-sync': 0.32.0
-      '@jitl/quickjs-wasmfile-release-asyncify': 0.32.0
-      '@jitl/quickjs-wasmfile-release-sync': 0.32.0
-      quickjs-emscripten-core: 0.32.0
-
   range-parser@1.3.0: {}
 
   raw-body@3.0.2:
@@ -14329,3 +14662,5 @@ snapshots:
       zod: 3.25.76
 
   zod@3.25.76: {}
+
+  zod@4.6.7: {}

@@ -1,5 +1,155 @@
 # @platforma-sdk/ui-vue
 
+## 1.98.5
+
+### Patch Changes
+
+- @milaboratories/columns-collection-driver@0.3.6
+- @milaboratories/pl-model-common@1.61.1
+- @milaboratories/pf-spec-driver@1.6.9
+- @milaboratories/uikit@2.18.7
+- @platforma-sdk/model@1.98.5
+
+## 1.98.0
+
+### Patch Changes
+
+- Updated dependencies [bf22672]
+  - @milaboratories/pl-model-common@1.61.0
+  - @platforma-sdk/model@1.98.0
+  - @milaboratories/columns-collection-driver@0.3.5
+  - @milaboratories/pf-spec-driver@1.6.8
+  - @milaboratories/uikit@2.18.6
+
+## 1.97.0
+
+### Patch Changes
+
+- Updated dependencies [64a1de9]
+- Updated dependencies [c6a4ba7]
+  - @platforma-sdk/model@1.97.0
+  - @milaboratories/uikit@2.18.5
+  - @milaboratories/columns-collection-driver@0.3.4
+  - @milaboratories/pl-model-common@1.60.0
+  - @milaboratories/pf-spec-driver@1.6.7
+  - @milaboratories/web-haptics-polyfill@0.1.0
+
+## 1.96.4
+
+### Patch Changes
+
+- @platforma-sdk/model@1.96.4
+- @milaboratories/pf-spec-driver@1.6.7
+- @milaboratories/uikit@2.18.4
+
+## 1.96.1
+
+### Patch Changes
+
+- Updated dependencies [6829a2c]
+  - @milaboratories/pl-model-common@1.60.0
+  - @milaboratories/columns-collection-driver@0.3.4
+  - @milaboratories/pf-spec-driver@1.6.6
+  - @platforma-sdk/model@1.96.1
+  - @milaboratories/uikit@2.18.3
+
+## 1.96.0
+
+### Minor Changes
+
+- 0db8cea: Block UIs can play trackpad haptics with `navigator.playHaptics?.(effect, intensity)`, the imperative API of the WICG Web Haptics proposal. Effects: `hint`, `edge`, `tick`, `align`, `success`, `error`. Intensity is 0.0 to 1.0 (default 1.0); a host may ignore it.
+
+  - The new `@milaboratories/web-haptics-polyfill` package defines `navigator.playHaptics` over a bridge function that the host exposes under `window[HAPTICS_BRIDGE_KEY]`, and types it on `Navigator`.
+  - `defineAppV3` installs the polyfill. The method exists only where the host exposes the bridge (the desktop app on macOS, once it ships the bridge), so the optional call is the feature check.
+  - The method returns `undefined` and never throws. Nothing plays before the page has had user activation.
+  - `@platforma-sdk/ui-vue` exports the `HapticEffect` type.
+
+### Patch Changes
+
+- Updated dependencies [0db8cea]
+  - @milaboratories/web-haptics-polyfill@0.1.0
+
+## 1.95.0
+
+### Patch Changes
+
+- Updated dependencies [0f8e73f]
+  - @milaboratories/pl-model-common@1.59.0
+  - @platforma-sdk/model@1.95.0
+  - @milaboratories/columns-collection-driver@0.3.3
+  - @milaboratories/pf-spec-driver@1.6.5
+  - @milaboratories/uikit@2.18.2
+
+## 1.94.0
+
+### Patch Changes
+
+- Updated dependencies [a8e8cbd]
+  - @milaboratories/pl-model-common@1.58.0
+  - @platforma-sdk/model@1.94.0
+  - @milaboratories/columns-collection-driver@0.3.2
+  - @milaboratories/pf-spec-driver@1.6.4
+  - @milaboratories/uikit@2.18.1
+
+## 1.93.0
+
+### Minor Changes
+
+- 1eb87ab: PlFileDialog: new `allowFolders` prop (off by default) lets a multi-file dialog import whole folders. On the "My Computer" tab they are dropped, the same way as files. Folders are walked recursively; hidden files, system entries (`__MACOSX`, `$RECYCLE.BIN`, `System Volume Information`, `lost+found`, `Thumbs.db`, `desktop.ini`, Office `~$` lock files) and files outside the allowed extensions are skipped, on both tabs. On the "Remote" tab in multi-file mode, folders can be selected like files (click, Cmd/Shift-click, Cmd+A); the folder name, its arrow or a double-click opens it. A selected folder is counted in the background, and the selection label shows the number of files, not folders; Import reuses the counts, waiting for unfinished ones with cancel. A selected folder that holds nothing to import, or cannot be read, is named and blocks Import until deselected. Without `allowFolders`, or in single-file mode (and so PlFileInput), folders are not imported on either tab, as before. PlFileDialog reports through callback props instead of emitted events; `v-model` and `@import:files` keep working unchanged. The ls driver now refuses to create an import handle for a folder instead of failing later during import.
+
+### Patch Changes
+
+- Updated dependencies [1eb87ab]
+  - @milaboratories/uikit@2.18.0
+
+## 1.92.0
+
+### Minor Changes
+
+- 067b04b: A dataset's enrichment is named by its column id. `DatasetOption.enrichments` and `DatasetSelection.enrichments` hold `{ id, label }` entries (`DatasetEnrichment`), where `id` is the id of the discovered column. `tableBuilder.addColumn` / `addColumns` take a column id — a block output or a discovered column — and `{ id, label }` entries. `EnrichmentRef`, `EnrichmentStep`, `LabeledEnrichmentRef`, `createEnrichmentRef` and `isEnrichmentRef` are removed; `tableBuilder` no longer takes `{ __isEnrichment: "v1" }` maps. A dataset selection saved with enrichments in the old format has to be picked again.
+
+### Patch Changes
+
+- Updated dependencies [de76be5]
+- Updated dependencies [067b04b]
+  - @platforma-sdk/model@1.92.0
+  - @milaboratories/pl-model-common@1.57.0
+  - @milaboratories/uikit@2.17.14
+  - @milaboratories/columns-collection-driver@0.3.1
+  - @milaboratories/pf-spec-driver@1.6.3
+
+## 1.91.0
+
+### Minor Changes
+
+- 976564c: PlAgDataTableV2 sheets can show several values at once, and blocks can fix filters and sorting the user cannot remove.
+
+  - `createPlDataTableSheet` takes `{ selection: "multiple" }`: the user then picks any number of the sheet's values, or all of them, in a multi-select dropdown. `PlDataTableSheet` carries `selection`, `"single"` by default. Such a sheet saves the picked `{ axisId, values }`, or `{ axisId, allValues: true }`, which also takes values that appear later.
+  - While a sheet shows several values, the table shows its axis and label column, and the fast search looks into the axis. `isSheetFixedToOneValue` tells whether a sheet's saved state picks a single value.
+  - New `createPlDataTableV3` options `fixedFilters` and `fixedSorting`: applied on every render, not stored, not shown and not removable by the user. The fixed sorting orders the rows first, and the user's sorting, or the block's default while the user has not sorted, orders them within it.
+
+### Patch Changes
+
+- Updated dependencies [976564c]
+  - @platforma-sdk/model@1.91.0
+  - @milaboratories/uikit@2.17.13
+
+## 1.90.21
+
+### Patch Changes
+
+- Updated dependencies [b5bbeaf]
+- Updated dependencies [660fb12]
+  - @milaboratories/uikit@2.17.12
+
+## 1.90.20
+
+### Patch Changes
+
+- @platforma-sdk/model@1.90.20
+- @milaboratories/pf-spec-driver@1.6.2
+- @milaboratories/uikit@2.17.11
+
 ## 1.90.8
 
 ### Patch Changes

@@ -1,5 +1,289 @@
 # @platforma-sdk/test
 
+## 1.98.5
+
+### Patch Changes
+
+- Updated dependencies [3232c73]
+  - @milaboratories/computable@2.9.11
+  - @milaboratories/pl-middle-layer@2.14.5
+  - @milaboratories/pl-tree@1.18.18
+  - @milaboratories/test-helpers@1.2.10
+  - @platforma-sdk/model@1.98.5
+  - @milaboratories/pl-client@3.28.7
+
+## 1.98.4
+
+### Patch Changes
+
+- 28b975c: Add the `testCancel` fixture to `plTest`. It aborts when one attempt of the test runs out of its budget. A retry gets a new signal, so it does not fail at once on the signal of the attempt that timed out.
+- Updated dependencies [2fa2d1f]
+  - @milaboratories/test-helpers@1.2.9
+  - @milaboratories/pl-client@3.28.6
+  - @milaboratories/pl-middle-layer@2.14.4
+  - @milaboratories/pl-tree@1.18.17
+
+## 1.98.3
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.14.3
+- @milaboratories/computable@2.9.10
+- @milaboratories/pl-client@3.28.5
+- @milaboratories/pl-tree@1.18.16
+- @milaboratories/test-helpers@1.2.8
+- @platforma-sdk/model@1.98.0
+
+## 1.98.2
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.14.2
+
+## 1.98.1
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.14.1
+
+## 1.98.0
+
+### Patch Changes
+
+- Updated dependencies [bf22672]
+  - @platforma-sdk/model@1.98.0
+  - @milaboratories/pl-middle-layer@2.14.0
+  - @milaboratories/pl-client@3.28.5
+  - @milaboratories/pl-tree@1.18.16
+
+## 1.97.4
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.13.2
+
+## 1.97.3
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.13.1
+
+## 1.97.2
+
+### Patch Changes
+
+- Updated dependencies [fa8c091]
+  - @milaboratories/pl-middle-layer@2.13.0
+
+## 1.97.1
+
+### Patch Changes
+
+- Updated dependencies [6ed24dc]
+  - @milaboratories/pl-middle-layer@2.12.0
+  - @milaboratories/pl-client@3.28.4
+  - @milaboratories/pl-tree@1.18.15
+
+## 1.97.0
+
+### Patch Changes
+
+- Updated dependencies [64a1de9]
+- Updated dependencies [1dc83a7]
+- Updated dependencies [634dcbf]
+- Updated dependencies [573d788]
+- Updated dependencies [38f3f9c]
+- Updated dependencies [6a06842]
+- Updated dependencies [f7f60e5]
+- Updated dependencies [7e5ac29]
+- Updated dependencies [c6a4ba7]
+- Updated dependencies [337792c]
+  - @platforma-sdk/model@1.97.0
+  - @milaboratories/pl-middle-layer@2.11.0
+  - @milaboratories/pl-client@3.28.3
+  - @milaboratories/computable@2.9.10
+  - @milaboratories/pl-tree@1.18.14
+  - @milaboratories/test-helpers@1.2.8
+
+## 1.96.5
+
+### Patch Changes
+
+- Updated dependencies [f8700df]
+  - @milaboratories/pl-middle-layer@2.10.1
+
+## 1.96.4
+
+### Patch Changes
+
+- Updated dependencies [f2c3ab5]
+  - @milaboratories/pl-middle-layer@2.10.0
+  - @platforma-sdk/model@1.96.4
+
+## 1.96.3
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.9.1
+
+## 1.96.2
+
+### Patch Changes
+
+- Updated dependencies [d71bf58]
+  - @milaboratories/pl-middle-layer@2.9.0
+  - @milaboratories/pl-tree@1.18.13
+
+## 1.96.1
+
+### Patch Changes
+
+- @milaboratories/pl-client@3.28.2
+- @milaboratories/pl-middle-layer@2.8.10
+- @platforma-sdk/model@1.96.1
+- @milaboratories/pl-tree@1.18.12
+
+## 1.95.0
+
+### Patch Changes
+
+- Updated dependencies [0f8e73f]
+  - @platforma-sdk/model@1.95.0
+  - @milaboratories/pl-client@3.28.1
+  - @milaboratories/pl-middle-layer@2.8.9
+  - @milaboratories/pl-tree@1.18.11
+
+## 1.94.2
+
+### Patch Changes
+
+- Updated dependencies [2bcfded]
+  - @milaboratories/pl-client@3.28.0
+  - @milaboratories/pl-middle-layer@2.8.8
+  - @milaboratories/pl-tree@1.18.10
+
+## 1.94.1
+
+### Patch Changes
+
+- Updated dependencies [8e66bd2]
+  - @milaboratories/pl-middle-layer@2.8.7
+
+## 1.94.0
+
+### Patch Changes
+
+- Updated dependencies [a8e8cbd]
+  - @platforma-sdk/model@1.94.0
+  - @milaboratories/pl-middle-layer@2.8.6
+  - @milaboratories/pl-client@3.27.2
+  - @milaboratories/pl-tree@1.18.9
+
+## 1.93.0
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.8.5
+
+## 1.92.0
+
+### Patch Changes
+
+- Updated dependencies [de76be5]
+- Updated dependencies [067b04b]
+  - @platforma-sdk/model@1.92.0
+  - @milaboratories/pl-middle-layer@2.8.4
+  - @milaboratories/pl-client@3.27.1
+  - @milaboratories/pl-tree@1.18.8
+
+## 1.91.0
+
+### Patch Changes
+
+- Updated dependencies [976564c]
+  - @platforma-sdk/model@1.91.0
+  - @milaboratories/pl-middle-layer@2.8.3
+
+## 1.90.23
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.8.2
+
+## 1.90.22
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.8.1
+
+## 1.90.20
+
+### Patch Changes
+
+- Updated dependencies [26adc15]
+  - @milaboratories/pl-middle-layer@2.8.0
+  - @platforma-sdk/model@1.90.20
+
+## 1.90.19
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.7.12
+
+## 1.90.18
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.7.11
+
+## 1.90.17
+
+### Patch Changes
+
+- Updated dependencies [392eabe]
+  - @milaboratories/pl-middle-layer@2.7.10
+
+## 1.90.16
+
+### Patch Changes
+
+- Updated dependencies [07a5ecd]
+  - @milaboratories/pl-middle-layer@2.7.9
+
+## 1.90.15
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.7.8
+
+## 1.90.14
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.7.7
+
+## 1.90.13
+
+### Patch Changes
+
+- Updated dependencies [70671c3]
+  - @milaboratories/pl-middle-layer@2.7.6
+
+## 1.90.12
+
+### Patch Changes
+
+- @milaboratories/pl-middle-layer@2.7.5
+
+## 1.90.11
+
+### Patch Changes
+
+- Updated dependencies [30071dc]
+  - @milaboratories/pl-client@3.27.0
+  - @milaboratories/pl-middle-layer@2.7.4
+  - @milaboratories/pl-tree@1.18.7
+
 ## 1.90.10
 
 ### Patch Changes

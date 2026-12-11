@@ -39,6 +39,7 @@ packages:
   - lib/ptexter
 
   - lib/ui/uikit
+  - lib/ui/web-haptics-polyfill
 
   - lib/strings
 
@@ -153,6 +154,10 @@ packages:
   # Tests
 
   - tests/workflow-tengo
+  - tests/workflow-tengo-pframes
+  - tests/workflow-tengo-ptabler
+  - tests/workflow-tengo-exec
+  - tests/workflow-tengo-mnz
   - tests/workflow-tengo/wasm-fixture
   - tests/software/venv-identity
   - tests/helper
@@ -217,6 +222,10 @@ catalog:
 
   # Net / MCP
 
+  "@modelcontextprotocol/server": ^2.4.0
+  "@modelcontextprotocol/client": ^2.4.0
+  "@modelcontextprotocol/node": ^2.1.2
+  # The 1.x SDK: only the client of the 2025 protocol revisions in tests/mcp-server.
   "@modelcontextprotocol/sdk": ^1.32.2
   "undici": ~7.30.2
   "@grpc/grpc-js": ~1.14.6
@@ -271,7 +280,7 @@ catalog:
   "@bytecodealliance/jco-transpile": ^0.20.0
   "@bytecodealliance/preview2-shim": ^0.30.0
 
-  "quickjs-emscripten": 0.32.0
+  "quickjs-emscripten": "npm:@milaboratories-poc/quickjs-emscripten@0.32.1-bytecode.1"
 
   # UI
 
@@ -336,10 +345,16 @@ catalog:
   "@types/mime-types": ^2.1.4
   "@types/tar-fs": ^2.0.4
 
+catalogs:
+  # zod 4, for the packages that have moved to it. The default catalog stays on zod 3.
+  zod4:
+    "zod": ^4.6.7
+
 minimumReleaseAgeExclude:
   - "@milaboratories/*"
   - "@platforma-sdk/*"
   - "@platforma-open/*"
+  - "@milaboratories-poc/*"
 
 allowBuilds:
   "@milaboratories/pframes-rs-node": true

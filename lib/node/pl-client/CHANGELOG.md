@@ -1,5 +1,80 @@
 # @milaboratories/pl-client
 
+## 3.28.7
+
+### Patch Changes
+
+- @milaboratories/pl-model-common@1.61.1
+- @milaboratories/ts-helpers@1.9.2
+
+## 3.28.6
+
+### Patch Changes
+
+- 2fa2d1f: Add `TEST_TIMEOUT`, the base test budget from `PL_TEST_TIMEOUT`. A slow test sets a multiple of it, so one env var retunes the test budgets of one backend.
+
+## 3.28.5
+
+### Patch Changes
+
+- Updated dependencies [bf22672]
+  - @milaboratories/pl-model-common@1.61.0
+
+## 3.28.4
+
+### Patch Changes
+
+- 6ed24dc: When the backend supports `templateInstall:v1`, it installs block workflows from a platform Blob: registry packs via `BlobImportExternal`, dev packs uploaded via `BlobUpload`. The client-side path stays as a deprecated fallback (also forced by MI_DISABLE_TEMPLATE_INSTALL).
+
+## 3.28.3
+
+### Patch Changes
+
+- 337792c: A streamed transaction response cut off mid-way, by a cancel or a broken stream, now fails its reader instead of leaving it waiting for good, which hung a project close that landed while its tree was being read.
+  - @milaboratories/pl-model-common@1.60.0
+  - @milaboratories/pl-http@1.2.7
+  - @milaboratories/ts-helpers@1.9.1
+
+## 3.28.2
+
+### Patch Changes
+
+- Updated dependencies [6829a2c]
+  - @milaboratories/pl-model-common@1.60.0
+
+## 3.28.1
+
+### Patch Changes
+
+- Updated dependencies [0f8e73f]
+  - @milaboratories/pl-model-common@1.59.0
+
+## 3.28.0
+
+### Minor Changes
+
+- 2bcfded: pl-cli: add `login`, `logout` and `session list|select|remove`. `login` needs `--method <id>` (SSO with the same PKCE flow as the Desktop App, or a password/token method); `login --list-methods` shows the login methods of the Backend. Commands use the stored session of the Backend instance when no credentials are given; sessions are keyed by the instance ID from the ping answer. Without `--address`, commands use the default session (set by `login` and `session select`): its stored address, only if the Backend there has the same instance ID. `pl-cli login` and stored sessions need Backend v3.6.0 or newer; on older Backends give `--user/--password` per command. Library API: `createPlConnection` now uses stored sessions by default; give `sessionStore: null` for the old behaviour (explicit credentials only). pl-client: add `UnauthenticatedPlClient.refreshToken(token)` to renew a stored token without new credentials.
+
+## 3.27.2
+
+### Patch Changes
+
+- Updated dependencies [a8e8cbd]
+  - @milaboratories/pl-model-common@1.58.0
+
+## 3.27.1
+
+### Patch Changes
+
+- Updated dependencies [067b04b]
+  - @milaboratories/pl-model-common@1.57.0
+
+## 3.27.0
+
+### Minor Changes
+
+- 30071dc: Add `LicensePayload` type and `decodeLicenseToken` helper, describing the decoded body of a Platforma license token next to the Maintenance API `license()` call that returns it. The type includes the optional `le` claim (the license's own expiration, independent of the short-lived token TTL `e`). Includes a test that fetches the license from a live backend and asserts the required payload fields are always present.
+
 ## 3.26.1
 
 ### Patch Changes

@@ -149,7 +149,9 @@ export function computableFromRF(
       };
 
       return recordModelRenderSync(crashRecorder, renderInfo, () => {
-        rCtx.evaluateBundle(code.content);
+        // configKey already identifies this block pack's config, and exists to invalidate
+        // rendered outputs when the pack changes, so it keys the compiled bundle too.
+        rCtx.evaluateBundleCached(configKey, code.content);
         const result = rCtx.runCallback(fh.handle);
 
         rCtx.resetComputableCtx();
@@ -251,8 +253,9 @@ export function executeSingleLambda(
       featureFlags,
     );
 
-    // Initializing the model
-    rCtx.evaluateBundle(code.content);
+    // Initializing the model. The bytecode cache spares compiling the bundle on every call: the
+    // args derivations of each write and readiness check run here.
+    rCtx.evaluateBundleCached(undefined, code.content);
 
     // Running the lambda with arguments (e.g., state for args(), args for enrichmentTargets())
     const importedResult = rCtx.importObjectUniversal(rCtx.runCallback(fh.handle, ...args));

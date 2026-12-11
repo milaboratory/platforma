@@ -172,6 +172,47 @@ Test_historyText_noReason := func() {
 		fallback.historyText(hist, 3, "done"))
 }
 
+Test_historyText_infraErrorRestarts := func() {
+	hist := [
+		{ attempt: 0, plan: "root", result: "fail", reason: "InfraError", restart: 0 },
+		{ attempt: 1, plan: "root", result: "success", exitCode: 0 }
+	]
+	test.isEqual("Attempts (2, backend cap 3):\n  #0 root fail InfraError (restart 0) → restart\n  #1 root success (exit 0) → done",
+		fallback.historyText(hist, 3, "done"))
+}
+
+Test_composeMessage_infraErrorNeverStarted := func() {
+	refused := { result: "fail", failDetails: { reason: "InfraError" }, command: "x", meta: [], lastLogLines: [] }
+	test.isEqual("Failed to start: InfraError.\nCommand: x\nNo output was saved to logs", fallback.composeMessage(refused))
+}
+
+Test_infraErrorIsNotABlockReason := func() {
+	// the exec restarts on InfraError itself: no handler of a block may claim it
+	test.isTrue(is_undefined(fallback.REASONS.InfraError))
+}
+
+Test_infraRestartAllowed := func() {
+	test.isTrue(fallback.infraRestartAllowed(0, 3), "the first infrastructure failure of a budget of 3")
+	test.isTrue(fallback.infraRestartAllowed(1, 3), "the second")
+	test.isFalse(fallback.infraRestartAllowed(2, 3), "the third spends the budget")
+	test.isFalse(fallback.infraRestartAllowed(0, 1), "a budget of 1 restarts nothing")
+	test.isFalse(fallback.infraRestartAllowed(undefined, undefined), "a backend without the counts restarts nothing")
+}
+
+// Plan keys are unique within one policy only: both branches below have an unnamed "OOM[0]".
+// On a backend without RunCommand v3 the plan with the most RAM must run, not the last one the
+// walk saw under that key.
+Test_biggestOomFallback_acrossBranchesWithOneKey := func() {
+	a1 := _shell("a1").mem("64GiB")
+	a := _shell("a").mem("1GiB").fallbacks({ OOM: a1 })
+	b := _shell("b").mem("2GiB").fallbacks({ OOM: _shell("b1").mem("32GiB") })
+	root := _shell("root").fallbacks({ OOM: [{ builder: a }, { builder: b }] })
+
+	chosen := root._biggestOomFallback()
+	test.isEqual(a1._execBuilderId(), chosen.builder._execBuilderId(), "a1 has the most RAM")
+	test.isEqual("OOM[0]", chosen.plan)
+}
+
 Test_ramBytes := func() {
 	test.isEqual(64 * 1073741824, fallback.ramBytes("64GiB"))
 	test.isEqual(64 * 1073741824, fallback.ramBytes("64gi"))
@@ -197,4 +238,151 @@ Test_biggestOomPlan := func() {
 	]))
 	// with no request known, the last plan
 	test.isEqual("b", fallback.biggestOomPlan([{ key: "a" }, { key: "b" }]))
+}
+
+Test_oomRetry_offByDefault := func() {
+	test.isTrue(is_undefined(_shell("x")._fallbackEntries()), "no fallbacks without .oomRetry()")
+}
+
+// .oomRetry() adds an OOM chain of copies with twice the RAM of the step before: ×2, ×4.
+Test_oomRetry_doublesStaticRam := func() {
+	root := _shell("x").mem("8GiB").oomRetry()
+
+	r1 := root._fallbackEntries().OOM
+	test.isEqual(1, len(r1))
+	test.isEqual("oomRetry1", fallback.planKey("OOM", 0, r1[0]))
+	test.isEqual(string(16 * 1073741824) + "b", r1[0].builder._ramRequest())
+
+	r2 := r1[0].builder._fallbackEntries().OOM
+	test.isEqual("oomRetry2", fallback.planKey("OOM", 0, r2[0]))
+	test.isEqual(string(32 * 1073741824) + "b", r2[0].builder._ramRequest())
+
+	test.isTrue(is_undefined(r2[0].builder._fallbackEntries()), "two retries")
+
+	// without oomFailReason or RunCommand v3 the biggest retry runs as the root
+	test.isEqual("oomRetry2", root._biggestOomFallback().plan)
+	test.isEqual([], root._verifyErrors())
+}
+
+// The handlers of other reasons stay on every retry.
+Test_oomRetry_keepsOtherReasons := func() {
+	reindex := _shell("reindex")
+	root := _shell("x").fallbacks({ SoftwareError: [{ exitCode: 2, builder: reindex }] }).oomRetry()
+
+	// the caller's handlers come after the memory errors
+	n := len(fallback.MEMORY_ERRORS)
+	entries := root._fallbackEntries()
+	test.isEqual(reindex._execBuilderId(), entries.SoftwareError[n].builder._execBuilderId())
+	retry := entries.OOM[0].builder._fallbackEntries()
+	test.isEqual(reindex._execBuilderId(), retry.SoftwareError[n].builder._execBuilderId())
+	test.isFalse(is_undefined(retry.OOM), "the retry retries once more")
+
+	// a heap error goes to the retry, another exit 2 to the caller's handler
+	policy := fallback.flatten(entries).policy
+	test.isEqual("oomRetry1", fallback.pick(policy, { reason: "SoftwareError", exitCode: 2 },
+		["Not enough memory for run command. This run used approximately 3641m of memory"]))
+	// the caller's unnamed handler keeps its key, at every retry, as without .oomRetry()
+	test.isEqual("SoftwareError[0]",
+		fallback.pick(policy, { reason: "SoftwareError", exitCode: 2 }, ["index version mismatch"]))
+	test.isEqual("SoftwareError[0]", fallback.planKey("SoftwareError", n, retry.SoftwareError[n]))
+	last := retry.OOM[0].builder._fallbackEntries()
+	test.isEqual("SoftwareError[0]", fallback.planKey("SoftwareError", 0, last.SoftwareError[0]))
+}
+
+// Out-of-memory errors a program reports itself go to the same retry as an OOM, at each step.
+Test_oomRetry_memoryErrors := func() {
+	root := _shell("x").mem("8GiB").oomRetry()
+
+	entries := root._fallbackEntries()
+	retryId := entries.OOM[0].builder._execBuilderId()
+	test.isEqual(len(fallback.MEMORY_ERRORS), len(entries.SoftwareError))
+	for i, e in entries.SoftwareError {
+		test.isEqual("oomRetry1", fallback.planKey("SoftwareError", i, e))
+		test.isEqual(retryId, e.builder._execBuilderId())
+	}
+	// one plan for OOM and the memory errors alike
+	flat := fallback.flatten(entries)
+	test.isEqual(["oomRetry1"], maps.getKeys(flat.plans))
+
+	r2 := entries.OOM[0].builder._fallbackEntries()
+	test.isEqual("oomRetry2", fallback.planKey("SoftwareError", 0, r2.SoftwareError[0]))
+	test.isEqual(r2.OOM[0].builder._execBuilderId(), r2.SoftwareError[0].builder._execBuilderId())
+
+	matches := [
+		// MiXCR and MiTool, the stderr of a full heap
+		[2, ["Not enough memory for run command. This run used approximately 3641m of memory, this machine has 4096 Mb in total", "", "Try to increase -Xmx. For example:", "mixcr -Xmx40g align ..."]],
+		// an uncaught Java error, its trace after it
+		[1, ["Exception in thread \"main\" java.lang.OutOfMemoryError: Java heap space", "\tat java.base/java.util.Arrays.copyOf(Arrays.java:3512)"]],
+		// Python
+		[1, ["Traceback (most recent call last):", "  File \"run.py\", line 3, in <module>", "    x = bytearray(10**12)", "MemoryError"]],
+		[1, ["numpy.core._exceptions._ArrayMemoryError: Unable to allocate 8.00 GiB for an array with shape (1073741824,) and data type float64"]],
+		[1, ["pyarrow.lib.ArrowMemoryError: malloc of size 4294967296 failed"]],
+		// the backend's own line after the output
+		[1, ["MemoryError", "[job-script] Process exited with code 1"]]
+	]
+	for m in matches {
+		test.isEqual("oomRetry1", fallback.pick(flat.policy, { reason: "SoftwareError", exitCode: m[0] }, m[1]))
+	}
+
+	misses := [
+		// the message, with an exit code that does not go with it
+		[1, ["Not enough memory for run command."]],
+		[3, ["MemoryError"]],
+		// MemoryError only as part of another word, or inside a trace line
+		[1, ["MemoryErrorHandler started", "ValueError: bad input"]],
+		[1, ["    raise MemoryError"]],
+		// no output
+		[2, []]
+	]
+	for m in misses {
+		test.isEqual(undefined, fallback.pick(flat.policy, { reason: "SoftwareError", exitCode: m[0] }, m[1]))
+	}
+}
+
+// A RAM formula doubles as a formula, and its static fallback doubles with it.
+Test_oomRetry_doublesFormula := func() {
+	f := exec.formula
+	root := exec.builder().cmd("sh").saveFile("out.tsv").saveStdoutStream().
+		resources({ onCPU: { cpu: 1, ram: f.size().times(2).staticFallback("4GiB") } }).oomRetry()
+
+	retry := root._fallbackEntries().OOM[0].builder
+	test.isEqual(string(8 * 1073741824) + "b", retry._ramRequest())
+}
+
+Test_scaled := func() {
+	test.isEqual(string(4 * 1073741824) + "b", fallback.scaled("2GiB", 2))
+	test.isEqual("2048b", fallback.scaled(1024, 2))
+	// a decimal keeps 3 places and rounds the bytes up
+	test.isEqual("1536b", fallback.scaled(1024, 1.5))
+	test.isEqual("3b", fallback.scaled(2, 1.25))
+	ast := { op: "metric", metric: "size" }
+	test.isEqual({ op: "times", a: ast, b: { op: "const", value: 2 } }, fallback.scaled(ast, 2))
+	test.isEqual(600, exec.formula.evaluateWith(fallback.scaled(ast, 2), { size: 300 }))
+	test.isEqual(450, exec.formula.evaluateWith(fallback.scaled(ast, 1.5), { size: 300 }))
+	test.isEqual(375, exec.formula.evaluateWith(fallback.scaled(ast, 1.25), { size: 300 }))
+}
+
+// .oomRetryMultiplier() replaces the ×2 step, for static and formula requests alike.
+Test_oomRetryMultiplier := func() {
+	r1 := _shell("x").mem("8GiB").oomRetry().oomRetryMultiplier(1.5)._fallbackEntries().OOM[0].builder
+	test.isEqual(string(12 * 1073741824) + "b", r1._ramRequest())
+	r2 := r1._fallbackEntries().OOM[0].builder
+	test.isEqual(string(18 * 1073741824) + "b", r2._ramRequest())
+
+	f := exec.formula
+	tripled := exec.builder().cmd("sh").saveFile("out.tsv").saveStdoutStream().
+		resources({ onCPU: { cpu: 1, ram: f.size().staticFallback("4GiB") } }).oomRetryMultiplier(3).oomRetry()
+	test.isEqual(string(12 * 1073741824) + "b", tripled._fallbackEntries().OOM[0].builder._ramRequest())
+}
+
+// A multiplier must still grow the request once a decimal is kept to 3 places.
+Test_multiplierOk := func() {
+	test.isTrue(fallback.multiplierOk(2))
+	test.isTrue(fallback.multiplierOk(1.5))
+	test.isTrue(fallback.multiplierOk(1.001))
+	test.isFalse(fallback.multiplierOk(1.0004), "rounds to 1")
+	test.isFalse(fallback.multiplierOk(1.0))
+	test.isFalse(fallback.multiplierOk(1))
+	test.isFalse(fallback.multiplierOk(0.5))
+	test.isFalse(fallback.multiplierOk("2"))
 }
