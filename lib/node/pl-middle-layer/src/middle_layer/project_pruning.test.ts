@@ -14,7 +14,12 @@ import {
   projectTreePruning,
   projectTreeTraverseStopRules,
 } from "./project";
-import { projectsListFieldFilter, ProjectsListTreePruningFunction } from "./project_list";
+import {
+  projectsListFieldFilter,
+  ProjectsListTreePruningFunction,
+  projectsListWithCalculationFieldFilter,
+  ProjectsListWithCalculationPruningFunction,
+} from "./project_list";
 import { ProjectStatusFieldNames, ProjectStatusFieldPattern } from "../model/project_model";
 import type { Filter } from "@milaboratories/pl-client";
 import {
@@ -331,6 +336,68 @@ describe("§4.1 projects-list pruning parity", () => {
     it(`${c.name} — BFS keeps [${c.expected.join(",")}]`, () => {
       const resource = makeResource(c.typeName, c.fields);
       const kept = ProjectsListTreePruningFunction(resource).map((f) => f.name);
+      expect(kept).toEqual(c.expected);
+    });
+
+    it(`${c.name} — fieldFilter keeps [${c.expected.join(",")}]`, () => {
+      const resource = makeResource(c.typeName, c.fields);
+      const kept = evaluateFieldFilter(filter, resource);
+      expect(kept).toEqual(c.expected);
+    });
+  }
+});
+
+// ── §4.1b — Pruning parity with calculation: ProjectsListWithCalculationPruningFunction ⇄
+//            projectsListWithCalculationFieldFilter
+
+const projectsListWithCalculationCases: Array<{
+  name: string;
+  typeName: string;
+  fields: string[];
+  expected: string[];
+}> = [
+  {
+    name: "Projects root — all fields kept",
+    typeName: "Projects",
+    fields: ["project-1", "project-2"],
+    expected: ["project-1", "project-2"],
+  },
+  {
+    name: "UserProject — only the production results",
+    typeName: "UserProject",
+    fields: [
+      "b1-prodOutput",
+      "b1-prodUiCtx",
+      "b1-prodOutputPrevious",
+      "b1-prodUiCtxPrevious",
+      "b1-prodCtx",
+      "b1-stagingOutput",
+      "b1-blockPack",
+      "b1-prodActionContext",
+    ],
+    expected: ["b1-prodOutput", "b1-prodUiCtx"],
+  },
+  {
+    name: "a production result (StdMap) — not descended into",
+    typeName: "StdMap",
+    fields: ["numbers", "sum"],
+    expected: [],
+  },
+  {
+    name: "a production context (BContext) — not descended into",
+    typeName: "BContext",
+    fields: ["parent/001", "values"],
+    expected: [],
+  },
+];
+
+describe("§4.1b projects-list pruning parity with calculation", () => {
+  const filter = projectsListWithCalculationFieldFilter;
+
+  for (const c of projectsListWithCalculationCases) {
+    it(`${c.name} — BFS keeps [${c.expected.join(",")}]`, () => {
+      const resource = makeResource(c.typeName, c.fields);
+      const kept = ProjectsListWithCalculationPruningFunction(resource).map((f) => f.name);
       expect(kept).toEqual(c.expected);
     });
 

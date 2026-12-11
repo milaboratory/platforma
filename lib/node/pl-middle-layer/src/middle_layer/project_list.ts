@@ -1,5 +1,5 @@
-import type { PruningFunction } from "@milaboratories/pl-tree";
-import { SynchronizedTreeState } from "@milaboratories/pl-tree";
+import type { PruningFunction, TraversalMode } from "@milaboratories/pl-tree";
+import { resolveTreeLoadingAlgorithm, SynchronizedTreeState } from "@milaboratories/pl-tree";
 import type {
   Filter,
   PlClient,
@@ -17,15 +17,24 @@ import {
 import type { TreeAndComputableU } from "./types";
 import type { WatchableValue } from "@milaboratories/computable";
 import { Computable } from "@milaboratories/computable";
-import type { ProjectId, ProjectListEntry } from "../model/project_model";
+import type {
+  ProjectId,
+  ProjectListEntry,
+  ProjectRenderingState,
+  ProjectStructure,
+} from "../model/project_model";
 import {
+  BlockRenderingStateKey,
   ProjectCreatedTimestamp,
   ProjectLastModifiedTimestamp,
   ProjectMetaKey,
   ProjectResourceType,
+  ProjectStructureKey,
+  projectFieldName,
 } from "../model/project_model";
+import { allBlocks } from "../model/project_model_util";
 import type { MiddleLayerEnvironment } from "./middle_layer";
-import type { ProjectMeta } from "@milaboratories/pl-model-middle-layer";
+import type { ProjectCalculationSummary, ProjectMeta } from "@milaboratories/pl-model-middle-layer";
 import { asProjectId } from "@milaboratories/pl-model-common";
 
 export const ProjectsField = "projects";
@@ -57,19 +66,76 @@ export const ProjectsListTreePruningFunction: PruningFunction = (resource) => {
 
 export const projectsListFieldFilter: Filter = treeFilter.resourceTypeEq("Projects");
 
+/** The project fields the list reads a block's calculation from. */
+const ProjectCalculationFieldPattern = /-(prodOutput|prodUiCtx)$/;
+
+/**
+ * {@link ProjectsListTreePruningFunction} extended one level down: from each project, its blocks'
+ * production results, and nothing under them. A result holds the whole subtree of its render, so
+ * the list stops at the result itself, which tells whether it is ready and whether it failed.
+ */
+export const ProjectsListWithCalculationPruningFunction: PruningFunction = (resource) => {
+  if (resourceTypesEqual(resource.type, ProjectsResourceType)) return resource.fields;
+  if (resource.type.name === ProjectResourceType.name)
+    return resource.fields.filter((f) => ProjectCalculationFieldPattern.test(f.name));
+  return [];
+};
+
+/** The backend side of {@link ProjectsListWithCalculationPruningFunction}. */
+export const projectsListWithCalculationFieldFilter: Filter = treeFilter.or(
+  treeFilter.resourceTypeEq("Projects"),
+  treeFilter.and(
+    treeFilter.resourceTypeEq(ProjectResourceType.name),
+    treeFilter.fieldNameMatch(ProjectCalculationFieldPattern.source),
+  ),
+);
+
+/**
+ * Whether the project list follows its projects' calculation, which it does only where that is
+ * cheap: on a tree polled by delta. There a finished result is final and leaves the poll, so each
+ * poll costs one seed per block still being calculated, and nothing for the rest. Any other
+ * algorithm re-reads every held resource it cannot prove final, which would put every block of
+ * every project into every poll.
+ *
+ * Decided once, when the tree is made, from the same inputs the tree resolves its algorithm from.
+ */
+export function projectListTracksCalculation(
+  capabilities: readonly string[],
+  traversalMode: TraversalMode | undefined,
+): boolean {
+  return (
+    resolveTreeLoadingAlgorithm(traversalMode ?? "auto", capabilities, { warn: () => {} }) ===
+    "backend-delta"
+  );
+}
+
+/** The project list's tree, the computable over it, and whether it follows calculation. */
+export type ProjectListTree = TreeAndComputableU<ProjectListEntry[]> & {
+  /** See {@link projectListTracksCalculation}. */
+  readonly tracksCalculation: boolean;
+};
+
 export async function createProjectList(
   pl: PlClient,
   rid: SignedResourceId,
   openedProjects: WatchableValue<ProjectId[]>,
   env: MiddleLayerEnvironment,
-): Promise<TreeAndComputableU<ProjectListEntry[]>> {
+): Promise<ProjectListTree> {
+  const tracksCalculation = projectListTracksCalculation(
+    pl.serverInfo.capabilities ?? [],
+    env.ops.defaultTreeOptions.traversalMode,
+  );
   const tree = await SynchronizedTreeState.init(
     pl,
     rid,
     {
       ...env.ops.defaultTreeOptions,
-      pruning: ProjectsListTreePruningFunction,
-      fieldFilter: projectsListFieldFilter,
+      pruning: tracksCalculation
+        ? ProjectsListWithCalculationPruningFunction
+        : ProjectsListTreePruningFunction,
+      fieldFilter: tracksCalculation
+        ? projectsListWithCalculationFieldFilter
+        : projectsListFieldFilter,
     },
     env.logger,
   );
@@ -78,10 +144,22 @@ export async function createProjectList(
     const node = ctx.accessor(tree.entry()).node();
     const oProjects = openedProjects.getValue(ctx);
     if (node === undefined) return undefined;
-    return projectListEntries(node, oProjects);
+    return projectListEntries(node, oProjects, tracksCalculation);
   }).withStableType();
 
-  return { computable: c, tree };
+  return { computable: c, tree, tracksCalculation };
+}
+
+/** The part of a tree node this reader needs from a block's production result. */
+interface ProductionResultNode {
+  getIsReadyOrError(): boolean;
+  getError(): object | undefined;
+}
+
+/** A field of a project holding a production result, as the tree gives it. */
+interface ProductionResultField {
+  readonly value?: ProductionResultNode;
+  readonly error?: ProductionResultNode;
 }
 
 /** The part of a tree node this reader needs from a single entry of the projects list. */
@@ -89,6 +167,11 @@ interface ProjectListEntryNode {
   readonly id: SignedResourceId;
   readonly resourceType: ResourceType;
   getKeyValueAsJson<T>(key: string): T | undefined;
+  getField(step: {
+    field: string;
+    assertFieldType: "Dynamic";
+    stableIfNotFound: true;
+  }): ProductionResultField | undefined;
 }
 
 /** The part of a tree node this reader needs from the projects-list resource itself. */
@@ -107,10 +190,14 @@ interface ProjectsListNode {
  *
  * The resource type is matched by name only: the point is to exclude foreign resources, not to
  * hide a project stored under an earlier resource-type version.
+ *
+ * @param tracksCalculation - Whether the tree holds the blocks' production results, so each entry
+ *   carries its {@link ProjectListEntry.calculation}; see {@link projectListTracksCalculation}
  */
 export function projectListEntries(
   node: ProjectsListNode,
   openedProjects: readonly ProjectId[],
+  tracksCalculation: boolean = false,
 ): ProjectListEntry[] {
   const result: ProjectListEntry[] = [];
 
@@ -132,9 +219,56 @@ export function projectListEntries(
       lastModified: new Date(lastModified),
       opened: openedProjects.indexOf(projectId) >= 0,
       meta,
+      ...(tracksCalculation ? { calculation: projectCalculation(prj) } : {}),
     });
   }
 
   result.sort((a, b) => b.lastModified.valueOf() - a.lastModified.valueOf());
   return result;
+}
+
+/**
+ * Counts a project's blocks by where their production results stand, by the rule the project
+ * overview derives `calculationStatus` and `outputErrors` by: a block whose results are not ready is
+ * running, one whose results are ready with an error has failed. A block in limbo is in neither
+ * count, nor is one never run. A project whose structure has not synced counts nothing.
+ */
+export function projectCalculation(prj: ProjectListEntryNode): ProjectCalculationSummary {
+  const structure = prj.getKeyValueAsJson<ProjectStructure>(ProjectStructureKey);
+  if (structure === undefined) return { running: 0, failed: 0 };
+  const limbo = new Set(
+    prj.getKeyValueAsJson<ProjectRenderingState>(BlockRenderingStateKey)?.blocksInLimbo ?? [],
+  );
+
+  let running = 0;
+  let failed = 0;
+  for (const { id } of allBlocks(structure)) {
+    if (limbo.has(id)) continue;
+    const output = productionResult(prj, id, "prodOutput");
+    const uiCtx = productionResult(prj, id, "prodUiCtx");
+    if (output === undefined || uiCtx === undefined) continue;
+    if (!isSettled(output) || !isSettled(uiCtx)) running++;
+    else if (hasError(output) || hasError(uiCtx)) failed++;
+  }
+  return { running, failed };
+}
+
+function productionResult(
+  prj: ProjectListEntryNode,
+  blockId: string,
+  fieldName: "prodOutput" | "prodUiCtx",
+): ProductionResultField | undefined {
+  return prj.getField({
+    field: projectFieldName(blockId, fieldName),
+    assertFieldType: "Dynamic",
+    stableIfNotFound: true,
+  });
+}
+
+function isSettled(f: ProductionResultField): boolean {
+  return (f.value?.getIsReadyOrError() ?? false) || (f.error?.getIsReadyOrError() ?? false);
+}
+
+function hasError(f: ProductionResultField): boolean {
+  return f.error !== undefined || f.value?.getError() !== undefined;
 }
