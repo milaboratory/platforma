@@ -26,6 +26,16 @@ function fields(entry: string): Record<string, string> {
   return parsed;
 }
 
+/**
+ * The lines the log writes after the first of a refusal the agent read as `text`
+ * (`[code] message\n\nHint: hint`): its message, then `Hint: hint`.
+ */
+function loggedRefusal(text: string): string {
+  const message = text.replace(/^\[[\w-]+\] /, "");
+  const hintAt = message.lastIndexOf("\n\nHint: ");
+  return hintAt < 0 ? message : `${message.slice(0, hintAt)}\n${message.slice(hintAt + 2)}`;
+}
+
 test("the server logs every call of a session", { timeout: 60_000 }, async () => {
   await withMcpServer(async ({ client, log, serverUrl }) => {
     const { projectId } = parseResult(
@@ -100,7 +110,7 @@ test("the server logs every call of a session", { timeout: 60_000 }, async () =>
         tool: "get_block_state",
         project: projectId,
         block: blockId,
-        outcome: "error",
+        outcome: "refused",
       })),
       { call: `${instance?.[0]}#7`, tool: "delete_project", project: projectId, outcome: "ok" },
     ]);
@@ -116,14 +126,26 @@ test("the server logs every call of a session", { timeout: 60_000 }, async () =>
       expect(call.txConflictsDuring).toMatch(/^\d+$/);
     }
 
-    // Every call that failed has a second line. The one that threw has the error the client saw and
-    // where it was thrown; a failed transform the whole error the agent read.
+    // Every call that failed has a second line. The one that threw is an error, with the error the
+    // client saw and where it was thrown. A failed transform is a refusal: a warning with its code
+    // and the whole error the agent read, its message and its hint.
+    const refusals = log.filter(
+      (line) => line.level === "warn" && line.text.startsWith("mcp-call-failed "),
+    );
+    expect(refusals.map((line) => fields(line.text))).toMatchObject(
+      [5, 6].map((n) => ({
+        call: `${instance?.[0]}#${n}`,
+        tool: "get_block_state",
+        outcome: "refused",
+        code: "expression-failed",
+        argKeys: "projectId,blockId,transform",
+      })),
+    );
+    expect(refusals.map((line) => line.text.split("\n").slice(1).join("\n"))).toEqual(
+      [quotingName, throwingData].map(loggedRefusal),
+    );
     const errors = log.filter((line) => line.level === "error");
-    expect(errors).toHaveLength(3);
-    expect(errors.slice(1).map((line) => line.text.split("\n").slice(1).join("\n"))).toEqual([
-      quotingName,
-      throwingData,
-    ]);
+    expect(errors).toHaveLength(1);
     const [head, ...details] = (errors[0]?.text ?? "").split("\n");
     expect(head?.startsWith("mcp-call-failed ")).toBe(true);
     expect(fields(head ?? "")).toEqual({
@@ -143,7 +165,12 @@ test("the server logs every call of a session", { timeout: 60_000 }, async () =>
     // Nothing else was worth a line, and the secret got into none. The call lines hold no argument
     // values. A call can take over 5 s on a slow machine, so a slow call is the one warning allowed.
     expect(
-      log.filter((line) => line.level === "warn" && !line.text.startsWith("mcp-call-slow ")),
+      log.filter(
+        (line) =>
+          line.level === "warn" &&
+          !line.text.startsWith("mcp-call-slow ") &&
+          !refusals.includes(line),
+      ),
     ).toEqual([]);
     const callLines = calls.map((line) => line.text).join("\n");
     for (const value of ["4711", "4714", "Call Log Test", "Enter Numbers", "enter-numbers"])

@@ -2,18 +2,20 @@ import type { MiLogger } from "@milaboratories/helpers";
 import type { ProjectId } from "@milaboratories/pl-model-common";
 import { inspect } from "node:util";
 import { describe, expect, test } from "vitest";
-import type { McpInstanceId } from "./server";
+import type { McpInstanceId } from "./instance-id";
 import type { ServerLogOptions, TxCounters } from "./server-log";
 import { fields, ServerLog } from "./server-log";
 import { recordingLogger } from "./test/recording-logger";
+import { ToolError } from "./tools/errors";
 import { safeEval } from "./tools/sandbox";
 import {
   errorResult,
-  isTimedOutResult,
+  RESULT_CHAR_LIMIT,
+  refusalResult,
   textResult,
   timedOutResult,
   transformFailedResult,
-} from "./tools/types";
+} from "./tools/results";
 
 const instanceId = "mcp-1a2b3c4d" as McpInstanceId;
 const P1 = "p-1" as ProjectId;
@@ -194,9 +196,11 @@ describe("a call that throws", () => {
     const [head, ...rest] = (at("error")[0] ?? "").split("\n");
     expect(head).toBe(
       "mcp-call-failed call=mcp-1a2b3c4d#1 tool=add_block project=p-1 outcome=thrown " +
-        'argKeys=projectId error="Failed to add block"',
+        'argKeys=projectId error="Failed to add block: transaction failed: socket hang up"',
     );
-    const details = rest.join("\n");
+    // The whole message first, then the error as Node writes it.
+    expect(rest[0]).toBe("Failed to add block: transaction failed: socket hang up");
+    const details = rest.slice(1).join("\n");
     expect(details).toMatch(/^Error: Failed to add block\n\s+at /);
     expect(details).toMatch(/\n\s+\[cause\]: Error: transaction failed\n\s+at /);
     expect(details).toMatch(/\n\s+\[cause\]: TypeError: socket hang up\n\s+at /);
@@ -214,7 +218,7 @@ describe("a call that throws", () => {
 
     expect(at("error")).toEqual([
       'mcp-call-failed call=mcp-1a2b3c4d#1 tool=ping outcome=thrown argKeys="" error="just a string"\njust a string',
-      'mcp-call-failed call=mcp-1a2b3c4d#2 tool=ping outcome=thrown argKeys="" error="{\\"code\\":7}"\n{ code: 7 }',
+      'mcp-call-failed call=mcp-1a2b3c4d#2 tool=ping outcome=thrown argKeys="" error="{\\"code\\":7}"\n{"code":7}\n{ code: 7 }',
     ]);
   });
 
@@ -231,14 +235,145 @@ describe("a call that throws", () => {
 
   test("stops at a cause chain that is too long", async () => {
     const { log, at, throwing } = logOnManualClock();
-    let error = new Error("cause 0");
-    for (let i = 1; i <= 20; i++) error = new Error(`cause ${i}`, { cause: error });
+    let error = new Error("cause 00");
+    for (let i = 1; i <= 20; i++)
+      error = new Error(`cause ${String(i).padStart(2, "0")}`, { cause: error });
 
     await expect(log.run("ping", undefined, throwing(error))).rejects.toBe(error);
 
     const written = at("error")[0] ?? "";
-    expect(written).toContain("cause 20");
-    expect(written).not.toContain("cause 0\n");
+    // The first line keeps the outermost messages and the root cause.
+    expect(written.split("\n", 1)[0]).toContain(
+      'error="cause 20: cause 19: cause 18: cause 17: cause 16: [15 more causes]: cause 00"',
+    );
+    // The stacks below are cut deeper: they are for finding where the error came from.
+    expect(written).not.toContain("Error: cause 00\n");
+  });
+
+  test("keeps the root cause of a long chain of long messages", async () => {
+    const { log, at, throwing } = logOnManualClock();
+    const root = `the root cause ${"r".repeat(85)}`;
+    let error = new Error(root);
+    for (let i = 1; i <= 10; i++)
+      error = new Error(`link ${String(i).padStart(2, "0")} ${"m".repeat(92)}`, { cause: error });
+
+    await expect(log.run("ping", undefined, throwing(error))).rejects.toBe(error);
+
+    const written = at("error")[0] ?? "";
+    const [head = "", message = ""] = written.split("\n");
+    // The first line is cut before the root cause, and the stacks stop before it: only the whole
+    // message, on the line after the first, holds it.
+    expect(head).not.toContain(root);
+    expect(written.split(root).length).toBe(2);
+    expect(message).toMatch(/^link 10 m+: link 09 m+: .*\[5 more causes\]: the root cause r+$/);
+    expect(message.endsWith(root)).toBe(true);
+  });
+});
+
+describe("a call refused by its handler", () => {
+  test("is written as a refusal: the message and the hint, without a stack", async () => {
+    const { log, lines, at, throwing } = logOnManualClock();
+    const refusal = new ToolError(
+      "not-available",
+      "Block listing is not available in this host.",
+      "Use add_block with a kind.",
+    );
+
+    await expect(
+      log.run("list_available_blocks", { password: "hunter2" }, throwing(refusal, 30)),
+    ).rejects.toBe(refusal);
+
+    expect(lines.map((line) => line.level)).toEqual(["info", "warn"]);
+    expect(at("info")[0]).toBe(
+      "mcp-call call=mcp-1a2b3c4d#1 tool=list_available_blocks argsBytes=22 ms=30 " +
+        "outcome=refused resultBytes=0 inflight=0",
+    );
+    expect(at("warn")[0]).toBe(
+      "mcp-call-failed call=mcp-1a2b3c4d#1 tool=list_available_blocks outcome=refused " +
+        'code=not-available argKeys=password error="Block listing is not available in this host."\n' +
+        "Block listing is not available in this host.\nHint: Use add_block with a kind.",
+    );
+  });
+
+  test("is written the same whether the handler threw it or returned it", async () => {
+    const thrown = logOnManualClock();
+    const returned = logOnManualClock();
+    const args = { projectId: "p-1", blockId: "b-9" };
+    const message = "Block b-9 is not in project p-1.";
+    const hint = "Use get_project_overview to list the block ids of the project.";
+
+    await expect(
+      thrown.log.run(
+        "get_block_state",
+        args,
+        thrown.throwing(new ToolError("block-not-found", message, hint)),
+      ),
+    ).rejects.toBeInstanceOf(ToolError);
+    await returned.log.run(
+      "get_block_state",
+      args,
+      returned.returning(refusalResult("block-not-found", message, hint)),
+    );
+
+    const expected =
+      "mcp-call-failed call=mcp-1a2b3c4d#1 tool=get_block_state project=p-1 block=b-9 " +
+      'outcome=refused code=block-not-found argKeys=projectId,blockId error="Block b-9 is not in project p-1."\n' +
+      `${message}\nHint: ${hint}`;
+    expect(thrown.lines.map((line) => line.level)).toEqual(["info", "warn"]);
+    expect(returned.lines.map((line) => line.level)).toEqual(["info", "warn"]);
+    expect(thrown.at("warn")).toEqual([expected]);
+    expect(returned.at("warn")).toEqual([expected]);
+    expect(returned.at("info")[0]).toContain(" outcome=refused ");
+  });
+
+  test("is written cut at the result limit, as the agent was told it, whether thrown or returned", async () => {
+    const thrown = logOnManualClock();
+    const returned = logOnManualClock();
+    const args = { projectId: "p-1", blockId: "b-9" };
+    const message = "m".repeat(RESULT_CHAR_LIMIT + 10);
+    const hint = "Use get_project_overview to list the block ids of the project.";
+    const told = refusalResult("block-not-found", message, hint).structuredContent;
+
+    await expect(
+      thrown.log.run(
+        "get_block_state",
+        args,
+        thrown.throwing(new ToolError("block-not-found", message, hint)),
+      ),
+    ).rejects.toBeInstanceOf(ToolError);
+    await returned.log.run(
+      "get_block_state",
+      args,
+      returned.returning(refusalResult("block-not-found", message, hint)),
+    );
+
+    expect(told.message.length).toBeLessThan(message.length);
+    expect(told.message).toContain("[cut: ");
+    expect(thrown.at("warn")).toEqual(returned.at("warn"));
+    expect(thrown.at("warn")[0]).toContain(`\n${told.message}\nHint: ${hint}`);
+    expect(thrown.at("warn")[0]).not.toContain(message);
+  });
+
+  test("has its secret arguments removed from the message and the hint", async () => {
+    const { log, everything, throwing } = logOnManualClock();
+    const refusal = new ToolError("not-connected", "Login hunter2 refused.", "Not hunter2 again.");
+
+    await expect(
+      log.run("connect_to_server", { password: "hunter2" }, throwing(refusal)),
+    ).rejects.toBe(refusal);
+
+    expect(everything()).not.toContain("hunter2");
+    expect(everything()).toContain("Login <secret> refused.\nHint: Not <secret> again.");
+  });
+
+  test("is told from a crash by its class, not by what it says", async () => {
+    const { log, at, throwing } = logOnManualClock();
+    const crash = new Error("Block listing is not available in this host.");
+
+    await expect(log.run("list_available_blocks", {}, throwing(crash))).rejects.toBe(crash);
+
+    expect(at("info")[0]).toContain(" outcome=thrown ");
+    expect(at("error")[0]).toMatch(/ outcome=thrown [^]*\n\s+at /);
   });
 });
 
@@ -279,50 +414,44 @@ describe("a slow call", () => {
     ]);
   });
 
-  test("of the tool that waits for a block is not reported", async () => {
+  test("of a call that waits by design is not reported; one that does not is", async () => {
     const { log, lines, returning } = logOnManualClock();
+    const waiting = { waits: () => true };
+    const notWaiting = { waits: () => false };
 
-    await log.run("await_block_done", { projectId: "p-1" }, returning(textResult(1), 120_000));
-
+    await log.run(
+      "await_block_done",
+      { projectId: "p-1" },
+      returning(textResult(1), 120_000),
+      waiting,
+    );
     expect(lines.map((line) => line.level)).toEqual(["info"]);
-  });
-
-  test("of a write asked to wait for the block is not reported; one that was not is", async () => {
-    const { log, lines, returning } = logOnManualClock();
-
-    // set_block_data and set_block_params wait by default; add_block only with `wait: true`.
-    await log.run("set_block_data", { projectId: "p-1" }, returning(textResult(1), 30_000));
-    await log.run("set_block_params", { projectId: "p-1" }, returning(textResult(1), 30_000));
-    await log.run("add_block", { projectId: "p-1", wait: true }, returning(textResult(1), 30_000));
-    expect(lines.map((line) => line.level)).toEqual(["info", "info", "info"]);
 
     await log.run(
       "set_block_data",
-      { projectId: "p-1", wait: false },
+      { projectId: "p-1" },
       returning(textResult(1), 30_000),
+      notWaiting,
     );
-    await log.run(
-      "set_block_params",
-      { projectId: "p-1", wait: false },
-      returning(textResult(1), 30_000),
-    );
-    await log.run("add_block", { projectId: "p-1" }, returning(textResult(1), 30_000));
-    expect(lines.map((line) => line.level)).toEqual([
-      "info",
-      "info",
-      "info",
-      "info",
-      "warn",
-      "info",
-      "warn",
-      "info",
-      "warn",
-    ]);
+    await log.run("run_block", { projectId: "p-1" }, returning(textResult(1), 30_000));
+    expect(lines.map((line) => line.level)).toEqual(["info", "info", "warn", "info", "warn"]);
+  });
+
+  test("is reported when telling whether it waits fails", async () => {
+    const { log, lines, returning } = logOnManualClock();
+
+    await log.run("await_block_done", {}, returning(textResult(1), 30_000), {
+      waits: () => {
+        throw new Error("no traits");
+      },
+    });
+
+    expect(lines.map((line) => line.level)).toEqual(["info", "warn"]);
   });
 });
 
 describe("a wait that ran out of time", () => {
-  test("is reported with a warning, and its result is the plain JSON", async () => {
+  test("is reported with a warning, and its text is the plain JSON", async () => {
     const { log, lines, returning } = logOnManualClock();
     const result = timedOutResult({ status: "Running", hint: "Call again." });
 
@@ -330,12 +459,14 @@ describe("a wait that ran out of time", () => {
       "await_block_done",
       { projectId: "p-1", blockId: "b-1" },
       returning(result, 120_004),
+      { waits: () => true },
     );
 
     expect(result).toEqual({
       content: [
         { type: "text", text: '{"timedOut":true,"status":"Running","hint":"Call again."}' },
       ],
+      timedOut: true,
     });
     expect(lines.map((line) => line.level)).toEqual(["info", "warn"]);
     expect(lines[0]?.text).toContain("outcome=ok");
@@ -344,10 +475,13 @@ describe("a wait that ran out of time", () => {
     );
   });
 
-  test("is recognised by how the result was made, not by what it says", () => {
-    expect(isTimedOutResult(timedOutResult({ status: "Done" }))).toBe(true);
-    expect(isTimedOutResult(textResult({ timedOut: true, status: "Done" }))).toBe(false);
-    expect(isTimedOutResult(undefined)).toBe(false);
+  test("is recognised by the mark of the result, not by what it says", async () => {
+    const { log, at, returning } = logOnManualClock();
+
+    await log.run("await_block_done", {}, returning(textResult({ timedOut: true })));
+    await log.run("await_block_done", {}, returning(timedOutResult({ status: "Running" })));
+
+    expect(at("warn")).toEqual([expect.stringMatching(/^mcp-call-timeout call=mcp-1a2b3c4d#2 /)]);
   });
 });
 
@@ -527,7 +661,7 @@ describe("the text of a failure", () => {
     expect(thrown).toContain(`\nError: Block folder ${folder} does not exist\n`);
   });
 
-  test("of a transform is written whole, as the agent gets it", async () => {
+  test("of a transform is written whole, as a refusal, as the agent gets it", async () => {
     const { log, at } = logOnManualClock();
     const transform = "data.samples.sample_a.file";
     let agentText = "";
@@ -542,9 +676,13 @@ describe("the text of a failure", () => {
       }
     });
 
-    expect(agentText).toMatch(/^Transform failed: TypeError: .*sample_a/);
-    expect(at("error")[0]).toContain(`\n${agentText}`);
-    expect(parse(at("error")[0] ?? "").error).toBe(agentText.split("\n", 1)[0]);
+    expect(agentText).toMatch(/^\[expression-failed\] Transform failed: TypeError: .*sample_a/);
+    // The agent reads the code first; the log has it in its own field, then the message and hint.
+    const message = agentText.slice("[expression-failed] ".length).split("\n\nHint: ")[0] ?? "";
+    expect(at("error")).toEqual([]);
+    expect(at("warn")[0]).toContain(" outcome=refused code=expression-failed ");
+    expect(at("warn")[0]).toContain(`\n${message}\nHint: Check your JS expression syntax.`);
+    expect(parse(at("warn")[0] ?? "").error).toBe(message);
   });
 });
 
@@ -573,7 +711,9 @@ describe("a secret argument", () => {
         ),
       ),
     ).rejects.toThrow();
-    await log.run("await_block_done", args, returning(timedOutResult({ status: password }), 5));
+    await log.run("await_block_done", args, returning(timedOutResult({ status: password }), 5), {
+      waits: () => true,
+    });
 
     // Every kind of line was written: one per call, two failures, three slow calls, one timeout.
     expect(lines.map((line) => line.level).toSorted()).toEqual([
@@ -612,6 +752,28 @@ describe("a secret argument", () => {
     );
 
     expect(everything()).toContain("\n<secret> nested-value 17");
+  });
+});
+
+describe("a call refused before its handler", () => {
+  test("is written with the names of the arguments and what did not fit, without secrets", () => {
+    const password = "correct-horse-battery-staple";
+    const { log, lines } = logOnManualClock();
+
+    log.refused(
+      "connect_to_server",
+      { addr: 5, password },
+      `addr: expected string near ${password}`,
+    );
+
+    expect(lines).toEqual([
+      {
+        level: "warn",
+        text:
+          "mcp-call-refused id=mcp-1a2b3c4d tool=connect_to_server argKeys=addr,password " +
+          'error="addr: expected string near <secret>"',
+      },
+    ]);
   });
 });
 
@@ -879,13 +1041,13 @@ describe("the server's own lines", () => {
 
     expect(lines.map((line) => line.level)).toEqual(["error", "error", "error"]);
     expect(lines[0]?.text).toMatch(
-      /^mcp-request-failed id=mcp-1a2b3c4d method=POST status=500 error="Cannot serve"\nError: Cannot serve\n\s+at [^]*\n\s+\[cause\]: Error: stream closed\n\s+at /,
+      /^mcp-request-failed id=mcp-1a2b3c4d method=POST status=500 error="Cannot serve: stream closed"\nError: Cannot serve\n\s+at [^]*\n\s+\[cause\]: Error: stream closed\n\s+at /,
     );
     expect(lines[1]?.text).toBe(
       'mcp-request-failed id=mcp-1a2b3c4d method=POST error="torn down"\ntorn down',
     );
     expect(lines[2]?.text).toMatch(
-      /^mcp-sdk-error id=mcp-1a2b3c4d error="Cannot serve"\nError: Cannot serve\n[^]*\n\s+\[cause\]: Error: stream closed\n/,
+      /^mcp-sdk-error id=mcp-1a2b3c4d error="Cannot serve: stream closed"\nError: Cannot serve\n[^]*\n\s+\[cause\]: Error: stream closed\n/,
     );
   });
 });

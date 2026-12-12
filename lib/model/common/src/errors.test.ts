@@ -5,6 +5,12 @@ import {
   AbortError,
   hasAbortError,
   wrapAndSerializeAsync,
+  isPFrameDriverError,
+  isPFrameUnknownHandleError,
+  PFrameDriverError,
+  PFrameUnknownHandleError,
+  deserializeError,
+  serializeError,
 } from "./errors";
 
 describe("Full error handling cycle example", () => {
@@ -44,5 +50,40 @@ describe("Full error handling cycle example", () => {
 
     expect(() => unwrapResult(deserialized)).toThrow("Top level operation failed");
     expect(hasAbortError(deserialized.error)).toBe(true);
+  });
+});
+
+describe("PFrameUnknownHandleError", () => {
+  test("is a PFrame driver error with the text the driver has always given", () => {
+    const frame = new PFrameUnknownHandleError("PFrame");
+    expect(isPFrameDriverError(frame)).toBe(true);
+    expect(frame.name).toBe("PFrameError.Driver");
+    expect(frame.message).toBe("Invalid PFrame handle");
+    expect(new PFrameUnknownHandleError("PTable").message).toBe("Invalid PTable handle");
+  });
+
+  test("is told apart from other driver errors by its code, not its text", () => {
+    expect(isPFrameUnknownHandleError(new PFrameUnknownHandleError("PTable"))).toBe(true);
+    expect(isPFrameUnknownHandleError(new PFrameDriverError("Invalid PTable handle"))).toBe(false);
+    expect(isPFrameUnknownHandleError(new Error("Invalid PFrame handle"))).toBe(false);
+  });
+
+  test("is still recognised after a serialize/deserialize round trip", () => {
+    const serialized = serializeError(new PFrameUnknownHandleError("PTable"));
+    expect(serialized.code).toBe("UnknownHandle");
+    const restored = deserializeError(serialized);
+    expect(isPFrameUnknownHandleError(restored)).toBe(true);
+    expect(restored.name).toBe("PFrameError.Driver");
+    expect(restored.message).toBe("Invalid PTable handle");
+  });
+
+  test("an error without a code round-trips without one", () => {
+    const serialized = serializeError(new PFrameDriverError("boom"));
+    expect("code" in serialized).toBe(false);
+    const restored = deserializeError(serialized);
+    expect("code" in restored).toBe(false);
+    expect(isPFrameDriverError(restored)).toBe(true);
+    expect(isPFrameUnknownHandleError(restored)).toBe(false);
+    expect(restored.message).toBe("boom");
   });
 });

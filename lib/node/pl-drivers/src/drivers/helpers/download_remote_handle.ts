@@ -33,6 +33,16 @@ export function isRemoteBlobHandle(handle: string): handle is RemoteBlobHandle {
   return Boolean(handle.match(remoteHandleRegex));
 }
 
+/**
+ * The size in bytes of the blob a remote handle stands for, as the handle carries it. Needs no
+ * signer: the signature is not checked, so a size read here is not proof the handle is genuine.
+ */
+export function remoteBlobHandleSize(handle: RemoteBlobHandle): number {
+  const parsed = handle.match(remoteHandleRegex);
+  if (parsed === null) throw new Error(`Remote handle is malformed: ${handle}`);
+  return Number(parsed.groups!.size);
+}
+
 export function parseRemoteHandle(
   handle: RemoteBlobHandle,
   signer: Signer,

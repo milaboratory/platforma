@@ -1,105 +1,47 @@
 import { toNodeHandler } from "@modelcontextprotocol/node";
 import { createMcpHandler, McpServer, type McpHttpHandler } from "@modelcontextprotocol/server";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { randomUUID } from "node:crypto";
 import type { MiLogger } from "@milaboratories/helpers";
 import { asProjectHolder } from "@milaboratories/pl-middle-layer";
-import type { BlockPackProvider, MiddleLayer, Project } from "@milaboratories/pl-middle-layer";
-import type { BlockId, Branded, ProjectId } from "@milaboratories/pl-model-common";
+import type { MiddleLayer, Project } from "@milaboratories/pl-middle-layer";
+import type { Branded, ProjectId } from "@milaboratories/pl-model-common";
 import { version } from "../package.json";
-import { AgentTables, projectHoldsWithTables } from "./agent-tables";
+import type { PlMcpServerCallbacks } from "./host";
+import { newMcpInstanceId } from "./instance-id";
+import { AgentTables, projectHoldsWithTables } from "./agent-table-registry";
 import { SERVER_INSTRUCTIONS } from "./instructions";
 import type { ProjectHolds } from "./project-holds";
 import { findListedProject } from "./project-list";
 import type { TxCounters } from "./server-log";
 import { ServerLog } from "./server-log";
-import type { ToolContext, ToolRegistrar } from "./tools/types";
-import { authorMarkerSource } from "./tools/types";
-import { registerPingTool } from "./tools/ping";
-import { registerConnectionTools } from "./tools/connection";
-import { registerProjectTools } from "./tools/projects";
-import { registerBlockTools } from "./tools/blocks";
-import { registerBlockUpdateTools } from "./tools/block-updates";
-import { registerBlockParamsTools } from "./tools/block-params";
-import { registerBlockStateTools } from "./tools/block-state";
-import { registerBlockActionContextTools } from "./tools/block-action-context";
-import { registerAwaitTools } from "./tools/await";
-import { registerLogTools } from "./tools/logs";
-import { registerDataQueryTools } from "./tools/data-query";
-import { registerFileTools } from "./tools/files";
-import { registerResultPoolTools } from "./tools/result-pool";
-import {
-  AGENT_TABLE_IDLE_MS,
-  MAX_AGENT_TABLES,
-  registerAgentTableTools,
-} from "./tools/agent-tables";
+import type { ToolContext } from "./tools/context";
+import { ToolError } from "./tools/errors";
+import type { Tool } from "./tools/define";
+import { registerTools } from "./tools/define";
+import { authorMarkerSource } from "./tools/context";
+import { pingTools } from "./tools/ping";
+import { connectionTools } from "./tools/connection";
+import { projectTools } from "./tools/projects";
+import { blockTools } from "./tools/blocks";
+import { hostBlockTools } from "./tools/host-blocks";
+import { blockUpdateTools } from "./tools/block-updates";
+import { blockParamsTools } from "./tools/block-params";
+import { projectOverviewTools } from "./tools/project-overview";
+import { blockStateTools } from "./tools/block-state";
+import { blockDataTools } from "./tools/block-data";
+import { blockActionContextTools } from "./tools/block-action-context";
+import { awaitTools } from "./tools/await";
+import { logTools } from "./tools/logs";
+import { dataQueryTools } from "./tools/data-query/tools";
+import { fileTools } from "./tools/files/tools";
+import { resultPoolTools } from "./tools/result-pool";
+import { AGENT_TABLE_IDLE_MS, MAX_AGENT_TABLES, agentTableTools } from "./tools/agent-tables";
 import { pendingUploadsOfProject } from "./tools/imports";
 
-export interface PlMcpServerCallbacks {
-  onProjectCreated?: (projectId: ProjectId) => void | Promise<void>;
-  onProjectDeleted?: (projectId: ProjectId) => void | Promise<void>;
-  /** List available blocks from all configured registries. */
-  listAvailableBlocks?: (query?: string) => Promise<unknown[]>;
-  /** Show a block to the user: the application's window navigates to it. */
-  selectBlock?: (projectId: ProjectId, blockId: BlockId) => Promise<void>;
-  /** Read recent lines from the application log. */
-  readAppLog?: (lines: number, search?: string) => Promise<string>;
-  /** List saved server connections. */
-  listConnections?: () => Promise<ServerConnection[]>;
-  /** Connect to a server. */
-  connectToServer?: (
-    addr: string,
-    login: string,
-    password?: string,
-  ) => Promise<{ status: string; message: string }>;
-  /** Get current connection status. */
-  getConnectionStatus?: () => Promise<{
-    connected: boolean;
-    type?: string;
-    addr?: string;
-    login?: string;
-  }>;
-  /** Disconnect from current server. */
-  disconnect?: () => Promise<void>;
-  /**
-   * Get detailed info about a specific block package. `registry` is what the agent gave: the
-   * `registryId` list_available_blocks returns, or the address of a remote registry.
-   */
-  getBlockInfo?: (
-    registry: string,
-    organization: string,
-    name: string,
-    version: string,
-  ) => Promise<unknown>;
-  /**
-   * Where the blocks of a template come from (create_project_from_template): the block registries
-   * the application reads, the provider its own Create Project from Template uses. Asked once per
-   * call, so a change of the application's registries counts from the next call. Without it,
-   * create_project_from_template creates nothing and says it is not available.
-   */
-  templateBlockPackProvider?: () => Promise<BlockPackProvider>;
-}
-
-export interface ServerConnection {
-  addr: string;
-  login: string;
-  coreVersion?: string;
-  lastConnected?: string;
-}
+export type { PlMcpServerCallbacks, ServerConnection } from "./host";
 
 /** Branded type for the MCP server URL secret path segment. */
 export type McpSecret = Branded<string, "McpSecret">;
-
-/**
- * Id of one server instance, `mcp-<8 hex>`: the author id of every write the instance makes and the
- * first part of every call id in its log.
- */
-export type McpInstanceId = Branded<string, "McpInstanceId">;
-
-/** Makes the id of a new server instance. */
-function newMcpInstanceId(): McpInstanceId {
-  return `mcp-${randomUUID().slice(0, 8)}` as McpInstanceId;
-}
 
 export interface PlMcpServerOptions {
   /** MiddleLayer instance providing access to projects, blocks, etc. Optional — server can start without it. */
@@ -193,8 +135,8 @@ export class PlMcpServer {
     this.toolContext = {
       getMl: () => this.ml,
       requireMl: () => this.requireMl(),
-      resolveProject: (id) => this.resolveProject(id),
-      withProject: (id, fn) => this.withProject(id, fn),
+      resolveProject: (id, ml) => this.resolveProject(id, ml),
+      withProject: (id, fn, ml) => this.withProject(id, fn, ml),
       agentTables: this.agentTables,
       projectHolder,
       callsInFlight: (projectId) => this.holds.callsInFlight(projectId),
@@ -340,14 +282,10 @@ export class PlMcpServer {
       // The set of tools never changes while the server runs.
       { capabilities: { tools: { listChanged: false } }, instructions: SERVER_INSTRUCTIONS },
     );
-    this.registerTools(server);
+    // Every tool goes through the same registration, which puts the log, when there is one, and
+    // the error boundary around every call.
+    registerTools(server, allTools(this.toolContext), this.log);
     return server;
-  }
-
-  private registerTools(server: McpServer): void {
-    // The tools are registered through the log, which puts itself around every call. Nothing below
-    // sees the server itself, so a tool added here cannot be left out of the log.
-    registerAllTools(this.log ? this.log.registrar(server) : server, this.toolContext);
   }
 
   /** The counters of the backend client in use, for the log; `undefined` when not connected. */
@@ -357,9 +295,14 @@ export class PlMcpServer {
     return { client: pl, conflicts: pl.txConflictStat.txCount };
   }
 
-  /** Throws if MiddleLayer is not available (not connected to a server). */
+  /** The middle layer; without one (not connected to a server), the call is refused. */
   private requireMl(): MiddleLayer {
-    if (!this.ml) throw new Error("Not connected to a server. Use connect_to_server first.");
+    if (!this.ml)
+      throw new ToolError(
+        "not-connected",
+        "Not connected to a server.",
+        "Use connect_to_server first.",
+      );
     return this.ml;
   }
 
@@ -367,42 +310,54 @@ export class PlMcpServer {
    * Resolves a project from the list by its projectId: the list as the middle layer last read it,
    * read again from the backend only when the project is not in it (see {@link findListedProject}).
    */
-  private async resolveProject(projectId: ProjectId, ml: MiddleLayer = this.requireMl()) {
+  private async resolveProject(projectId: ProjectId, ml: MiddleLayer) {
     const entry = await findListedProject(ml.projectList, projectId);
-    if (!entry) throw new Error(`Project ${projectId} not found`);
+    if (!entry)
+      throw new ToolError(
+        "project-not-found",
+        `Project ${projectId} not found.`,
+        "list_projects lists the projects and their ids.",
+      );
     return entry;
   }
 
   /**
    * Runs `fn` on the project, loading it when nobody holds it. The project is held while `fn`
    * runs, so nothing else can destroy it under the call, and for the idle time after. `fn` is
-   * also given the middle layer the project is of.
+   * also given the middle layer the project is of: `callMl` when the call already took one, the
+   * server's current one otherwise.
    */
   private async withProject<T>(
     projectId: ProjectId,
     fn: (project: Project, ml: MiddleLayer) => Promise<T>,
+    callMl?: MiddleLayer,
   ): Promise<T> {
     // The project and what `fn` is given of the middle layer come from the same one.
-    const ml = this.requireMl();
+    const ml = callMl ?? this.requireMl();
     const entry = await this.resolveProject(projectId, ml);
     return await this.holds.use(ml, entry.id, (project) => fn(project, ml));
   }
 }
 
-/** Registers every tool of the server with `tools`. */
-function registerAllTools(tools: ToolRegistrar, ctx: ToolContext): void {
-  registerPingTool(tools, ctx);
-  registerConnectionTools(tools, ctx);
-  registerProjectTools(tools, ctx);
-  registerBlockTools(tools, ctx);
-  registerBlockUpdateTools(tools, ctx);
-  registerBlockParamsTools(tools, ctx);
-  registerBlockStateTools(tools, ctx);
-  registerBlockActionContextTools(tools, ctx);
-  registerAwaitTools(tools, ctx);
-  registerLogTools(tools, ctx);
-  registerDataQueryTools(tools, ctx);
-  registerFileTools(tools, ctx);
-  registerResultPoolTools(tools, ctx);
-  registerAgentTableTools(tools, ctx);
+/** Every tool of the server. */
+export function allTools(ctx: ToolContext): Tool[] {
+  return [
+    ...pingTools(ctx),
+    ...connectionTools(ctx),
+    ...projectTools(ctx),
+    ...blockTools(ctx),
+    ...hostBlockTools(ctx),
+    ...blockUpdateTools(ctx),
+    ...blockParamsTools(ctx),
+    ...projectOverviewTools(ctx),
+    ...blockStateTools(ctx),
+    ...blockDataTools(ctx),
+    ...blockActionContextTools(ctx),
+    ...awaitTools(ctx),
+    ...logTools(ctx),
+    ...dataQueryTools(ctx),
+    ...fileTools(ctx),
+    ...resultPoolTools(ctx),
+    ...agentTableTools(ctx),
+  ];
 }

@@ -1,13 +1,12 @@
 import {
   applyAxisFilters,
+  filteredColumnQuery,
   stringifyColumnFilteredId,
   type AxisFilterByIdx,
-  type AxisSpec,
   type ColumnFilteredId,
   type ColumnFilteredKey,
   type PColumnSpec,
   type PObjectId,
-  type SingleAxisSelector,
   type SpecOverrides,
   type SpecQuery,
 } from "@milaboratories/pl-model-common";
@@ -15,7 +14,6 @@ import type { GlobalCfgRenderCtx } from "../../render/internal";
 import type { ColumnFieldStatus, ColumnResolutionStatus } from "./types";
 import { ColumnRecipe } from "./index";
 import { ColumnOverriddenRecipe } from "./column_overrided_recipe";
-import { rebrandLeafId } from "./leaf_rebrand";
 
 /**
  * Recipe wrapper that fixes the values of selected axes of an inner recipe
@@ -140,25 +138,18 @@ export class ColumnFilteredRecipe implements ColumnRecipe<ColumnFilteredId> {
    */
   getQuery(): SpecQuery {
     if (this.queryCache === undefined) {
-      const innerQuery = this.inner.getQuery();
-      if (this.axisFilters.length === 0) {
-        // Pass-through (no filters): rebrand the inner leaf to this.id so
-        // wrappers in the chain don't reintroduce the inner's id at the
-        // leaf — keeps the resolver/leaf-id contract uniform.
-        this.queryCache = { value: rebrandLeafId(innerQuery, this.inner.id, this.id) };
-      } else {
-        const innerSpec = this.inner.getSpec();
-        this.queryCache = {
-          value: {
-            type: "sliceAxes",
-            input: rebrandLeafId(innerQuery, this.inner.id, this.id),
-            axisFilters: this.axisFilters.map(([idx, value]) => ({
-              axisSelector: toAxisSelector(innerSpec.axesSpec[idx]),
-              constant: value,
-            })),
-          },
-        };
-      }
+      // The inner leaf is rebranded to this.id, so wrappers in the chain don't
+      // reintroduce the inner's id at the leaf — keeps the resolver/leaf-id
+      // contract uniform. Without filters the inner query passes through.
+      this.queryCache = {
+        value: filteredColumnQuery(
+          this.inner.getQuery(),
+          this.inner.id,
+          this.id,
+          () => this.inner.getSpec(),
+          this.axisFilters,
+        ),
+      };
     }
     return this.queryCache.value;
   }
@@ -170,15 +161,4 @@ export class ColumnFilteredRecipe implements ColumnRecipe<ColumnFilteredId> {
   withSpecs(overrides: SpecOverrides): ColumnRecipe {
     return ColumnOverriddenRecipe.wrap(this, overrides);
   }
-}
-
-function toAxisSelector(axis: AxisSpec): SingleAxisSelector {
-  const selector: SingleAxisSelector = { name: axis.name, type: axis.type };
-  if (axis.domain !== undefined && Object.keys(axis.domain).length > 0) {
-    selector.domain = axis.domain;
-  }
-  if (axis.contextDomain !== undefined && Object.keys(axis.contextDomain).length > 0) {
-    selector.contextDomain = axis.contextDomain;
-  }
-  return selector;
 }

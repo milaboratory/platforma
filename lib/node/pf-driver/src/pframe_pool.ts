@@ -5,6 +5,7 @@ import {
   ensureError,
   mapPObjectData,
   PFrameDriverError,
+  PFrameUnknownHandleError,
   ValueType,
   resolveAnnotationParents,
   type JsonSerializable,
@@ -230,7 +231,7 @@ export class PFramePool<TreeEntry extends JsonSerializable> extends RefCountPool
   public getByKey(key: PFrameHandle): PFrameHolder<TreeEntry> {
     const resource = super.tryGetByKey(key);
     if (!resource) {
-      const error = new PFrameDriverError(`Invalid PFrame handle`);
+      const error = new PFrameUnknownHandleError("PFrame");
       error.cause = new Error(`PFrame with handle ${key} not found`);
       throw error;
     }

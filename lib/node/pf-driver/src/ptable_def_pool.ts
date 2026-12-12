@@ -1,5 +1,5 @@
 import {
-  PFrameDriverError,
+  PFrameUnknownHandleError,
   type PFrameHandle,
   type PObjectId,
   type PTableDef,
@@ -53,7 +53,7 @@ export class PTableDefPool extends RefCountPoolBase<FullPTableDef, PTableHandle,
   public getByKey(key: PTableHandle): PTableDefHolder {
     const resource = super.tryGetByKey(key);
     if (!resource) {
-      const error = new PFrameDriverError(`Invalid PTable handle`);
+      const error = new PFrameUnknownHandleError("PTable");
       error.cause = new Error(`PTable definition for handle ${key} not found`);
       throw error;
     }

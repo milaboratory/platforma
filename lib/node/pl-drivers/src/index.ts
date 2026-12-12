@@ -19,6 +19,9 @@ export * from "./drivers/helpers/helpers";
 export * from "./drivers/helpers/polling_ops";
 export * from "./drivers/helpers/trim_cache_dir";
 export { parseIndexHandle, parseUploadHandle } from "./drivers/helpers/ls_remote_import_handle";
+// the kinds of blob handles, and what a remote one carries, read without a signer
+export { isLocalBlobHandle } from "./drivers/helpers/download_local_handle";
+export { isRemoteBlobHandle, remoteBlobHandleSize } from "./drivers/helpers/download_remote_handle";
 export * from "./helpers/download_errors";
 
 export * from "./drivers/types";

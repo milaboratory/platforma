@@ -26,7 +26,7 @@ test("a request that fails outside the MCP handler is answered 500 and written t
       {
         level: "error",
         text: expect.stringMatching(
-          /^mcp-request-failed id=mcp-[0-9a-f]{8} method=POST status=500 error="Cannot read the request"\nError: Cannot read the request\n\s+at [^]*\n\s+\[cause\]: Error: socket closed\n\s+at /,
+          /^mcp-request-failed id=mcp-[0-9a-f]{8} method=POST status=500 error="Cannot read the request: socket closed"\nError: Cannot read the request\n\s+at [^]*\n\s+\[cause\]: Error: socket closed\n\s+at /,
         ),
       },
     ]);

@@ -22,17 +22,23 @@ import {
   type StringMatcher,
 } from "@milaboratories/pl-model-common";
 import { z } from "zod";
-import { blockIdInput, columnIdFromAgent, columnIdInput, plRefObject, projectIdInput } from "./ids";
-import { pagingArgs } from "./paging";
-import { findBlock, type BlockLookupProject } from "./readiness";
-import { expressionTimeoutText, safeEval } from "./sandbox";
-import type { ToolContext, ToolRegistrar } from "./types";
-import { errorResult, hints, textResult, transformFailedResult } from "./types";
-
-/** Default page of {@link listPoolColumnsResult}. */
-export const POOL_COLUMNS_DEFAULT = 50;
-/** Largest page of {@link listPoolColumnsResult}. */
-export const POOL_COLUMNS_MAX = 200;
+import type { Tool } from "./define";
+import { errorMessage } from "./errors";
+import { defineTool } from "./define";
+import {
+  blockIdInput,
+  columnIdFromAgent,
+  columnIdInput,
+  plRefObject,
+  projectIdInput,
+  regexText,
+} from "./ids";
+import { DETAIL_PAGE, pageWindow, pagingArgs } from "./paging";
+import { findBlock, type BlockLookupProject, overviewNotReady } from "./block-lookup";
+import { safeEval, transformArgs } from "./sandbox";
+import type { ToolContext } from "./context";
+import { type ErrorResult, refusalResult, textResult, transformFailedResult } from "./results";
+import { hints } from "./hints";
 
 // Selectors, in the forms block models pass them. Typed against the SDK's types, so a schema that
 // drifts from them does not compile.
@@ -40,20 +46,6 @@ export const POOL_COLUMNS_MAX = 200;
 // The schemas used more than once carry an `id`: the JSON Schema a client is sent then defines each
 // once under `$defs` and refers to it, instead of repeating it at every use (40 kB of arguments for
 // list_pool_columns otherwise). The id is the name of the SDK type the schema stands for.
-
-/** A regular expression the pattern of a selector must compile to. */
-export function regexText(what: string) {
-  return z.string().superRefine((value, ctx) => {
-    try {
-      new RegExp(value);
-    } catch (err) {
-      ctx.addIssue({
-        code: "custom",
-        message: `${what} is not a valid regular expression: ${err instanceof Error ? err.message : String(err)}`,
-      });
-    }
-  });
-}
 
 const stringMatcher: z.ZodType<StringMatcher> = z
   .union([
@@ -161,15 +153,13 @@ async function blockTitles(
   projectId: ProjectId,
   blockId: BlockId | undefined,
 ): Promise<
-  | { titles: Map<string, string>; error?: undefined }
-  | { titles?: undefined; error: ReturnType<typeof errorResult> }
+  { titles: Map<string, string>; error?: undefined } | { titles?: undefined; error: ErrorResult }
 > {
   const overview = await project.overview.getValue();
-  if (overview === undefined)
-    return { error: errorResult("Project overview not available yet. Try again.") };
+  if (overview === undefined) return { error: refusalResult(overviewNotReady()) };
   if (blockId !== undefined) {
-    const { error } = await findBlock(project, projectId, blockId);
-    if (error) return { error };
+    const { refusal } = await findBlock(project, projectId, blockId);
+    if (refusal) return { error: refusalResult(refusal) };
   }
   const titles = new Map<string, string>();
   for (const b of overview.blocks) if (b.title !== undefined) titles.set(b.id, b.title);
@@ -182,8 +172,7 @@ async function readPool(
   projectId: ProjectId,
   input: Pick<PoolListInput, "blockId" | "selector" | "anchors" | "mode" | "maxHops">,
 ): Promise<
-  | { pool: PoolColumns; titles: Map<string, string>; error?: undefined }
-  | { error: ReturnType<typeof errorResult> }
+  { pool: PoolColumns; titles: Map<string, string>; error?: undefined } | { error: ErrorResult }
 > {
   const { titles, error } = await blockTitles(project, projectId, input.blockId);
   if (error !== undefined) return { error };
@@ -200,20 +189,22 @@ async function readPool(
       .getValue();
     return { pool, titles };
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    const message = errorMessage(err);
     return {
       error:
         input.anchors !== undefined
-          ? errorResult(
+          ? refusalResult(
+              "invalid-selector",
               `The anchors or the selector were not accepted: ${message}`,
               "An anchor selector must match exactly one column, and two anchors not the same one.",
             )
           : input.selector !== undefined
-            ? errorResult(
+            ? refusalResult(
+                "invalid-selector",
                 `The selector was not accepted: ${message}`,
                 "Check the selector against the ColumnSelector type of the SDK; a plain string is a regular expression.",
               )
-            : errorResult(`Reading the result pool failed: ${message}`),
+            : refusalResult("read-failed", `Reading the result pool failed: ${message}`),
     };
   }
 }
@@ -267,8 +258,7 @@ export async function listPoolColumnsResult(
   if (read.error) return read.error;
   const { pool, titles } = read;
   const matching = pool.columns;
-  const offset = input.offset ?? 0;
-  const limit = input.limit ?? POOL_COLUMNS_DEFAULT;
+  const { offset, limit } = pageWindow(input, DETAIL_PAGE);
   const pageItems = matching.slice(offset, offset + limit);
   const end = offset + pageItems.length;
   const full = input.detail === "full";
@@ -286,9 +276,6 @@ export async function listPoolColumnsResult(
     },
   );
 }
-
-/** Default timeout of a `transform` of `get_pool_column`, in milliseconds. */
-const DEFAULT_TRANSFORM_TIMEOUT = 5000;
 
 const POOL_COLUMN_TRANSFORM_VARIABLES =
   "`spec`, `columnId`, `ref`, `path`, `exportName`, `producedBy`";
@@ -312,7 +299,8 @@ export async function poolColumnResult(
   if (error !== undefined) return error;
   const [column] = await project.getPoolColumnsById([input.columnId], input.blockId).getValue();
   if (column === undefined)
-    return errorResult(
+    return refusalResult(
+      "column-not-found",
       `Column ${input.columnId} is not in the result pool of project ${projectId}` +
         (input.blockId !== undefined ? ` as block ${input.blockId} sees it.` : "."),
       "list_pool_columns lists the column ids of the pool" +
@@ -339,7 +327,7 @@ export async function poolColumnResult(
             exportName: column.exportName,
             producedBy,
           },
-          input.transformTimeout ?? DEFAULT_TRANSFORM_TIMEOUT,
+          input.transformTimeout,
         ),
       );
     } catch (e: unknown) {
@@ -372,12 +360,12 @@ export const WHAT_THE_POOL_IS =
   "The result pool is the set of columns that blocks export for blocks below them: a block sees " +
   "the columns of the blocks above it and its own.";
 
-export function registerResultPoolTools(server: ToolRegistrar, ctx: ToolContext): void {
-  server.registerTool(
-    "list_pool_columns",
-    {
+export function resultPoolTools(ctx: ToolContext): Tool[] {
+  return [
+    defineTool({
+      name: "list_pool_columns",
       title: "List Result Pool Columns",
-      annotations: hints.read,
+      hints: hints.read,
       description:
         `${WHAT_THE_POOL_IS} List those columns with their specs, a page at a time: \`{ total, ` +
         "offset, hasMore, nextOffset?, isComplete?, columns: [{ columnId, ref?, path?, " +
@@ -394,7 +382,7 @@ export function registerResultPoolTools(server: ToolRegistrar, ctx: ToolContext)
         "column under. Specs only, no values. A block's choices are in its own option outputs " +
         "(get_block_outputs); a column's `ref`, or its `columnId` when it has a `ref`, fits a " +
         "block field of that form (get_block_contract).",
-      inputSchema: z.object({
+      input: z.object({
         projectId: projectIdInput.describe("Project ID"),
         blockId: blockIdInput
           .optional()
@@ -436,48 +424,37 @@ export function registerResultPoolTools(server: ToolRegistrar, ctx: ToolContext)
           .enum(["summary", "full"])
           .optional()
           .describe("`summary` (default): no annotations; `full`: column and axis annotations."),
-        ...pagingArgs("columns", POOL_COLUMNS_DEFAULT, POOL_COLUMNS_MAX),
+        ...pagingArgs("columns", DETAIL_PAGE),
       }),
-    },
-    async ({ projectId, ...input }) =>
-      await ctx.withProject(projectId, (project) =>
-        listPoolColumnsResult(project, projectId, input),
-      ),
-  );
-
-  server.registerTool(
-    "get_pool_column",
-    {
+      handler: async ({ projectId, ...input }) =>
+        await ctx.withProject(projectId, (project) =>
+          listPoolColumnsResult(project, projectId, input),
+        ),
+    }),
+    defineTool({
+      name: "get_pool_column",
       title: "Get Result Pool Column",
-      annotations: hints.read,
+      hints: hints.read,
       description:
         "Get one column of the result pool with its whole spec: `{ columnId, ref?, path?, " +
         "exportName, producedBy: { blockId, label? }, spec }`, the spec with every " +
         "domain and annotation of the column and its axes. Column ids come from " +
         "list_pool_columns. Specs only, no values: get_column_values reads them. " +
         "Read part of a large spec with `transform`, e.g. `spec.annotations`.",
-      inputSchema: z.object({
+      input: z.object({
         projectId: projectIdInput.describe("Project ID"),
         columnId: columnIdInput.describe("Column id from list_pool_columns, or a PlRef object."),
         blockId: blockIdInput
           .optional()
           .describe("Look the column up as this block sees the pool (default: every block's)."),
-        transform: z
-          .string()
-          .optional()
-          .describe(
-            "JS expression evaluated server-side against the column. Available variables: " +
-              `${POOL_COLUMN_TRANSFORM_VARIABLES} (\`{ blockId, label? }\`). Omit for the whole ` +
-              "answer.",
-          ),
-        transformTimeout: z
-          .number()
-          .optional()
-          .default(DEFAULT_TRANSFORM_TIMEOUT)
-          .describe(expressionTimeoutText("transform evaluation", DEFAULT_TRANSFORM_TIMEOUT)),
+        ...transformArgs(
+          "JS expression evaluated server-side against the column. Available variables: " +
+            `${POOL_COLUMN_TRANSFORM_VARIABLES} (\`{ blockId, label? }\`). Omit for the whole ` +
+            "answer.",
+        ),
       }),
-    },
-    async ({ projectId, ...input }) =>
-      await ctx.withProject(projectId, (project) => poolColumnResult(project, projectId, input)),
-  );
+      handler: async ({ projectId, ...input }) =>
+        await ctx.withProject(projectId, (project) => poolColumnResult(project, projectId, input)),
+    }),
+  ];
 }

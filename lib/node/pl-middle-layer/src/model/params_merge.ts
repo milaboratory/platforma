@@ -1,12 +1,12 @@
 import { isDeepStrictEqual } from "node:util";
 import { isPlainObject } from "@milaboratories/helpers";
-import { childPath, ownValue } from "./block-storage";
+import { childPath, namedPath, ownValue } from "./value_paths";
 
 /** The outcome of {@link mergeThreeWay}. */
 export type MergeOutcome = {
   /** The merged value; meaningless when there are conflicts. */
   merged: unknown;
-  /** The paths where base, theirs and ours all differ, in the form of reported changes. */
+  /** The paths where base, theirs and ours all differ, in the form of {@link childPath}. */
   conflicts: string[];
 };
 
@@ -15,7 +15,7 @@ const ABSENT: unique symbol = Symbol("absent");
 type Slot = unknown;
 
 /**
- * Three-way merge of a block's data for set_block_params: `base` is the data the
+ * Three-way merge of a block's data when new params are put onto it: `base` is the data the
  * block's model builds from the current params, `theirs` the data it builds from the new params,
  * `ours` the block's current data.
  *
@@ -53,7 +53,7 @@ function mergeAt(path: string, base: Slot, theirs: Slot, ours: Slot, conflicts: 
     if (b !== undefined && t !== undefined && o !== undefined)
       return mergeById(path, b, t, o, conflicts);
   }
-  conflicts.push(path === "" ? "(root)" : path);
+  conflicts.push(namedPath(path));
   return ours;
 }
 
