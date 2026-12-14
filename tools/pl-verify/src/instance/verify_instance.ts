@@ -11,6 +11,7 @@ import {
 } from "./instance_check";
 import { backendCapabilitiesCheck, backendHealthCheck } from "./checks/backend_checks";
 import { parallelJobsCheck } from "./checks/compute_checks";
+import { projectLifecycleCheck } from "./checks/data_checks";
 import {
   cancelledJobCheck,
   failingCommandCheck,
@@ -60,6 +61,7 @@ export function implementedInstanceChecks(): Map<CheckId, InstanceCheck> {
     licenceCheck,
     signedUploadDownloadCheck,
     parallelJobsCheck,
+    projectLifecycleCheck,
     verificationWorkflowCheck,
     cancelledJobCheck,
     failingCommandCheck,
@@ -91,7 +93,6 @@ export function pendingInstanceChecks(): Map<CheckId, PendingCheckReason> {
     ["INS-AUTH-02", pendingReasonNotBuilt],
     ["INS-AUTH-04", pendingReasonNotBuilt],
     ["INS-STO-04", pendingReasonNotBuilt],
-    ["INS-DATA-02", pendingReasonNotBuilt],
     ["INS-CMP-07", pendingReasonVerificationWorkflow],
     ["INS-USR-03", pendingReasonNotBuilt],
     ["INS-USR-04", pendingReasonNotBuilt],

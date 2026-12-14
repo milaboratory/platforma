@@ -52,6 +52,8 @@ export class VerifyContext {
   private pingResponse?: PingResponse;
   private authInformation?: AuthInformation;
   private cachedReadings?: InstanceReadings;
+  /** extraRoots are the alternative roots of the clients of newClient. */
+  private readonly extraRoots: string[] = [];
   private drivers?: {
     downloadClient: ClientDownload;
     uploadClient: ClientUpload;
@@ -126,6 +128,19 @@ export class VerifyContext {
     return this.plClient;
   }
 
+  /**
+   * newClient returns a second signed-in client on an alternative root of its own, named after the
+   * root of this run and label. It cannot share the root of the run: a client that starts on an
+   * alternative root makes it anew and drops the old one. removeAlternativeRoot removes it too.
+   * The caller closes the client; the middle layer closes the client it is given.
+   */
+  async newClient(label: string): Promise<PlClient> {
+    const authInformation = await this.signIn();
+    const alternativeRoot = `${this.alternativeRoot}_${label}`;
+    this.extraRoots.push(alternativeRoot);
+    return await PlClient.init({ ...this.plConfig, alternativeRoot }, { authInformation });
+  }
+
   /** storageDrivers returns the upload, download and listing clients of the Desktop App. */
   async storageDrivers(): Promise<NonNullable<VerifyContext["drivers"]>> {
     if (this.drivers === undefined) {
@@ -156,6 +171,7 @@ export class VerifyContext {
     const rootConfig: PlClientConfig = { ...this.plConfig, alternativeRoot: undefined };
     const rootClient = await PlClient.init(rootConfig, { authInformation });
     try {
+      for (const extraRoot of this.extraRoots) await rootClient.deleteAlternativeRoot(extraRoot);
       return await rootClient.deleteAlternativeRoot(this.alternativeRoot);
     } finally {
       await rootClient.close();
