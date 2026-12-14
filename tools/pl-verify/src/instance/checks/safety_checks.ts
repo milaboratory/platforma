@@ -1,4 +1,5 @@
 import type { PlClient } from "@milaboratories/pl-client";
+import { isNotFoundError, isPermissionDenied, isUnauthenticated } from "@milaboratories/pl-client";
 import type { InstanceCheck } from "../instance_check";
 import { errorText, failed, passed, warned } from "../check_result";
 
@@ -112,8 +113,7 @@ export const othersDataCheck: InstanceCheck = {
 
 /** isRefusal tells whether e is the backend refusing a call, not a failure of the call. */
 function isRefusal(e: unknown): boolean {
-  const code = (e as { code?: string }).code;
-  return code === "PERMISSION_DENIED" || code === "UNAUTHENTICATED" || code === "NOT_FOUND";
+  return isPermissionDenied(e) || isUnauthenticated(e) || isNotFoundError(e);
 }
 
 /** sessionLifetimeCheck (INS-SAFE-03): the session of the verification account ends within two
