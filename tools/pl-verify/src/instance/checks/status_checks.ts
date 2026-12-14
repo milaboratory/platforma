@@ -48,7 +48,9 @@ function formatTime(ms: number): string {
  */
 export const uncleanStopsCheck: InstanceCheck = {
   id: "INS-BE-02",
-  needs: "session",
+  // "backend", not "session": BE-02 comes before INS-AUTH-01 in the catalog, and readings() signs
+  // in by itself.
+  needs: "backend",
   retryOnFail: false,
   async run(ctx) {
     const readings = await ctx.readings();
