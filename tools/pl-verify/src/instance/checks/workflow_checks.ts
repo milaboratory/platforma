@@ -31,8 +31,8 @@ export const smallAssetFileContent = "file2.txt content\n";
 const logLineCount = 20;
 
 /** statsWaitMs is how long the cancel check waits for the instance statistics to show a change.
- * The runner writes them every 10 s. */
-const statsWaitMs = 3 * 60_000;
+ * The runner writes them every 10 s. Its two waits fit the time limit of one check. */
+const statsWaitMs = 2 * 60_000;
 
 /** statsPollMs is how often the cancel check reads the instance statistics. */
 const statsPollMs = 2_000;
@@ -242,13 +242,14 @@ export const cancelledJobCheck: InstanceCheck = {
         "update the backend: the runner writes the instance statistics since MILAB-7312",
       );
     }
+    const queue = (await workflowQueues(ctx)).find((name) => name !== "ui-tasks") ?? "light";
 
     const rendered = await renderWorkflowTemplate(
       client,
       "sleep",
       (tx) => ({
         seconds: tx.createValue(Pl.JsonObject, JSON.stringify(cancelledJobSeconds)),
-        queue: tx.createValue(Pl.JsonObject, JSON.stringify("light")),
+        queue: tx.createValue(Pl.JsonObject, JSON.stringify(queue)),
       }),
       ["done"],
     );
@@ -258,7 +259,7 @@ export const cancelledJobCheck: InstanceCheck = {
       if (started === undefined) {
         return failed(
           `the backend did not count the job within ${statsWaitMs / 60_000} minutes`,
-          "check that the runner of the backend starts jobs on the light queue",
+          `check that the runner of the backend starts jobs on the ${queue} queue`,
         );
       }
 
