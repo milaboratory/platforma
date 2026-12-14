@@ -54,6 +54,8 @@ export class VerifyContext {
   private cachedReadings?: InstanceReadings;
   /** extraRoots are the alternative roots of the clients of newClient. */
   private readonly extraRoots: string[] = [];
+  /** rootMade tells that a client made the alternative root and no removal took it away since. */
+  private rootMade = false;
   private drivers?: {
     downloadClient: ClientDownload;
     uploadClient: ClientUpload;
@@ -123,6 +125,7 @@ export class VerifyContext {
   async client(): Promise<PlClient> {
     if (this.plClient === undefined) {
       const authInformation = await this.signIn();
+      this.rootMade = true;
       this.plClient = await PlClient.init(this.plConfig, { authInformation });
     }
     return this.plClient;
@@ -138,6 +141,7 @@ export class VerifyContext {
     const authInformation = await this.signIn();
     const alternativeRoot = `${this.alternativeRoot}_${label}`;
     this.extraRoots.push(alternativeRoot);
+    this.rootMade = true;
     return await PlClient.init({ ...this.plConfig, alternativeRoot }, { authInformation });
   }
 
@@ -172,19 +176,26 @@ export class VerifyContext {
     const rootClient = await PlClient.init(rootConfig, { authInformation });
     try {
       for (const extraRoot of this.extraRoots) await rootClient.deleteAlternativeRoot(extraRoot);
-      return await rootClient.deleteAlternativeRoot(this.alternativeRoot);
+      const existed = await rootClient.deleteAlternativeRoot(this.alternativeRoot);
+      this.rootMade = false;
+      return existed;
     } finally {
       await rootClient.close();
     }
   }
 
-  /** hasClient tells if a signed-in client was made in this run. */
-  hasClient(): boolean {
-    return this.plClient !== undefined;
+  /**
+   * leftRoot tells that the run made its alternative root and did not remove it since: a removal that
+   * failed, or a client made after the removal, leaves it.
+   */
+  leftRoot(): boolean {
+    return this.rootMade;
   }
 
-  /** close closes every connection of the run. */
+  /** close closes every connection of the run, the one that needs no sign-in too. */
   async close(): Promise<void> {
+    await this.unauthClient?.ll.close();
+    this.unauthClient = undefined;
     this.drivers?.downloadClient.close();
     this.drivers?.uploadClient.close();
     this.drivers = undefined;

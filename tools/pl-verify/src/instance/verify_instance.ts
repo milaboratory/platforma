@@ -114,7 +114,6 @@ export async function verifyInstance(options: VerifyInstanceOptions): Promise<Ch
   const results: CheckResult[] = [];
   let backendOk = false;
   let sessionOk = false;
-  let removedRoot = false;
 
   try {
     for (const definition of instanceCheckCatalog()) {
@@ -153,10 +152,9 @@ export async function verifyInstance(options: VerifyInstanceOptions): Promise<Ch
 
       if (definition.id === "INS-BE-01") backendOk = result.status === "pass";
       if (definition.id === "INS-AUTH-01") sessionOk = result.status === "pass";
-      if (definition.id === "INS-SAFE-02" && result.status !== "skip") removedRoot = true;
     }
   } finally {
-    if (!removedRoot && ctx.hasClient()) {
+    if (ctx.leftRoot()) {
       await ctx.removeAlternativeRoot().catch((e: unknown) => {
         options.logger.warn(`verify: removing the root of the run failed: ${errorText(e)}`);
       });
