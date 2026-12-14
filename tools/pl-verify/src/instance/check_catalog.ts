@@ -62,7 +62,7 @@ export interface CheckDefinition {
   name: string;
   /** The check compares with the snapshot taken before an update (`--before`). */
   afterUpdate: boolean;
-  /** The check runs only from the network of the users (the Desktop App, `--user-network`). */
+  /** The check runs only from the network of the users: the Desktop App sets the userNetwork option. */
   userNetworkOnly: boolean;
   /** A failure of the check is reported as a warning only. */
   warningOnly: boolean;

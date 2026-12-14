@@ -19,15 +19,9 @@ export interface InstanceCheck {
   run(ctx: VerifyContext, signal: AbortSignal): Promise<CheckOutcome>;
 }
 
-/**
- * PendingCheckReason tells why a check of the catalog has no implementation yet.
- * The check reports SKIPPED with this reason, never PASS.
- */
-export type PendingCheckReason = string;
-
 /** pendingReasonDesktopApp: the check needs the verification panel of the Desktop App (D23). */
-export const pendingReasonDesktopApp: PendingCheckReason =
+export const pendingReasonDesktopApp =
   "runs in the verification panel of the Desktop App (D23), not built yet";
 
 /** pendingReasonNotBuilt: the check can be built on this backend, but is not built yet. */
-export const pendingReasonNotBuilt: PendingCheckReason = "not built in this version of verify yet";
+export const pendingReasonNotBuilt = "not built in this version of verify yet";

@@ -7,7 +7,7 @@ import type { CheckDefinition, CheckId } from "./check_catalog";
 import { instanceCheckCatalog } from "./check_catalog";
 import type { CheckOutcome, CheckResult } from "./check_result";
 import { errorText, failed, skipped } from "./check_result";
-import type { InstanceCheck, PendingCheckReason } from "./instance_check";
+import type { InstanceCheck } from "./instance_check";
 import { pendingReasonDesktopApp, pendingReasonNotBuilt } from "./instance_check";
 import { backendCapabilitiesCheck, backendHealthCheck } from "./checks/backend_checks";
 import { parallelJobsCheck } from "./checks/compute_checks";
@@ -45,7 +45,7 @@ import {
   sameInstanceCheck,
 } from "./checks/user_network_checks";
 import type { VerifyInstanceOptions } from "./verify_context";
-import { defaultColdStartWaitMs, VerifyContext } from "./verify_context";
+import { VerifyContext } from "./verify_context";
 
 /** defaultRunBudgetMs is the limit of the whole run, so a rollback fits one hour (D4). */
 export const defaultRunBudgetMs = 20 * 60_000;
@@ -95,8 +95,8 @@ export function implementedInstanceChecks(): Map<CheckId, InstanceCheck> {
 }
 
 /** pendingInstanceChecks returns why each check without an implementation is not built yet. */
-export function pendingInstanceChecks(): Map<CheckId, PendingCheckReason> {
-  return new Map<CheckId, PendingCheckReason>([["INS-USR-11", pendingReasonDesktopApp]]);
+export function pendingInstanceChecks(): Map<CheckId, string> {
+  return new Map<CheckId, string>([["INS-USR-11", pendingReasonDesktopApp]]);
 }
 
 /**
@@ -195,9 +195,9 @@ function skipReasonForCheck(
     return "runs only from the network of the users, in the Desktop App";
   }
   if (definition.afterUpdate && options.before === undefined) return "no snapshot";
-  if (!implemented.has(definition.id)) return undefined;
+  const needs = implemented.get(definition.id)?.needs;
+  if (needs === undefined) return undefined;
 
-  const needs = implemented.get(definition.id)?.needs ?? "session";
   if (needs !== "nothing" && !backendOk) return "the backend is not healthy (INS-BE-01)";
   if (needs === "session" && !sessionOk) return "verify could not sign in (INS-AUTH-01)";
   return undefined;
@@ -223,7 +223,7 @@ async function runCheckWithRetry(
   const first = await runCheckAttempt(ctx, impl, attemptLimitMs, options.signal);
   if (first.status !== "fail" || !impl.retryOnFail) return first;
 
-  const coldStartWaitMs = options.coldStartWaitMs ?? defaultColdStartWaitMs;
+  const coldStartWaitMs = ctx.coldStartWaitMs;
   const leftAfterWaitMs = budgetLeftMs - attemptLimitMs - coldStartWaitMs;
   if (leftAfterWaitMs <= 0) return first;
   ctx.logger.info(

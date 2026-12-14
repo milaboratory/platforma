@@ -33,14 +33,6 @@ export interface VerifyResultJson {
   skipped: VerifyResultEntry[];
 }
 
-/** CheckVerdictError is thrown by a check to end it with a status other than fail. */
-export class CheckVerdictError extends Error {
-  constructor(public readonly outcome: CheckOutcome) {
-    super(outcome.message);
-    this.name = "CheckVerdictError";
-  }
-}
-
 /** passed ends a check as passed. */
 export function passed(message: string): CheckOutcome {
   return { status: "pass", message };
