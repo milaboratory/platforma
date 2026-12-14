@@ -4,11 +4,7 @@ import { instanceCheckCatalog } from "./check_catalog";
 import type { CheckOutcome, CheckResult } from "./check_result";
 import { errorText, failed, skipped } from "./check_result";
 import type { InstanceCheck, PendingCheckReason } from "./instance_check";
-import {
-  pendingReasonDesktopApp,
-  pendingReasonNotBuilt,
-  pendingReasonVerificationWorkflow,
-} from "./instance_check";
+import { pendingReasonDesktopApp, pendingReasonNotBuilt } from "./instance_check";
 import { backendCapabilitiesCheck, backendHealthCheck } from "./checks/backend_checks";
 import { parallelJobsCheck } from "./checks/compute_checks";
 import { projectLifecycleCheck } from "./checks/data_checks";
@@ -91,9 +87,6 @@ export function implementedInstanceChecks(): Map<CheckId, InstanceCheck> {
 export function pendingInstanceChecks(): Map<CheckId, PendingCheckReason> {
   return new Map<CheckId, PendingCheckReason>([
     ["INS-AUTH-02", pendingReasonNotBuilt],
-    ["INS-AUTH-04", pendingReasonNotBuilt],
-    ["INS-STO-04", pendingReasonNotBuilt],
-    ["INS-CMP-07", pendingReasonVerificationWorkflow],
     ["INS-USR-03", pendingReasonNotBuilt],
     ["INS-USR-04", pendingReasonNotBuilt],
     ["INS-USR-05", pendingReasonNotBuilt],

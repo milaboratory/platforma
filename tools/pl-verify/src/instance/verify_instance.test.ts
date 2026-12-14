@@ -7,10 +7,10 @@ import { verifyVerdict } from "./verify_report";
 import { licenceTokenFromBody } from "./checks/sign_in_checks";
 
 describe("instanceCheckCatalog", () => {
-  it("has-the-38-checks-of-the-spec-with-unique-ids", () => {
+  it("has-the-35-checks-of-the-spec-with-unique-ids", () => {
     const ids = instanceCheckCatalog().map((c) => c.id);
-    expect(ids).toHaveLength(38);
-    expect(new Set(ids).size).toBe(38);
+    expect(ids).toHaveLength(35);
+    expect(new Set(ids).size).toBe(35);
   });
 
   it("every-check-is-implemented-or-pending-never-both", () => {

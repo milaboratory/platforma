@@ -25,10 +25,6 @@ export interface InstanceCheck {
  */
 export type PendingCheckReason = string;
 
-/** pendingReasonVerificationWorkflow: the check needs the verification workflow of verify (D15). */
-export const pendingReasonVerificationWorkflow: PendingCheckReason =
-  "needs the verification workflow of verify (D15), not built yet";
-
 /** pendingReasonDesktopApp: the check needs the verification panel of the Desktop App (D23). */
 export const pendingReasonDesktopApp: PendingCheckReason =
   "runs in the verification panel of the Desktop App (D23), not built yet";

@@ -24,13 +24,11 @@ export type CheckId =
   | "INS-AUTH-01"
   | "INS-AUTH-02"
   | "INS-AUTH-03"
-  | "INS-AUTH-04"
   | "INS-AUTH-05"
   | "INS-LIC-01"
   | "INS-STO-01"
   | "INS-STO-02"
   | "INS-STO-03"
-  | "INS-STO-04"
   | "INS-DATA-01"
   | "INS-DATA-02"
   | "INS-DATA-03"
@@ -41,7 +39,6 @@ export type CheckId =
   | "INS-CMP-04"
   | "INS-CMP-05"
   | "INS-CMP-06"
-  | "INS-CMP-07"
   | "INS-USR-01"
   | "INS-USR-02"
   | "INS-USR-03"
@@ -99,9 +96,6 @@ export function instanceCheckCatalog(): CheckDefinition[] {
     check("INS-AUTH-01", "sign-in", "Sign-in with the verification account"),
     check("INS-AUTH-02", "sign-in", "The sign-in provider answers"),
     check("INS-AUTH-03", "sign-in", "At least one admin exists"),
-    check("INS-AUTH-04", "sign-in", "A token from before the update still works", {
-      afterUpdate: true,
-    }),
     check("INS-AUTH-05", "sign-in", "User count after the update", { afterUpdate: true }),
 
     check("INS-LIC-01", "licence", "The licence is valid"),
@@ -109,7 +103,6 @@ export function instanceCheckCatalog(): CheckDefinition[] {
     check("INS-STO-01", "storage", "The volumes have free space"),
     check("INS-STO-02", "storage", "Every data library is usable"),
     check("INS-STO-03", "storage", "Upload in parts, signed download and range read"),
-    check("INS-STO-04", "storage", "Deleted data leaves the bucket"),
 
     check("INS-DATA-01", "data", "The newest database backup is recent", { warningOnly: true }),
     check("INS-DATA-02", "data", "Create, save, open and delete a project"),
@@ -122,9 +115,6 @@ export function instanceCheckCatalog(): CheckDefinition[] {
     check("INS-CMP-04", "compute", "A cancelled job is gone and frees its quota"),
     check("INS-CMP-05", "compute", "A failing command returns a clear error"),
     check("INS-CMP-06", "compute", "No job waits more than twice the cold start wait"),
-    check("INS-CMP-07", "compute", "Runs from before the update finish or fail clearly", {
-      afterUpdate: true,
-    }),
 
     check("INS-USR-01", "user-network", "Fetch one block from the block registry"),
     check("INS-USR-02", "user-network", "The address is right"),
