@@ -53,6 +53,16 @@ export interface StatusContextErrors {
   resolvers: number;
 }
 
+/**
+ * StatusAuthProvider is one entry of the auth-providers reading (pl: plapi.InstanceStatusAuthProvider).
+ * error is absent when the provider answered the backend.
+ */
+export interface StatusAuthProvider {
+  id: string;
+  kind: "ldap" | "sso";
+  error?: string;
+}
+
 /** StatsCapacity is a CPU, RAM or GPU reading of the instance statistics. */
 export interface StatsCapacity {
   total?: number;
@@ -132,6 +142,11 @@ export class InstanceReadings {
 
   get contextErrors(): StatusContextErrors | undefined {
     return this.status.get("context-errors") as StatusContextErrors | undefined;
+  }
+
+  /** authProviders are the LDAP and SSO sign-in providers; absent when none is set. */
+  get authProviders(): StatusAuthProvider[] | undefined {
+    return this.status.get("auth-providers") as StatusAuthProvider[] | undefined;
   }
 
   /** sourceErrors are the errors of the status sources that could not read their part. */

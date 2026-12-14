@@ -4,6 +4,7 @@ import type { InstanceSnapshot } from "../instance_snapshot";
 import type { VerifyContext } from "../verify_context";
 import {
   adminExistsCheck,
+  authProviderCheck,
   contextErrorsCheck,
   dataLibrariesCheck,
   databaseBackupCheck,
@@ -187,5 +188,32 @@ describe("jwtExpiryMs", () => {
   it("reads-the-exp-claim", () => {
     const payload = Buffer.from(JSON.stringify({ exp: 100 })).toString("base64url");
     expect(jwtExpiryMs(`h.${payload}.s`)).toBe(100_000);
+  });
+});
+
+describe("authProviderCheck", () => {
+  it("passes-when-every-provider-answers", async () => {
+    const ctx = testContext({ "auth-providers": [{ id: "corp", kind: "ldap" }] });
+    const outcome = await authProviderCheck.run(ctx, signal);
+    expect(outcome.status).toBe("pass");
+    expect(outcome.message).toContain("ldap corp");
+  });
+
+  it("fails-and-names-the-provider-that-does-not-answer", async () => {
+    const ctx = testContext({
+      "auth-providers": [
+        { id: "corp", kind: "ldap" },
+        { id: "okta", kind: "sso", error: "sso issuer check failed: 404" },
+      ],
+    });
+    const outcome = await authProviderCheck.run(ctx, signal);
+    expect(outcome.status).toBe("fail");
+    expect(outcome.message).toContain("1 of 2");
+    expect(outcome.message).toContain("sso okta: sso issuer check failed: 404");
+  });
+
+  it("skips-without-an-ldap-or-sso-provider", async () => {
+    const ctx = testContext({ users: { total: 1 } });
+    expect((await authProviderCheck.run(ctx, signal)).status).toBe("skip");
   });
 });

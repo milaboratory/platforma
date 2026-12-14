@@ -83,6 +83,35 @@ export const uncleanStopsCheck: InstanceCheck = {
   },
 };
 
+/**
+ * authProviderCheck (INS-AUTH-02): each LDAP and SSO sign-in provider answers the backend. The backend
+ * checks them at the sign-in of the verification account; no user signs in.
+ */
+export const authProviderCheck: InstanceCheck = {
+  id: "INS-AUTH-02",
+  needs: "session",
+  retryOnFail: false,
+  async run(ctx) {
+    const readings = await ctx.readings();
+    const providers = readings.authProviders;
+    if (providers === undefined) {
+      if (!readings.hasStatus) return missingReading(readings, "its sign-in providers");
+      return skipped("no LDAP or SSO sign-in provider is set");
+    }
+
+    const silent = providers.filter((provider) => provider.error !== undefined);
+    if (silent.length > 0) {
+      return failed(
+        `${silent.length} of ${providers.length} sign-in providers did not answer the backend: ` +
+          silent.map((provider) => `${provider.kind} ${provider.id}: ${provider.error}`).join("; "),
+        "check the address, the TLS settings and the search user of the provider, and the network from the backend to it",
+      );
+    }
+    const names = providers.map((provider) => `${provider.kind} ${provider.id}`).join(", ");
+    return passed(`the sign-in providers answer the backend: ${names}`);
+  },
+};
+
 /** adminExistsCheck (INS-AUTH-03): at least one admin exists, or the settings can make one. */
 export const adminExistsCheck: InstanceCheck = {
   id: "INS-AUTH-03",

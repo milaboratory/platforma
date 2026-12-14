@@ -20,6 +20,7 @@ import {
 } from "./checks/safety_checks";
 import {
   adminExistsCheck,
+  authProviderCheck,
   contextErrorsCheck,
   dataLibrariesCheck,
   databaseBackupCheck,
@@ -68,6 +69,7 @@ export function implementedInstanceChecks(): Map<CheckId, InstanceCheck> {
     externalServicesCheck,
     leavesNothingBehindCheck,
     uncleanStopsCheck,
+    authProviderCheck,
     adminExistsCheck,
     userCountCheck,
     volumeSpaceCheck,
@@ -86,7 +88,6 @@ export function implementedInstanceChecks(): Map<CheckId, InstanceCheck> {
 /** pendingInstanceChecks returns why each check without an implementation is not built yet. */
 export function pendingInstanceChecks(): Map<CheckId, PendingCheckReason> {
   return new Map<CheckId, PendingCheckReason>([
-    ["INS-AUTH-02", pendingReasonNotBuilt],
     ["INS-USR-03", pendingReasonNotBuilt],
     ["INS-USR-04", pendingReasonNotBuilt],
     ["INS-USR-05", pendingReasonNotBuilt],
