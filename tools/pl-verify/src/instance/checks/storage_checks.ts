@@ -14,11 +14,17 @@ import {
   renderVerifyTemplate,
 } from "./template_runner";
 
-/** uploadFileBytes is the size of the file of INS-STO-03: 12 MiB, so the upload has several parts. */
-export const uploadFileBytes = 12 * 1024 * 1024;
-
 /** uploadParallelParts is how many parts of INS-STO-03 upload at once. */
 export const uploadParallelParts = 10;
+
+/** minUploadPartBytes is the smallest part the backend gives an upload (5 MiB, the floor of S3). */
+const minUploadPartBytes = 5 * 1024 * 1024;
+
+/**
+ * uploadFileBytes is the size of the file of INS-STO-03: one smallest part for each parallel part, so
+ * the upload has at least uploadParallelParts parts. A larger part size of the storage gives fewer.
+ */
+export const uploadFileBytes = uploadParallelParts * minUploadPartBytes;
 
 /** rangeReadBytes is the size of the range read of INS-STO-03. */
 const rangeReadBytes = 4096;
