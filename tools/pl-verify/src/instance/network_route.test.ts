@@ -48,6 +48,16 @@ describe("backendRoute", () => {
       proxy: "http://a:1",
     });
   });
+  it("an-empty-https-proxy-falls-back-to-http-proxy-as-in-grpc-js", () => {
+    const env = { https_proxy: "", http_proxy: "http://proxy:3128" };
+    expect(backendRoute(conf(), "grpc", "pl.example.com", env)).toEqual({ proxy: "http://proxy:3128" });
+  });
+
+  it("a-slash-0-block-matches-only-its-own-address-as-in-grpc-js", () => {
+    const env = { http_proxy: "http://proxy:3128", no_proxy: "10.0.0.0/0" };
+    expect(backendRoute(conf(), "grpc", "10.1.2.3", env)).toEqual({ proxy: "http://proxy:3128" });
+    expect(backendRoute(conf(), "grpc", "10.0.0.0", env)).toEqual({});
+  });
 });
 
 describe("httpRoute", () => {

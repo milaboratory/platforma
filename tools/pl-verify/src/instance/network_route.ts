@@ -32,7 +32,8 @@ export function backendRoute(
   const configured = proxyUrlOf(conf.grpcProxy);
   if (wire === "rest") return routeOf(configured, proxyAuthOf(conf.grpcProxy));
 
-  const raw = configured ?? env.https_proxy ?? env.http_proxy;
+  // grpc-js skips an empty variable, as it skips one that is not set.
+  const raw = configured || env.https_proxy || env.http_proxy;
   if (raw === undefined || raw === "") return {};
   let url: URL;
   try {
@@ -78,16 +79,20 @@ function routeOf(raw: string | undefined, auth: string | undefined): NetworkRout
   return authorization === undefined ? { proxy: url.origin } : { proxy: url.origin, authorization };
 }
 
-/** hostMatchesNoProxy is the no-proxy match of grpc-js: an IPv4 CIDR, or a suffix of the host. */
+/**
+ * hostMatchesNoProxy is the no-proxy match of grpc-js: an IPv4 CIDR, else a suffix of the host. As in
+ * grpc-js, a /0 block matches its own address only: a shift by 32 bits is a shift by 0 in JavaScript.
+ */
 function hostMatchesNoProxy(host: string, noProxy: string | undefined): boolean {
   if (noProxy === undefined || noProxy === "") return false;
   return noProxy.split(",").some((entry) => {
-    const [ip, prefix] = entry.split("/");
-    if (prefix !== undefined && isIPv4(host) && isIPv4(ip)) {
-      const length = Number.parseInt(prefix, 10);
-      if (Number.isNaN(length) || length < 0 || length > 32) return false;
-      const mask = length === 0 ? 0 : -1 << (32 - length);
-      return (ipv4ToInt(host) & mask) === (ipv4ToInt(ip) & mask);
+    const parts = entry.split("/");
+    const length = Number.parseInt(parts[1] ?? "", 10);
+    const isCidr =
+      parts.length === 2 && isIPv4(parts[0]) && !Number.isNaN(length) && length >= 0 && length <= 32;
+    if (isCidr && isIPv4(host)) {
+      const mask = -1 << (32 - length);
+      if ((ipv4ToInt(host) & mask) === (ipv4ToInt(parts[0]) & mask)) return true;
     }
     return host.endsWith(entry);
   });
