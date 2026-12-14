@@ -1,3 +1,5 @@
+import { listingSizeCheck } from "./checks/listing_checks";
+import { grpcResolutionCheck } from "./checks/resolution_checks";
 import { ssoCallbackCheck } from "./checks/sso_checks";
 import { certificateChainCheck, sameRouteCheck } from "./checks/route_checks";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -71,6 +73,8 @@ export function implementedInstanceChecks(): Map<CheckId, InstanceCheck> {
     certificateChainCheck,
     sameRouteCheck,
     ssoCallbackCheck,
+    grpcResolutionCheck,
+    listingSizeCheck,
     externalServicesCheck,
     leavesNothingBehindCheck,
     uncleanStopsCheck,
@@ -92,11 +96,7 @@ export function implementedInstanceChecks(): Map<CheckId, InstanceCheck> {
 
 /** pendingInstanceChecks returns why each check without an implementation is not built yet. */
 export function pendingInstanceChecks(): Map<CheckId, PendingCheckReason> {
-  return new Map<CheckId, PendingCheckReason>([
-    ["INS-USR-05", pendingReasonNotBuilt],
-    ["INS-USR-06", pendingReasonNotBuilt],
-    ["INS-USR-11", pendingReasonDesktopApp],
-  ]);
+  return new Map<CheckId, PendingCheckReason>([["INS-USR-11", pendingReasonDesktopApp]]);
 }
 
 /**
