@@ -2,6 +2,8 @@ import { lookup } from "node:dns/promises";
 import { connect, isIP } from "node:net";
 import type { InstanceCheck } from "../instance_check";
 import { errorText, failed, passed, skipped, warned } from "../check_result";
+import { backendRoute } from "../network_route";
+import { wireOf } from "./route_checks";
 
 /** connectTimeoutMs is the limit of one TCP connection of INS-USR-05. */
 const connectTimeoutMs = 5_000;
@@ -9,8 +11,9 @@ const connectTimeoutMs = 5_000;
 /**
  * grpcResolutionCheck (INS-USR-05): on Windows, the address resolves the way gRPC resolves it, and the
  * addresses it gives answer. grpc-js asks the system for all addresses of both families, in the order
- * of the system, and connects to them in that order. Windows can put an IPv6 address first that does
- * not answer, which makes each connection wait.
+ * of the system, and connects to them in that order, the next one 250 ms after the one before when it
+ * does not answer yet. Windows can put an IPv6 address first that does not answer, which makes each
+ * connection slower. Through a proxy, the proxy resolves the address, so the check does not run.
  */
 export const grpcResolutionCheck: InstanceCheck = {
   id: "INS-USR-05",
@@ -21,6 +24,9 @@ export const grpcResolutionCheck: InstanceCheck = {
 
     const { host, port } = ctx.backend;
     if (isIP(host) !== 0) return passed(`the address is the IP address ${host}`);
+    if (backendRoute(ctx.plConfig, await wireOf(ctx), host).proxy !== undefined) {
+      return skipped("the client connects through a proxy, which resolves the address");
+    }
 
     let addresses: { address: string; family: number }[];
     try {
@@ -37,8 +43,9 @@ export const grpcResolutionCheck: InstanceCheck = {
       return failed(`no address of ${host} answers on port ${port}: ${all}`);
     }
     if (!answers[0]) {
-      return failed(
-        `the first address of ${host}, the one gRPC tries first, does not answer on port ${port}: ${all}`,
+      return warned(
+        `the first address of ${host}, the one gRPC tries first, does not answer on port ${port}, ` +
+          `so each connection waits for the next address: ${all}`,
         "remove the address that does not answer from the DNS or hosts file, or make the backend answer on it",
       );
     }
