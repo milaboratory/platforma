@@ -46,14 +46,19 @@ export const blockRegistryCheck: InstanceCheck = {
       const registry = ml.blockRegistryProvider.getRegistry(blockRegistryUrl);
       let block: SmallestBlock | undefined;
       try {
-        block = await smallestStableBlock(registry, signal);
+        block = await smallestStableBlock(
+          registry,
+          (overview) => ml.checkBlockCompatibility(overview.featureFlags),
+          signal,
+        );
       } catch (e: unknown) {
         return failed(
           `the block registry does not answer from this machine: ${errorText(e)}`,
           `allow ${new URL(blockRegistryUrl).host} through the proxy of this network`,
         );
       }
-      if (block === undefined) return failed("the block registry lists no stable block");
+      if (block === undefined)
+        return failed("the block registry lists no stable block that verify can run");
 
       const name = `${block.overview.id.organization}/${block.overview.id.name} ${block.overview.id.version}`;
       const projectId = await ml.createProject({ label: `verify ${randomUUID()}` });
@@ -85,14 +90,20 @@ interface SmallestBlock {
   bytes: number;
 }
 
-/** smallestStableBlock returns the latest stable block with the fewest bytes in its manifest. */
+/**
+ * smallestStableBlock returns the latest stable block with the fewest bytes in its manifest, among
+ * the blocks that runsHere says this client can run. verify has no user interface, so it cannot run
+ * a block that needs one of the interface versions of the Desktop App. The backend still checks the
+ * block when it is added.
+ */
 async function smallestStableBlock(
   registry: ReturnType<MiddleLayer["blockRegistryProvider"]["getRegistry"]>,
+  runsHere: (overview: SingleBlockPackOverview) => boolean,
   signal: AbortSignal,
 ): Promise<SmallestBlock | undefined> {
   const stable = (await registry.listBlockPacks({ signal })).flatMap((entry) => {
     const latest = entry.latestByChannel[StableChannel];
-    return latest === undefined ? [] : [latest];
+    return latest === undefined || !runsHere(latest) ? [] : [latest];
   });
   let smallest: SmallestBlock | undefined;
   for (let i = 0; i < stable.length; i += blockManifestReadsAtOnce) {
