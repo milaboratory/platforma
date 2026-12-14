@@ -128,6 +128,7 @@ export async function verifyInstance(options: VerifyInstanceOptions): Promise<Ch
           implemented,
         );
         if (skipReason !== undefined) return skipped(skipReason);
+        if (options.signal?.aborted) return skipped("the run was cancelled");
 
         const impl = implemented.get(definition.id);
         if (impl === undefined) return skipped(pending.get(definition.id) ?? pendingReasonNotBuilt);
@@ -234,16 +235,15 @@ async function runCheckAttempt(
   const timeoutSignal = AbortSignal.timeout(limitMs);
   const signal = parentSignal ? AbortSignal.any([parentSignal, timeoutSignal]) : timeoutSignal;
   const aborted = new Promise<CheckOutcome>((resolve) => {
-    signal.addEventListener(
-      "abort",
-      () =>
-        resolve(
-          timeoutSignal.aborted
-            ? failed(`the check did not finish in ${Math.round(limitMs / 1000)} s`)
-            : failed("the run was cancelled"),
-        ),
-      { once: true },
-    );
+    const onAbort = () =>
+      resolve(
+        timeoutSignal.aborted
+          ? failed(`the check did not finish in ${Math.round(limitMs / 1000)} s`)
+          : failed("the run was cancelled"),
+      );
+    // A signal that is already aborted sends no abort event.
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
   });
   try {
     return await Promise.race([impl.run(ctx, signal), aborted]);

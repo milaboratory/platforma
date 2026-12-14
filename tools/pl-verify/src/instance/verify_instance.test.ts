@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { instanceCheckCatalog } from "./check_catalog";
 import type { CheckResult } from "./check_result";
 import { buildVerifyResultJson, passed, failed, skipped, warned } from "./check_result";
-import { implementedInstanceChecks, pendingInstanceChecks } from "./verify_instance";
+import { implementedInstanceChecks, pendingInstanceChecks, verifyInstance } from "./verify_instance";
 import { verifyVerdict } from "./verify_report";
 import { licenceTokenFromBody } from "./checks/sign_in_checks";
 
@@ -25,6 +25,19 @@ describe("instanceCheckCatalog", () => {
 
   it("the-health-check-runs-first", () => {
     expect(instanceCheckCatalog()[0].id).toBe("INS-BE-01");
+  });
+});
+
+describe("verifyInstance", () => {
+  it("a-cancelled-run-runs-no-check", async () => {
+    const results = await verifyInstance({
+      url: "http://127.0.0.1:1",
+      logger: console,
+      signal: AbortSignal.abort(),
+    });
+    expect(results).toHaveLength(instanceCheckCatalog().length);
+    for (const result of results) expect(result.status, result.check.id).toBe("skip");
+    expect(results[0].message).toBe("the run was cancelled");
   });
 });
 
