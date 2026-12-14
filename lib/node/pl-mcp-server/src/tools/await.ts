@@ -1,35 +1,34 @@
 import type { BlockId, ProjectId } from "@milaboratories/pl-model-common";
 import type { BlockReadiness, BlockStateOverview } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
+import type { Tool } from "./define";
+import { defineTool } from "./define";
 import { blockIdInput, projectIdInput } from "./ids";
-import type { ToolContext, ToolRegistrar } from "./types";
+import type { ToolContext } from "./context";
 import { blockView, readStorageView } from "./block-storage";
-import { readinessOf } from "./block-state";
+import { readinessOf } from "./readiness";
 import { awaitImportsDone } from "./imports";
-import { findBlock, staleResults } from "./readiness";
-import { expressionTimeoutText, safeEval } from "./sandbox";
+import { findBlock } from "./block-lookup";
+import { staleResults } from "./readiness";
+import { safeEval, transformArgs } from "./sandbox";
 import {
   awaitBlockSettled,
-  clampWait,
   pendingOutputKeys,
   progressReporter,
+  RUN_WAIT,
   type SettleStateComputable,
+  timeoutArg,
   type WaitContext,
+  waitTimeout,
 } from "./settle";
-import { errorResult, hints, textResult, timedOutResult, transformFailedResult } from "./types";
-
-/**
- * The default wait of `await_block_done`, in milliseconds: under the 60 s after which common MCP
- * clients give up on a request.
- */
-export const AWAIT_DEFAULT_MS = 50_000;
-/** The shortest wait `await_block_done` takes. */
-export const AWAIT_MIN_MS = 1_000;
-/** The longest wait `await_block_done` takes, for clients whose request timeout is that long. */
-export const AWAIT_MAX_MS = 600_000;
-
-/** Default timeout of a `transform` of `await_block_done`, in milliseconds. */
-const DEFAULT_TRANSFORM_TIMEOUT = 5000;
+import {
+  type ErrorResult,
+  refusalResult,
+  textResult,
+  timedOutResult,
+  transformFailedResult,
+} from "./results";
+import { hints } from "./hints";
 
 /** What a block in limbo means, and what brings it back. */
 export const LIMBO_NOTE =
@@ -73,7 +72,7 @@ export type AwaitProject = {
 };
 
 /** What {@link awaitBlockDone} returns: the result of `await_block_done`. */
-type AwaitResult = ReturnType<typeof textResult> | ReturnType<typeof errorResult>;
+type AwaitResult = ReturnType<typeof textResult> | ErrorResult;
 
 /** Input of {@link awaitBlockDone}: the arguments of `await_block_done`. */
 export type AwaitInput = {
@@ -106,8 +105,9 @@ async function stoppedAnswer(
   waitedMs: number,
   upstreamHalt?: { waitingOn: BlockId; waitingOnStatus: string | undefined; running: boolean },
 ) {
-  const { block, error } = await findBlock(project, projectId, blockId);
-  if (error) return error;
+  const found = await findBlock(project, projectId, blockId);
+  if (found.refusal) return refusalResult(found.refusal);
+  const { block } = found;
   const state = await project.getBlockState(blockId).getValue();
   const pendingOutputs = pendingOutputKeys(state.outputs);
   const notes = [status === "Limbo" ? LIMBO_NOTE : NOT_CALCULATED_NOTE];
@@ -155,9 +155,9 @@ export async function awaitBlockDone(
   const { projectId, blockId, transform, waitForImports } = input;
   const { call } = options;
   const found = await findBlock(project, projectId, blockId);
-  if (found.error) return found.error;
+  if (found.refusal) return refusalResult(found.refusal);
 
-  const timeoutMs = clampWait(input.timeout, AWAIT_DEFAULT_MS, AWAIT_MIN_MS, AWAIT_MAX_MS);
+  const timeoutMs = waitTimeout(input.timeout, RUN_WAIT);
   const start = Date.now();
   const report = progressReporter(call, "Waiting for the block to finish");
   const progress = (message: string) =>
@@ -262,7 +262,7 @@ export async function awaitBlockDone(
     | { status?: undefined; result: AwaitResult }
   > => {
     const now = await findBlock(project, projectId, blockId);
-    if (now.error) return { result: now.error };
+    if (now.refusal) return { result: refusalResult(now.refusal) };
     const current = now.block.calculationStatus;
     if (current === "NotCalculated" || current === "Limbo") return { status: current };
     if (current === undefined) return { status };
@@ -277,7 +277,8 @@ export async function awaitBlockDone(
   };
 
   const blockGone = () =>
-    errorResult(
+    refusalResult(
+      "block-not-found",
       `Block ${blockId} was removed from project ${projectId} while waiting.`,
       "Use get_project_overview to list the block ids of the project.",
     );
@@ -319,8 +320,9 @@ export async function awaitBlockDone(
       state = left.state;
     }
 
-    const { block, error } = await findBlock(project, projectId, blockId);
-    if (error) return error;
+    const done = await findBlock(project, projectId, blockId);
+    if (done.refusal) return refusalResult(done.refusal);
+    const { block } = done;
     const info = blockInfo(block);
 
     if (transform) {
@@ -332,7 +334,7 @@ export async function awaitBlockDone(
             outputs: state.outputs,
             block: info,
           },
-          input.transformTimeout ?? DEFAULT_TRANSFORM_TIMEOUT,
+          input.transformTimeout,
         );
         return textResult({ status: "Done", block: info, ...staleResults(block), result });
       } catch (e: unknown) {
@@ -358,18 +360,18 @@ export async function awaitBlockDone(
   return await awaitRun();
 }
 
-export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): void {
-  server.registerTool(
-    "await_block_done",
-    {
+export function awaitTools(ctx: ToolContext): Tool[] {
+  return [
+    defineTool({
+      name: "await_block_done",
       title: "Wait for Block",
-      annotations: hints.read,
+      hints: hints.read,
       description:
         "Wait for a block's run to finish and its outputs to settle. Returns the block status " +
         "and the block view of get_block_state (data, plugins, output summary, readiness); large " +
         "data comes as an outline, as there. Use `transform` to extract specific data " +
         "server-side on completion.\n\n" +
-        `Waits up to \`timeout\` (default ${AWAIT_DEFAULT_MS} ms, under the 60 s after which ` +
+        `Waits up to \`timeout\` (default ${RUN_WAIT.defaultMs} ms, under the 60 s after which ` +
         "most clients give up; raise it only when your client waits longer). A wait that runs " +
         "out is not an error: `{ timedOut: true, status, pendingOutputs, waitingOn?, " +
         "runningUpstreams }`, the block is not finished: call again. A block that was never run " +
@@ -380,30 +382,15 @@ export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): voi
         "`waitForImports` also waits for the files the block imports (its `imports` summary), " +
         "for a block that has not run too, once its pre-run outputs settle: its pre-run " +
         "uploads the files its data names.",
-      inputSchema: z.object({
+      input: z.object({
         projectId: projectIdInput.describe("Project ID"),
         blockId: blockIdInput.describe("Block ID to wait for"),
-        timeout: z
-          .number()
-          .optional()
-          .default(AWAIT_DEFAULT_MS)
-          .describe(
-            `The longest wait in ms (default ${AWAIT_DEFAULT_MS}, from ${AWAIT_MIN_MS} to ` +
-              `${AWAIT_MAX_MS}).`,
-          ),
-        transform: z
-          .string()
-          .optional()
-          .describe(
-            "JS expression evaluated server-side when block completes. " +
-              "Available variables: `data` (block data), `outputs` (raw outputs), `block` (status info). " +
-              "Omit for default concise summary.",
-          ),
-        transformTimeout: z
-          .number()
-          .optional()
-          .default(DEFAULT_TRANSFORM_TIMEOUT)
-          .describe(expressionTimeoutText("transform evaluation", DEFAULT_TRANSFORM_TIMEOUT)),
+        timeout: timeoutArg(RUN_WAIT),
+        ...transformArgs(
+          "JS expression evaluated server-side when block completes. " +
+            "Available variables: `data` (block data), `outputs` (raw outputs), `block` (status info). " +
+            "Omit for default concise summary.",
+        ),
         waitForImports: z
           .boolean()
           .optional()
@@ -412,11 +399,13 @@ export function registerAwaitTools(server: ToolRegistrar, ctx: ToolContext): voi
               "summary has nothing left to finish), within the same `timeout` (default false).",
           ),
       }),
-    },
-    async (input, call) => {
-      return await ctx.withProject(input.projectId, (project) =>
-        awaitBlockDone(project, input, { call }),
-      );
-    },
-  );
+      // A wait for the block's run is the whole call.
+      traits: { waits: true },
+      handler: async (input, call) => {
+        return await ctx.withProject(input.projectId, (project) =>
+          awaitBlockDone(project, input, { call }),
+        );
+      },
+    }),
+  ];
 }

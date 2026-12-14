@@ -1,5 +1,6 @@
 import { getQuickJS, type QuickJSHandle, type QuickJSRuntime } from "quickjs-emscripten";
 import { isPlainObject } from "@milaboratories/helpers";
+import { z } from "zod";
 
 /** The size of the sandbox's memory, in bytes. */
 const MEMORY_LIMIT = 1024 * 1024 * 16;
@@ -109,21 +110,51 @@ function parseThrown(dumped: unknown): Thrown {
   return { text: `${THROWN_VALUE}: ${String(dumped)}`, errorClass };
 }
 
+/** How long an expression may run, in milliseconds, when the caller does not say. */
+export const DEFAULT_EXPRESSION_TIMEOUT_MS = 5000;
+
 /** The longest an expression may run, in milliseconds, whatever the caller asks for. */
 export const MAX_EXPRESSION_TIMEOUT_MS = 10_000;
 
 /**
- * The timeout an evaluation runs under: `requested`, at most {@link MAX_EXPRESSION_TIMEOUT_MS}.
- * The sandbox runs on the server's thread, so a long evaluation holds every other call up.
+ * The timeout an evaluation runs under: `requested`, at most {@link MAX_EXPRESSION_TIMEOUT_MS};
+ * {@link DEFAULT_EXPRESSION_TIMEOUT_MS} when not given. The sandbox runs on the server's thread, so
+ * a long evaluation holds every other call up.
  */
-export function clampExpressionTimeout(requested: number): number {
+export function clampExpressionTimeout(requested: number | undefined): number {
+  if (requested === undefined) return DEFAULT_EXPRESSION_TIMEOUT_MS;
   if (Number.isNaN(requested)) return MAX_EXPRESSION_TIMEOUT_MS;
   return Math.min(requested, MAX_EXPRESSION_TIMEOUT_MS);
 }
 
-/** The words a timeout argument is described with, for every tool that takes one. */
-export function expressionTimeoutText(subject: string, defaultMs: number): string {
-  return `Timeout in ms for ${subject} (default ${defaultMs}, at most ${MAX_EXPRESSION_TIMEOUT_MS}).`;
+/**
+ * The timeout argument of an expression (`transformTimeout`, `updateTimeout`): how long `subject`
+ * may run, a whole number of milliseconds from 1. {@link safeEval} reads it and takes a longer one
+ * as {@link MAX_EXPRESSION_TIMEOUT_MS} (see {@link clampExpressionTimeout}); the schema refuses a
+ * shorter one, as it refuses a paging limit below its least.
+ */
+export function expressionTimeoutArg(subject: string) {
+  return z
+    .number()
+    .int()
+    .min(1)
+    .default(DEFAULT_EXPRESSION_TIMEOUT_MS)
+    .describe(
+      `Timeout in ms for ${subject} (default ${DEFAULT_EXPRESSION_TIMEOUT_MS}, at most ` +
+        `${MAX_EXPRESSION_TIMEOUT_MS}).`,
+    );
+}
+
+/**
+ * The `transform` and `transformTimeout` arguments of a tool that answers with the value of an
+ * expression the caller gives, evaluated in the sandbox against what the tool read; `description`
+ * says what the expression reads. {@link safeEval} reads the timeout.
+ */
+export function transformArgs(description: string) {
+  return {
+    transform: z.string().optional().describe(description),
+    transformTimeout: expressionTimeoutArg("the `transform` expression"),
+  };
 }
 
 const OUT_OF_MEMORY_HINT =
@@ -199,14 +230,14 @@ const CONTEXT_SETUP = `(() => {
  *
  * A failed evaluation throws a {@link SandboxError} whose message is the error as QuickJS reports it (`Name: message`),
  * with a hint on writing several statements when the expression does not parse, and one on reading less when the
- * sandbox runs out of memory. An evaluation that runs longer than `timeout` milliseconds (at most
- * {@link MAX_EXPRESSION_TIMEOUT_MS}) throws a {@link SandboxError} saying that it timed out. An expression whose value
+ * sandbox runs out of memory. An evaluation that runs longer than `timeout` milliseconds (see
+ * {@link clampExpressionTimeout}) throws a {@link SandboxError} saying that it timed out. An expression whose value
  * is `undefined` (or anything else JSON has no form for, such as a function) gives `null`.
  */
 export async function safeEval(
   expression: string,
   context: Record<string, unknown>,
-  timeout: number,
+  timeout?: number,
 ): Promise<unknown> {
   const runtime = await getRuntime();
   const limit = clampExpressionTimeout(timeout);

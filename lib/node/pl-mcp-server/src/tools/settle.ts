@@ -1,6 +1,7 @@
 import { asBlockId, type BlockId } from "@milaboratories/pl-model-common";
 import { clamp } from "@milaboratories/helpers";
 import { delay } from "es-toolkit";
+import { z } from "zod";
 
 /** What {@link awaitBlockSettled} reads of a block state. */
 export type SettleBlockState = {
@@ -309,4 +310,67 @@ export function clampWait(
 ): number {
   if (requested === undefined || !Number.isFinite(requested)) return fallback;
   return clamp(Math.round(requested), min, max);
+}
+
+/** The bounds of a wait a caller asks for, in milliseconds. */
+export type WaitBounds = { defaultMs: number; minMs: number; maxMs: number };
+
+/**
+ * The wait of a change for the block's outputs to settle (add_block, set_block_data,
+ * set_block_params). The longest is for clients whose request timeout is longer than the common
+ * 60 s.
+ */
+export const WRITE_WAIT: WaitBounds = { defaultMs: 30_000, minMs: 1_000, maxMs: 120_000 };
+
+/**
+ * The wait for a block's run (await_block_done), and how long update_blocks goes on starting
+ * blocks. The default is under the 60 s after which common MCP clients give up on a request; the
+ * longest is for clients whose request timeout is that long.
+ */
+export const RUN_WAIT: WaitBounds = { defaultMs: 50_000, minMs: 1_000, maxMs: 600_000 };
+
+/**
+ * The `timeout` argument of a tool that waits: `what` (by default, the longest wait) in ms, within
+ * `bounds`; a value out of them is taken as the nearest bound, as the description says.
+ * {@link waitTimeout} reads it.
+ */
+export function timeoutArg(bounds: WaitBounds, what = "The longest wait in ms") {
+  return z
+    .number()
+    .default(bounds.defaultMs)
+    .describe(
+      `${what} (default ${bounds.defaultMs}, from ${bounds.minMs} to ${bounds.maxMs}; a value out ` +
+        "of that range is taken as the nearest bound).",
+    );
+}
+
+/** The wait a `timeout` argument asks for, within `bounds` (see {@link clampWait}). */
+export function waitTimeout(timeout: number | undefined, bounds: WaitBounds): number {
+  return clampWait(timeout, bounds.defaultMs, bounds.minMs, bounds.maxMs);
+}
+
+/** The wait arguments of a change as a tool's input gives them. */
+export type WriteWaitInput = { wait?: boolean; timeout?: number };
+
+/**
+ * The `wait` and `timeout` arguments of a tool that changes a block and then waits for `what` (the
+ * block's outputs to settle) unless asked not to, or, when it does not wait by default, when asked
+ * to. {@link writeWait} reads them.
+ */
+export function writeWaitArgs(waitsByDefault: boolean, what: string) {
+  return {
+    wait: z
+      .boolean()
+      .default(waitsByDefault)
+      .describe(`Wait for ${what} before answering (default ${waitsByDefault}).`),
+    timeout: timeoutArg(WRITE_WAIT),
+  };
+}
+
+/** What the wait arguments of a change ask for (see {@link writeWaitArgs}). */
+export function writeWait(
+  input: WriteWaitInput,
+  waitsByDefault: boolean,
+): { wait: boolean; timeoutMs: number } {
+  return { wait: input.wait ?? waitsByDefault, timeoutMs: waitTimeout(input.timeout, WRITE_WAIT) };
 }

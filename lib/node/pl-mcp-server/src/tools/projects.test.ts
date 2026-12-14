@@ -1,9 +1,11 @@
 import type { ProjectHolder, ProjectId } from "@milaboratories/pl-middle-layer";
 import { ProjectInUseError } from "@milaboratories/pl-middle-layer";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import type { Hold, HoldSource } from "../project-holds";
 import { ProjectHolds } from "../project-holds";
-import { deleteProject } from "./projects";
+import type { CreateProjectDeps } from "./projects";
+import { createProject, deleteProject } from "./projects";
+import { refusalCodeOf } from "../test/refusal-code";
 
 const P1 = "p1" as ProjectId;
 const HOLDER = "mcp:test" as ProjectHolder;
@@ -86,7 +88,7 @@ describe("delete_project", () => {
     await Promise.resolve();
 
     const refused: Result = await remove();
-    expect(refused.isError).toBe(true);
+    expect(refusalCodeOf(refused)).toBe("project-in-use");
     expect(refused.content[0].text).toContain("still in use by another agent");
     expect(ml.deleted).toEqual([]);
 
@@ -107,7 +109,7 @@ describe("delete_project", () => {
     };
     const call = holds.use(slow, P1, async () => {});
     const refused: Result = await remove();
-    expect(refused.isError).toBe(true);
+    expect(refusalCodeOf(refused)).toBe("project-in-use");
     await call;
   });
 
@@ -116,7 +118,37 @@ describe("delete_project", () => {
     const { remove } = server(ml);
     await ml.acquireProject(P1, "desktop" as ProjectHolder);
     const refused: Result = await remove();
-    expect(refused.isError).toBe(true);
+    expect(refusalCodeOf(refused)).toBe("project-in-use");
     expect(ml.deleted).toEqual([]);
+  });
+});
+
+describe("create_project", () => {
+  test("creates the project, then tells the application, and answers its id", async () => {
+    const order: string[] = [];
+    const deps: CreateProjectDeps = {
+      createProject: async ({ label }) => {
+        order.push(`create ${label}`);
+        return P1;
+      },
+      onProjectCreated: async (projectId) => {
+        order.push(`created ${projectId}`);
+      },
+    };
+    const result = await createProject(deps, "Mine");
+    expect(JSON.parse(result.content[0].text)).toEqual({ projectId: P1 });
+    expect(order).toEqual(["create Mine", "created p1"]);
+  });
+
+  test("a create that fails tells the application nothing", async () => {
+    const onProjectCreated = vi.fn<NonNullable<CreateProjectDeps["onProjectCreated"]>>();
+    const deps: CreateProjectDeps = {
+      createProject: async () => {
+        throw new Error("backend is down");
+      },
+      onProjectCreated,
+    };
+    await expect(createProject(deps, "Mine")).rejects.toThrow("backend is down");
+    expect(onProjectCreated).not.toHaveBeenCalled();
   });
 });

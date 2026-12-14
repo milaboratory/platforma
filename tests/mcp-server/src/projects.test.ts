@@ -141,8 +141,14 @@ test("list_projects pages and narrows by label", { timeout: 30_000 }, async () =
     expect(alpha.total).toBe(2);
     expect(alpha.projects.map((p) => p.label).sort()).toEqual(["Alpha one", "Alpha two"]);
 
+    // An integer limit above the largest page is taken as the largest; one below the least is refused.
+    const large = await client.callTool({ name: "list_projects", arguments: { limit: 501 } });
+    expect(large.isError).not.toBe(true);
+    const largePage = parseResult(large) as Listing;
+    expect(largePage).toMatchObject({ total: 3, offset: 0, hasMore: false });
+    expect(largePage.projects).toHaveLength(largePage.total);
     expect(
-      (await client.callTool({ name: "list_projects", arguments: { limit: 501 } })).isError,
+      (await client.callTool({ name: "list_projects", arguments: { limit: 0 } })).isError,
     ).toBe(true);
   });
 });

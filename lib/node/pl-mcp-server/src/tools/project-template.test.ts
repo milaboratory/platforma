@@ -10,6 +10,7 @@ import { asProjectId, type BlockKindSelectorReference } from "@milaboratories/pl
 import type { ProjectId } from "@milaboratories/pl-middle-layer";
 import type { ExportProjectTemplateDeps } from "./project-template";
 import { exportProjectTemplate, templateFileHandles } from "./project-template";
+import { refusalCodeOf } from "../test/refusal-code";
 
 const projectId = asProjectId("project-1");
 const kind = "@platforma-open/org.numbers.kind@^1.0.0" as BlockKindSelectorReference;
@@ -159,13 +160,12 @@ describe("export_project_template", () => {
     await writeFile(savePath, "keep me");
 
     const taken = await exportProjectTemplate(d, { projectId, savePath });
-    expect(taken).toMatchObject({ isError: true });
+    expect(refusalCodeOf(taken)).toBe("write-failed");
     expect(textOf(taken)).toContain("Could not write the template");
     expect(await readFile(savePath, "utf8")).toBe("keep me");
 
     const relative = await exportProjectTemplate(d, { projectId, savePath: "project.yaml" });
-    expect(relative).toMatchObject({ isError: true });
-    expect(textOf(relative)).toContain("Not an absolute path: project.yaml");
+    expect(refusalCodeOf(relative)).toBe("invalid-path");
     expect(exported).toEqual([projectId]);
   });
 
@@ -187,10 +187,12 @@ describe("export_project_template", () => {
     const savePath = path.join(dir, "project.yaml");
     const result = await exportProjectTemplate(d, { projectId, savePath });
 
-    expect(result).toMatchObject({ isError: true });
+    expect(refusalCodeOf(result)).toBe("template-blocks-refused");
     await expect(readFile(savePath)).rejects.toThrow();
     const text = textOf(result);
-    expect(text).toMatch(/^Nothing was exported: 2 blocks of project project-1 cannot be written/);
+    expect(text).toMatch(
+      /^\[template-blocks-refused\] Nothing was exported: 2 blocks of project project-1 cannot be written/,
+    );
     expect(text).toContain(
       '- "Old Block" (b1): This version of the block cannot be written to a template.',
     );

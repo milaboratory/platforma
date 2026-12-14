@@ -228,7 +228,10 @@ describe("project handles", () => {
               arguments: { projectId: loaded },
             }),
           ),
-        ).toBe(`Project ${loaded} not found`);
+        ).toBe(
+          `[project-not-found] Project ${loaded} not found.\n\n` +
+            "Hint: list_projects lists the projects and their ids.",
+        );
 
         const inUse = await newProject(client, "Open in the application");
         await call(client, "get_project_overview", { projectId: inUse });
@@ -238,8 +241,8 @@ describe("project handles", () => {
             await client.callTool({ name: "delete_project", arguments: { projectId: inUse } }),
           );
           expect(refusal).toBe(
-            `Project ${inUse} was not deleted: it is still in use by another agent or by the ` +
-              "user in the application.",
+            `[project-in-use] Project ${inUse} was not deleted: it is still in use by another ` +
+              "agent or by the user in the application.",
           );
           const { projects: listed } = (await call(client, "list_projects", {})) as {
             projects: { projectId: string }[];
@@ -451,8 +454,8 @@ describe("project handles", () => {
             await client.callTool({ name: "delete_project", arguments: { projectId } }),
           );
           expect(refusal).toBe(
-            `Project ${projectId} was not deleted: it is still in use by another agent or by the ` +
-              "user in the application.",
+            `[project-in-use] Project ${projectId} was not deleted: it is still in use by another ` +
+              "agent or by the user in the application.",
           );
           expect(mcpHolders(ml, projectId)).toHaveLength(2);
         } finally {

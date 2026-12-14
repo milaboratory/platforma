@@ -5,8 +5,10 @@ import {
   createColumnOverriddenId,
   createGlobalPObjectId,
   createLocalPObjectId,
+  deriveSpecDelta,
   isColumnDiscoveredId,
   stringifyColumnDiscoveredId,
+  type ColumnUniversalId,
   type PColumnSpec,
 } from "@milaboratories/pl-model-common";
 import { describe, expect, test } from "vitest";
@@ -56,6 +58,17 @@ const DESCRIPTION: PColumnSpec = {
   name: "pl7.app/test/description",
   valueType: "String",
   axesSpec: [{ name: "pl7.app/test/group", type: "String" }],
+};
+
+/** Values by name and round: a column with an Int axis. */
+const BY_ROUND: PColumnSpec = {
+  kind: "PColumn",
+  name: "pl7.app/test/byRound",
+  valueType: "Int",
+  axesSpec: [
+    { name: "pl7.app/test/name", type: "String" },
+    { name: "pl7.app/test/round", type: "Int" },
+  ],
 };
 
 /** A project whose blocks, in order, export the given columns. */
@@ -201,6 +214,95 @@ describe("poolColumnsById", () => {
         producedBy: "one",
       });
     expect(found.map((c) => c?.ref)).toEqual([undefined, undefined, undefined]);
+  });
+
+  test("ids built as the SDK builds them resolve, with the spec they make", async () => {
+    const prj = project({
+      one: {
+        value: { spec: VALUE, cells: ["1"] },
+        link: { spec: LINKER, cells: ["1"] },
+        description: { spec: DESCRIPTION, cells: ["first"] },
+        byRound: { spec: BY_ROUND, cells: ["1"] },
+      },
+    });
+    const value = createGlobalPObjectId("one", "value");
+    const link = createGlobalPObjectId("one", "link");
+    const description = createGlobalPObjectId("one", "description");
+
+    // A patch of a field of the first axis, and a whole axis appended.
+    const patched: PColumnSpec = {
+      ...VALUE,
+      axesSpec: [
+        { ...VALUE.axesSpec[0], annotations: { "pl7.app/label": "Name" } },
+        { name: "pl7.app/test/round", type: "Int", annotations: { "pl7.app/label": "Round" } },
+      ],
+    };
+    const overridden = createColumnOverriddenId({
+      source: value,
+      specOverrides: deriveSpecDelta(VALUE, patched),
+    });
+    // A filter fixes the round, an Int axis, by a number.
+    const filtered = createColumnFilteredId({
+      source: createGlobalPObjectId("one", "byRound"),
+      axisFilters: [[1, 7]],
+    });
+    const qualified = stringifyColumnDiscoveredId({
+      column: description,
+      path: [{ type: "linker", column: link }],
+      columnQualifications: [
+        {
+          axis: { name: "pl7.app/test/group", type: "String" },
+          contextDomain: { "pl7.app/test/context": "first" },
+        },
+      ],
+    });
+
+    const ids = [overridden, filtered, qualified];
+    const found = await poolColumnsById(prj.tree().entry(), ids, undefined).getValue();
+    expect(found.map((c) => c?.columnId)).toEqual(ids);
+    expect(found[0]).toMatchObject({ exportName: "value", spec: patched });
+    expect(found[1]).toMatchObject({ exportName: "byRound", producedBy: "one" });
+    expect(found[2]).toMatchObject({ exportName: "description", path: [link], spec: DESCRIPTION });
+  });
+
+  test("an id with a layer of no known form is no column of the pool", async () => {
+    const prj = project({ one: { description: { spec: DESCRIPTION, cells: ["first"] } } });
+    const leaf = createGlobalPObjectId("one", "description");
+    const ids = [
+      createColumnFilteredId({ source: "not an id" as ColumnUniversalId, axisFilters: [] }),
+      createColumnOverriddenId({
+        source: '{"name":"description"}' as ColumnUniversalId,
+        specOverrides: {},
+      }),
+      JSON.stringify({
+        __isFiltered: true,
+        source: leaf,
+        axisFilters: "none",
+      }) as ColumnUniversalId,
+    ];
+    const found = await poolColumnsById(prj.tree().entry(), ids, undefined).getValue();
+    expect(found).toEqual([undefined, undefined, undefined]);
+  });
+
+  test("an id whose layers have fields of the wrong shape is no column of the pool", async () => {
+    const prj = project({ one: { description: { spec: DESCRIPTION, cells: ["first"] } } });
+    const leaf = createGlobalPObjectId("one", "description");
+    const raw = (key: object) => JSON.stringify(key) as ColumnUniversalId;
+    const ids = [
+      // A path that is no list: its steps cannot be read.
+      raw({ __isDiscovered: true, column: leaf, path: "x" }),
+      raw({ __isDiscovered: true, column: leaf, path: [{ type: "linker", column: 7 }] }),
+      raw({ __isDiscovered: true, column: leaf, path: [{ column: leaf }] }),
+      raw({ __isOverridden: true, source: leaf, specOverrides: "x" }),
+      raw({ __isOverridden: true, source: leaf, specOverrides: { annotations: "x" } }),
+      raw({ __isOverridden: true, source: leaf, specOverrides: { annotations: { a: 1 } } }),
+      raw({ __isOverridden: true, source: leaf, specOverrides: { axesSpec: { x: {} } } }),
+      raw({ __isOverridden: true, source: leaf, specOverrides: { axesSpec: { 0: "x" } } }),
+      raw({ __isFiltered: true, source: leaf, axisFilters: [["a", "G1"]] }),
+      raw({ __isFiltered: true, source: leaf, axisFilters: [[0]] }),
+    ];
+    const found = await poolColumnsById(prj.tree().entry(), ids, undefined).getValue();
+    expect(found).toEqual(ids.map(() => undefined));
   });
 
   test("a filtered or overridden leaf id has no linker path", async () => {

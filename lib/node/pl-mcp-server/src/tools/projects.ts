@@ -1,28 +1,26 @@
-import type { ProjectHolder, ProjectId } from "@milaboratories/pl-middle-layer";
+import type {
+  ProjectHolder,
+  ProjectId,
+  ProjectListEntry,
+  TemplateListEntry,
+} from "@milaboratories/pl-middle-layer";
 import { isProjectInUseError } from "@milaboratories/pl-middle-layer";
 import { z } from "zod";
 import { asTemplateId } from "@milaboratories/pl-model-common";
+import type { Tool } from "./define";
+import { defineTool } from "./define";
+import { requireCallback } from "./errors";
 import { projectIdInput } from "./ids";
-import type { ToolContext, ToolRegistrar } from "./types";
-import { errorResult, hints, textResult } from "./types";
-import { page, pagingArgs } from "./paging";
-import {
-  exportProjectTemplate,
-  TEMPLATE_HANDLES_DEFAULT,
-  TEMPLATE_HANDLES_MAX,
-} from "./project-template";
+import type { ToolContext } from "./context";
+import { hints } from "./hints";
+import { refusalResult, textResult } from "./results";
+import { LIST_PAGE, page, pagingArgs } from "./paging";
+import { exportProjectTemplate, TEMPLATE_HANDLES_PAGE } from "./project-template";
 import {
   createdBlocks,
   createProjectFromTemplate,
-  LIST_TEMPLATES_DEFAULT_LIMIT,
-  LIST_TEMPLATES_MAX_LIMIT,
   templateListPage,
 } from "./project-from-template";
-
-/** How many projects list_projects returns when the caller does not say. */
-export const LIST_PROJECTS_DEFAULT_LIMIT = 100;
-/** The most projects one list_projects call returns. */
-export const LIST_PROJECTS_MAX_LIMIT = 500;
 
 /** What {@link deleteProject} needs: the middle layer's delete and this server's holds. */
 export type DeleteProjectDeps = {
@@ -48,7 +46,8 @@ export type DeleteProjectDeps = {
 export async function deleteProject(deps: DeleteProjectDeps, projectId: ProjectId) {
   const entry = await deps.resolveProject(projectId);
   const inUse = () =>
-    errorResult(
+    refusalResult(
+      "project-in-use",
       `Project ${projectId} was not deleted: it is still in use by another agent or by the ` +
         "user in the application.",
     );
@@ -65,104 +64,128 @@ export async function deleteProject(deps: DeleteProjectDeps, projectId: ProjectI
   return textResult({ ok: true });
 }
 
-export function registerProjectTools(server: ToolRegistrar, ctx: ToolContext): void {
-  server.registerTool(
-    "list_projects",
+/** A list the middle layer keeps: read again, then given once it is stable. */
+export type FreshList<T> = {
+  refreshState(): Promise<void>;
+  awaitStableValue(): Promise<T[]>;
+};
+
+/** One page of the projects (list_projects), those whose label contains `nameContains`. */
+export async function listProjectsResult(
+  projectList: FreshList<ProjectListEntry>,
+  input: { nameContains?: string; limit?: number; offset?: number },
+) {
+  const { nameContains, ...paging } = input;
+  await projectList.refreshState();
+  const projects = await projectList.awaitStableValue();
+  const needle = nameContains?.toLowerCase();
+  const matching =
+    needle === undefined
+      ? projects
+      : projects.filter((p) => p.meta.label.toLowerCase().includes(needle));
+  const { items, ...listed } = page(matching, paging, LIST_PAGE);
+  return textResult(
     {
+      projects: items.map((p) => ({
+        projectId: p.id,
+        label: p.meta.label,
+        created: p.created.toISOString(),
+        lastModified: p.lastModified.toISOString(),
+      })),
+      ...listed,
+    },
+    {
+      hint:
+        "Ask for fewer projects: a smaller `limit` with `offset` to page, or `nameContains` " +
+        "to narrow by label.",
+    },
+  );
+}
+
+/** What create_project needs: the middle layer's create and the application's callback. */
+export type CreateProjectDeps = {
+  createProject: (meta: { label: string }) => Promise<ProjectId>;
+  onProjectCreated?: (projectId: ProjectId) => void | Promise<void>;
+};
+
+/** Creates an empty project (create_project) and tells the application of it. */
+export async function createProject(deps: CreateProjectDeps, label: string) {
+  const projectId = await deps.createProject({ label });
+  await deps.onProjectCreated?.(projectId);
+  return textResult({ projectId });
+}
+
+/** One page of the stored templates (list_templates), read again first. */
+export async function listTemplatesResult(
+  templateList: FreshList<TemplateListEntry>,
+  input: { nameContains?: string; limit?: number; offset?: number },
+) {
+  await templateList.refreshState();
+  return textResult(templateListPage(await templateList.awaitStableValue(), input), {
+    hint:
+      "Ask for fewer templates: a smaller `limit` with `offset` to page, or `nameContains` " +
+      "to narrow by label.",
+  });
+}
+
+export function projectTools(ctx: ToolContext): Tool[] {
+  return [
+    defineTool({
+      name: "list_projects",
       title: "List Projects",
-      annotations: hints.read,
+      hints: hints.read,
       description:
         "List projects with their IDs, labels, and creation and modification times, " +
-        `${LIST_PROJECTS_DEFAULT_LIMIT} at a time. Result: \`{ projects, total, offset, hasMore }\`; ` +
+        `${LIST_PAGE.defaultLimit} at a time. Result: \`{ projects, total, offset, hasMore }\`; ` +
         "page with `offset` and `limit`, or narrow with `nameContains`.",
-      inputSchema: z.object({
-        ...pagingArgs("projects", LIST_PROJECTS_DEFAULT_LIMIT, LIST_PROJECTS_MAX_LIMIT),
+      input: z.object({
+        ...pagingArgs("projects", LIST_PAGE),
         nameContains: z
           .string()
           .optional()
           .describe("Only projects whose label contains this text (case-insensitive)."),
       }),
-    },
-    async ({ limit, offset, nameContains }) => {
-      const ml = ctx.requireMl();
-      await ml.projectList.refreshState();
-      const projects = await ml.projectList.awaitStableValue();
-      const needle = nameContains?.toLowerCase();
-      const matching =
-        needle === undefined
-          ? projects
-          : projects.filter((p) => p.meta.label.toLowerCase().includes(needle));
-      const { items, ...paging } = page(matching, offset, limit ?? LIST_PROJECTS_DEFAULT_LIMIT);
-      return textResult(
-        {
-          projects: items.map((p) => ({
-            projectId: p.id,
-            label: p.meta.label,
-            created: p.created.toISOString(),
-            lastModified: p.lastModified.toISOString(),
-          })),
-          ...paging,
-        },
-        {
-          hint:
-            "Ask for fewer projects: a smaller `limit` with `offset` to page, or `nameContains` " +
-            "to narrow by label.",
-        },
-      );
-    },
-  );
-
-  server.registerTool(
-    "create_project",
-    {
+      handler: async (input) => await listProjectsResult(ctx.requireMl().projectList, input),
+    }),
+    defineTool({
+      name: "create_project",
       title: "Create Project",
-      annotations: hints.additive,
+      hints: hints.additive,
       description: "Create a new, empty project and return its ID.",
-      inputSchema: z.object({ label: z.string().describe("Project name") }),
-    },
-    async ({ label }) => {
-      const projectId = await ctx.requireMl().createProject({ label });
-      await ctx.callbacks.onProjectCreated?.(projectId);
-      return textResult({ projectId });
-    },
-  );
-
-  server.registerTool(
-    "list_templates",
-    {
+      input: z.object({ label: z.string().describe("Project name") }),
+      handler: async ({ label }) =>
+        await createProject(
+          {
+            createProject: (meta) => ctx.requireMl().createProject(meta),
+            onProjectCreated: ctx.callbacks.onProjectCreated,
+          },
+          label,
+        ),
+    }),
+    defineTool({
+      name: "list_templates",
       title: "List Templates",
-      annotations: hints.read,
+      hints: hints.read,
       description:
         "List the project templates stored in the application (its template list: templates " +
         "saved from projects, imported from files, or copied from shares), " +
-        `${LIST_TEMPLATES_DEFAULT_LIMIT} at a time. Result: \`{ templates: [{ templateId, label, ` +
+        `${LIST_PAGE.defaultLimit} at a time. Result: \`{ templates: [{ templateId, label, ` +
         "description?, blockCount, created, sourceProjectLabel?, sender? }], total, offset, " +
         "hasMore }`; page with `offset` and `limit`, or narrow with `nameContains`. " +
         "create_project_from_template takes a `templateId`.",
-      inputSchema: z.object({
-        ...pagingArgs("templates", LIST_TEMPLATES_DEFAULT_LIMIT, LIST_TEMPLATES_MAX_LIMIT),
+      input: z.object({
+        ...pagingArgs("templates", LIST_PAGE),
         nameContains: z
           .string()
           .optional()
           .describe("Only templates whose label contains this text (case-insensitive)."),
       }),
-    },
-    async (input) => {
-      const ml = ctx.requireMl();
-      await ml.templateList.refreshState();
-      return textResult(templateListPage(await ml.templateList.awaitStableValue(), input), {
-        hint:
-          "Ask for fewer templates: a smaller `limit` with `offset` to page, or `nameContains` " +
-          "to narrow by label.",
-      });
-    },
-  );
-
-  server.registerTool(
-    "create_project_from_template",
-    {
+      handler: async (input) => await listTemplatesResult(ctx.requireMl().templateList, input),
+    }),
+    defineTool({
+      name: "create_project_from_template",
       title: "Create Project from Template",
-      annotations: hints.additive,
+      hints: hints.additive,
       description:
         "Create a project from a template, as the application's Create Project from Template " +
         "does: every block the template lists, in its order, each configured from the " +
@@ -184,7 +207,7 @@ export function registerProjectTools(server: ToolRegistrar, ctx: ToolContext): v
         "created the result has its `projectId`: a read after the create that fails comes back " +
         "as `blocksError` (and `blocks` with their ids only) or `unresolvedFileHandlesError`, " +
         "with a `note`; the project exists, do not create it again.",
-      inputSchema: z.object({
+      input: z.object({
         templatePath: z
           .string()
           .optional()
@@ -205,67 +228,69 @@ export function registerProjectTools(server: ToolRegistrar, ctx: ToolContext): v
           .optional()
           .describe("Also consider blocks not published to the stable channel (default false)."),
       }),
-    },
-    async (input) => {
-      const ml = ctx.requireMl();
-      const author = ctx.getAuthorMarker();
-      return await createProjectFromTemplate(
-        {
-          listTemplates: async () => {
-            await ml.templateList.refreshState();
-            return await ml.templateList.awaitStableValue();
+      handler: async (input) => {
+        const blockPackProvider = requireCallback(
+          ctx.callbacks,
+          "templateBlockPackProvider",
+          "Creating a project from a template",
+          "The blocks of a template come from the registries of the desktop application. " +
+            "create_project and add_block build a project block by block.",
+        );
+        const ml = ctx.requireMl();
+        const author = ctx.getAuthorMarker();
+        return await createProjectFromTemplate(
+          {
+            listTemplates: async () => {
+              await ml.templateList.refreshState();
+              return await ml.templateList.awaitStableValue();
+            },
+            templateDocument: async (id) => (await ml.getTemplateData(id)).document,
+            blockPackProvider,
+            createProjectFromTemplateDocument: (document, label, provider, options) =>
+              ml.createProjectFromTemplateDocument(document, label, provider, {
+                ...options,
+                author,
+              }),
+            createProjectFromTemplate: (id, label, provider, options) =>
+              ml.createProjectFromTemplate(id, label, provider, { ...options, author }),
+            onProjectCreated: ctx.callbacks.onProjectCreated,
+            // Read under a hold of this server, as any call on the project, in the middle layer
+            // the project was created in.
+            createdBlocks: (projectId, entries) =>
+              ctx.withProject(projectId, (project) => createdBlocks(project, entries), ml),
+            files: ml.internalDriverKit.lsDriver,
           },
-          templateDocument: async (id) => (await ml.getTemplateData(id)).document,
-          blockPackProvider: ctx.callbacks.templateBlockPackProvider,
-          createProjectFromTemplateDocument: (document, label, provider, options) =>
-            ml.createProjectFromTemplateDocument(document, label, provider, {
-              ...options,
-              author,
-            }),
-          createProjectFromTemplate: (id, label, provider, options) =>
-            ml.createProjectFromTemplate(id, label, provider, { ...options, author }),
-          onProjectCreated: ctx.callbacks.onProjectCreated,
-          // Read under a hold of this server, as any call on the project.
-          createdBlocks: (projectId, entries) =>
-            ctx.withProject(projectId, (project) => createdBlocks(project, entries)),
-          files: ml.internalDriverKit.lsDriver,
-        },
-        input,
-      );
-    },
-  );
-
-  server.registerTool(
-    "delete_project",
-    {
+          input,
+        );
+      },
+    }),
+    defineTool({
+      name: "delete_project",
       title: "Delete Project",
-      annotations: hints.destructive,
+      hints: hints.destructive,
       description:
         "Delete a project permanently, with all its blocks and results. Refused while the project " +
         "is in use by another agent (another call working on it, through this server or " +
         "another) or by the user in the application.",
-      inputSchema: z.object({ projectId: projectIdInput.describe("Project ID") }),
-    },
-    async ({ projectId }) => {
-      const ml = ctx.requireMl();
-      return await deleteProject(
-        {
-          resolveProject: (id) => ctx.resolveProject(id),
-          deleteProject: (id, ops) => ml.deleteProject(id, ops),
-          projectHolder: ctx.projectHolder,
-          callsInFlight: (id) => ctx.callsInFlight(id),
-          onDeleted: ctx.callbacks.onProjectDeleted,
-        },
-        projectId,
-      );
-    },
-  );
-
-  server.registerTool(
-    "export_project_template",
-    {
+      input: z.object({ projectId: projectIdInput.describe("Project ID") }),
+      handler: async ({ projectId }) => {
+        const ml = ctx.requireMl();
+        return await deleteProject(
+          {
+            resolveProject: (id) => ctx.resolveProject(id, ml),
+            deleteProject: (id, ops) => ml.deleteProject(id, ops),
+            projectHolder: ctx.projectHolder,
+            callsInFlight: (id) => ctx.callsInFlight(id),
+            onDeleted: ctx.callbacks.onProjectDeleted,
+          },
+          projectId,
+        );
+      },
+    }),
+    defineTool({
+      name: "export_project_template",
       title: "Export Project Template",
-      annotations: hints.additive,
+      hints: hints.additive,
       description:
         "Export a project as a template file, to hand it over or reproduce it elsewhere: writes " +
         "the `template-v1` YAML the application's Export Project as Template… writes, unchanged, " +
@@ -277,24 +302,24 @@ export function registerProjectTools(server: ToolRegistrar, ctx: ToolContext): v
         "it names (`localPath`, or `storage` and `storagePath`). Page on without `savePath`. " +
         "Handles work only on the desktop that made them; on another, replace each with a handle " +
         "of the file there (get_file_handles).",
-      inputSchema: z.object({
+      input: z.object({
         projectId: projectIdInput.describe("Project ID"),
         savePath: z
           .string()
           .optional()
           .describe("Absolute path of the new file to write. Omit to list the file handles only."),
-        ...pagingArgs("file handles", TEMPLATE_HANDLES_DEFAULT, TEMPLATE_HANDLES_MAX),
+        ...pagingArgs("file handles", TEMPLATE_HANDLES_PAGE),
       }),
-    },
-    async (input) => {
-      const ml = ctx.requireMl();
-      return await exportProjectTemplate(
-        {
-          resolveProject: (id) => ctx.resolveProject(id),
-          exportProjectAsTemplate: (id) => ml.exportProjectAsTemplate(id),
-        },
-        input,
-      );
-    },
-  );
+      handler: async (input) => {
+        const ml = ctx.requireMl();
+        return await exportProjectTemplate(
+          {
+            resolveProject: (id) => ctx.resolveProject(id, ml),
+            exportProjectAsTemplate: (id) => ml.exportProjectAsTemplate(id),
+          },
+          input,
+        );
+      },
+    }),
+  ];
 }

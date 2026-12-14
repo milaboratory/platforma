@@ -2,6 +2,7 @@ import {
   applySpecOverrides,
   createColumnOverriddenId,
   mergeSpecOverrides,
+  overriddenColumnQuery,
   type ColumnOverriddenId,
   type ColumnOverriddenKey,
   type ColumnUniversalId,
@@ -15,7 +16,6 @@ import { type DataColumnRecipe, type ColumnData, isDataColumn } from "../data_co
 import type { ColumnFieldStatus, ColumnResolutionStatus } from "./types";
 import { ColumnRecipe } from "./index";
 import { Column } from "../column";
-import { rebrandLeafId } from "./leaf_rebrand";
 
 /**
  * A recipe whose id is not an Overridden wrap — valid `source` for Overridden.
@@ -156,11 +156,7 @@ export class ColumnOverriddenRecipe implements ColumnRecipe<ColumnOverriddenId> 
       // and is collapsed at the host boundary into a spec patch on the
       // resolved PColumn.
       this.queryCache = {
-        value: {
-          type: "specOverride",
-          input: rebrandLeafId(this.inner.getQuery(), this.inner.id, this.id),
-          override: this.overrides,
-        },
+        value: overriddenColumnQuery(this.inner.getQuery(), this.inner.id, this.id, this.overrides),
       };
     }
     return this.queryCache.value;

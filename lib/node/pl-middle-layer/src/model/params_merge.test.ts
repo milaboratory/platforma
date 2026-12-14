@@ -4,10 +4,10 @@ import {
   createGlobalPObjectId,
 } from "@milaboratories/pl-model-common";
 import { describe, expect, test } from "vitest";
-import { mergeThreeWay } from "./params-merge";
+import { mergeThreeWay } from "./params_merge";
 
 /**
- * The merge of set_block_params over the shapes of real blocks: `base = init(p0)`,
+ * The merge of params into live data over the shapes of real blocks: `base = init(p0)`,
  * `theirs = init(p1)`, `ours` = the block's data. Each block's `init` and `templateParams` are
  * modelled here after the block's own.
  */
@@ -66,7 +66,7 @@ describe("Samples & Data: metadata columns hold per-sample values the params str
     const p1 = structuredClone(p0);
     change(p1);
     const result = merged(base, init(p1), ours);
-    // The check of set_block_params passes too.
+    // The check that the merged data gives the params back passes too.
     expect(templateParams(result as SdData)).toEqual(templateParams(init(p1)));
     return result as SdData;
   }

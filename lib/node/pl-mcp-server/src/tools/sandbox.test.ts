@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { MAX_EXPRESSION_TIMEOUT_MS, safeEval, SandboxError } from "./sandbox";
+import { expressionTimeoutArg, MAX_EXPRESSION_TIMEOUT_MS, safeEval, SandboxError } from "./sandbox";
 
 const TIMEOUT = 5000;
 
@@ -297,5 +297,17 @@ describe("safeEval", () => {
     const message = await failureMessage("Object.values(outputs)", { outputs });
     expect(message).toMatch(/out of memory/i);
     expect(message).toContain("outputs.<key>?.value");
+  });
+});
+
+describe("expressionTimeoutArg", () => {
+  const timeout = expressionTimeoutArg("the expression");
+
+  it("refuses a timeout below 1 ms or not whole, and takes a longer one for safeEval to cut", () => {
+    expect(timeout.safeParse(0).success).toBe(false);
+    expect(timeout.safeParse(-5).success).toBe(false);
+    expect(timeout.safeParse(1.5).success).toBe(false);
+    expect(timeout.parse(1)).toBe(1);
+    expect(timeout.parse(MAX_EXPRESSION_TIMEOUT_MS * 2)).toBe(MAX_EXPRESSION_TIMEOUT_MS * 2);
   });
 });

@@ -54,7 +54,9 @@ import {
   projectFieldName,
   ProjectStatusFieldPattern,
   projectStatusFieldRegex,
+  ProjectStructureKey,
 } from "../model/project_model";
+import { allBlocks } from "../model/project_model_util";
 import {
   cachedDeserialize,
   notEmpty,
@@ -92,7 +94,7 @@ import {
   checkBlockFlag,
   extractConfig,
   BLOCK_STORAGE_FACADE_VERSION,
-  BlockStorageFacadeCallbacks,
+  type BlockConfig,
   type BlockKindReference,
 } from "@platforma-sdk/model";
 import {
@@ -104,7 +106,13 @@ import canonicalize from "canonicalize";
 import type { ProjectOverviewLight } from "./project_overview_light";
 import { projectOverviewLight } from "./project_overview_light";
 import { applyProjectMigrations } from "../mutator/migration";
-import { blockParamsModel, type BlockParamsModel } from "../model/block_params_model";
+import { requireBlockParamsModel, storedBlockData } from "../model/block_params_model";
+import {
+  setBlockParams as putParamsOntoBlock,
+  type NewBlockParams,
+  type SetBlockParamsResult,
+} from "../model/set_block_params";
+import { constructBlockContextArgsOnly } from "./block_ctx";
 import { cacheBlockPackTemplate } from "../mutator/template/template_cache";
 import { throwIfMissingServerCapabilities } from "../mutator/block-pack/required_capabilities";
 
@@ -175,6 +183,30 @@ export type UpdateBlockPackOps = {
   /** Refuse a block pack whose model API version differs from this one. */
   requireModelAPIVersion?: number;
 };
+
+/** Options of {@link Project.setBlockParams}. */
+export type SetBlockParamsOps = {
+  /** The author marker the write carries. */
+  author?: AuthorMarker;
+  /**
+   * Runs on the current data and the new data before the new data is written, outside the write
+   * transaction. An error it throws propagates, and nothing is written.
+   */
+  check?: (current: unknown, next: unknown) => Promise<void>;
+};
+
+/**
+ * @throws ModelAPIVersionMismatchError when `required` is given and differs from the model API
+ *   version of `config`
+ */
+function requireModelAPIVersion(
+  blockId: string,
+  config: BlockConfig,
+  required: number | undefined,
+): void {
+  if (required !== undefined && config.modelAPIVersion !== required)
+    throw new ModelAPIVersionMismatchError(blockId, required, config.modelAPIVersion);
+}
 
 /** Data access object, to manipulate and read single opened (!) project data. */
 export class Project {
@@ -356,12 +388,15 @@ export class Project {
   }
 
   /**
-   * Brings the project tree up to a write that has just committed.
+   * Brings the project tree up to the backend after a transaction of this project: a write that
+   * has just committed, or a write refused because the stored data had changed since the tree
+   * last saw it.
    *
-   * The write is already on the backend when this runs, so a project destroyed meanwhile (closed
-   * by its last holder, or deleted) must not turn it into a failure: a caller told it failed would
-   * retry it and apply it twice. `destroy` marks the project destroyed before it terminates the
-   * tree, so a refresh failing on a terminated tree always finds the mark set.
+   * What the transaction found or did is already on the backend when this runs, so a project
+   * destroyed meanwhile (closed by its last holder, or deleted) must not turn it into a failure: a
+   * caller told a write failed would retry it and apply it twice. `destroy` marks the project
+   * destroyed before it terminates the tree, so a refresh failing on a terminated tree always
+   * finds the mark set.
    */
   private async refreshAfterWrite(): Promise<void> {
     if (this.destroyed) return;
@@ -478,16 +513,7 @@ export class Project {
     const preparedBp = await this.env.bpPreparer.prepare(blockPackSpec);
     const blockCfg = extractConfig(preparedBp.config);
 
-    if (
-      ops.requireModelAPIVersion !== undefined &&
-      blockCfg.modelAPIVersion !== ops.requireModelAPIVersion
-    )
-      throw new ModelAPIVersionMismatchError(
-        blockId,
-        ops.requireModelAPIVersion,
-        blockCfg.modelAPIVersion,
-      );
-
+    requireModelAPIVersion(blockId, blockCfg, ops.requireModelAPIVersion);
     this.env.runtimeCapabilities.throwIfIncompatible(blockCfg.featureFlags);
     throwIfMissingServerCapabilities(this.env.pl, preparedBp.requiredCapabilities);
 
@@ -496,22 +522,13 @@ export class Project {
     // nothing on the backend.
     let initialStorage: string | undefined;
     if (ops.init !== undefined) {
-      if (blockCfg.modelAPIVersion !== BLOCK_STORAGE_FACADE_VERSION)
-        throw new ModelAPIVersionMismatchError(
-          blockId,
-          BLOCK_STORAGE_FACADE_VERSION,
-          blockCfg.modelAPIVersion,
-        );
-      if (
-        blockCfg.blockLifecycleCallbacks[BlockStorageFacadeCallbacks.StorageInitialFromParams] ===
-        undefined
-      )
+      const model = requireBlockParamsModel(this.env.projectHelper, blockId, blockCfg);
+      if (!model.createsFromParams)
         throw new BlockInitParamsRejectedError(
           "this version of the block was built before blocks could be created from " +
             "initialization params; use a newer version of the block",
         );
-      const storage = this.env.projectHelper.getInitialStorageFromParamsInVM(
-        blockCfg,
+      const storage = model.initialStorage(
         ops.init.params,
         new Map(Object.entries(ops.init.blockIds ?? {})),
       );
@@ -619,16 +636,7 @@ export class Project {
     const preparedBp = await this.env.bpPreparer.prepare(blockPackSpec);
     const blockCfg = extractConfig(preparedBp.config);
 
-    if (
-      ops.requireModelAPIVersion !== undefined &&
-      blockCfg.modelAPIVersion !== ops.requireModelAPIVersion
-    )
-      throw new ModelAPIVersionMismatchError(
-        blockId,
-        ops.requireModelAPIVersion,
-        blockCfg.modelAPIVersion,
-      );
-
+    requireModelAPIVersion(blockId, blockCfg, ops.requireModelAPIVersion);
     this.env.runtimeCapabilities.throwIfIncompatible(blockCfg.featureFlags);
     throwIfMissingServerCapabilities(this.env.pl, preparedBp.requiredCapabilities);
 
@@ -861,7 +869,7 @@ export class Project {
    * Reads the block's initialization params as its own model projects them from the current
    * storage, with the kind the block declares: the entry a template export writes for this block.
    * Passing the result as {@link AddBlockOps.init} to {@link addBlock} with the same block pack
-   * recreates the block's configuration.
+   * recreates the block's configuration. Read from the project tree; nothing is written.
    *
    * @returns `kind` is undefined for a block that declares none; `params` is undefined when the
    *   block has no storage yet
@@ -870,34 +878,100 @@ export class Project {
   public async getBlockInitializationParams(
     blockId: BlockId,
   ): Promise<{ kind: BlockKindReference | undefined; params: unknown }> {
-    return await withProject(
-      this.env.projectHelper,
-      this.env.pl,
-      this.rid,
-      (prj) => prj.getBlockInitializationParams(blockId),
-      { name: "getBlockInitializationParams", lockId: this.projectLockId },
-    );
+    const { config, kind, storageJson } = await this.readBlock(blockId);
+    if (storageJson === undefined) return { kind, params: undefined };
+    const derived = this.env.projectHelper.deriveTemplateParamsFromStorage(config, storageJson);
+    if (derived.error !== undefined)
+      throw new Error(
+        `Block ${blockId} failed to derive its initialization params: ${derived.error.message}`,
+      );
+    return { kind, params: derived.value };
   }
 
   /**
-   * The block's model as functions between its kind's params and its data: `init(params)` and
-   * `templateParams(data)` of the model of the block's current pack (see {@link BlockParamsModel}).
-   * One read transaction finds the model; each call of the result then runs it in the VM on its
-   * own, with no block created and nothing written. A caller writes what it computed with
-   * {@link mutateBlockStorage}.
+   * Puts new params of the block's kind onto its live data and writes the result as the block's
+   * data, which re-derives its args. A block whose model declares `applyParams` puts them on
+   * itself; for any other block the data its model builds from the new params is merged into the
+   * current data, so what the params do not drive (view state) stays. The new data must give the
+   * new params back.
    *
-   * @throws when the project has no such block
+   * The block's model runs outside the write transaction, on the block as the project tree holds
+   * it; the write happens only while the stored data is still at the version the new data was
+   * computed for. What that check lets through, and why the block pack needs none, is told at
+   * `setBlockParams` of `model/set_block_params.ts`. After a `data-version-changed` refusal the
+   * project tree is refreshed, so a retry reads the new data.
+   *
+   * @returns written, or unchanged when the new data equals the current data (nothing is written
+   *   then); or refused with a code and a message, nothing written
+   * @throws when the project has no such block; an error `params.update` or `ops.check` throws
    * @throws {ModelAPIVersionMismatchError} when the block is not on BlockModelV3
    */
-  public async getBlockParamsModel(blockId: BlockId): Promise<BlockParamsModel> {
-    const config = await withProject(
-      this.env.projectHelper,
-      this.env.pl,
-      this.rid,
-      (prj) => prj.getBlockConfig(blockId),
-      { name: "getBlockParamsModel", lockId: this.projectLockId },
-    );
-    return blockParamsModel(this.env.projectHelper, blockId, config);
+  public async setBlockParams(
+    blockId: BlockId,
+    params: NewBlockParams,
+    ops: SetBlockParamsOps = {},
+  ): Promise<SetBlockParamsResult> {
+    const { config, storageJson } = await this.readBlock(blockId);
+    const result = await putParamsOntoBlock({
+      blockId,
+      model: requireBlockParamsModel(this.env.projectHelper, blockId, config),
+      stored: storedBlockData(storageJson),
+      params,
+      check: ops.check,
+      transact: (fn) =>
+        withProjectAuthored(
+          this.env.projectHelper,
+          this.env.pl,
+          this.rid,
+          ops.author,
+          (mut) =>
+            fn({
+              dataVersion: mut.getBlockDataVersion(blockId),
+              write: (value) =>
+                mut.setStates([
+                  {
+                    modelAPIVersion: BLOCK_STORAGE_FACADE_VERSION,
+                    blockId,
+                    payload: { operation: "update-block-data", value },
+                  },
+                ]),
+            }),
+          { name: "setBlockParams", lockId: this.projectLockId },
+        ),
+    });
+    const wrote = result.kind === "written" && !result.unchanged;
+    const stale = result.kind === "refused" && result.code === "data-version-changed";
+    if (wrote || stale) await this.refreshAfterWrite();
+    return result;
+  }
+
+  /**
+   * The model of the block's current pack, the kind it declares and its storage as JSON text, as
+   * the project tree holds them. Nothing is run or written.
+   *
+   * @throws when the project has no such block
+   */
+  private async readBlock(blockId: BlockId): Promise<{
+    config: BlockConfig;
+    kind: BlockKindReference | undefined;
+    storageJson: string | undefined;
+  }> {
+    const entry = this.projectTree.entry();
+    const block = await Computable.make((c) => {
+      const prj = c.accessor(entry).node();
+      // Checked first: reading the fields of a block the project does not have fails.
+      const structure = notEmpty(prj.getKeyValueAsJson<ProjectStructure>(ProjectStructureKey));
+      if (![...allBlocks(structure)].some((b) => b.id === blockId)) return undefined;
+      const bp = getBlockPackInfo(prj, blockId);
+      if (bp === undefined) return undefined;
+      return {
+        config: bp.cfg,
+        kind: bp.info.config.kind,
+        storageJson: constructBlockContextArgsOnly(entry, blockId).blockStorage(c),
+      };
+    }).getValue();
+    if (block === undefined) throw new Error(`No such block: ${blockId}`);
+    return block;
   }
 
   /** Update block settings */

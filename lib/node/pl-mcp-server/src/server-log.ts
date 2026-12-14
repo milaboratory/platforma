@@ -2,35 +2,16 @@ import { isPlainObject, type MiLogger } from "@milaboratories/helpers";
 import type { ProjectId } from "@milaboratories/pl-model-common";
 import { inspect } from "node:util";
 import { isPromise } from "es-toolkit";
-import type { McpInstanceId } from "./server";
-import type { ToolRegistrar } from "./tools/types";
-import { isTimedOutResult } from "./tools/types";
+import type { McpInstanceId } from "./instance-id";
+import type { CallLog } from "./tools/define";
+import { errorMessage, ToolError } from "./tools/errors";
+import { refusalResult } from "./tools/results";
 
 /**
- * A call taking longer than this many milliseconds is reported as slow, unless it was asked to
- * wait ({@link waitsByDesign}).
+ * A call taking longer than this many milliseconds is reported as slow, unless it waits by design
+ * (the `waits` trait of its tool).
  */
 export const SLOW_CALL_MS = 5000;
-
-/**
- * Whether a call of `tool` with `args` was asked to wait, so that taking long is its job and not
- * slowness: `await_block_done` always; `set_block_data` and `set_block_params` unless
- * `wait: false` (they wait by default); `add_block` with `wait: true`.
- */
-export function waitsByDesign(tool: string, args: unknown): boolean {
-  const wait = typeof args === "object" && args !== null && "wait" in args ? args.wait : undefined;
-  switch (tool) {
-    case "await_block_done":
-      return true;
-    case "set_block_data":
-    case "set_block_params":
-      return wait !== false;
-    case "add_block":
-      return wait === true;
-    default:
-      return false;
-  }
-}
 
 /** Longest id written to a line; a longer one is cut, so that a line stays a line. */
 const MAX_ID_LENGTH = 200;
@@ -62,9 +43,14 @@ const BARE_VALUE = /^[A-Za-z0-9_.:#+\-/@,]+$/;
 export type CallOutcome =
   /** The handler returned a result. */
   | "ok"
-  /** The handler returned a result with `isError: true`. */
+  /** The handler returned a result with `isError: true` that is no refusal. */
   | "error"
-  /** The handler threw. */
+  /**
+   * The handler refused the call: it threw a `ToolError`, or returned a refusal (see
+   * `refusalResult`). An expected refusal, with a code, a message and a hint for the agent.
+   */
+  | "refused"
+  /** The handler threw anything else. */
   | "thrown";
 
 /** The counters of one backend client, read at a moment. */
@@ -96,11 +82,12 @@ type StartedCall = {
   id: string;
   /**
    * The arguments, as the handler got them. They are not written: they are read only to find the
-   * values of secret arguments (see {@link SECRET_ARGUMENTS}) when the call failed, and to tell
-   * whether it was asked to wait ({@link waitsByDesign}).
+   * values of secret arguments (see {@link SECRET_ARGUMENTS}) when the call failed.
    */
   args: unknown;
   tool: string;
+  /** Whether the call waits by design, so that taking long is not slowness. */
+  waits: (() => boolean) | undefined;
   /** Other calls that were being served when this one started. */
   inFlight: number;
   startedAt: number | undefined;
@@ -127,7 +114,7 @@ type Finish = { thrown: false; result: unknown } | { thrown: true; error: unknow
  * throws: a logger that fails, or a value that cannot be measured, costs a line or a field, never
  * the call.
  */
-export class ServerLog {
+export class ServerLog implements CallLog {
   private readonly logger: MiLogger;
   private readonly instanceId: McpInstanceId;
   private readonly txCounters: () => TxCounters | undefined;
@@ -151,30 +138,17 @@ export class ServerLog {
   }
 
   /**
-   * Returns a registrar that registers tools with `target` and logs every call of them.
-   *
-   * The handler itself is left as given: the logging goes around the function the SDK calls to run
-   * the tool (`RegisteredTool.executor`), which receives the arguments after validation. The SDK
-   * makes that function anew when a tool's handler or input schema is replaced with
-   * `RegisteredTool.update`, which would drop the logging; no tool of this server does that.
+   * Runs one call and logs how it went. Returns what `execute` returns and throws what it throws,
+   * whatever happens to the logging. `waits` tells whether the call waits by design: such a call
+   * is not reported as slow.
    */
-  registrar(target: ToolRegistrar): ToolRegistrar {
-    return {
-      registerTool: (name, config, cb) => {
-        const tool = target.registerTool(name, config, cb);
-        const execute = tool.executor;
-        tool.executor = (args, ctx) => this.run(name, args, () => execute(args, ctx));
-        return tool;
-      },
-    };
-  }
-
-  /**
-   * Runs one tool call and logs how it went. Returns what `execute` returns and throws what it
-   * throws, whatever happens to the logging.
-   */
-  async run<T>(tool: string, args: unknown, execute: () => Promise<T>): Promise<T> {
-    const call = this.begin(tool, args);
+  async run<T>(
+    tool: string,
+    args: unknown,
+    execute: () => Promise<T>,
+    traits: { waits?: () => boolean } = {},
+  ): Promise<T> {
+    const call = this.begin(tool, args, traits.waits);
     let result: T;
     try {
       result = await execute();
@@ -184,6 +158,25 @@ export class ServerLog {
     }
     this.finish(call, { thrown: false, result });
     return result;
+  }
+
+  /**
+   * A call the SDK refused before its handler: its arguments do not fit the tool's input. Written
+   * with the names of the arguments and what did not fit; the values of secret arguments are
+   * removed from that text.
+   */
+  refused(tool: string, args: unknown, message: string): void {
+    this.write("warn", () => {
+      const secrets = this.secrets.with(secretArgumentValues(args));
+      return `mcp-call-refused ${fields({
+        id: this.instanceId,
+        tool,
+        project: cut(secrets.redact(stringProperty(args, "projectId"))),
+        block: cut(secrets.redact(stringProperty(args, "blockId"))),
+        argKeys: (isPlainObject(args) ? Object.keys(args) : []).join(","),
+        error: summary(secrets.redact(message)),
+      })}`;
+    });
   }
 
   /** The server listens on `port`. */
@@ -263,11 +256,12 @@ export class ServerLog {
     );
   }
 
-  private begin(tool: string, args: unknown): StartedCall {
+  private begin(tool: string, args: unknown, waits: (() => boolean) | undefined): StartedCall {
     const call: StartedCall = {
       id: `${this.instanceId}#${++this.calls}`,
       args,
       tool,
+      waits,
       inFlight: this.inFlight++,
       startedAt: undefined,
       projectId: undefined,
@@ -297,8 +291,16 @@ export class ServerLog {
     const ms = attempt(() =>
       call.startedAt === undefined ? undefined : Math.round(this.now() - call.startedAt),
     );
-    const failure = attempt(() => failureOf(finish));
-    const outcome: CallOutcome = finish.thrown ? "thrown" : failure === undefined ? "ok" : "error";
+    const refusal = attempt(() => refusalOf(finish));
+    const failure = refusal === undefined ? attempt(() => failureOf(finish)) : undefined;
+    const outcome: CallOutcome =
+      refusal !== undefined
+        ? "refused"
+        : finish.thrown
+          ? "thrown"
+          : failure === undefined
+            ? "ok"
+            : "error";
     // A secret is removed before an id is cut, so that no part of it is left.
     const subject = {
       call: call.id,
@@ -326,29 +328,42 @@ export class ServerLog {
       })}`;
     });
 
-    if (outcome !== "ok")
+    if (refusal !== undefined)
+      // An expected refusal: what the agent was told, without a stack.
+      this.write("warn", () => {
+        const secrets = this.secrets.with(secretArgumentValues(call.args));
+        const message = secrets.redact(refusal.message);
+        const hint = secrets.redact(refusal.hint);
+        return `mcp-call-failed ${fields({
+          ...subject,
+          outcome,
+          code: refusal.code,
+          argKeys: (call.argKeys ?? []).join(","),
+          error: summary(message),
+        })}\n${message}${hint === undefined ? "" : `\nHint: ${hint}`}`;
+      });
+    else if (outcome !== "ok")
       this.write("error", () => {
         // Secrets are removed from the whole texts, before any is cut: a secret cut in two would
         // no longer be found.
         const secrets = this.secrets.with(secretArgumentValues(call.args));
         const text = secrets.redact(failure ?? "");
         const message = finish.thrown ? secrets.redact(errorMessage(finish.error)) : text;
+        // The summary and the inspected error can both stop before the root cause of a long chain;
+        // the whole message of a thrown error holds it, so it goes first unless the text has it.
+        const body = finish.thrown && !text.includes(message) ? `${message}\n${text}` : text;
         return `mcp-call-failed ${fields({
           ...subject,
           outcome,
           argKeys: (call.argKeys ?? []).join(","),
           error: summary(message),
-        })}\n${text}`;
+        })}\n${body}`;
       });
 
-    if (!finish.thrown && attempt(() => isTimedOutResult(finish.result)) === true)
+    if (!finish.thrown && attempt(() => isTimedOut(finish.result)) === true)
       this.write("warn", () => `mcp-call-timeout ${fields({ ...subject, ms })}`);
 
-    if (
-      ms !== undefined &&
-      ms > this.slowCallMs &&
-      attempt(() => waitsByDesign(call.tool, call.args)) !== true
-    )
+    if (ms !== undefined && ms > this.slowCallMs && attempt(() => call.waits?.()) !== true)
       this.write(
         "warn",
         () => `mcp-call-slow ${fields({ ...subject, ms, thresholdMs: this.slowCallMs })}`,
@@ -506,13 +521,27 @@ function failureOf(finish: Finish): string | undefined {
     .join("\n");
 }
 
-function errorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  return typeof error === "string" ? error : describeValue(error);
+/**
+ * The refusal a call ended with, as the agent was told it: of a thrown `ToolError`, the refusal its
+ * answer carries (see `refusalResult`: its message and hint, cut at the result limit); of an error
+ * result, the refusal it carries in `structuredContent`. `undefined` for any other end.
+ */
+function refusalOf(finish: Finish): { code: string; message: string; hint?: string } | undefined {
+  if (finish.thrown)
+    return finish.error instanceof ToolError
+      ? refusalResult(finish.error.refusal).structuredContent
+      : undefined;
+  const result = finish.result;
+  if (!isPlainObject(result) || result.isError !== true) return undefined;
+  const code = stringProperty(result.structuredContent, "code");
+  const message = stringProperty(result.structuredContent, "message");
+  if (code === undefined || message === undefined) return undefined;
+  return { code, message, hint: stringProperty(result.structuredContent, "hint") };
 }
 
-function describeValue(value: unknown): string {
-  return attempt(() => JSON.stringify(value)) ?? String(value);
+/** Whether a handler's result is marked as a wait that ran out of time (see `ToolResult`). */
+function isTimedOut(result: unknown): boolean {
+  return isPlainObject(result) && result.timedOut === true;
 }
 
 /**

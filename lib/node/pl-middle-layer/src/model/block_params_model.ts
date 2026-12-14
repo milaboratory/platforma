@@ -1,4 +1,3 @@
-import type { BlockId } from "@milaboratories/pl-model-common";
 import { ModelAPIVersionMismatchError } from "@milaboratories/pl-errors";
 import type { BlockConfig, ResultOrError } from "@platforma-sdk/model";
 import {
@@ -16,18 +15,76 @@ export type VersionedBlockData = {
 };
 
 /**
+ * The version of a block's data as stored: a string; a number in storage written by early SDK
+ * releases; none for storage not in the block storage format (a block that has written none yet).
+ */
+export type StoredDataVersion = string | number | undefined;
+
+/** A block's data and its version as stored. */
+export type StoredBlockData = {
+  dataVersion: StoredDataVersion;
+  data: unknown;
+};
+
+/**
+ * The data and data version of a block's storage given as JSON text, read without running the
+ * block's model. Storage in another format is read as the data itself, with no version, as the
+ * SDK reads it.
+ */
+export function storedBlockData(storageJson: string | undefined): StoredBlockData {
+  if (storageJson === undefined) return { dataVersion: undefined, data: undefined };
+  const storage: unknown = JSON.parse(storageJson);
+  if (!isBlockStorage(storage)) return { dataVersion: undefined, data: storage };
+  const version: unknown = storage.__dataVersion;
+  return {
+    dataVersion: typeof version === "string" || typeof version === "number" ? version : undefined,
+    data: storage.__data,
+  };
+}
+
+/**
+ * What a block's model can do with its kind's params: which of the params callbacks it has. Only a
+ * model on the storage facade (BlockModelV3) has any.
+ */
+export type BlockParamsCapabilities = {
+  /**
+   * Whether the model builds data from params and derives params from data. A model built before
+   * blocks gave params has neither callback.
+   */
+  readonly givesParams: boolean;
+  /** Whether a block of this model can be created from params. */
+  readonly createsFromParams: boolean;
+  /** Whether the model puts params onto live data itself (`applyParams`). */
+  readonly appliesParams: boolean;
+};
+
+/**
+ * What the model `config` can do with params, or `undefined` for a model not on the storage facade
+ * (BlockModelV3), which has no params at all. The one place that reads the params callbacks of a
+ * model; callers word their own refusals.
+ */
+export function blockParamsCapabilities(config: BlockConfig): BlockParamsCapabilities | undefined {
+  if (config.modelAPIVersion !== BLOCK_STORAGE_FACADE_VERSION) return undefined;
+  const callbacks = config.blockLifecycleCallbacks;
+  const createsFromParams =
+    callbacks[BlockStorageFacadeCallbacks.StorageInitialFromParams] !== undefined;
+  return {
+    givesParams:
+      createsFromParams &&
+      callbacks[BlockStorageFacadeCallbacks.InitializationParamsDerive] !== undefined,
+    createsFromParams,
+    appliesParams: callbacks[BlockStorageFacadeCallbacks.StorageApplyParams] !== undefined,
+  };
+}
+
+/**
  * A block's model as functions between its kind's initialization params and its data: the data
  * model's `init(params)`, its inverse `templateParams(data)` and, when the block declares it,
  * `applyParams(data, params)`. Each runs the block's own model code in the VM, each call on its
- * own; no block is created and nothing is read from or written to the project.
+ * own; no block is created and nothing is read from or written to the project. A call the model
+ * has no callback for ({@link BlockParamsCapabilities}) answers with an error.
  */
-export interface BlockParamsModel {
-  /**
-   * Whether the model has both functions. A model built before blocks gave params has neither
-   * callback; its calls answer with an error.
-   */
-  readonly givesParams: boolean;
-
+export interface BlockParamsModel extends BlockParamsCapabilities {
   /**
    * `templateParams(data)`: the params the block's model derives from `data`. The data is not
    * migrated first (the SDK does not), so it should be in the version {@link dataOf} produces.
@@ -42,10 +99,11 @@ export interface BlockParamsModel {
   dataOf(params: unknown): ResultOrError<VersionedBlockData>;
 
   /**
-   * Whether the block declares `applyParams`, putting its params onto live data
-   * itself. For such a block {@link dataOf} is `applyParams(defaults, params)`.
+   * The storage, as JSON text, a new block starts with when created from `params`: the kind's
+   * parser checks them, the model points the ids `blockIds` maps (template entry id → block id)
+   * at their blocks and builds the storage. An id the map does not name is left as it is.
    */
-  readonly appliesParams: boolean;
+  initialStorage(params: unknown, blockIds: ReadonlyMap<string, string>): ResultOrError<string>;
 
   /**
    * `applyParams(data, params)`: `data` with `params` put onto it by the block's own model, after
@@ -60,27 +118,41 @@ export interface BlockParamsModel {
 const NO_BLOCK_IDS: ReadonlyMap<string, string> = new Map();
 
 /**
- * The {@link BlockParamsModel} of block `blockId` with model `config`.
+ * The {@link BlockParamsModel} of block `blockId` with model `config`; throws where
+ * {@link blockParamsModelOf} gives `undefined`.
  *
  * @throws {ModelAPIVersionMismatchError} when the block is not on BlockModelV3: such a model has
  *   no storage facade and no params
  */
-export function blockParamsModel(
+export function requireBlockParamsModel(
   helper: ProjectHelper,
-  blockId: BlockId,
+  blockId: string,
   config: BlockConfig,
 ): BlockParamsModel {
-  if (config.modelAPIVersion !== BLOCK_STORAGE_FACADE_VERSION)
+  const model = blockParamsModelOf(helper, config);
+  if (model === undefined)
     throw new ModelAPIVersionMismatchError(
       blockId,
       BLOCK_STORAGE_FACADE_VERSION,
       config.modelAPIVersion,
     );
-  const callbacks = config.blockLifecycleCallbacks;
+  return model;
+}
+
+/**
+ * The {@link BlockParamsModel} of model `config`, or `undefined` for a model not on the storage
+ * facade (BlockModelV3), which has no params at all.
+ */
+export function blockParamsModelOf(
+  helper: ProjectHelper,
+  config: BlockConfig,
+): BlockParamsModel | undefined {
+  const capabilities = blockParamsCapabilities(config);
+  if (capabilities === undefined) return undefined;
+  const initialStorage = (params: unknown, blockIds: ReadonlyMap<string, string>) =>
+    helper.getInitialStorageFromParamsInVM(config, params, blockIds);
   return {
-    givesParams:
-      callbacks[BlockStorageFacadeCallbacks.InitializationParamsDerive] !== undefined &&
-      callbacks[BlockStorageFacadeCallbacks.StorageInitialFromParams] !== undefined,
+    ...capabilities,
 
     paramsOf: ({ dataVersion, data }) =>
       helper.deriveTemplateParamsFromStorage(
@@ -89,12 +161,12 @@ export function blockParamsModel(
       ),
 
     dataOf: (params) => {
-      const storage = helper.getInitialStorageFromParamsInVM(config, params, NO_BLOCK_IDS);
+      const storage = initialStorage(params, NO_BLOCK_IDS);
       if (storage.error !== undefined) return storage;
       return parseVersionedData(storage.value);
     },
 
-    appliesParams: callbacks[BlockStorageFacadeCallbacks.StorageApplyParams] !== undefined,
+    initialStorage,
 
     applyParams: ({ dataVersion, data }, params) => {
       const storage = helper.applyParamsInVM(

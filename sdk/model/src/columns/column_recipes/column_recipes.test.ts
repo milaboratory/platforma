@@ -19,6 +19,10 @@ import {
   type SpecOverrides,
   type SpecQuery,
   type ColumnUniversalId,
+  columnIdQuery,
+  createColumnDiscoveredId,
+  createColumnFilteredId,
+  type LeafSpecOf,
 } from "@milaboratories/pl-model-common";
 import { ColumnDiscoveredRecipe } from "./column_discovered_recipe";
 import { ColumnOverriddenRecipe } from "./column_overrided_recipe";
@@ -672,6 +676,154 @@ describe("ColumnDiscoveredRecipe.getQuery (local assembly)", () => {
       type: "linkerJoin",
       linker: { type: "column", column: linkerId },
       secondary: [{ entry: { type: "column", column: r.id } }],
+    });
+  });
+});
+
+// ════════════════════════════════════════════════════════════════════════════
+// The query of a recipe built from an id is the query the host builds from that id
+// ════════════════════════════════════════════════════════════════════════════
+
+describe("ColumnRecipe(id).getQuery() equals columnIdQuery of the recipe's id", () => {
+  const hit = createGlobalPObjectId("blk", "hit");
+  const local = createLocalPObjectId(["main", "out"], "local");
+  const linkerA = createGlobalPObjectId("blk", "linkerA");
+  const linkerB = createLocalPObjectId(["main"], "linkerB");
+  const mixed = createGlobalPObjectId("blk", "mixed");
+  const axes = (...names: string[]): PColumnSpec["axesSpec"] =>
+    names.map((name) => ({ name, type: "String", domain: { "pl7.app/chain": "IGH" } }));
+  const spec = (axesSpec: PColumnSpec["axesSpec"]): PColumnSpec => ({
+    kind: "PColumn",
+    name: "column",
+    valueType: "Int",
+    axesSpec,
+    annotations: {},
+  });
+  const specs: Record<PObjectId, PColumnSpec> = {
+    [hit]: spec(axes("sampleId", "clonotypeKey", "chain")),
+    [local]: spec(axes("sampleId", "cluster")),
+    [linkerA]: spec(axes("clonotypeKey", "cluster")),
+    [linkerB]: spec(axes("cluster", "group")),
+    // Two axes told apart only by their contextDomain, and one axis with no domain at all.
+    [mixed]: spec([
+      { name: "gene", type: "String", domain: { d: "x" }, contextDomain: { block: "A" } },
+      { name: "gene", type: "String", domain: { d: "x" }, contextDomain: { block: "B" } },
+      { name: "sampleId", type: "String" },
+    ]),
+  };
+  const specOf: LeafSpecOf = (leaf) => specs[leaf];
+
+  const filtered = createColumnFilteredId({ source: hit, axisFilters: [[2, "IGH"]] });
+  const twoFilters = createColumnFilteredId({
+    source: hit,
+    axisFilters: [
+      [0, "s1"],
+      [2, "IGH"],
+    ],
+  });
+  const overridden = createColumnOverriddenId({
+    source: hit,
+    specOverrides: overrides({
+      annotations: { "pl7.app/label": "Renamed" },
+      axesSpec: { 1: { domain: { "pl7.app/alphabet": "aminoacid" } } },
+    }),
+  });
+  const filteredOverridden = createColumnFilteredId({
+    source: overridden,
+    axisFilters: [[1, "c"]],
+  });
+  const overriddenFiltered = createColumnOverriddenId({
+    source: filtered,
+    specOverrides: overrides({ domain: { "pl7.app/variant": "x" } }),
+  });
+  const qualification = {
+    axis: { name: "clonotypeKey", type: "String" as const },
+    contextDomain: { "pl7.app/side": "left" },
+  };
+  const discovered = createColumnDiscoveredId({
+    column: hit,
+    path: [
+      { type: "linker", column: linkerB },
+      { type: "linker", column: linkerA },
+    ],
+    columnQualifications: [qualification],
+    queriesQualifications: { [local]: [qualification] },
+  });
+  const discoveredOverWrapped = createColumnDiscoveredId({
+    column: filteredOverridden,
+    path: [
+      {
+        type: "linker",
+        column: createColumnFilteredId({ source: linkerB, axisFilters: [[1, "g"]] }),
+      },
+    ],
+  });
+  const ids: Record<string, ColumnUniversalId> = {
+    "global leaf": hit,
+    "local leaf": local,
+    filtered,
+    "filtered on two axes": twoFilters,
+    overridden,
+    "filtered over overridden": filteredOverridden,
+    "overridden over filtered": overriddenFiltered,
+    "discovered with a linker path and qualifications": discovered,
+    "discovered over a filtered, overridden hit through a filtered linker": discoveredOverWrapped,
+    "filtered over discovered": createColumnFilteredId({
+      source: discovered,
+      axisFilters: [[0, "s1"]],
+    }),
+    "overridden over discovered": createColumnOverriddenId({
+      source: discovered,
+      specOverrides: overrides({ annotations: { "pl7.app/label": "Found" } }),
+    }),
+    "discovered over discovered": createColumnDiscoveredId({
+      column: discovered,
+      path: [{ type: "linker", column: linkerB }],
+    }),
+    "filtered on an axis with a contextDomain": createColumnFilteredId({
+      source: mixed,
+      axisFilters: [[1, "TRB"]],
+    }),
+    "filtered on an axis with no domain": createColumnFilteredId({
+      source: mixed,
+      axisFilters: [[2, "s1"]],
+    }),
+  };
+
+  test.each(Object.entries(ids))("%s", (_name, id) => {
+    setupCtx(specs);
+    const recipe = ColumnRecipe(id) ?? throwError(`no recipe for ${id}`);
+    expect(recipe.id).toBe(id);
+    expect(recipe.getQuery()).toEqual(columnIdQuery(recipe.id, specOf));
+  });
+
+  test("a recipe wrapped with filters out of axis order slices in the order given", () => {
+    setupCtx(specs);
+    const inner = ColumnRecipe(hit) ?? throwError(`no recipe for ${hit}`);
+    const recipe = ColumnFilteredRecipe.wrap(inner, [
+      [2, "IGH"],
+      [0, "s1"],
+    ]);
+    const chain = { name: "chain", type: "String", domain: { "pl7.app/chain": "IGH" } };
+    const sampleId = { name: "sampleId", type: "String", domain: { "pl7.app/chain": "IGH" } };
+    const input = { type: "column", column: recipe.id };
+    // The recipe keeps the order it was given.
+    expect(recipe.getQuery()).toEqual({
+      type: "sliceAxes",
+      input,
+      axisFilters: [
+        { axisSelector: chain, constant: "IGH" },
+        { axisSelector: sampleId, constant: "s1" },
+      ],
+    });
+    // Its id sorts the filters by axis, so the query built from the id slices in axis order.
+    expect(columnIdQuery(recipe.id, specOf)).toEqual({
+      type: "sliceAxes",
+      input,
+      axisFilters: [
+        { axisSelector: sampleId, constant: "s1" },
+        { axisSelector: chain, constant: "IGH" },
+      ],
     });
   });
 });

@@ -3,15 +3,17 @@ import { asBlockId, type BlockCodeFeatureFlags } from "@milaboratories/pl-model-
 import { ModelAPIVersionMismatchError } from "@milaboratories/pl-errors";
 import type {
   BlockPackSpecAny,
-  BlockParamsModel,
+  BlockParamsRefusal,
   DescribedBlockPack,
-  VersionedBlockData,
+  NewBlockParams,
+  SetBlockParamsOps,
+  SetBlockParamsResult,
 } from "@milaboratories/pl-middle-layer";
-import { isPlainObject } from "@milaboratories/helpers";
 import type {
   BlockParamsProject,
   GetBlockContractDeps,
   GetBlockContractInput,
+  ParamsWriteOutcome,
   SetBlockParamsInput,
 } from "./block-params";
 import {
@@ -22,8 +24,12 @@ import {
 } from "./block-params";
 import { SDK_TYPES } from "./sdk-types";
 import type { BlockKindReference } from "@platforma-sdk/model";
-import { writeBlockData, type WriteOutcome } from "./block-state";
+import { writeBlockData, type WriteOutcome } from "./block-write";
 import { UNSUPPORTED_BLOCK_API_TEXT } from "./block-api";
+import type { Refusal } from "./errors";
+import { refusalCodeOf } from "../test/refusal-code";
+import { DEFAULT_EXPRESSION_TIMEOUT_MS } from "./sandbox";
+import { refusalResult } from "./results";
 
 const kind = "@platforma-open/org.numbers.kind@1.0.0" as BlockKindReference;
 const resolvedSpec: BlockPackSpecAny = {
@@ -64,7 +70,11 @@ function deps(
 const byKind: GetBlockContractInput = { spec: { type: "kind", kind } };
 
 function resultOf(result: Awaited<ReturnType<typeof getBlockContract>>) {
-  return { isError: "isError" in result, text: result.content[0].text };
+  return {
+    isError: "isError" in result,
+    code: refusalCodeOf(result),
+    text: result.content[0].text,
+  };
 }
 
 describe("get_block_contract", () => {
@@ -218,7 +228,7 @@ describe("get_block_contract", () => {
         byKind,
       ),
     );
-    expect(missing.isError).toBe(true);
+    expect(missing.code).toBe("kind-not-resolved");
     expect(missing.text).toContain(`Kind "${kind}" was not resolved to a block`);
     expect(missing.text).toContain("Check the kind name and version.");
 
@@ -235,7 +245,7 @@ describe("get_block_contract", () => {
         byKind,
       ),
     );
-    expect(outage.isError).toBe(true);
+    expect(outage.code).toBe("registry-unreadable");
     expect(outage.text).toContain("Reading the overview failed: HTTP 503");
     expect(outage.text).toContain("The registry could not be read");
     expect(outage.text).not.toContain("Check the kind name");
@@ -250,7 +260,7 @@ describe("get_block_contract", () => {
         byKind,
       ),
     );
-    expect(result.isError).toBe(true);
+    expect(result.code).toBe("registry-unreadable");
     expect(result.text).toContain("The block was not read: Reading contract.d.ts failed: HTTP 500");
     expect(result.text).toContain("The registry could not be read");
   });
@@ -297,7 +307,7 @@ describe("get_block_params", () => {
 
   test("a failed transform is an error result with a hint", async () => {
     const result = await blockParamsResult(initialization, "params.numbers.foo.bar", 5000);
-    expect("isError" in result && result.isError).toBe(true);
+    expect(refusalCodeOf(result)).toBe("expression-failed");
     expect(result.content[0].text).toContain("Transform failed: TypeError");
     expect(result.content[0].text).toContain("Available variables: kind, params.");
   });
@@ -305,124 +315,62 @@ describe("get_block_params", () => {
 
 type Payload = { operation: string; value: unknown };
 
-/**
- * The data of the block in these tests: a threshold and groups the params drive, a file preset
- * the params cannot express, resources the kind accepts and the params leave out, and view state.
- */
-type Data = {
-  threshold: unknown;
-  groups: { id: string; label: string; color: string }[];
-  preset: { type: "name"; name: string } | { type: "file"; file: string };
-  memGB?: number;
-  view: { sort: string };
-};
-
-function data(overrides: Partial<Data> = {}): Data {
-  return {
-    threshold: 1,
-    groups: [
-      { id: "g1", label: "Group 1", color: "red" },
-      { id: "g2", label: "Group 2", color: "blue" },
-    ],
-    preset: { type: "name", name: "default" },
-    view: { sort: "asc" },
-    ...overrides,
-  };
-}
-
 /** Raw block storage of a BlockModelV3 block, in the format the SDK writes. */
-function storage(value: unknown, dataVersion = "v2") {
+function storage(value: unknown) {
   return {
     __pl_a7f3e2b9__: "v1",
-    __dataVersion: dataVersion,
+    __dataVersion: "v2",
     __data: value,
     __pluginRegistry: {},
     __plugins: {},
   };
 }
 
-/** `templateParams` of the test block. */
-function templateParams(d: unknown): unknown {
-  if (!isPlainObject(d) || !Array.isArray(d.groups) || !isPlainObject(d.preset))
-    throw new Error("not the test block's data");
-  return {
-    threshold: d.threshold,
-    groups: d.groups.map((g: unknown) => (isPlainObject(g) ? { id: g.id, label: g.label } : g)),
-    ...(d.preset.type === "name" ? { preset: d.preset } : {}),
-  };
-}
-
-/** `init` of the test block, data version v2; the kind accepts numeric thresholds only. */
-function init(p: unknown): VersionedBlockData {
-  if (!isPlainObject(p) || typeof p.threshold !== "number" || !Array.isArray(p.groups))
-    throw new Error("threshold must be a number");
-  return {
-    dataVersion: "v2",
-    data: {
-      threshold: p.threshold,
-      groups: p.groups.map((g: unknown) => (isPlainObject(g) ? { ...g, color: "auto" } : g)),
-      preset: p.preset ?? { type: "name", name: "default" },
-      ...(p.memGB !== undefined ? { memGB: p.memGB } : {}),
-      view: { sort: "none" },
-    },
-  };
-}
-
-/** `ResultOrError` of a model call that may throw. */
-function attempt<T>(fn: () => T): { value: T; error?: undefined } | { error: Error } {
-  try {
-    return { value: fn() };
-  } catch (e: unknown) {
-    return { error: e instanceof Error ? e : new Error(String(e)) };
-  }
-}
-
-const testModel: BlockParamsModel = {
-  givesParams: true,
-  appliesParams: false,
-  applyParams: () => ({ error: new Error("this block does not apply params") }),
-  paramsOf: ({ data: d }) => {
-    try {
-      return { value: templateParams(d) };
-    } catch (e: unknown) {
-      return { error: e instanceof Error ? e : new Error(String(e)) };
-    }
-  },
-  dataOf: (p) => {
-    try {
-      return { value: init(p) };
-    } catch (e: unknown) {
-      return { error: e instanceof Error ? e : new Error(String(e)) };
-    }
-  },
-};
-
 const V3_FLAGS: BlockCodeFeatureFlags = { requiresModelAPIVersion: 2 };
 
-/** A project with one block `b1` whose storage is `blockStorage`. It records the storage writes. */
+/** How the stub middle layer answers one `setBlockParams` call. */
+type Answer = (params: NewBlockParams, ops: SetBlockParamsOps) => Promise<SetBlockParamsResult>;
+
+const WRITTEN: SetBlockParamsResult = { kind: "written", unchanged: false };
+
+/**
+ * A project with one block `b1` whose middle layer answers `setBlockParams` with `answer`. It
+ * records the calls.
+ */
 function stubProject(
-  blockStorage: unknown,
-  options: {
-    mutate?: (payload: Payload) => void;
-    featureFlags?: BlockCodeFeatureFlags;
-    model?: () => Promise<BlockParamsModel>;
-  } = {},
+  answer: Answer = async () => WRITTEN,
+  options: { featureFlags?: BlockCodeFeatureFlags } = {},
 ) {
-  const writes: Payload[] = [];
+  const calls: { blockId: string; params: NewBlockParams; ops: SetBlockParamsOps }[] = [];
   const project: BlockParamsProject = {
     overview: {
       getValue: async () => ({
         blocks: [{ id: "b1", featureFlags: options.featureFlags ?? V3_FLAGS }],
       }),
     },
-    getBlockState: () => ({ getValue: async () => ({ blockStorage }) }),
-    mutateBlockStorage: async (_blockId, payload) => {
-      options.mutate?.(payload);
-      writes.push(payload);
+    setBlockParams: async (blockId, params, ops = {}) => {
+      calls.push({ blockId, params, ops });
+      return await answer(params, ops);
     },
-    getBlockParamsModel: options.model ?? (async () => testModel),
   };
-  return { project, writes };
+  return { project, calls };
+}
+
+/** A middle layer that computes the new params with `update` from `current` and records them. */
+function updating(current: unknown, computed: unknown[]): Answer {
+  return async (params) => {
+    if (!("update" in params)) throw new Error("expected an update");
+    computed.push(await params.update(current));
+    return WRITTEN;
+  };
+}
+
+/** A middle layer that checks `current` → `next` with the caller's check, then writes. */
+function checking(current: unknown, next: unknown): Answer {
+  return async (_params, ops) => {
+    await ops.check?.(current, next);
+    return WRITTEN;
+  };
 }
 
 const author = { authorId: "test", localVersion: 1 };
@@ -430,416 +378,169 @@ const author = { authorId: "test", localVersion: 1 };
 function input(
   overrides: Partial<SetBlockParamsInput>,
 ): Omit<SetBlockParamsInput, "projectId" | "wait" | "timeout"> {
-  return { blockId: asBlockId("b1"), ...overrides };
+  return { blockId: asBlockId("b1"), updateTimeout: DEFAULT_EXPRESSION_TIMEOUT_MS, ...overrides };
 }
 
 /** Whether a written outcome left the data unchanged; throws for a refused one. */
-function unchanged(outcome: WriteOutcome): boolean {
-  if (outcome.kind !== "written") throw new Error(outcome.result.content[0].text);
+function unchanged(outcome: ParamsWriteOutcome): boolean {
+  if (outcome.kind !== "written") throw new Error(outcome.refusal.message);
   return outcome.unchanged;
 }
 
-/** The error text of a refused write. */
-function errorText(outcome: WriteOutcome): string {
+/** The refusal of a refused write. */
+function refusalOf(outcome: ParamsWriteOutcome | WriteOutcome): Refusal {
   if (outcome.kind !== "refused") throw new Error("The write was not refused");
-  return outcome.result.content[0].text;
+  return outcome.refusal;
 }
 
-/** The current params of the test block over `d`. */
-function paramsOf(d: Data) {
-  const p = templateParams(d);
-  if (!isPlainObject(p)) throw new Error("params are an object");
-  return p;
-}
-
-/**
- * `applyParams` of the test block: the params onto live data, the rest kept. A list element keeps
- * its colour by `id`, a file preset stays when the params name none.
- */
-function applyParamsOf(d: Data, p: unknown): Data {
-  const fresh = dataOfTest(init(p).data);
-  if (!isPlainObject(p)) throw new Error("not the test block's params");
-  const colours = new Map(d.groups.map((g) => [g.id, g.color]));
-  return {
-    ...d,
-    threshold: fresh.threshold,
-    groups: fresh.groups.map((g) => ({ ...g, color: colours.get(g.id) ?? g.color })),
-    preset: isPlainObject(p.preset) ? fresh.preset : d.preset,
-    ...(fresh.memGB !== undefined ? { memGB: fresh.memGB } : {}),
-  };
-}
-
-/** The test block with `applyParams`; `dataOf` is `applyParams(defaults, params)`. */
-function applyingModel(apply: (d: Data, p: unknown) => Data = applyParamsOf): {
-  model: BlockParamsModel;
-  calls: { dataOf: number; applyParams: number };
-} {
-  const calls = { dataOf: 0, applyParams: 0 };
-  const model: BlockParamsModel = {
-    givesParams: true,
-    appliesParams: true,
-    paramsOf: testModel.paramsOf,
-    dataOf: (p) => {
-      calls.dataOf++;
-      return attempt(() => ({ dataVersion: "v2", data: apply(defaultData(), p) }));
-    },
-    applyParams: ({ dataVersion, data: d }, p) => {
-      calls.applyParams++;
-      if (dataVersion !== "v2") return { error: new Error("the data waits for a migration") };
-      return attempt(() => ({ dataVersion: "v2", data: apply(dataOfTest(d), p) }));
-    },
-  };
-  return { model, calls };
-}
-
-/** `init` of the test block without params, as data. */
-function defaultData(): Data {
-  return data({ groups: [], view: { sort: "none" } });
-}
-
-/** `d` as the test block's data, or a throw. */
-function dataOfTest(d: unknown): Data {
-  if (
-    !isPlainObject(d) ||
-    !Array.isArray(d.groups) ||
-    !isPlainObject(d.preset) ||
-    !isPlainObject(d.view)
-  )
-    throw new Error("not the test block's data");
-  return data({
-    threshold: d.threshold,
-    groups: d.groups.filter(
-      (g: unknown): g is Data["groups"][number] =>
-        isPlainObject(g) &&
-        typeof g.id === "string" &&
-        typeof g.label === "string" &&
-        typeof g.color === "string",
-    ),
-    preset:
-      d.preset.type === "file" && typeof d.preset.file === "string"
-        ? { type: "file", file: d.preset.file }
-        : { type: "name", name: typeof d.preset.name === "string" ? d.preset.name : "" },
-    view: { sort: typeof d.view.sort === "string" ? d.view.sort : "" },
-    ...(typeof d.memGB === "number" ? { memGB: d.memGB } : {}),
-  });
+/** The text an agent reads for a refused write. */
+function errorText(outcome: ParamsWriteOutcome | WriteOutcome): string {
+  return refusalResult(refusalOf(outcome)).content[0].text;
 }
 
 describe("set_block_params", () => {
-  test("writes what the params changed and keeps the rest", async () => {
-    const { project, writes } = stubProject(storage(data()));
-    const p1 = {
-      ...paramsOf(data()),
-      threshold: 2,
-      groups: [
-        { id: "g2", label: "Second" },
-        { id: "g1", label: "Group 1" },
-      ],
-    };
-    const result = await writeBlockParams({ project, author, input: input({ params: p1 }) });
+  test("the params go to the middle layer whole, with the author", async () => {
+    const { project, calls } = stubProject();
+    const result = await writeBlockParams({
+      project,
+      author,
+      input: input({ params: { threshold: 2 } }),
+    });
     expect(unchanged(result)).toBe(false);
-    expect(writes).toEqual([
-      {
-        operation: "update-block-data",
-        value: data({
-          threshold: 2,
-          groups: [
-            { id: "g2", label: "Second", color: "blue" },
-            { id: "g1", label: "Group 1", color: "red" },
-          ],
-        }),
-      },
+    expect(calls).toEqual([
+      { blockId: "b1", params: { params: { threshold: 2 } }, ops: { author, check: undefined } },
     ]);
   });
 
+  test("a write the middle layer skips is unchanged", async () => {
+    const { project } = stubProject(async () => ({ kind: "written", unchanged: true }));
+    const result = await writeBlockParams({ project, author, input: input({ params: {} }) });
+    expect(unchanged(result)).toBe(true);
+  });
+
   test("an update expression computes the new params from the current ones", async () => {
-    const { project, writes } = stubProject(storage(data({ threshold: 3 })));
+    const computed: unknown[] = [];
+    const { project } = stubProject(updating({ threshold: 3 }, computed));
     const result = await writeBlockParams({
       project,
       author,
       input: input({ update: "({ ...params, threshold: params.threshold * 2 })" }),
     });
     expect(unchanged(result)).toBe(false);
-    expect(writes[0].value).toEqual(data({ threshold: 6 }));
+    expect(computed).toEqual([{ threshold: 6 }]);
   });
 
-  test("an update expression that changes `params` in place writes the change", async () => {
-    const { project, writes } = stubProject(storage(data({ threshold: 3 })));
-    const result = await writeBlockParams({
-      project,
-      author,
-      input: input({ update: "(() => { params.threshold = 6; return params; })()" }),
-    });
-    expect(unchanged(result)).toBe(false);
-    expect(writes[0].value).toEqual(data({ threshold: 6 }));
-  });
+  test("an update expression that fails or returns nothing is refused", async () => {
+    const failing = stubProject(updating({ threshold: 3 }, []));
+    const failed = refusalOf(
+      await writeBlockParams({
+        project: failing.project,
+        author,
+        input: input({ update: "params.nope.deeper" }),
+      }),
+    );
+    expect(failed.code).toBe("expression-failed");
+    expect(failed.hint).toContain("Nothing was changed");
 
-  test("params equal to the current ones write nothing", async () => {
-    const { project, writes } = stubProject(storage(data()));
-    const result = await writeBlockParams({
-      project,
-      author,
-      input: input({ params: paramsOf(data()) }),
-    });
-    expect(unchanged(result)).toBe(true);
-    expect(writes).toEqual([]);
-  });
-
-  test("a key the kind accepts and the params leave out is written, and not reported", async () => {
-    const { project, writes } = stubProject(storage(data()));
-    const result = await writeBlockParams({
-      project,
-      author,
-      input: input({ params: { ...paramsOf(data()), memGB: 8 } }),
-    });
-    expect(unchanged(result)).toBe(false);
-    expect(writes[0].value).toEqual(data({ memGB: 8 }));
+    const empty = stubProject(updating({ threshold: 3 }, []));
+    expect(
+      refusalOf(
+        await writeBlockParams({
+          project: empty.project,
+          author,
+          input: input({ update: "undefined" }),
+        }),
+      ).code,
+    ).toBe("expression-no-value");
   });
 
   test("params and update together, or neither, are refused", async () => {
-    const { project, writes } = stubProject(storage(data()));
-    expect(errorText(await writeBlockParams({ project, author, input: input({}) }))).toContain(
-      "Give either `params` or `update`",
+    const { project, calls } = stubProject();
+    expect(refusalOf(await writeBlockParams({ project, author, input: input({}) })).code).toBe(
+      "invalid-arguments",
     );
     expect(
-      errorText(
+      refusalOf(
         await writeBlockParams({ project, author, input: input({ params: {}, update: "params" }) }),
-      ),
-    ).toContain("Give either `params` or `update`");
-    expect(writes).toEqual([]);
+      ).code,
+    ).toBe("invalid-arguments");
+    expect(calls).toEqual([]);
   });
 
-  test("params the block rejects are refused in the block's words", async () => {
-    const { project, writes } = stubProject(storage(data()));
-    const text = errorText(
-      await writeBlockParams({
-        project,
-        author,
-        input: input({ params: { ...paramsOf(data()), threshold: "high" } }),
-      }),
-    );
-    expect(text).toContain("threshold must be a number");
-    expect(text).toContain("Nothing was changed");
-    expect(writes).toEqual([]);
-  });
+  test("a refusal of the middle layer is its message and where to go next", async () => {
+    const refusedWith = async (refusal: BlockParamsRefusal) => {
+      const { project } = stubProject(async () => refusal);
+      const outcome = await writeBlockParams({ project, author, input: input({ params: {} }) });
+      // The middle layer's code is the agent's code.
+      expect(refusalOf(outcome).code).toBe(refusal.code);
+      return errorText(outcome);
+    };
 
-  test("a merge conflict is refused, naming the path and set_block_data", async () => {
-    // The file preset is something the params cannot express; another named preset replaces it
-    // where base, theirs and ours all differ.
-    const ours = data({ preset: { type: "file", file: "preset.json" } });
-    const { project, writes } = stubProject(storage(ours));
-    const text = errorText(
-      await writeBlockParams({
-        project,
-        author,
-        input: input({ params: { ...paramsOf(ours), preset: { type: "name", name: "other" } } }),
-      }),
-    );
-    expect(text).toContain("preset.name");
-    expect(text).toContain("set_block_data");
-    expect(writes).toEqual([]);
-  });
-
-  test("merged data that would not give the params back is refused", async () => {
-    // Naming the default preset leaves base and theirs equal, so the merge keeps the file preset,
-    // which the new params do not describe.
-    const ours = data({ preset: { type: "file", file: "preset.json" } });
-    const { project, writes } = stubProject(storage(ours));
-    const text = errorText(
-      await writeBlockParams({
-        project,
-        author,
-        input: input({ params: { ...paramsOf(ours), preset: { type: "name", name: "default" } } }),
-      }),
-    );
-    expect(text).toContain("would not give these params back");
-    expect(text).toContain("preset");
-    expect(text).toContain("set_block_data");
-    expect(writes).toEqual([]);
-  });
-
-  test("data at another version than the model builds is refused", async () => {
-    const { project, writes } = stubProject(storage(data(), "v1"));
-    const text = errorText(
-      await writeBlockParams({ project, author, input: input({ params: paramsOf(data()) }) }),
-    );
-    expect(text).toContain("waits for a migration");
-    expect(text).toContain("set_block_data");
-    expect(writes).toEqual([]);
-  });
-
-  test("a block that gives no params is refused", async () => {
-    const { project, writes } = stubProject(storage(data()), {
-      model: async () => ({ ...testModel, givesParams: false }),
+    const conflict = await refusedWith({
+      kind: "refused",
+      code: "merge-conflict",
+      message: "The new params change parts of the block's data …: preset.name.",
     });
-    const text = errorText(
-      await writeBlockParams({ project, author, input: input({ params: {} }) }),
+    expect(conflict).toContain("preset.name. Nothing was changed.");
+    expect(conflict).toContain("set_block_data");
+
+    const rejected = await refusedWith({
+      kind: "refused",
+      code: "params-rejected",
+      message: "The block does not accept these params: threshold must be a number.",
+    });
+    expect(rejected).toContain("threshold must be a number. Nothing was changed.");
+    expect(rejected).toContain("get_block_params gives the current params");
+
+    const moved = await refusedWith({
+      kind: "refused",
+      code: "data-version-changed",
+      message: "The block's data moved from version v2 to v3 while the params were put onto it.",
+    });
+    expect(moved).toContain("from version v2 to v3");
+    expect(moved).toContain("read the params again with get_block_params");
+
+    const notObject = await refusedWith({
+      kind: "refused",
+      code: "data-not-object",
+      message:
+        "The block's model built data that is not an object from these params; the current " +
+        "data is one.",
+    });
+    expect(notObject).toContain(
+      "The block's model built data that is not an object from these params; the current data " +
+        "is one. Nothing was changed.",
     );
-    expect(text).toContain("gives no params");
-    expect(text).toContain("set_block_data");
-    expect(writes).toEqual([]);
+    expect(notObject).toContain("Hint: Write the block's data with set_block_data instead");
   });
 
-  test("a block on block API 1 gets the shared error before its model is asked", async () => {
-    let asked = false;
-    const { project, writes } = stubProject(
-      { args: {}, uiState: {} },
-      {
-        featureFlags: {},
-        model: async () => {
-          asked = true;
-          return testModel;
-        },
-      },
-    );
+  test("a block on block API 1 gets the shared error before the middle layer is asked", async () => {
+    const { project, calls } = stubProject(undefined, { featureFlags: {} });
     const result = await writeBlockParams({ project, author, input: input({ params: {} }) });
-    expect(errorText(result)).toBe(UNSUPPORTED_BLOCK_API_TEXT);
-    expect(asked).toBe(false);
-    expect(writes).toEqual([]);
+    expect(refusalOf(result)).toEqual({
+      code: "unsupported-block-api",
+      message: UNSUPPORTED_BLOCK_API_TEXT,
+    });
+    expect(calls).toEqual([]);
   });
 
   test("a block on block API 1, refused by the middle layer, gets the shared error", async () => {
-    const { project, writes } = stubProject(storage(data()), {
-      model: async () => {
-        throw new ModelAPIVersionMismatchError("b1", 2, 1);
-      },
+    const { project } = stubProject(async () => {
+      throw new ModelAPIVersionMismatchError("b1", 2, 1);
     });
-    const result = await writeBlockParams({
-      project,
-      author,
-      input: input({ params: paramsOf(data()) }),
-    });
-    expect(errorText(result)).toBe(UNSUPPORTED_BLOCK_API_TEXT);
-    expect(writes).toEqual([]);
+    const result = await writeBlockParams({ project, author, input: input({ params: {} }) });
+    expect(refusalOf(result).code).toBe("unsupported-block-api");
   });
 
   test("an unknown block is refused", async () => {
-    const { project } = stubProject(storage(data()));
+    const { project, calls } = stubProject();
     const result = await writeBlockParams({
       project,
       author,
       input: input({ blockId: asBlockId("nope"), params: {} }),
     });
-    expect(errorText(result)).toContain("Block nope not found");
-  });
-});
-
-describe("set_block_params with a block that declares applyParams", () => {
-  test("the block puts the params onto its data and keeps the rest", async () => {
-    const ours = data({ memGB: 4, view: { sort: "desc" } });
-    const { model, calls } = applyingModel();
-    const { project, writes } = stubProject(storage(ours), { model: async () => model });
-    const p1 = { ...paramsOf(ours), threshold: 2, groups: [{ id: "g2", label: "Second" }] };
-    const result = await writeBlockParams({ project, author, input: input({ params: p1 }) });
-    expect(unchanged(result)).toBe(false);
-    expect(calls.applyParams).toBe(1);
-    expect(writes).toEqual([
-      {
-        operation: "update-block-data",
-        value: { ...ours, threshold: 2, groups: [{ id: "g2", label: "Second", color: "blue" }] },
-      },
-    ]);
-  });
-
-  test("an update expression runs over the current params", async () => {
-    const { model } = applyingModel();
-    const { project, writes } = stubProject(storage(data({ threshold: 3 })), {
-      model: async () => model,
-    });
-    const result = await writeBlockParams({
-      project,
-      author,
-      input: input({ update: "({ ...params, threshold: params.threshold * 2 })" }),
-    });
-    expect(unchanged(result)).toBe(false);
-    expect(writes[0].value).toEqual(data({ threshold: 6 }));
-  });
-
-  test("a block's own params write nothing", async () => {
-    const { model } = applyingModel();
-    const { project, writes } = stubProject(storage(data()), { model: async () => model });
-    const result = await writeBlockParams({
-      project,
-      author,
-      input: input({ params: paramsOf(data()) }),
-    });
-    expect(unchanged(result)).toBe(true);
-    expect(writes).toEqual([]);
-  });
-
-  test("an applyParams that does not give its params back is refused", async () => {
-    // This block keeps the old threshold when the data is sorted descending.
-    const { model } = applyingModel((d, p) => {
-      const next = applyParamsOf(d, p);
-      return d.view.sort === "desc" ? { ...next, threshold: d.threshold } : next;
-    });
-    const ours = data({ view: { sort: "desc" } });
-    const { project, writes } = stubProject(storage(ours), { model: async () => model });
-    const text = errorText(
-      await writeBlockParams({
-        project,
-        author,
-        input: input({ params: { ...paramsOf(ours), threshold: 9 } }),
-      }),
-    );
-    expect(text).toContain("applyParams does not give its params back");
-    expect(text).toContain("threshold");
-    expect(text).toContain("Nothing was changed");
-    expect(writes).toEqual([]);
-  });
-
-  test("params the block rejects are refused in the block's words", async () => {
-    const { model } = applyingModel();
-    const { project, writes } = stubProject(storage(data()), { model: async () => model });
-    const text = errorText(
-      await writeBlockParams({
-        project,
-        author,
-        input: input({ params: { ...paramsOf(data()), threshold: "high" } }),
-      }),
-    );
-    expect(text).toContain("threshold must be a number");
-    expect(writes).toEqual([]);
-  });
-
-  test("an applyParams that fails on the current data is refused", async () => {
-    const { model } = applyingModel((d, p) => {
-      if (d.view.sort === "desc") throw new Error("cannot read this view");
-      return applyParamsOf(d, p);
-    });
-    const { project, writes } = stubProject(storage(data({ view: { sort: "desc" } })), {
-      model: async () => model,
-    });
-    const text = errorText(
-      await writeBlockParams({ project, author, input: input({ params: paramsOf(data()) }) }),
-    );
-    expect(text).toContain("applyParams could not put these params onto its data");
-    expect(text).toContain("cannot read this view");
-    expect(writes).toEqual([]);
-  });
-
-  test("the merge path still serves a block without applyParams", async () => {
-    // The same write conflicts in the merge and is served by a block that applies params.
-    const ours = data({ preset: { type: "file", file: "preset.json" } });
-    const { project, writes } = stubProject(storage(ours));
-    const text = errorText(
-      await writeBlockParams({
-        project,
-        author,
-        input: input({ params: { ...paramsOf(ours), preset: { type: "name", name: "other" } } }),
-      }),
-    );
-    expect(text).toContain("preset.name");
-    expect(writes).toEqual([]);
-
-    const { model } = applyingModel();
-    const applied = stubProject(storage(ours), { model: async () => model });
-    const result = await writeBlockParams({
-      project: applied.project,
-      author,
-      input: input({ params: { ...paramsOf(ours), preset: { type: "name", name: "other" } } }),
-    });
-    expect(unchanged(result)).toBe(false);
-    expect(applied.writes[0].value).toEqual(data({ preset: { type: "name", name: "other" } }));
+    expect(refusalOf(result).code).toBe("block-not-found");
+    expect(calls).toEqual([]);
   });
 });
 
@@ -855,50 +556,33 @@ describe("set_block_params and import handles", () => {
       return 1;
     },
   };
-  const withPreset = (file: string) => ({
-    ...paramsOf(data()),
-    preset: { type: "file", file },
-  });
+  const current = { threshold: 1, preset: { type: "name", name: "default" } };
+  const withPreset = (file: string) => ({ ...current, preset: { type: "file", file } });
 
   test("a new handle that checks out is written", async () => {
-    const { project, writes } = stubProject(storage(data()));
+    const { project } = stubProject(checking(current, withPreset(good)));
     const result = await writeBlockParams({
       project,
       author,
-      input: input({ params: withPreset(good) }),
+      input: input({ params: {} }),
       importHandles: ls,
     });
     expect(unchanged(result)).toBe(false);
-    expect(writes[0].value).toEqual(data({ preset: { type: "file", file: good } }));
   });
 
   test("a new handle whose file changed is refused by its path; nothing is written", async () => {
-    const { project, writes } = stubProject(storage(data()));
-    const text = errorText(
-      await writeBlockParams({
-        project,
-        author,
-        input: input({ params: withPreset(changed) }),
-        importHandles: ls,
-      }),
+    let written = false;
+    const { project } = stubProject(async (params, ops) => {
+      await checking(current, withPreset(changed))(params, ops);
+      written = true;
+      return WRITTEN;
+    });
+    const refused = refusalOf(
+      await writeBlockParams({ project, author, input: input({ params: {} }), importHandles: ls }),
     );
-    expect(text).toMatch(/preset\.file: File has changed.*Nothing was changed/s);
-    expect(writes).toEqual([]);
-  });
-
-  test("a block that applies params gets the same check", async () => {
-    const { model } = applyingModel();
-    const { project, writes } = stubProject(storage(data()), { model: async () => model });
-    const text = errorText(
-      await writeBlockParams({
-        project,
-        author,
-        input: input({ params: withPreset(changed) }),
-        importHandles: ls,
-      }),
-    );
-    expect(text).toContain("preset.file: File has changed");
-    expect(writes).toEqual([]);
+    expect(refused.code).toBe("invalid-import-handles");
+    expect(refused.message).toMatch(/preset\.file: File has changed.*Nothing was changed/s);
+    expect(written).toBe(false);
   });
 
   test("a foreign handle is refused with the message set_block_data gives", async () => {
@@ -910,43 +594,48 @@ describe("set_block_params and import handles", () => {
         throw new Error("The handle was signed on another computer.");
       },
     };
-    const byParams = stubProject(storage(data()));
+    const byParams = stubProject(checking(current, withPreset(foreign)));
     const paramsText = errorText(
       await writeBlockParams({
         project: byParams.project,
         author,
-        input: input({ params: withPreset(foreign) }),
+        input: input({ params: {} }),
         importHandles: foreignLs,
       }),
     );
-    const byData = stubProject(storage(data()));
+    const writes: Payload[] = [];
     const dataText = errorText(
       await writeBlockData({
-        project: byData.project,
+        project: {
+          overview: byParams.project.overview,
+          getBlockState: () => ({ getValue: async () => ({ blockStorage: storage(current) }) }),
+          mutateBlockStorage: async (_blockId, payload) => {
+            writes.push(payload);
+          },
+        },
         author,
         input: {
           blockId: asBlockId("b1"),
-          data: data({ preset: { type: "file", file: foreign } }),
+          data: withPreset(foreign),
+          updateTimeout: DEFAULT_EXPRESSION_TIMEOUT_MS,
         },
         importHandles: foreignLs,
       }),
     );
     expect(paramsText).toBe(dataText);
     expect(paramsText).toContain("preset.file: The handle was signed on another computer.");
-    expect(byParams.writes).toEqual([]);
-    expect(byData.writes).toEqual([]);
+    expect(writes).toEqual([]);
   });
 
   test("a handle the current data holds is not checked again", async () => {
-    const current = data({ preset: { type: "file", file: changed } });
-    const { project, writes } = stubProject(storage(current));
+    const held = withPreset(changed);
+    const { project } = stubProject(checking(held, { ...held, threshold: 5 }));
     const result = await writeBlockParams({
       project,
       author,
-      input: input({ params: { ...withPreset(changed), threshold: 5 } }),
+      input: input({ params: {} }),
       importHandles: ls,
     });
     expect(unchanged(result)).toBe(false);
-    expect(writes[0].value).toEqual({ ...current, threshold: 5 });
   });
 });

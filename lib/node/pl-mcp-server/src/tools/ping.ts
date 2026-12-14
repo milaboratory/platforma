@@ -1,17 +1,21 @@
-import type { ToolContext, ToolRegistrar } from "./types";
-import { hints, textResult } from "./types";
+import type { Tool } from "./define";
+import { defineTool, noInput } from "./define";
+import type { ToolContext } from "./context";
+import { hints } from "./hints";
+import { textResult } from "./results";
 
-export function registerPingTool(server: ToolRegistrar, ctx: ToolContext): void {
-  server.registerTool(
-    "ping",
-    {
+export function pingTools(ctx: ToolContext): Tool[] {
+  return [
+    defineTool({
+      name: "ping",
       title: "Ping",
-      annotations: hints.read,
+      hints: hints.read,
       description:
         "Check that the MCP server responds. Returns `connected`: whether the application is connected to a backend server. Needs no connection.",
-    },
-    async () => {
-      return textResult({ status: "ok", connected: !!ctx.getMl() });
-    },
-  );
+      input: noInput,
+      handler: async () => {
+        return textResult({ status: "ok", connected: !!ctx.getMl() });
+      },
+    }),
+  ];
 }

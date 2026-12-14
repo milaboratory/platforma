@@ -1,77 +1,23 @@
 import {
-  extractPObjectId,
+  columnIdQuery,
   isColumnDiscoveredKey,
   isColumnFilteredKey,
   isColumnOverriddenKey,
-  mapSpecQueryColumns,
   parseColumnIdSafely,
-  reconstructSpecFromId,
   type AxisQualification,
-  type AxisSpec,
   type ColumnDiscoveredKey,
   type ColumnUniversalId,
-  type PColumnSpec,
-  type PObjectId,
+  type LeafSpecOf,
   type PTableDefV2,
-  type SingleAxisSelector,
   type SpecQuery,
   type SpecQueryJoinEntry,
 } from "@milaboratories/pl-model-common";
 
-/** The spec of an exported column, by its id; `undefined` when it has none (yet). */
-export type LeafSpecOf = (leaf: PObjectId) => PColumnSpec | undefined;
-
 /**
- * The query of the column `id` stands for, built on the host the way the sdk/model recipes'
- * `getQuery` builds it in a block's model, without running them:
- * - a leaf (local or global id) is the column itself;
- * - a filtered id slices the axes of its source (`sliceAxes`, axes named from the source's spec);
- * - an overridden id patches the spec of its source (`specOverride`);
- * - a discovered id is its hit, joined through each linker of its `path` (`linkerJoin`, the
- *   first linker outermost).
- *
- * In every layer the leaf that carries the data is named by the id of that layer, so the leaf of
- * the whole query is named by `id`: a filter or sort of a table refers to the column by `id`.
- * Linker columns keep their own ids.
- *
- * @throws when a filtered id's source has no spec in `specOf`, or filters an axis it does not have
+ * The query of the column `id` stands for, built on the host from the id alone by the rules a
+ * block's model builds it with (`getQuery` of the sdk/model recipes): see `columnIdQuery`.
  */
-export function richColumnQuery(id: ColumnUniversalId, specOf: LeafSpecOf): SpecQuery {
-  const key = parseColumnIdSafely(id);
-  if (isColumnFilteredKey(key)) {
-    const input = rebrand(richColumnQuery(key.source, specOf), key.source, id);
-    if (key.axisFilters.length === 0) return input;
-    const sourceSpec = specOfId(key.source, specOf);
-    return {
-      type: "sliceAxes",
-      input,
-      axisFilters: key.axisFilters.map(([index, constant]) => {
-        const axis = sourceSpec.axesSpec[index];
-        if (axis === undefined)
-          throw new Error(`Column ${id} filters axis ${index}, which its source does not have.`);
-        return { axisSelector: axisSelector(axis), constant };
-      }),
-    };
-  }
-  if (isColumnOverriddenKey(key))
-    return {
-      type: "specOverride",
-      input: rebrand(richColumnQuery(key.source, specOf), key.source, id),
-      override: key.specOverrides,
-    };
-  if (isColumnDiscoveredKey(key)) {
-    let query = rebrand(richColumnQuery(key.column, specOf), key.column, id);
-    const path = key.path ?? [];
-    for (let i = path.length - 1; i >= 0; i--)
-      query = {
-        type: "linkerJoin",
-        linker: richColumnQuery(path[i].column, specOf),
-        secondary: [{ entry: query }],
-      };
-    return query;
-  }
-  return { type: "column", column: id };
-}
+export { columnIdQuery as richColumnQuery, type LeafSpecOf } from "@milaboratories/pl-model-common";
 
 /**
  * The ids whose exported columns the query of `id` reads: `id` itself, standing for its leaf, then
@@ -110,7 +56,7 @@ export function queriesQualifications(
 
 /**
  * `def` with each column of a join entry, of the root or under a filter or sort, made the query
- * its id stands for ({@link richColumnQuery}), and the qualifications a block's
+ * its id stands for (`columnIdQuery`), and the qualifications a block's
  * `createPTableDefV3` gives discovered columns: a secondary column of an outer join gets its
  * {@link hitQualifications}, and the primary entry gets each secondary column's
  * {@link queriesQualifications} of the primary columns. Primary columns get none of their own.
@@ -123,7 +69,7 @@ export function richTableDef(
   const expand = (node: SpecQuery): SpecQuery => {
     switch (node.type) {
       case "column":
-        return richColumnQuery(node.column, specOf);
+        return columnIdQuery(node.column, specOf);
       case "innerJoin":
       case "fullJoin":
         return { ...node, entries: node.entries.map((e) => ({ ...e, entry: expand(e.entry) })) };
@@ -183,32 +129,4 @@ function discoveredKey(id: ColumnUniversalId): ColumnDiscoveredKey | undefined {
   if (isColumnDiscoveredKey(key)) return key;
   if (isColumnFilteredKey(key) || isColumnOverriddenKey(key)) return discoveredKey(key.source);
   return undefined;
-}
-
-/** `query` with its leaf named `from` named `to`; linker columns keep their ids. */
-function rebrand(query: SpecQuery, from: ColumnUniversalId, to: ColumnUniversalId): SpecQuery {
-  if (from === to) return query;
-  return mapSpecQueryColumns(query, { column: (c) => (c === from ? to : c) });
-}
-
-/** The spec the column `id` stands for. */
-function specOfId(id: ColumnUniversalId, specOf: LeafSpecOf): PColumnSpec {
-  const leaf = extractPObjectId(id);
-  const spec = specOf(leaf);
-  if (spec === undefined) throw new Error(`Column ${leaf} has no spec.`);
-  return reconstructSpecFromId(spec, id);
-}
-
-/** The selector of one axis, with its domains when it has any, as the recipes write it. */
-function axisSelector(axis: AxisSpec): SingleAxisSelector {
-  return {
-    name: axis.name,
-    type: axis.type,
-    ...(axis.domain !== undefined && Object.keys(axis.domain).length > 0
-      ? { domain: axis.domain }
-      : {}),
-    ...(axis.contextDomain !== undefined && Object.keys(axis.contextDomain).length > 0
-      ? { contextDomain: axis.contextDomain }
-      : {}),
-  };
 }

@@ -6,7 +6,7 @@ export type { PoolTable, PoolTableIssue, PoolTableRefusal } from "./pool_table";
 export { richColumnQuery, richColumnReferences, richTableDef } from "./rich_column_query";
 export type { LeafSpecOf } from "./rich_column_query";
 export type { PoolColumnIssue, PoolFrame, PoolFrameIssue, PoolFrameRefusal } from "./pool_frame";
-export type { AddBlockOps, UpdateBlockPackOps } from "./project";
+export type { AddBlockOps, SetBlockParamsOps, UpdateBlockPackOps } from "./project";
 export type { DescribedBlockPack, KindDeclaration } from "./block_pack_description";
 export { KindContractFileName } from "@platforma-sdk/block-tools";
 export type { ProjectHandle, ProjectHandleEnd, ProjectHolder } from "./project_holds";
