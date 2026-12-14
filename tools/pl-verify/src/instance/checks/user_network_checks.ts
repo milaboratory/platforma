@@ -2,16 +2,24 @@ import { UnauthenticatedPlClient } from "@milaboratories/pl-client";
 import type { MiddleLayer, SingleBlockPackOverview } from "@milaboratories/pl-middle-layer";
 import { asProjectHolder, StableChannel } from "@milaboratories/pl-middle-layer";
 import { randomUUID } from "node:crypto";
+import type { Dispatcher } from "undici";
 import { request } from "undici";
 import type { InstanceCheck } from "../instance_check";
 import { errorText, failed, passed, warned } from "../check_result";
 import { withMiddleLayer } from "./middle_layer_session";
+import { licenceTokenFromBody } from "./sign_in_checks";
 
 /** blockRegistryUrl is the central block registry the Desktop App reads (INS-USR-01). */
 export const blockRegistryUrl = "https://blocks.pl-open.science";
 
 /** blockManifestReadsAtOnce is how many block manifests INS-USR-01 reads at the same time. */
 const blockManifestReadsAtOnce = 8;
+
+/** licensingApiUrl is the licensing service the Desktop App tests its proxy with (INS-USR-10). */
+export const licensingApiUrl = "https://licensing-api.milaboratories.com";
+
+/** supportChatApiUrl is the service that gives the Desktop App its support chat token (INS-USR-10). */
+export const supportChatApiUrl = "https://intercom-api.platforma.bio";
 
 /** desktopUpdatesUrl is the update feed of the Desktop App (INS-USR-10). */
 export const desktopUpdatesUrl =
@@ -198,29 +206,90 @@ export const sameInstanceCheck: InstanceCheck = {
   },
 };
 
-/** externalServicesCheck (INS-USR-10): the update feed of the Desktop App answers. Warning only. */
+/**
+ * externalServicesCheck (INS-USR-10): licensing, support chat and updates answer, with the calls the
+ * Desktop App makes, on its HTTP route. Warning only: the Desktop App works without them.
+ *   - licensing: the Desktop App tries the licensing address to pick its proxy; any answer counts.
+ *   - support chat: the Desktop App trades the licence of the backend for a support chat token.
+ *   - updates: the Desktop App reads its update feed.
+ */
 export const externalServicesCheck: InstanceCheck = {
   id: "INS-USR-10",
-  needs: "nothing",
+  needs: "session",
   retryOnFail: true,
-  async run(ctx) {
-    const unauth = await ctx.unauthenticated();
-    try {
-      const response = await request(desktopUpdatesUrl, {
-        dispatcher: unauth.ll.httpDispatcher,
-        headersTimeout: externalRequestTimeoutMs,
-        bodyTimeout: externalRequestTimeoutMs,
-      });
-      await response.body.dump();
-      if (response.statusCode !== 200) {
-        return warned(`the update feed answered ${response.statusCode}`);
-      }
-      return passed("the update feed answers");
-    } catch (e: unknown) {
+  async run(ctx, signal) {
+    const dispatcher = (await ctx.unauthenticated()).ll.httpDispatcher;
+    const licence = await (await ctx.client()).license();
+    const calls: [string, () => Promise<void>][] = [
+      ["licensing", async () => await answers(licensingApiUrl, dispatcher, signal)],
+      [
+        "support chat",
+        async () => {
+          if (!licence.isOk) throw new Error("the backend has no valid licence to send");
+          await supportChatToken(licenceTokenFromBody(licence.responseBody), dispatcher, signal);
+        },
+      ],
+      ["updates", async () => await answersOk(desktopUpdatesUrl, dispatcher, signal)],
+    ];
+    const results = await Promise.allSettled(calls.map(async ([, call]) => await call()));
+    const silent = results.flatMap((result, i) =>
+      result.status === "rejected" ? [`${calls[i][0]}: ${errorText(result.reason)}`] : [],
+    );
+    if (silent.length > 0) {
       return warned(
-        `the update feed does not answer from this machine: ${errorText(e)}`,
-        `allow ${new URL(desktopUpdatesUrl).host} through the proxy, or update the Desktop App by hand`,
+        `not every service of the Desktop App answers from this machine: ${silent.join("; ")}`,
+        `allow ${new URL(licensingApiUrl).host}, ${new URL(supportChatApiUrl).host} and ` +
+          `${new URL(desktopUpdatesUrl).host} through the proxy of this network`,
       );
     }
+    return passed("licensing, support chat and updates answer");
   },
 };
+
+/** answers sends a GET and accepts any HTTP answer, as the proxy test of the Desktop App does. */
+async function answers(url: string, dispatcher: Dispatcher, signal: AbortSignal): Promise<void> {
+  const response = await request(url, {
+    dispatcher,
+    signal,
+    headersTimeout: externalRequestTimeoutMs,
+    bodyTimeout: externalRequestTimeoutMs,
+  });
+  await response.body.dump();
+}
+
+/** answersOk sends a GET and accepts a 200 only. */
+async function answersOk(url: string, dispatcher: Dispatcher, signal: AbortSignal): Promise<void> {
+  const response = await request(url, {
+    dispatcher,
+    signal,
+    headersTimeout: externalRequestTimeoutMs,
+    bodyTimeout: externalRequestTimeoutMs,
+  });
+  await response.body.dump();
+  if (response.statusCode !== 200) throw new Error(`${url} answered ${response.statusCode}`);
+}
+
+/** supportChatToken trades the licence for a support chat token, as the Desktop App does. */
+async function supportChatToken(
+  licence: string,
+  dispatcher: Dispatcher,
+  signal: AbortSignal,
+): Promise<void> {
+  const response = await request(new URL("verify-license", supportChatApiUrl), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ license: licence }),
+    dispatcher,
+    signal,
+    headersTimeout: externalRequestTimeoutMs,
+    bodyTimeout: externalRequestTimeoutMs,
+  });
+  const body = await response.body.text();
+  if (response.statusCode < 200 || response.statusCode >= 300) {
+    throw new Error(`the support chat answered ${response.statusCode} ${body.slice(0, 200)}`);
+  }
+  const token = (JSON.parse(body) as { intercomToken?: unknown }).intercomToken;
+  if (typeof token !== "string" || token === "") {
+    throw new Error("the support chat answered with no token");
+  }
+}
