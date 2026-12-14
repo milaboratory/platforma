@@ -1,12 +1,9 @@
-import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:net";
 import type { Dispatcher } from "undici";
 import { request } from "undici";
 import type { InstanceCheck } from "../instance_check";
 import { errorText, failed, passed, skipped } from "../check_result";
-
-/** ssoRequestTimeoutMs is the limit of one call of INS-USR-08 to the identity provider. */
-const ssoRequestTimeoutMs = 10_000;
+import { discoverSsoEndpoints, newSsoRequest, ssoRequestTimeoutMs } from "../sso_sign_in";
 
 /**
  * ssoCallbackCheck (INS-USR-08): for each SSO sign-in of the backend, as the Desktop App does it: a
@@ -42,33 +39,16 @@ export const ssoCallbackCheck: InstanceCheck = {
 
       let authorizationEndpoint: string;
       try {
-        authorizationEndpoint = await discoverAuthorizationEndpoint(
-          method.issuer,
-          unauth.ll.httpDispatcher,
-          signal,
-        );
+        authorizationEndpoint = (
+          await discoverSsoEndpoints(method.issuer, unauth.ll.httpDispatcher, signal)
+        ).authorizationEndpoint;
       } catch (e: unknown) {
         problems.push(`${name}: the provider does not answer from this machine: ${errorText(e)}`);
         continue;
       }
 
       const attempt = await unauth.beginSSOLogin(method.id);
-      const authUrl = new URL(authorizationEndpoint);
-      const verifier = randomBytes(32).toString("base64url");
-      authUrl.searchParams.set("response_type", "code");
-      authUrl.searchParams.set("client_id", method.clientId);
-      authUrl.searchParams.set("redirect_uri", `http://127.0.0.1:${port}/callback`);
-      authUrl.searchParams.set("scope", method.scopes);
-      authUrl.searchParams.set("state", randomBytes(32).toString("base64url"));
-      authUrl.searchParams.set("nonce", attempt.nonce);
-      authUrl.searchParams.set(
-        "code_challenge",
-        createHash("sha256").update(verifier).digest("base64url"),
-      );
-      authUrl.searchParams.set("code_challenge_method", "S256");
-      if (method.resource) authUrl.searchParams.set("resource", method.resource);
-      if (method.prompt) authUrl.searchParams.set("prompt", method.prompt);
-      if (method.accessType) authUrl.searchParams.set("access_type", method.accessType);
+      const authUrl = newSsoRequest(method, authorizationEndpoint, port, attempt.nonce).url;
 
       const callback = `http://127.0.0.1:${port}/callback`;
       try {
@@ -115,30 +95,6 @@ export const ssoCallbackCheck: InstanceCheck = {
     return passed(`the provider answers and takes the callback address: ${notes.join(", ")}`);
   },
 };
-
-/** discoverAuthorizationEndpoint reads the authorization endpoint from the discovery document of issuer. */
-async function discoverAuthorizationEndpoint(
-  issuer: string,
-  dispatcher: Dispatcher,
-  signal: AbortSignal,
-): Promise<string> {
-  const url = `${issuer.replace(/\/+$/, "")}/.well-known/openid-configuration`;
-  const response = await request(url, {
-    dispatcher,
-    signal,
-    headersTimeout: ssoRequestTimeoutMs,
-    bodyTimeout: ssoRequestTimeoutMs,
-  });
-  const body = await response.body.text();
-  if (response.statusCode !== 200) {
-    throw new Error(`${url} answered ${response.statusCode}`);
-  }
-  const document = JSON.parse(body) as { authorization_endpoint?: string; token_endpoint?: string };
-  if (!document.authorization_endpoint || !document.token_endpoint) {
-    throw new Error(`${url} names no authorization endpoint or token endpoint`);
-  }
-  return document.authorization_endpoint;
-}
 
 /** firstFreePort is the first of ports that can be opened on 127.0.0.1, as the Desktop App picks it. */
 async function firstFreePort(ports: number[]): Promise<number | undefined> {
