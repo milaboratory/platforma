@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { InstanceCheck } from "../instance_check";
 import type { VerifyContext } from "../verify_context";
-import { errorText, failed, passed } from "../check_result";
+import { failed, passed } from "../check_result";
 import {
   awaitTemplateOutput,
   outputText,
