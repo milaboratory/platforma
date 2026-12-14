@@ -155,7 +155,7 @@ export async function verifyInstance(options: VerifyInstanceOptions): Promise<Ch
       results.push(result);
       options.onCheckDone?.(result);
 
-      if (definition.id === "INS-BE-01") backendOk = result.status === "pass";
+      if (definition.id === "INS-BE-01") backendOk = result.status === "pass" || result.status === "warn";
       if (definition.id === "INS-AUTH-01") sessionOk = result.status === "pass";
     }
   } finally {

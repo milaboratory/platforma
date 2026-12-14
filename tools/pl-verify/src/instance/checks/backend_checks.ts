@@ -46,10 +46,12 @@ export const backendHealthCheck: InstanceCheck = {
       statusCode = response.statusCode;
       body = (await response.body.text()).trim();
     } catch (e: unknown) {
-      // The public HTTP listener can be on another port than the gRPC one.
-      return passed(
+      // The public HTTP listener can be on another port than the gRPC one. The ping answers, but the
+      // readiness of the services is not known, so this is not a pass.
+      return warned(
         `backend ${backendVersionText(ping)} answers; /health is not served at ${url.host} ` +
-          `(${errorText(e)}), only the ping was checked`,
+          `(${errorText(e)}), so the readiness of its services is not known`,
+        "serve /health on the address of the API, or check the readiness of the services in the backend log",
       );
     }
 
@@ -57,9 +59,10 @@ export const backendHealthCheck: InstanceCheck = {
       return passed(`backend ${backendVersionText(ping)} is SERVING`);
     }
     if (statusCode === 404 && body === "") {
-      return passed(
+      return warned(
         `backend ${backendVersionText(ping)} answers; /health is not served at ${url.host}, ` +
-          `only the ping was checked`,
+          `so the readiness of its services is not known`,
+        "serve /health on the address of the API, or check the readiness of the services in the backend log",
       );
     }
     return failed(
