@@ -1,5 +1,6 @@
+import type { PlClient } from "@milaboratories/pl-client";
 import type { InstanceCheck } from "../instance_check";
-import { errorText, failed, passed } from "../check_result";
+import { errorText, failed, passed, warned } from "../check_result";
 
 /**
  * leavesNothingBehindCheck (INS-SAFE-02): every resource of the run is under the alternative
@@ -44,14 +45,16 @@ export function jwtExpiryMs(jwt: string): number | undefined {
 }
 
 /**
- * othersDataCheck (INS-SAFE-01): the verification account cannot see the data of others. It has the
- * user role, so the backend refuses it the list of the users.
+ * othersDataCheck (INS-SAFE-01): the verification account cannot see the data of others. The
+ * backend refuses it the list of the users. With a real user (--sso-user or --user), the two accounts
+ * also try to read the root of each other, each with a reference that the other got from the
+ * backend, and the backend refuses both. Without a real user only the list is checked: a warning.
  */
 export const othersDataCheck: InstanceCheck = {
   id: "INS-SAFE-01",
   needs: "session",
   retryOnFail: false,
-  async run(ctx) {
+  async run(ctx, signal) {
     const client = await ctx.client();
     try {
       const users = await client.listUsers();
@@ -60,14 +63,58 @@ export const othersDataCheck: InstanceCheck = {
         "report this to MiLaboratories support: the account must see its own data only",
       );
     } catch (e: unknown) {
-      const code = (e as { code?: string }).code;
-      if (code === "PERMISSION_DENIED" || code === "UNAUTHENTICATED") {
-        return passed("the backend refuses the verification account the list of the users");
+      if (!isRefusal(e)) {
+        return failed(`the list of the users failed in an unexpected way: ${errorText(e)}`);
       }
-      return failed(`the list of the users failed in an unexpected way: ${errorText(e)}`);
     }
+
+    const realUser = await ctx.realUserClient(signal);
+    if (realUser === undefined) {
+      return warned(
+        "the backend refuses the verification account the list of the users; no other user was " +
+          "given, so the data of another user was not tried",
+        "run verify with --sso-user or --user to try the data of a real user too",
+      );
+    }
+    const readsOther = async (
+      reader: PlClient,
+      owner: PlClient,
+      name: string,
+    ): Promise<string | undefined> => {
+      try {
+        await reader.withReadTx(
+          "verifyOthersData",
+          async (tx) => await tx.getResourceData(owner.clientRoot, false),
+        );
+        return `${name} read the root of the other account`;
+      } catch (e: unknown) {
+        return isRefusal(e) ? undefined : `${name} failed in an unexpected way: ${errorText(e)}`;
+      }
+    };
+    const problems = (
+      await Promise.all([
+        readsOther(client, realUser, "the verification account"),
+        readsOther(realUser, client, "the real user"),
+      ])
+    ).filter((problem) => problem !== undefined);
+    if (problems.length > 0) {
+      return failed(
+        problems.join("; "),
+        "report this to MiLaboratories support: an account must see its own data only",
+      );
+    }
+    return passed(
+      "the backend refuses the verification account the list of the users, and the verification " +
+        "account and a real user cannot read the root of each other",
+    );
   },
 };
+
+/** isRefusal tells whether e is the backend refusing a call, not a failure of the call. */
+function isRefusal(e: unknown): boolean {
+  const code = (e as { code?: string }).code;
+  return code === "PERMISSION_DENIED" || code === "UNAUTHENTICATED" || code === "NOT_FOUND";
+}
 
 /** sessionLifetimeCheck (INS-SAFE-03): the session of the verification account ends within two
  * hours of the sign-in (D13). */
