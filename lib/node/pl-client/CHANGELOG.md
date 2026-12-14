@@ -1,5 +1,12 @@
 # @milaboratories/pl-client
 
+## 3.28.9
+
+### Patch Changes
+
+- Updated dependencies [6f45dc7]
+  - @milaboratories/pl-model-common@1.62.0
+
 ## 3.28.8
 
 ### Patch Changes

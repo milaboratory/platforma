@@ -1,5 +1,24 @@
 # @platforma-sdk/model
 
+## 1.98.9
+
+### Patch Changes
+
+- 6f45dc7: - pl-model-common: `PFrameUnknownHandleError` and `isPFrameUnknownHandleError`, the PFrame driver's error for a handle it does not know, told apart by its `code`; `serializeError` / `deserializeError` carry an error's string `code` (`SerializedError.code`), so the error is still recognised after a process round trip; `columnIdQuery` and the per-layer builders (`filteredColumnQuery`, `overriddenColumnQuery`, `discoveredColumnQuery`, `rebrandQueryLeaf`) by which a column id stands for a query, with `LeafSpecOf`
+  - pf-driver: unknown PFrame and PTable handles throw `PFrameUnknownHandleError` (same name and message as before); `hasPFrameHandleForm`
+  - pl-drivers: `isLocalBlobHandle`, `isRemoteBlobHandle` and `remoteBlobHandleSize` exported (no signer needed)
+  - pl-middle-layer: re-exports the blob handle predicates and `hasPFrameHandleForm`; `richColumnQuery` is `columnIdQuery` of pl-model-common
+  - sdk/model: the column recipes' `getQuery` builds with the pl-model-common layer builders; the queries are unchanged
+  - pl-mcp-server: tools working on a project use the middle layer of their call; unknown handles, blob handles and the handle form come from the packages that own them. A malformed `blob+remote://` handle given to `read_file` is now refused as `invalid-handle` ("Not a handle read_file reads.") instead of failing as a read; real handles are unaffected
+- 4e5e5c1: Putting params onto a live block is one middle-layer operation, `Project.setBlockParams`: it runs the block's `applyParams` or the three-way merge, checks that the new data gives the params back and that data which is an object stays one, and writes in one transaction only while the stored data is still at the version the new data was computed for (a typed `data-version-changed` refusal otherwise, after which the project tree is refreshed). Refusals carry a typed `code` and a message naming the paths. What a model can do with params is read in one place, used by `addBlock`, template apply and the params write. `getBlockInitializationParams` reads the project tree instead of a write transaction. The paths the params write and the MCP data tools name come from one set of helpers, now exported: `childPath`, `elementPath`, `namedPath`, `ownValue`, `forEachDifference`. The MCP `set_block_params` handler calls `setBlockParams`.
+
+  - **BREAKING:** `Project.getBlockParamsModel` is removed, and with it the exported types `BlockParamsModel` and `VersionedBlockData`. Write params with `Project.setBlockParams`; read them with `Project.getBlockInitializationParams`.
+
+- Updated dependencies [6f45dc7]
+  - @milaboratories/pl-model-common@1.62.0
+  - @milaboratories/pl-model-middle-layer@1.41.9
+  - @milaboratories/ptabler-expression-js@1.2.58
+
 ## 1.98.6
 
 ### Patch Changes

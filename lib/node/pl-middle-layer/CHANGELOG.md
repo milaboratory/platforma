@@ -1,5 +1,50 @@
 # @milaboratories/pl-middle-layer
 
+## 2.15.0
+
+### Minor Changes
+
+- 6f45dc7: - pl-model-common: `PFrameUnknownHandleError` and `isPFrameUnknownHandleError`, the PFrame driver's error for a handle it does not know, told apart by its `code`; `serializeError` / `deserializeError` carry an error's string `code` (`SerializedError.code`), so the error is still recognised after a process round trip; `columnIdQuery` and the per-layer builders (`filteredColumnQuery`, `overriddenColumnQuery`, `discoveredColumnQuery`, `rebrandQueryLeaf`) by which a column id stands for a query, with `LeafSpecOf`
+  - pf-driver: unknown PFrame and PTable handles throw `PFrameUnknownHandleError` (same name and message as before); `hasPFrameHandleForm`
+  - pl-drivers: `isLocalBlobHandle`, `isRemoteBlobHandle` and `remoteBlobHandleSize` exported (no signer needed)
+  - pl-middle-layer: re-exports the blob handle predicates and `hasPFrameHandleForm`; `richColumnQuery` is `columnIdQuery` of pl-model-common
+  - sdk/model: the column recipes' `getQuery` builds with the pl-model-common layer builders; the queries are unchanged
+  - pl-mcp-server: tools working on a project use the middle layer of their call; unknown handles, blob handles and the handle form come from the packages that own them. A malformed `blob+remote://` handle given to `read_file` is now refused as `invalid-handle` ("Not a handle read_file reads.") instead of failing as a read; real handles are unaffected
+- 4e5e5c1: Putting params onto a live block is one middle-layer operation, `Project.setBlockParams`: it runs the block's `applyParams` or the three-way merge, checks that the new data gives the params back and that data which is an object stays one, and writes in one transaction only while the stored data is still at the version the new data was computed for (a typed `data-version-changed` refusal otherwise, after which the project tree is refreshed). Refusals carry a typed `code` and a message naming the paths. What a model can do with params is read in one place, used by `addBlock`, template apply and the params write. `getBlockInitializationParams` reads the project tree instead of a write transaction. The paths the params write and the MCP data tools name come from one set of helpers, now exported: `childPath`, `elementPath`, `namedPath`, `ownValue`, `forEachDifference`. The MCP `set_block_params` handler calls `setBlockParams`.
+
+  - **BREAKING:** `Project.getBlockParamsModel` is removed, and with it the exported types `BlockParamsModel` and `VersionedBlockData`. Write params with `Project.setBlockParams`; read them with `Project.getBlockInitializationParams`.
+
+### Patch Changes
+
+- 013e07d: MCP tools share their paging, transform and wait arguments: one fragment each, one reader, one set of bounds per kind. Every shared argument advertises its default in the schema.
+
+  - A paging `limit` that is an integer above the maximum is taken as the maximum on every tool; `list_projects`, `list_templates`, `export_project_template`, `list_available_blocks`, `get_block_logs`, `get_project_overview`, `list_block_updates` and `list_pool_columns` no longer refuse one. A `limit` below the minimum (1; 0 for `query_table`), a negative `offset`, or either one not an integer is refused by the schema on every tool; `query_table`, `list_columns`, `get_column_values` and `list_files` no longer floor a fraction or raise a value below the minimum.
+  - An expression timeout (`transformTimeout`, `updateTimeout`) above 10000 ms is taken as 10000; one below 1 ms or not an integer is refused by the schema. A wait `timeout` out of its bounds is taken as the nearest bound.
+  - Wording an agent reads: `query_table` `limit` "Number of rows to return (default 50, at most 10000)." is now "The most rows to return (default 50, at most 10000; an integer above the maximum is taken as 10000). A limit of 0 reads only the column headers and `totalRows`.", and `offset` "Row offset (default 0)" is "How many rows to skip (default 0); with `limit`, pages through them."; `add_block` `timeout` "The longest wait in ms with `wait` (default 30000, at most 120000)." is "The longest wait in ms (default 30000, from 1000 to 120000; a value out of that range is taken as the nearest bound)." (every wait `timeout` says the same of its bounds); every paging `limit` ends "…; an integer above the maximum is taken as N)."; `get_project_overview` on a project whose overview is not computed says "Project overview not available yet. Try again." (was without " Try again."); the `get_project_overview` and `get_block_state` descriptions say that with `modelError` the status rests on stored facts alone; `list_files` says how an unreadable entry is listed; `run_block` names `modelError` and gives it cut at 300 characters (`get_block_state` gives it whole).
+
+  Every refusal carries a code from one closed list: first in its text, `[code] message`, then the hint, and as `structuredContent: { code, message, hint? }`. A refusal over the result limit has its message and hint cut once, and both the text and `structuredContent` carry the cut ones. `Not connected to a server` and `Project … not found` are refusals now (`not-connected`, `project-not-found`), with a hint. The log writes every refusal, thrown or returned, as `outcome=refused` at warn with its `code`, and writes of a call's arguments the ones the agent sent, not the defaults the schema filled in. The tools that change blocks compute what they changed or why they refused, and one function answers with it; `update_blocks` reads a refused pack by its message, not by the text of an error result. `reorder_blocks` on a project whose overview is not computed is refused with `not-ready` instead of naming the first block as unknown.
+
+  Failures are no longer answered as normal values: a block whose model cannot be run says so in `readiness.modelError`, and `run_block`, which still runs such a block, gives `modelError` in its answer; a failed check of the registries for updates is `updateCheck: "failed"` with `updateCheckError` in `list_block_updates`, and `update_blocks` with `all: "recommended"` refuses with `update-check-failed`; an updated block whose readiness cannot be read gives `readinessError`; a log that cannot be read is in `readErrors` of `get_block_logs`, not given as the log's text; in `list_files`, a symbolic link whose target cannot be read (no permission, an I/O error) is listed as `type: "link"` with `error`, under any `type` (a dangling link, one through a file or with a path too long, or one that loops is left out as before), and a file whose size cannot be read has `error`, instead of the whole listing failing. An unexpected error while resolving a handle, reading a file's size, reading a template file or writing one is no longer taken for a stale handle, a missing file or a refusal. In the middle layer, `poolColumnsById` gives `undefined` for an id whose layers do not have the shape a column id has (a known kind of layer, a `path` of linker steps, `specOverrides` of string records, axis filters by index) and lets any other error through, instead of taking every error for an unknown id.
+
+  An error's cause is left out only when it is the message or the message ends with `: ` and the cause, not whenever the message contains it.
+
+- Updated dependencies [6f45dc7]
+- Updated dependencies [4e5e5c1]
+  - @milaboratories/pl-model-common@1.62.0
+  - @milaboratories/pf-driver@1.10.0
+  - @milaboratories/pl-drivers@2.3.0
+  - @platforma-sdk/model@1.98.9
+  - @milaboratories/columns-collection-driver@0.3.8
+  - @milaboratories/pl-model-middle-layer@1.41.9
+  - @milaboratories/pf-spec-driver@1.6.11
+  - @milaboratories/pl-client@3.28.9
+  - @milaboratories/pl-crash-recorder@0.3.20
+  - @platforma-sdk/block-tools@2.24.7
+  - @milaboratories/pl-model-backend@1.4.65
+  - @milaboratories/pl-errors@1.5.7
+  - @milaboratories/pl-tree@1.18.20
+  - @platforma-sdk/workflow-tengo@7.6.0
+
 ## 2.14.8
 
 ### Patch Changes

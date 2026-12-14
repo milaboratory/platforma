@@ -1,5 +1,11 @@
 # @milaboratories/pl-model-backend
 
+## 1.4.65
+
+### Patch Changes
+
+- @milaboratories/pl-client@3.28.9
+
 ## 1.4.64
 
 ### Patch Changes

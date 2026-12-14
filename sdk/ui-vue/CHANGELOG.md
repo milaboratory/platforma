@@ -1,5 +1,17 @@
 # @platforma-sdk/ui-vue
 
+## 1.98.9
+
+### Patch Changes
+
+- Updated dependencies [6f45dc7]
+- Updated dependencies [4e5e5c1]
+  - @milaboratories/pl-model-common@1.62.0
+  - @platforma-sdk/model@1.98.9
+  - @milaboratories/columns-collection-driver@0.3.8
+  - @milaboratories/pf-spec-driver@1.6.11
+  - @milaboratories/uikit@2.18.9
+
 ## 1.98.6
 
 ### Patch Changes

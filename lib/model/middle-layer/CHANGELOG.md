@@ -1,5 +1,12 @@
 # @milaboratories/pl-model-middle-layer
 
+## 1.41.9
+
+### Patch Changes
+
+- Updated dependencies [6f45dc7]
+  - @milaboratories/pl-model-common@1.62.0
+
 ## 1.41.8
 
 ### Patch Changes
