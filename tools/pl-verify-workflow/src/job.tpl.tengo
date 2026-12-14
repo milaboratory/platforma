@@ -1,21 +1,50 @@
-// job runs one small job on one queue (INS-CMP-02). The backend runs the software as an image when
-// it supports docker, else as a software package.
+// job runs one small job on one queue (INS-CMP-02). With runAs "any" the backend runs the software
+// as an image when it supports docker, else as a software package. With runAs "package" or "image"
+// the job may run only that way: the descriptor of the software keeps only that way to run it.
 //
-// Inputs: name, the text the job prints; queue, the queue of the job.
+// Inputs: name, the text the job prints; queue, the queue of the job; runAs, "any", "package" or
+// "image".
 // Outputs: greeting, "Hello, <name>!"; inContainer, true when the job ran as an image.
 
 self := import("@platforma-sdk/workflow-tengo:tpl")
 assets := import("@platforma-sdk/workflow-tengo:assets")
 exec := import("@platforma-sdk/workflow-tengo:exec")
 feats := import("@platforma-sdk/workflow-tengo:feats")
+ll := import("@platforma-sdk/workflow-tengo:ll")
+maps := import("@platforma-sdk/workflow-tengo:maps")
 
 helloWorldPy := assets.importSoftware("@platforma-open/milaboratories.software-small-binaries:hello-world-py")
+
+// NO_DOCKER_ERROR starts the error of an image job on a backend without docker. The check of
+// verify reads it to tell a backend without docker from a failed image.
+NO_DOCKER_ERROR := "verify: the backend runs no images"
+
+// softwareAs returns sw with one way to run it only: "package" drops its image, "image" drops its
+// package. "any" keeps both.
+softwareAs := func(sw, runAs) {
+	if runAs == "any" {
+		return sw
+	}
+	drop := "binary"
+	if runAs == "package" {
+		drop = "docker"
+	} else if runAs != "image" {
+		ll.panic("job: unknown runAs %v", runAs)
+	}
+	info := ll.fromStrict(sw)
+	descriptor := maps.filterKeys(ll.fromStrict(info.descriptor), func(key) { return key != drop })
+	return ll.toStrict(maps.merge(info, {descriptor: ll.toStrict(descriptor)}))
+}
 
 self.defineOutputs(["greeting", "inContainer"])
 
 self.body(func(inputs) {
+	if inputs.runAs == "image" && !feats.isDockerAvailable {
+		ll.panic(NO_DOCKER_ERROR)
+	}
+
 	run := exec.builder().
-		software(helloWorldPy).
+		software(softwareAs(helloWorldPy, inputs.runAs)).
 		arg(inputs.name).
 		setQueue(inputs.queue).
 		cpu(1).ram("100Mi").
@@ -24,6 +53,6 @@ self.body(func(inputs) {
 
 	return {
 		greeting: run.getStdoutContent(),
-		inContainer: feats.isDockerAvailable
+		inContainer: feats.isDockerAvailable && inputs.runAs != "package"
 	}
 })

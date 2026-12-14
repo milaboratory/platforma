@@ -61,8 +61,10 @@ interface WorkflowStep {
 
 /**
  * verificationWorkflowCheck (INS-CMP-02): the verification workflow. One job on each queue (the
- * heavy queue only at install), an asset import, a wasm call, a file written and read back, and a
- * live job log. The steps run at once; the check names each step that fails.
+ * heavy queue only at install), one job that may run only as a software package and one that may
+ * run only as an image, an asset import, a wasm call, a file written and read back, and a live job
+ * log. The steps run at once; the check names each step that fails. A backend without docker runs no
+ * image: that is a note, not a failure (D20).
  */
 export const verificationWorkflowCheck: InstanceCheck = {
   id: "INS-CMP-02",
@@ -72,7 +74,9 @@ export const verificationWorkflowCheck: InstanceCheck = {
     const client = await ctx.client();
     const queues = await workflowQueues(ctx);
     const steps: WorkflowStep[] = [
-      ...queues.map((queue) => queueJobStep(queue)),
+      ...queues.map((queue) => queueJobStep(queue, "any")),
+      queueJobStep(queues[0], "package"),
+      queueJobStep(queues[0], "image"),
       fileStep,
       assetStep,
       wasmStep,
@@ -96,16 +100,28 @@ export const verificationWorkflowCheck: InstanceCheck = {
       result.status === "fulfilled" && result.value !== undefined ? [result.value] : [],
     );
     return passed(
-      `the verification workflow ran: jobs on ${queues.join(", ")}, an asset, a wasm call, a file and a live log` +
+      `the verification workflow ran: jobs on ${queues.join(", ")}, a job as a package, a job as an image, an asset, a wasm call, a file and a live log` +
         (notes.length > 0 ? ` (${[...new Set(notes)].join("; ")})` : ""),
     );
   },
 };
 
-/** queueJobStep runs one job on one queue. Its note tells whether the job ran as an image. */
-function queueJobStep(queue: string): WorkflowStep {
+/**
+ * JobRunAs is how a job of the verification workflow may run: "any" lets the backend choose,
+ * "package" and "image" allow only that way.
+ */
+type JobRunAs = "any" | "package" | "image";
+
+/** noDockerError starts the error of an image job on a backend without docker (job.tpl.tengo). */
+const noDockerError = "verify: the backend runs no images";
+
+/** queueJobStep runs one job on one queue. Its note tells how the job ran. */
+function queueJobStep(queue: string, runAs: JobRunAs): WorkflowStep {
   return {
-    name: `job on queue ${queue}`,
+    name:
+      runAs === "any"
+        ? `job on queue ${queue}`
+        : `job as ${runAs === "image" ? "an image" : "a package"}`,
     async run(client, signal) {
       const name = `verify-${randomUUID()}`;
       return await withTemplateOutputs(
@@ -116,11 +132,21 @@ function queueJobStep(queue: string): WorkflowStep {
           (tx) => ({
             name: tx.createValue(Pl.JsonObject, JSON.stringify(name)),
             queue: tx.createValue(Pl.JsonObject, JSON.stringify(queue)),
+            runAs: tx.createValue(Pl.JsonObject, JSON.stringify(runAs)),
           }),
           ["greeting", "inContainer"],
         ),
         async (outputs) => {
-          const greeting = outputText(await awaitTemplateOutput(client, outputs.greeting, signal));
+          let greetingData: Awaited<ReturnType<typeof awaitTemplateOutput>>;
+          try {
+            greetingData = await awaitTemplateOutput(client, outputs.greeting, signal);
+          } catch (e: unknown) {
+            if (e instanceof TemplateOutputError && e.backendError.includes(noDockerError)) {
+              return "the backend runs no images (no docker), so no job ran as an image";
+            }
+            throw e;
+          }
+          const greeting = outputText(greetingData);
           if (greeting !== `Hello, ${name}!\n`) {
             throw new Error(`the job printed ${JSON.stringify(greeting)}`);
           }
