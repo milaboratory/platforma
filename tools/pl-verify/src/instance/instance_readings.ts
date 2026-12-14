@@ -202,3 +202,17 @@ export async function readInstanceReadings(client: PlClient): Promise<InstanceRe
     return new InstanceReadings(status, stats);
   });
 }
+
+/**
+ * readStatsReadings reads only the instance statistics, fresh: the runner writes them every 10 s.
+ * Any signed-in client can read them. Empty when the backend has no instance statistics context.
+ */
+export async function readStatsReadings(client: PlClient): Promise<InstanceReadings> {
+  const contexts = await client.listSharedResourcesByType(instanceStatsContextTypeName);
+  if (contexts[0] === undefined) return new InstanceReadings(new Map(), new Map());
+  const statsContext = contexts[0];
+  return await client.withReadTx("verifyStatsReadings", async (tx) => {
+    const stats = parseReadings(await tx.listKeyValuesString(statsContext), statsReadingPrefix);
+    return new InstanceReadings(new Map(), stats);
+  });
+}

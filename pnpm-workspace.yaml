@@ -52,6 +52,7 @@ packages:
   - tools/r-builder
   - tools/pl-cli
   - tools/pl-verify
+  - tools/pl-verify-workflow
   - tools/eslint-config
   - tools/blocks-deps-updater
   - tools/no-env

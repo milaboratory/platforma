@@ -1,0 +1,28 @@
+// file writes a file into the working directory of a job, the job copies it, and the copy is read
+// back (INS-CMP-02).
+//
+// Inputs: text, the content of the file.
+// Outputs: copy, the content of the copy.
+
+self := import("@platforma-sdk/workflow-tengo:tpl")
+assets := import("@platforma-sdk/workflow-tengo:assets")
+exec := import("@platforma-sdk/workflow-tengo:exec")
+
+shell := assets.importSoftware("@platforma-open/milaboratories.software-test-utils:shell")
+
+self.defineOutputs(["copy"])
+
+self.body(func(inputs) {
+	run := exec.builder().
+		software(shell).
+		arg("-c").
+		arg("cp in.txt out.txt").
+		writeFile("in.txt", inputs.text).
+		cpu(1).ram("50Mi").
+		saveFileContent("out.txt").
+		run()
+
+	return {
+		copy: run.getFileContent("out.txt")
+	}
+})

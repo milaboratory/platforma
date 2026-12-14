@@ -1,0 +1,29 @@
+// job runs one small job on one queue (INS-CMP-02). The backend runs the software as an image when
+// it supports docker, else as a software package.
+//
+// Inputs: name, the text the job prints; queue, the queue of the job.
+// Outputs: greeting, "Hello, <name>!"; inContainer, true when the job ran as an image.
+
+self := import("@platforma-sdk/workflow-tengo:tpl")
+assets := import("@platforma-sdk/workflow-tengo:assets")
+exec := import("@platforma-sdk/workflow-tengo:exec")
+feats := import("@platforma-sdk/workflow-tengo:feats")
+
+helloWorldPy := assets.importSoftware("@platforma-open/milaboratories.software-small-binaries:hello-world-py")
+
+self.defineOutputs(["greeting", "inContainer"])
+
+self.body(func(inputs) {
+	run := exec.builder().
+		software(helloWorldPy).
+		arg(inputs.name).
+		setQueue(inputs.queue).
+		cpu(1).ram("100Mi").
+		saveStdoutContent().
+		run()
+
+	return {
+		greeting: run.getStdoutContent(),
+		inContainer: feats.isDockerAvailable
+	}
+})

@@ -36,6 +36,7 @@
     "@milaboratories/pl-drivers": "workspace:*",
     "@milaboratories/pl-middle-layer": "workspace:*",
     "@milaboratories/ts-helpers": "workspace:*",
+    "@platforma-sdk/pl-verify-workflow": "workspace:*",
     "@platforma-sdk/workflow-tengo": "workspace:*",
     "commander": "catalog:",
     "undici": "catalog:"

@@ -20,6 +20,7 @@ import {
   loadTemplate,
   prepareTemplateSpec,
 } from "@milaboratories/pl-middle-layer";
+import { Templates as WorkflowTemplates } from "@platforma-sdk/pl-verify-workflow";
 import { Templates as SdkTemplates } from "@platforma-sdk/workflow-tengo";
 
 /** VerifyTemplateName names a template of the SDK that the checks of `verify instance` render. */
@@ -29,6 +30,12 @@ export type VerifyTemplateName =
   | "check_network.run_hello_world"
   | "check_network.run_hello_world_py"
   | "check_network.upload_template";
+
+/**
+ * WorkflowTemplateName names a template of the verification workflow (D15), from
+ * `@platforma-sdk/pl-verify-workflow`.
+ */
+export type WorkflowTemplateName = keyof typeof WorkflowTemplates;
 
 /** RenderedTemplate is one rendered template, its outputs held by fields of the client root. */
 export interface RenderedTemplate {
@@ -46,7 +53,38 @@ export async function renderVerifyTemplate(
   inputs: (tx: PlTransaction) => Pl.PlRecord,
   outputNames: string[],
 ): Promise<RenderedTemplate> {
-  const spec = SdkTemplates[name] as TemplateSpecAny;
+  return await renderTemplate(
+    client,
+    name,
+    SdkTemplates[name] as TemplateSpecAny,
+    inputs,
+    outputNames,
+  );
+}
+
+/** renderWorkflowTemplate renders a template of the verification workflow, as renderVerifyTemplate does. */
+export async function renderWorkflowTemplate(
+  client: PlClient,
+  name: WorkflowTemplateName,
+  inputs: (tx: PlTransaction) => Pl.PlRecord,
+  outputNames: string[],
+): Promise<RenderedTemplate> {
+  return await renderTemplate(
+    client,
+    `workflow.${name}`,
+    WorkflowTemplates[name] as TemplateSpecAny,
+    inputs,
+    outputNames,
+  );
+}
+
+async function renderTemplate(
+  client: PlClient,
+  name: string,
+  spec: TemplateSpecAny,
+  inputs: (tx: PlTransaction) => Pl.PlRecord,
+  outputNames: string[],
+): Promise<RenderedTemplate> {
   const prepared = await prepareTemplateSpec(spec);
   return await client.withWriteTx(`verify-render-${name}`, async (tx) => {
     const tplResource = loadTemplate(tx, prepared);
@@ -73,12 +111,17 @@ export async function renderVerifyTemplate(
   });
 }
 
-/** awaitTemplateOutput waits for the value of an output; an error in the field throws. */
+/**
+ * awaitTemplateOutput waits for the value of an output; an error in the field throws. An aborted
+ * signal stops the wait.
+ */
 export async function awaitTemplateOutput(
   client: PlClient,
   fieldId: FieldId,
+  signal?: AbortSignal,
 ): Promise<ResourceData> {
   return await poll(client, async (tx) => {
+    signal?.throwIfAborted();
     const outputField = await tx.tx.getField(fieldId);
     if (isNotNullSignedResourceId(outputField.error)) {
       const errorResource = await tx.tx.getResourceData(outputField.error, true);

@@ -28,7 +28,13 @@ writes its readings into the root of the account (D14); verify also reads the in
 
 The Desktop App uses the library: `verifyInstance({ url, key, userNetwork: true, logger })`.
 
-Each check has a stable ID (`INS-*`). A check that is not built yet (the verification workflow of
-D15, which verify ships itself, and the Desktop App panel) says SKIPPED with that reason, never PASS.
+The compute checks render the templates of the verification workflow (D15), from
+`@platforma-sdk/pl-verify-workflow` (`tools/pl-verify-workflow`): one job on each queue of the runner
+(the heavy queue only at install, not with `--before`), an asset, a wasm call, a file written and read
+back, a live job log, a job that is cancelled, and a command that fails on purpose. The software comes
+from `software-small-binaries` and `software-test-utils`.
+
+Each check has a stable ID (`INS-*`). A check that is not built yet says SKIPPED with that reason, never
+PASS.
 A check whose reading this backend does not write says SKIPPED too. `pendingInstanceChecks()` lists
 the checks not built.
