@@ -1,0 +1,34 @@
+# pl-verify
+
+`pl-verify instance` checks that an installed Platforma instance works (MILAB-7534). It is built
+on the client of the Desktop App, so it connects exactly like the Desktop App. It talks only to the
+backend and the storage, never to Kubernetes or the cloud.
+
+Spec: `specs/operations/2026-11-23-instance-verification/` in the product repo.
+
+On the backend host, print a verification key. It ends two hours after it is printed:
+
+```
+platforma --print-verification-key
+```
+
+```
+pl-verify instance --url https://platforma.example.com --key <key>      # or PL_VERIFY_KEY
+pl-verify instance --url ... --json
+pl-verify instance --url ... --snapshot before.json   # the updater, before an update
+pl-verify instance --url ... --before before.json     # the updater, after an update
+```
+
+The result is PASS, PASS with warnings, or FAIL; exit code 0 or 1. `--json` gives `ok`, `failed`,
+`warnings` and `skipped`.
+
+verify signs in as the verification account (D13). Each sign-in resets that account, and the backend
+writes its readings into the root of the account (D14); verify also reads the instance statistics
+(runner settings, jobs). The snapshot of `--snapshot` signs in too, so it needs the key.
+
+The Desktop App uses the library: `verifyInstance({ url, key, userNetwork: true, logger })`.
+
+Each check has a stable ID (`INS-*`). A check that is not built yet (the verification workflow of
+D15, which verify ships itself, and the Desktop App panel) says SKIPPED with that reason, never PASS.
+A check whose reading this backend does not write says SKIPPED too. `pendingInstanceChecks()` lists
+the checks not built.

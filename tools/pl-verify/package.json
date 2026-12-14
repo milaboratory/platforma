@@ -1,0 +1,54 @@
+{
+  "name": "@platforma-sdk/pl-verify",
+  "version": "0.1.0",
+  "description": "Verification of an installed Platforma instance: does the instance work?",
+  "license": "UNLICENSED",
+  "bin": {
+    "pl-verify": "./bin/run.mjs"
+  },
+  "files": [
+    "./bin/*",
+    "./dist/**/*",
+    "./src/**/*",
+    "./README.md"
+  ],
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/lib.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/lib.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "vite build",
+    "test": "vitest run --passWithNoTests",
+    "do-pack": "rm -f *.tgz && pnpm pack && mv *.tgz package.tgz",
+    "check": "ts-builder check --target node",
+    "formatter:check": "ts-builder formatter --check",
+    "linter:check": "ts-builder linter --check",
+    "types:check": "ts-builder type-check --target node",
+    "fmt": "ts-builder format"
+  },
+  "dependencies": {
+    "@milaboratories/pl-client": "workspace:*",
+    "@milaboratories/pl-drivers": "workspace:*",
+    "@milaboratories/pl-middle-layer": "workspace:*",
+    "@milaboratories/ts-helpers": "workspace:*",
+    "@platforma-sdk/workflow-tengo": "workspace:*",
+    "commander": "catalog:",
+    "undici": "catalog:"
+  },
+  "devDependencies": {
+    "@milaboratories/build-configs": "workspace:*",
+    "@milaboratories/ts-builder": "workspace:*",
+    "@milaboratories/ts-configs": "workspace:*",
+    "@types/node": "catalog:",
+    "rollup-plugin-node-externals": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vite-plugin-dts": "catalog:",
+    "vitest": "catalog:"
+  }
+}
