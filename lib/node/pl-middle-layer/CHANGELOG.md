@@ -1,5 +1,12 @@
 # @milaboratories/pl-middle-layer
 
+## 2.15.1
+
+### Patch Changes
+
+- Updated dependencies [1a947ef]
+  - @platforma-sdk/workflow-tengo@7.7.0
+
 ## 2.15.0
 
 ### Minor Changes
