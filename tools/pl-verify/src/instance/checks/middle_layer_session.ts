@@ -19,6 +19,8 @@ export async function withMiddleLayer<T>(
   try {
     ml = await MiddleLayer.init(client, workdir, {
       localSecret: MiddleLayer.generateLocalSecret(),
+      // The default logger writes to stdout, which holds the result of verify only.
+      logger: ctx.options.logger,
       openFileDialogCallback: () => {
         throw new Error("verify opens no file dialog");
       },

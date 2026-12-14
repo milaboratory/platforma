@@ -153,9 +153,9 @@ function instanceCommand(): Command {
 
       const json = buildVerifyResultJson(results);
       if (opts.json) {
-        console.log(JSON.stringify(json, null, 2));
+        process.stdout.write(JSON.stringify(json, null, 2) + "\n");
       } else {
-        console.log(formatVerifyReport(results, opts.verbose ?? false));
+        process.stdout.write(formatVerifyReport(results, opts.verbose ?? false) + "\n");
       }
       process.exitCode = json.ok ? 0 : 1;
     });
@@ -171,5 +171,9 @@ export function buildProgram(): Command {
 
 /** run parses the arguments and runs pl-verify. */
 export async function run(argv: string[] = process.argv): Promise<void> {
+  // The clients write some of their log to the console. stdout holds the result of verify only.
+  console.log = console.error;
+  console.info = console.error;
+  console.debug = console.error;
   await buildProgram().parseAsync(argv);
 }
