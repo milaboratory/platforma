@@ -19,12 +19,8 @@ export const grpcResolutionCheck: InstanceCheck = {
   async run(ctx) {
     if (process.platform !== "win32") return skipped("runs on Windows only");
 
-    const url = new URL(
-      ctx.options.url.includes("://") ? ctx.options.url : `https://${ctx.options.url}`,
-    );
-    const host = url.hostname.replace(/^\[|\]$/g, "");
+    const { host, port } = ctx.backend;
     if (isIP(host) !== 0) return passed(`the address is the IP address ${host}`);
-    const port = Number(url.port || (url.protocol === "http:" ? 80 : 443));
 
     let addresses: { address: string; family: number }[];
     try {

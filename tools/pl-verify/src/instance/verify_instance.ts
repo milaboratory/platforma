@@ -105,7 +105,12 @@ export function pendingInstanceChecks(): Map<CheckId, PendingCheckReason> {
  * a check that throws fails.
  */
 export async function verifyInstance(options: VerifyInstanceOptions): Promise<CheckResult[]> {
-  const ctx = new VerifyContext(options);
+  let ctx: VerifyContext;
+  try {
+    ctx = new VerifyContext(options);
+  } catch (e: unknown) {
+    return unusableAddressResults(errorText(e));
+  }
   const implemented = implementedInstanceChecks();
   const pending = pendingInstanceChecks();
   const runStarted = Date.now();
@@ -162,6 +167,20 @@ export async function verifyInstance(options: VerifyInstanceOptions): Promise<Ch
     await ctx.close();
   }
   return results;
+}
+
+/**
+ * unusableAddressResults is the result of a run on an address the client cannot use: INS-USR-02 fails
+ * and names why, and every other check is skipped.
+ */
+function unusableAddressResults(reason: string): CheckResult[] {
+  return instanceCheckCatalog().map((check) => ({
+    ...(check.id === "INS-USR-02"
+      ? failed(`the client cannot use the address: ${reason}`, "give the address as https://host[:port]")
+      : skipped("the client cannot use the address (INS-USR-02)")),
+    check,
+    elapsedMs: 0,
+  }));
 }
 
 /** skipReasonForCheck returns why a check does not run in this run, or undefined when it runs. */

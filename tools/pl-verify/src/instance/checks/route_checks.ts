@@ -31,14 +31,12 @@ export const certificateChainCheck: InstanceCheck = {
   needs: "backend",
   retryOnFail: true,
   async run(ctx, signal) {
-    const url = backendUrl(ctx);
-    if (url.protocol !== "https:") return skipped("the address is not https (see INS-USR-02)");
+    const { host, port, tls } = ctx.backend;
+    if (!tls) return skipped("the client connects without TLS (see INS-USR-02)");
 
     const wire = await wireOf(ctx);
-    const host = url.hostname.replace(/^\[|\]$/g, "");
-    const port = Number(url.port || 443);
     const route = backendRoute(ctx.plConfig, wire, host);
-    const on = `${url.host} (${describeRoute(route)})`;
+    const on = `${ctx.plConfig.hostAndPort} (${describeRoute(route)})`;
 
     let socket: TLSSocket;
     try {
@@ -85,9 +83,8 @@ export const sameRouteCheck: InstanceCheck = {
   needs: "backend",
   retryOnFail: false,
   async run(ctx) {
-    const url = backendUrl(ctx);
     const wire = await wireOf(ctx);
-    const backend = backendRoute(ctx.plConfig, wire, url.hostname.replace(/^\[|\]$/g, ""));
+    const backend = backendRoute(ctx.plConfig, wire, ctx.backend.host);
     const http = httpRoute(ctx.plConfig);
     if (!sameRoute(backend, http)) {
       return failed(
@@ -99,14 +96,8 @@ export const sameRouteCheck: InstanceCheck = {
   },
 };
 
-/** backendUrl is the address of the backend, as INS-USR-02 reads it. */
-function backendUrl(ctx: VerifyContext): URL {
-  const raw = ctx.options.url.includes("://") ? ctx.options.url : `https://${ctx.options.url}`;
-  return new URL(raw);
-}
-
 /** wireOf is the wire protocol the client found for this backend. */
-async function wireOf(ctx: VerifyContext): Promise<"grpc" | "rest"> {
+export async function wireOf(ctx: VerifyContext): Promise<"grpc" | "rest"> {
   const unauth = await ctx.unauthenticated();
   return unauth.ll.wireProtocol === "rest" ? "rest" : "grpc";
 }

@@ -29,6 +29,14 @@ describe("instanceCheckCatalog", () => {
 });
 
 describe("verifyInstance", () => {
+  it("an-address-with-a-path-fails-the-address-check-and-runs-nothing", async () => {
+    const results = await verifyInstance({ url: "https://example.com/pl", logger: console });
+    const address = results.find((r) => r.check.id === "INS-USR-02");
+    expect(address?.status).toBe("fail");
+    expect(address?.message).toContain("Unexpected URL path");
+    expect(results.filter((r) => r.status !== "skip")).toHaveLength(1);
+  });
+
   it("a-cancelled-run-runs-no-check", async () => {
     const results = await verifyInstance({
       url: "http://127.0.0.1:1",

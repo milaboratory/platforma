@@ -53,10 +53,15 @@ export const addressCheck: InstanceCheck = {
   needs: "nothing",
   retryOnFail: false,
   async run(ctx) {
-    const raw = ctx.options.url.includes("://") ? ctx.options.url : `https://${ctx.options.url}`;
+    if (!ctx.options.url.includes("://")) {
+      return failed(
+        `the address ${ctx.options.url} has no scheme, so the client connects without TLS`,
+        "give the address of the backend with https://",
+      );
+    }
     let url: URL;
     try {
-      url = new URL(raw);
+      url = new URL(ctx.options.url);
     } catch (e: unknown) {
       return failed(`the address ${ctx.options.url} is not an address: ${errorText(e)}`);
     }

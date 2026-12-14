@@ -67,6 +67,19 @@ export class VerifyContext {
     this.plConfig.alternativeRoot = this.alternativeRoot;
   }
 
+  /**
+   * backend is where the client connects, from the client config: the host without brackets, the port,
+   * and whether it uses TLS. An address with no scheme connects without TLS.
+   */
+  get backend(): { host: string; port: number; tls: boolean } {
+    const url = new URL(`tcp://${this.plConfig.hostAndPort}`);
+    return {
+      host: url.hostname.replace(/^\[|\]$/g, ""),
+      port: Number(url.port),
+      tls: this.plConfig.ssl,
+    };
+  }
+
   get logger(): MiLogger {
     return this.options.logger;
   }
