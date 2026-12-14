@@ -56,7 +56,17 @@ export async function workflowQueues(ctx: VerifyContext): Promise<string[]> {
  * step fails. */
 interface WorkflowStep {
   name: string;
-  run(client: PlClient, signal: AbortSignal, logger: MiLogger): Promise<string | undefined>;
+  /** run returns a note on how the step ran, or why the backend does not run it (skipped). */
+  run(
+    client: PlClient,
+    signal: AbortSignal,
+    logger: MiLogger,
+  ): Promise<string | undefined | StepSkipped>;
+}
+
+/** StepSkipped tells that the backend is set not to run the step, and why. */
+interface StepSkipped {
+  skipped: string;
 }
 
 /**
@@ -64,7 +74,7 @@ interface WorkflowStep {
  * heavy queue only at install), one job that may run only as a software package and one that may
  * run only as an image, an asset import, a wasm call, a file written and read back, and a live job
  * log. The steps run at once; the check names each step that fails. A backend without docker runs no
- * image: that is a note, not a failure (D20).
+ * image, and a runner set to images only runs no package: that is a note, not a failure (D20).
  */
 export const verificationWorkflowCheck: InstanceCheck = {
   id: "INS-CMP-02",
@@ -96,11 +106,19 @@ export const verificationWorkflowCheck: InstanceCheck = {
       );
     }
 
-    const notes = results.flatMap((result) =>
-      result.status === "fulfilled" && result.value !== undefined ? [result.value] : [],
-    );
+    const ran: string[] = [];
+    const notes: string[] = [];
+    results.forEach((result, i) => {
+      const value = result.status === "fulfilled" ? result.value : undefined;
+      if (typeof value === "object") {
+        notes.push(value.skipped);
+        return;
+      }
+      ran.push(steps[i].name);
+      if (value !== undefined) notes.push(value);
+    });
     return passed(
-      `the verification workflow ran: jobs on ${queues.join(", ")}, a job as a package, a job as an image, an asset, a wasm call, a file and a live log` +
+      `the verification workflow ran: ${ran.join(", ")}` +
         (notes.length > 0 ? ` (${[...new Set(notes)].join("; ")})` : ""),
     );
   },
@@ -114,6 +132,12 @@ type JobRunAs = "any" | "package" | "image";
 
 /** noDockerError starts the error of an image job on a backend without docker (job.tpl.tengo). */
 const noDockerError = "verify: the backend runs no images";
+
+/**
+ * onlyImagesError is the error of the local runner for a package job when it runs only images
+ * (--runner-enable-docker).
+ */
+const onlyImagesError = "attempt to run binary command: docker required";
 
 /** queueJobStep runs one job on one queue. Its note tells how the job ran. */
 function queueJobStep(queue: string, runAs: JobRunAs): WorkflowStep {
@@ -142,7 +166,19 @@ function queueJobStep(queue: string, runAs: JobRunAs): WorkflowStep {
             greetingData = await awaitTemplateOutput(client, outputs.greeting, signal);
           } catch (e: unknown) {
             if (e instanceof TemplateOutputError && e.backendError.includes(noDockerError)) {
-              return "the backend runs no images (no docker), so no job ran as an image";
+              return {
+                skipped: "the backend runs no images (no docker), so no job ran as an image",
+              };
+            }
+            if (
+              runAs === "package" &&
+              e instanceof TemplateOutputError &&
+              e.backendError.includes(onlyImagesError)
+            ) {
+              return {
+                skipped:
+                  "the runner runs only images (--runner-enable-docker), so no job ran as a package",
+              };
             }
             throw e;
           }
