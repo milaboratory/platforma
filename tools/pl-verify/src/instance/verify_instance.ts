@@ -1,3 +1,4 @@
+import { certificateChainCheck, sameRouteCheck } from "./checks/route_checks";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { CheckDefinition, CheckId } from "./check_catalog";
 import { instanceCheckCatalog } from "./check_catalog";
@@ -66,6 +67,8 @@ export function implementedInstanceChecks(): Map<CheckId, InstanceCheck> {
     addressCheck,
     callTimeLimitsCheck,
     sameInstanceCheck,
+    certificateChainCheck,
+    sameRouteCheck,
     externalServicesCheck,
     leavesNothingBehindCheck,
     uncleanStopsCheck,
@@ -88,8 +91,6 @@ export function implementedInstanceChecks(): Map<CheckId, InstanceCheck> {
 /** pendingInstanceChecks returns why each check without an implementation is not built yet. */
 export function pendingInstanceChecks(): Map<CheckId, PendingCheckReason> {
   return new Map<CheckId, PendingCheckReason>([
-    ["INS-USR-03", pendingReasonNotBuilt],
-    ["INS-USR-04", pendingReasonNotBuilt],
     ["INS-USR-05", pendingReasonNotBuilt],
     ["INS-USR-06", pendingReasonNotBuilt],
     ["INS-USR-08", pendingReasonNotBuilt],
