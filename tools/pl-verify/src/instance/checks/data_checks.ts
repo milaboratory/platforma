@@ -16,13 +16,22 @@ export const projectLifecycleCheck: InstanceCheck = {
   needs: "session",
   retryOnFail: true,
   async run(ctx, signal) {
+    const client = await ctx.newClient("projects");
     const workdir = await fs.mkdtemp(path.join(os.tmpdir(), "pl-verify-ml-"));
-    const ml = await MiddleLayer.init(await ctx.newClient("projects"), workdir, {
-      localSecret: MiddleLayer.generateLocalSecret(),
-      openFileDialogCallback: () => {
-        throw new Error("verify opens no file dialog");
-      },
-    });
+    let ml: MiddleLayer;
+    try {
+      ml = await MiddleLayer.init(client, workdir, {
+        localSecret: MiddleLayer.generateLocalSecret(),
+        openFileDialogCallback: () => {
+          throw new Error("verify opens no file dialog");
+        },
+      });
+    } catch (e: unknown) {
+      // The middle layer closes the client it is given, but only once it is made.
+      await client.close();
+      await fs.rm(workdir, { recursive: true, force: true });
+      throw e;
+    }
     try {
       const holder = asProjectHolder("pl-verify");
       const label = `verify ${randomUUID()}`;
