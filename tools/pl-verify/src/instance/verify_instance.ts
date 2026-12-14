@@ -1,3 +1,4 @@
+import { ssoCallbackCheck } from "./checks/sso_checks";
 import { certificateChainCheck, sameRouteCheck } from "./checks/route_checks";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { CheckDefinition, CheckId } from "./check_catalog";
@@ -69,6 +70,7 @@ export function implementedInstanceChecks(): Map<CheckId, InstanceCheck> {
     sameInstanceCheck,
     certificateChainCheck,
     sameRouteCheck,
+    ssoCallbackCheck,
     externalServicesCheck,
     leavesNothingBehindCheck,
     uncleanStopsCheck,
@@ -93,7 +95,6 @@ export function pendingInstanceChecks(): Map<CheckId, PendingCheckReason> {
   return new Map<CheckId, PendingCheckReason>([
     ["INS-USR-05", pendingReasonNotBuilt],
     ["INS-USR-06", pendingReasonNotBuilt],
-    ["INS-USR-08", pendingReasonNotBuilt],
     ["INS-USR-11", pendingReasonDesktopApp],
   ]);
 }
