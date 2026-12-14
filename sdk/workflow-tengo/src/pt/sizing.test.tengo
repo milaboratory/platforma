@@ -15,12 +15,20 @@ _evalAt := func(formula, inputBytes) {
 
 // inputBytes stays an integer throughout: the evaluator asserts integer operands, and
 // a float would silently change the arithmetic it is being checked against.
+// The tests below the ram attempts section size a step that cannot retry after an OOM: the
+// 4 GiB / 10 / 4 GiB defaults.
+_noRetry := func(opts) {
+	o := copy(opts)
+	o.canRetry = false
+	return sizing.ramFormula(o)
+}
+
 _ram := func(inputBytes, opts) {
-	return _evalAt(sizing.ramFormula(opts), inputBytes)
+	return _evalAt(_noRetry(opts), inputBytes)
 }
 
 _fallback := func(opts) {
-	return f.fallbackOf(sizing.ramFormula(opts))
+	return f.fallbackOf(_noRetry(opts))
 }
 
 _cpu := func(inputBytes) {
@@ -90,7 +98,7 @@ TestZeroSlopeIsFlat := func() {
 
 TestCustomIntercept := func() {
 	test.isEqual(88 * GiB, _ram(8 * GiB, { intercept: 8 * GiB }))  //  8 + 10*8
-	test.isEqual(84 * GiB, _ram(8 * GiB, { intercept: 4 * GiB }))  //  the minimum intercept
+	test.isEqual(82 * GiB, _ram(8 * GiB, { intercept: 2 * GiB }))  //  the minimum intercept
 }
 
 TestFloorStillAppliesWithCustomParams := func() {
@@ -118,7 +126,7 @@ TestFallbackIsAtLeastTheIntercept := func() {
 }
 
 // ll.assert rejects a non-integer or non-positive floor, a non-integer slope, a slope
-// below 0, and an intercept below 4 GiB. ll.assert stops the template, and is_error cannot
+// below 0, and an intercept below 2 GiB. ll.assert stops the template, and is_error cannot
 // catch that. Thus no test checks it.
 
 // ---- cpu ------------------------------------------------------------------
@@ -234,11 +242,14 @@ TestPolarsThreadsGranted := func() {
 // ---- an explicit mem() is not this module's business ----------------------
 
 TestConstantsMatchTheDocumentedFormula := func() {
-	test.isEqual(4, sizing.RAM_INTERCEPT_GIB)
-	test.isEqual(4, sizing.RAM_INTERCEPT_MIN_GIB)
-	test.isEqual(10, sizing.RAM_SLOPE)
+	test.isEqual(2, sizing.RAM_INTERCEPT_GIB)
+	test.isEqual(2, sizing.RAM_INTERCEPT_MIN_GIB)
+	test.isEqual(7, sizing.RAM_SLOPE)
+	test.isEqual(10, sizing.RAM_SLOPE_NO_RETRY)
 	test.isEqual(0, sizing.RAM_SLOPE_MIN)
-	test.isEqual(4, sizing.RAM_FLOOR_GIB)
+	test.isEqual(2, sizing.RAM_FLOOR_GIB)
+	test.isEqual(4, sizing.RAM_INTERCEPT_NO_RETRY_GIB)
+	test.isEqual(4, sizing.RAM_FLOOR_NO_RETRY_GIB)
 	test.isEqual(2, sizing.CPU_MIN)
 	test.isEqual(8, sizing.CPU_MAX)
 }
@@ -293,4 +304,48 @@ TestCountFrameStepsCountsEachKind := func() {
 	]
 	// import_parquet_frame counts as one read and one write.
 	test.isEqual({ readFrames: 3, writeFrames: 2 }, sizing.countFrameSteps(steps))
+}
+
+// ---- ram with OOM retry: lower intercept, floor and slope ----------------------
+
+// A step that retries after an OOM starts at 2 GiB + 7 x input, floor 2 GiB. The retries
+// (exec.builder().oomRetry()) ask 2x and 4x of it.
+TestRetryLowersTheDefaults := func() {
+	ram := sizing.ramFormula({ canRetry: true })
+	test.isEqual([2 * GiB, 9 * GiB, 58 * GiB],
+		[_evalAt(ram, 0), _evalAt(ram, 1 * GiB), _evalAt(ram, 8 * GiB)])
+	test.isEqual(2 * GiB, f.fallbackOf(ram))
+}
+
+// Without retry the defaults stay as they were: 4 GiB + 10 x input, floor 4 GiB.
+TestNoRetryKeepsTheDefaults := func() {
+	ram := sizing.ramFormula({ canRetry: false })
+	test.isEqual([4 * GiB, 14 * GiB, 84 * GiB],
+		[_evalAt(ram, 0), _evalAt(ram, 1 * GiB), _evalAt(ram, 8 * GiB)])
+	test.isEqual(4 * GiB, f.fallbackOf(ram))
+}
+
+// A caller that does not pass canRetry gets the no-retry defaults, as before canRetry existed.
+TestCanRetryDefaultsToFalse := func() {
+	ram := sizing.ramFormula({})
+	test.isEqual([4 * GiB, 14 * GiB], [_evalAt(ram, 0), _evalAt(ram, 1 * GiB)])
+	test.isEqual(4 * GiB, f.fallbackOf(ram))
+}
+
+// Values the block gives are used as they are, with retry or without.
+TestGivenFloorSlopeInterceptAreKept := func() {
+	for canRetry in [true, false] {
+		ram := sizing.ramFormula({ floor: 8 * GiB, slope: 6, intercept: 5 * GiB, canRetry: canRetry })
+		test.isEqual(11 * GiB, _evalAt(ram, 1 * GiB))   // 5 + 6*1
+		test.isEqual(8 * GiB, _evalAt(ram, 0))
+		test.isEqual(8 * GiB, f.fallbackOf(ram))
+	}
+}
+
+// A block that sets only the floor gets the default intercept of its retry mode.
+TestUnsetValuesFollowTheRetryMode := func() {
+	test.isEqual(3 * GiB, _evalAt(sizing.ramFormula({ floor: 3 * GiB, canRetry: true }), 0))
+	test.isEqual(4 * GiB, _evalAt(sizing.ramFormula({ floor: 3 * GiB, canRetry: false }), 0))
+	test.isEqual(9 * GiB, _evalAt(sizing.ramFormula({ floor: 3 * GiB, canRetry: true }), 1 * GiB))
+	test.isEqual(14 * GiB, _evalAt(sizing.ramFormula({ floor: 3 * GiB, canRetry: false }), 1 * GiB))
 }

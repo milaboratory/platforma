@@ -1040,9 +1040,17 @@ workflow := func() {
 		 *
 		 *     max(intercept + slope × size, floor)
 		 *
-		 * The defaults are intercept 4 GiB, slope 10 and floor 4 GiB. The request has no
-		 * upper limit. `.memIntercept()`, `.memSlope()` and `.memFloor()` change the
-		 * defaults. An explicit value replaces the formula and ignores those setters.
+		 * An auto-sized step that runs out of memory retries, up to 2 times, each time with
+		 * twice the RAM of the attempt before it. The defaults depend on the retry:
+		 *
+		 *     with retry:     intercept 2 GiB, slope 7,  floor 2 GiB
+		 *     without retry:  intercept 4 GiB, slope 10, floor 4 GiB
+		 *
+		 * A step runs without retry where the backend or the queue does not support it, and
+		 * when `.mem()` is set.
+		 *
+		 * The request has no upper limit. `.memIntercept()`, `.memSlope()` and `.memFloor()`
+		 * change the defaults. An explicit value replaces the formula and ignores those setters.
 		 *
 		 * @return builder
 		 */
@@ -1070,7 +1078,8 @@ workflow := func() {
 		},
 
 		/**
-		 * Sets the floor of the auto-sized RAM request (see `.mem()`). Default 4 GiB.
+		 * Sets the floor of the auto-sized RAM request (see `.mem()`). Default: 2 GiB with retry,
+		 * 4 GiB without retry.
 		 * Above the floor, the request still follows input volume.
 		 *
 		 * Use this, not `.mem()`, for "at least this much". `.mem()` ignores input volume.
@@ -1090,9 +1099,9 @@ workflow := func() {
 
 		/**
 		 * Sets the slope of the auto-sized RAM request (see `.mem()`), in GiB of RAM per
-		 * GiB of input. Default 10. The slope must be an integer of at least 0. Slope 0
-		 * gives a flat request of max(intercept, floor), for small inputs. If a caller
-		 * also sets `.mem()`, `.mem()` wins.
+		 * GiB of input. Default: 7 with retry, 10 without retry. The slope must be an integer
+		 * of at least 0. Slope 0 gives a flat request of max(intercept, floor), for small
+		 * inputs. If a caller also sets `.mem()`, `.mem()` wins.
 		 *
 		 * @param slope: int - at least 0, e.g. `6`
 		 * @return builder
@@ -1104,10 +1113,11 @@ workflow := func() {
 		},
 
 		/**
-		 * Sets the intercept of the auto-sized RAM request (see `.mem()`). Default and
-		 * minimum 4 GiB. If a caller also sets `.mem()`, `.mem()` wins.
+		 * Sets the intercept of the auto-sized RAM request (see `.mem()`). Default: 2 GiB with
+		 * retry, 4 GiB without retry. The minimum of a given value is 2 GiB. If a caller also
+		 * sets `.mem()`, `.mem()` wins.
 		 *
-		 * @param amount: int - bytes, at least 4 GiB, e.g. `8 * units.GiB`
+		 * @param amount: int - bytes, at least 2 GiB, e.g. `8 * units.GiB`
 		 * @return builder
 		 */
 		memIntercept: func(amount) {
