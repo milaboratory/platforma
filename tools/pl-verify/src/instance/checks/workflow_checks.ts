@@ -110,10 +110,15 @@ function queueJobStep(queue: string): WorkflowStep {
       const name = `verify-${randomUUID()}`;
       return await withTemplateOutputs(
         client,
-        renderWorkflowTemplate(client, "job", (tx) => ({
-          name: tx.createValue(Pl.JsonObject, JSON.stringify(name)),
-          queue: tx.createValue(Pl.JsonObject, JSON.stringify(queue)),
-        }), ["greeting", "inContainer"]),
+        renderWorkflowTemplate(
+          client,
+          "job",
+          (tx) => ({
+            name: tx.createValue(Pl.JsonObject, JSON.stringify(name)),
+            queue: tx.createValue(Pl.JsonObject, JSON.stringify(queue)),
+          }),
+          ["greeting", "inContainer"],
+        ),
         async (outputs) => {
           const greeting = outputText(await awaitTemplateOutput(client, outputs.greeting, signal));
           if (greeting !== `Hello, ${name}!\n`) {
@@ -137,14 +142,19 @@ const fileStep: WorkflowStep = {
   async run(client, signal) {
     const text = `verify ${randomUUID()}\n`;
     return await withTemplateOutputs(
+      client,
+      renderWorkflowTemplate(
         client,
-        renderWorkflowTemplate(client, "file", (tx) => ({ text: tx.createValue(Pl.JsonObject, JSON.stringify(text)) }), ["copy"]),
-        async (outputs) => {
+        "file",
+        (tx) => ({ text: tx.createValue(Pl.JsonObject, JSON.stringify(text)) }),
+        ["copy"],
+      ),
+      async (outputs) => {
         const copy = outputText(await awaitTemplateOutput(client, outputs.copy, signal));
         if (copy !== text) throw new Error(`the copy holds ${JSON.stringify(copy)}`);
         return undefined;
       },
-      );
+    );
   },
 };
 
@@ -153,16 +163,16 @@ const assetStep: WorkflowStep = {
   name: "asset import",
   async run(client, signal) {
     return await withTemplateOutputs(
-        client,
-        renderWorkflowTemplate(client, "asset", () => ({}), ["content"]),
-        async (outputs) => {
+      client,
+      renderWorkflowTemplate(client, "asset", () => ({}), ["content"]),
+      async (outputs) => {
         const content = outputText(await awaitTemplateOutput(client, outputs.content, signal));
         if (content !== smallAssetFileContent) {
           throw new Error(`the asset file holds ${JSON.stringify(content)}`);
         }
         return undefined;
       },
-      );
+    );
   },
 };
 
@@ -171,13 +181,13 @@ const wasmStep: WorkflowStep = {
   name: "wasm call",
   async run(client, signal) {
     return await withTemplateOutputs(
-        client,
-        renderWorkflowTemplate(client, "wasm", () => ({}), ["result"]),
-        async (outputs) => {
+      client,
+      renderWorkflowTemplate(client, "wasm", () => ({}), ["result"]),
+      async (outputs) => {
         await awaitTemplateOutput(client, outputs.result, signal);
         return undefined;
       },
-      );
+    );
   },
 };
 
@@ -190,9 +200,14 @@ const liveLogStep: WorkflowStep = {
   async run(client, signal, logger) {
     const lines = Array.from({ length: logLineCount }, (_, i) => `verify line ${i + 1}`);
     return await withTemplateOutputs(
+      client,
+      renderWorkflowTemplate(
         client,
-        renderWorkflowTemplate(client, "log", (tx) => ({ text: tx.createValue(Pl.JsonObject, JSON.stringify(lines.join("\n") + "\n")) }), ["log", "output"]),
-        async (outputs) => {
+        "log",
+        (tx) => ({ text: tx.createValue(Pl.JsonObject, JSON.stringify(lines.join("\n") + "\n")) }),
+        ["log", "output"],
+      ),
+      async (outputs) => {
         let ended = false;
         const output = awaitTemplateOutput(client, outputs.output, signal).finally(() => {
           ended = true;
@@ -219,7 +234,7 @@ const liveLogStep: WorkflowStep = {
         if (!seenLive) throw new Error("the log showed no line while the job ran");
         return undefined;
       },
-      );
+    );
   },
 };
 
@@ -315,7 +330,6 @@ export const failingCommandCheck: InstanceCheck = {
   },
 };
 
-
 /** jobCount is the running and queued jobs of the instance statistics; undefined when not reported. */
 async function jobCount(ctx: VerifyContext): Promise<number | undefined> {
   const jobs = (await ctx.stats()).jobs;
@@ -352,4 +366,3 @@ async function liveStreamOf(
     return { id: stream.id, type: stream.type };
   });
 }
-

@@ -155,7 +155,8 @@ export async function verifyInstance(options: VerifyInstanceOptions): Promise<Ch
       results.push(result);
       options.onCheckDone?.(result);
 
-      if (definition.id === "INS-BE-01") backendOk = result.status === "pass" || result.status === "warn";
+      if (definition.id === "INS-BE-01")
+        backendOk = result.status === "pass" || result.status === "warn";
       if (definition.id === "INS-AUTH-01") sessionOk = result.status === "pass";
     }
   } finally {
@@ -176,7 +177,10 @@ export async function verifyInstance(options: VerifyInstanceOptions): Promise<Ch
 function unusableAddressResults(reason: string): CheckResult[] {
   return instanceCheckCatalog().map((check) => ({
     ...(check.id === "INS-USR-02"
-      ? failed(`the client cannot use the address: ${reason}`, "give the address as https://host[:port]")
+      ? failed(
+          `the client cannot use the address: ${reason}`,
+          "give the address as https://host[:port]",
+        )
       : skipped("the client cannot use the address (INS-USR-02)")),
     check,
     elapsedMs: 0,

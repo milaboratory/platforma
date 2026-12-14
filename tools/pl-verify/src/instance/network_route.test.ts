@@ -50,7 +50,9 @@ describe("backendRoute", () => {
   });
   it("an-empty-https-proxy-falls-back-to-http-proxy-as-in-grpc-js", () => {
     const env = { https_proxy: "", http_proxy: "http://proxy:3128" };
-    expect(backendRoute(conf(), "grpc", "pl.example.com", env)).toEqual({ proxy: "http://proxy:3128" });
+    expect(backendRoute(conf(), "grpc", "pl.example.com", env)).toEqual({
+      proxy: "http://proxy:3128",
+    });
   });
 
   it("a-slash-0-block-matches-only-its-own-address-as-in-grpc-js", () => {

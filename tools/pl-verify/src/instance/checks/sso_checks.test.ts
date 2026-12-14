@@ -32,12 +32,22 @@ describe("requestFollowingRedirects", () => {
   });
 
   it("follows-the-provider-to-its-login-page", async () => {
-    const got = await requestFollowingRedirects(new URL(`${base}/authorize`), callback, dispatcher, signal);
+    const got = await requestFollowingRedirects(
+      new URL(`${base}/authorize`),
+      callback,
+      dispatcher,
+      signal,
+    );
     expect(got).toEqual({ statusCode: 200 });
   });
 
   it("reports-the-error-of-a-redirect-to-the-callback", async () => {
-    const got = await requestFollowingRedirects(new URL(`${base}/refuse`), callback, dispatcher, signal);
+    const got = await requestFollowingRedirects(
+      new URL(`${base}/refuse`),
+      callback,
+      dispatcher,
+      signal,
+    );
     expect(got.callbackError).toBe("invalid_scope");
   });
 });

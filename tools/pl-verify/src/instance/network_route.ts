@@ -89,7 +89,11 @@ function hostMatchesNoProxy(host: string, noProxy: string | undefined): boolean 
     const parts = entry.split("/");
     const length = Number.parseInt(parts[1] ?? "", 10);
     const isCidr =
-      parts.length === 2 && isIPv4(parts[0]) && !Number.isNaN(length) && length >= 0 && length <= 32;
+      parts.length === 2 &&
+      isIPv4(parts[0]) &&
+      !Number.isNaN(length) &&
+      length >= 0 &&
+      length <= 32;
     if (isCidr && isIPv4(host)) {
       const mask = -1 << (32 - length);
       if ((ipv4ToInt(host) & mask) === (ipv4ToInt(parts[0]) & mask)) return true;

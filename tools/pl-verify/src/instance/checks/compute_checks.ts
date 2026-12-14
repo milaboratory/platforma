@@ -37,7 +37,9 @@ export const parallelJobsCheck: InstanceCheck = {
               ["greeting"],
             ),
             async (outputs) => {
-              const greeting = outputText(await awaitTemplateOutput(client, outputs.greeting, signal));
+              const greeting = outputText(
+                await awaitTemplateOutput(client, outputs.greeting, signal),
+              );
               if (greeting !== `Hello, ${name}!\n`) {
                 throw new Error(`job for ${name} printed ${JSON.stringify(greeting)}`);
               }

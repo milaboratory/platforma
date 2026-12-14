@@ -140,13 +140,13 @@ export async function awaitTemplateOutput(
     client,
     async (tx) => {
       signal.throwIfAborted();
-    const outputField = await tx.tx.getField(fieldId);
-    if (isNotNullSignedResourceId(outputField.error)) {
-      const errorResource = await tx.tx.getResourceData(outputField.error, true);
-      throw new TemplateOutputError(fieldId.fieldName, errorResource.data?.toString() ?? "");
-    }
-    if (isNullSignedResourceId(outputField.value)) throw new ContinuePolling();
-    return await tx.tx.getResourceData(outputField.value, true);
+      const outputField = await tx.tx.getField(fieldId);
+      if (isNotNullSignedResourceId(outputField.error)) {
+        const errorResource = await tx.tx.getResourceData(outputField.error, true);
+        throw new TemplateOutputError(fieldId.fieldName, errorResource.data?.toString() ?? "");
+      }
+      if (isNullSignedResourceId(outputField.value)) throw new ContinuePolling();
+      return await tx.tx.getResourceData(outputField.value, true);
     },
     templateOutputPolling,
   );
