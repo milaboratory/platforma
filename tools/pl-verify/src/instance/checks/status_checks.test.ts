@@ -32,6 +32,7 @@ function testContext(
     options: { url: "http://test", logger: console, before },
     coldStartWaitMs: 60_000,
     readings: () => Promise.resolve(readings),
+    stats: () => Promise.resolve(readings),
   } as unknown as VerifyContext;
 }
 

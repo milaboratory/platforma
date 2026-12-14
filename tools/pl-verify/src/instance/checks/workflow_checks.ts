@@ -5,7 +5,6 @@ import type { MiLogger } from "@milaboratories/ts-helpers";
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { InstanceCheck } from "../instance_check";
-import { readStatsReadings } from "../instance_readings";
 import type { VerifyContext } from "../verify_context";
 import { errorText, failed, passed } from "../check_result";
 import {
@@ -236,7 +235,7 @@ export const cancelledJobCheck: InstanceCheck = {
   retryOnFail: true,
   async run(ctx, signal) {
     const client = await ctx.client();
-    const baseline = await jobCount(client);
+    const baseline = await jobCount(ctx);
     if (baseline === undefined) {
       return failed(
         "the backend writes no job counts into its instance statistics",
@@ -255,7 +254,7 @@ export const cancelledJobCheck: InstanceCheck = {
     );
     let released = false;
     try {
-      const started = await waitForJobCount(client, (count) => count > baseline, signal);
+      const started = await waitForJobCount(ctx, (count) => count > baseline, signal);
       if (started === undefined) {
         return failed(
           `the backend did not count the job within ${statsWaitMs / 60_000} minutes`,
@@ -266,7 +265,7 @@ export const cancelledJobCheck: InstanceCheck = {
       await releaseTemplateOutputs(client, rendered);
       released = true;
 
-      const after = await waitForJobCount(client, (count) => count <= baseline, signal);
+      const after = await waitForJobCount(ctx, (count) => count <= baseline, signal);
       if (after === undefined) {
         return failed(
           `the cancelled job still counts as running or queued after ${statsWaitMs / 60_000} minutes`,
@@ -317,20 +316,20 @@ export const failingCommandCheck: InstanceCheck = {
 
 
 /** jobCount is the running and queued jobs of the instance statistics; undefined when not reported. */
-async function jobCount(client: PlClient): Promise<number | undefined> {
-  const jobs = (await readStatsReadings(client)).jobs;
+async function jobCount(ctx: VerifyContext): Promise<number | undefined> {
+  const jobs = (await ctx.stats()).jobs;
   return jobs === undefined ? undefined : jobs.running + jobs.queued;
 }
 
 /** waitForJobCount reads the job count until done accepts it; undefined after statsWaitMs. */
 async function waitForJobCount(
-  client: PlClient,
+  ctx: VerifyContext,
   done: (count: number) => boolean,
   signal: AbortSignal,
 ): Promise<number | undefined> {
   const deadline = Date.now() + statsWaitMs;
   while (Date.now() < deadline) {
-    const count = await jobCount(client);
+    const count = await jobCount(ctx);
     if (count !== undefined && done(count)) return count;
     await sleep(statsPollMs, undefined, { signal });
   }

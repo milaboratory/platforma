@@ -392,12 +392,11 @@ export const jobWaitCheck: InstanceCheck = {
   needs: "session",
   retryOnFail: false,
   async run(ctx) {
-    const readings = await ctx.readings();
-    const jobs = readings.jobs;
+    const jobs = (await ctx.stats()).jobs;
     if (jobs === undefined) return skipped("this backend does not report its jobs");
 
     if (jobs.queued === 0) return passed(`no job waits (${jobs.running} running)`);
-    if (jobs.oldestQueuedSinceMs === undefined || jobs.oldestQueuedSinceMs === 0) {
+    if (jobs.oldestQueuedSinceMs === undefined) {
       return passed(`${jobs.queued} jobs wait; the backend does not report since when`);
     }
     const waitMs = Date.now() - jobs.oldestQueuedSinceMs;

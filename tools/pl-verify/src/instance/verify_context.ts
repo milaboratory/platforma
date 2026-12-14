@@ -7,7 +7,7 @@ import { HmacSha256Signer } from "@milaboratories/ts-helpers";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { InstanceSnapshot } from "./instance_snapshot";
 import type { InstanceReadings } from "./instance_readings";
-import { readInstanceReadings } from "./instance_readings";
+import { readInstanceReadings, readStatsReadings } from "./instance_readings";
 
 /** defaultColdStartWaitMs is the wait of one cold start before the one retry (D4). */
 export const defaultColdStartWaitMs = 60_000;
@@ -132,6 +132,11 @@ export class VerifyContext {
       }
     }
     return this.cachedReadings;
+  }
+
+  /** stats returns the instance statistics, read fresh at each call: the runner writes them every 10 s. */
+  async stats(): Promise<InstanceReadings> {
+    return await readStatsReadings(await this.client());
   }
 
   /** client returns the signed-in client; its root is the alternative root of this run. */
