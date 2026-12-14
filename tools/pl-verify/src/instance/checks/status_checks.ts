@@ -301,8 +301,8 @@ export const runnerSettingsCheck: InstanceCheck = {
     if (runner === undefined) return skipped("this backend does not report its runner settings");
 
     const problems: string[] = [];
-    if (runner.clusterCheckError !== undefined && runner.clusterCheckError !== "") {
-      problems.push(`the runner cannot check its cluster: ${runner.clusterCheckError}`);
+    if (runner.clusterCheckFailed === true) {
+      problems.push("the runner cannot check its cluster access; the runner log has the error");
     }
     for (const source of runner.clusterSources ?? []) {
       const name = `${source.resource}.${source.group === "" ? "core" : source.group}/${source.version}`;

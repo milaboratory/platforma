@@ -92,7 +92,7 @@ export interface StatsRunner {
   extendedSelfCheckPassed: boolean;
   queues: StatsRunnerQueue[];
   clusterSources?: StatsClusterSource[];
-  clusterCheckError?: string;
+  clusterCheckFailed?: boolean;
 }
 
 /**
