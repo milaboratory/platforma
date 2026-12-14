@@ -1,10 +1,17 @@
 import { UnauthenticatedPlClient } from "@milaboratories/pl-client";
+import type { MiddleLayer, SingleBlockPackOverview } from "@milaboratories/pl-middle-layer";
+import { asProjectHolder, StableChannel } from "@milaboratories/pl-middle-layer";
+import { randomUUID } from "node:crypto";
 import { request } from "undici";
 import type { InstanceCheck } from "../instance_check";
 import { errorText, failed, passed, warned } from "../check_result";
+import { withMiddleLayer } from "./middle_layer_session";
 
-/** blockRegistryOverviewUrl is the overview of the central block registry (INS-USR-01). */
-export const blockRegistryOverviewUrl = "https://blocks.pl-open.science/v2/overview.json";
+/** blockRegistryUrl is the central block registry the Desktop App reads (INS-USR-01). */
+export const blockRegistryUrl = "https://blocks.pl-open.science";
+
+/** blockManifestReadsAtOnce is how many block manifests INS-USR-01 reads at the same time. */
+const blockManifestReadsAtOnce = 8;
 
 /** desktopUpdatesUrl is the update feed of the Desktop App (INS-USR-10). */
 export const desktopUpdatesUrl =
@@ -16,36 +23,84 @@ export const sameInstanceConnections = 5;
 /** externalRequestTimeoutMs is the limit of a call to a service outside the instance. */
 const externalRequestTimeoutMs = 10_000;
 
-/** blockRegistryCheck (INS-USR-01): the block registry answers from this machine. */
+/**
+ * blockRegistryCheck (INS-USR-01): fetch one block from the block registry, and it fits this backend.
+ * The check takes the smallest stable block, so it is quick, and adds it to a project of its own
+ * with the middle layer of the Desktop App: that fetches the block and applies the same gates as the
+ * Desktop App, the runtime flags of the block and the capabilities it needs from the backend.
+ */
 export const blockRegistryCheck: InstanceCheck = {
   id: "INS-USR-01",
-  needs: "backend",
+  needs: "session",
   retryOnFail: true,
-  async run(ctx) {
-    const unauth = await ctx.unauthenticated();
-    try {
-      const response = await request(blockRegistryOverviewUrl, {
-        dispatcher: unauth.ll.httpDispatcher,
-        headersTimeout: externalRequestTimeoutMs,
-        bodyTimeout: externalRequestTimeoutMs,
-      });
-      const body = await response.body.text();
-      if (response.statusCode !== 200) {
+  async run(ctx, signal) {
+    return await withMiddleLayer(ctx, "block", async (ml) => {
+      const registry = ml.blockRegistryProvider.getRegistry(blockRegistryUrl);
+      let block: SmallestBlock | undefined;
+      try {
+        block = await smallestStableBlock(registry, signal);
+      } catch (e: unknown) {
         return failed(
-          `the block registry answered ${response.statusCode}`,
-          `allow ${new URL(blockRegistryOverviewUrl).host} through the proxy of this network`,
+          `the block registry does not answer from this machine: ${errorText(e)}`,
+          `allow ${new URL(blockRegistryUrl).host} through the proxy of this network`,
         );
       }
-      JSON.parse(body);
-      return passed("the block registry answers");
-    } catch (e: unknown) {
-      return failed(
-        `the block registry does not answer from this machine: ${errorText(e)}`,
-        `allow ${new URL(blockRegistryOverviewUrl).host} through the proxy of this network`,
+      if (block === undefined) return failed("the block registry lists no stable block");
+
+      const name = `${block.overview.id.organization}/${block.overview.id.name} ${block.overview.id.version}`;
+      const projectId = await ml.createProject({ label: `verify ${randomUUID()}` });
+      try {
+        const opened = await ml.acquireProject(projectId, asProjectHolder("pl-verify"));
+        try {
+          await opened.project.addBlock(block.overview.meta.title, block.overview.spec);
+        } catch (e: unknown) {
+          return failed(
+            `the block ${name} does not fit this backend or cannot be fetched: ${errorText(e)}`,
+            "update the backend, or allow the block registry through the proxy of this network",
+          );
+        } finally {
+          await opened.release();
+        }
+      } finally {
+        await ml.deleteProject(projectId);
+      }
+      return passed(
+        `fetched the block ${name} (${Math.round(block.bytes / 1024)} KiB) and added it to a project`,
       );
-    }
+    });
   },
 };
+
+/** SmallestBlock is the stable block INS-USR-01 fetches, with the size of its published files. */
+interface SmallestBlock {
+  overview: SingleBlockPackOverview;
+  bytes: number;
+}
+
+/** smallestStableBlock returns the latest stable block with the fewest bytes in its manifest. */
+async function smallestStableBlock(
+  registry: ReturnType<MiddleLayer["blockRegistryProvider"]["getRegistry"]>,
+  signal: AbortSignal,
+): Promise<SmallestBlock | undefined> {
+  const stable = (await registry.listBlockPacks({ signal })).flatMap((entry) => {
+    const latest = entry.latestByChannel[StableChannel];
+    return latest === undefined ? [] : [latest];
+  });
+  let smallest: SmallestBlock | undefined;
+  for (let i = 0; i < stable.length; i += blockManifestReadsAtOnce) {
+    signal.throwIfAborted();
+    const sized = await Promise.all(
+      stable.slice(i, i + blockManifestReadsAtOnce).map(async (overview) => {
+        const manifest = await registry.getManifest(overview.id);
+        return { overview, bytes: manifest.files.reduce((sum, file) => sum + file.size, 0) };
+      }),
+    );
+    for (const block of sized) {
+      if (smallest === undefined || block.bytes < smallest.bytes) smallest = block;
+    }
+  }
+  return smallest;
+}
 
 /** addressCheck (INS-USR-02): the address is `https`, with no path. */
 export const addressCheck: InstanceCheck = {
