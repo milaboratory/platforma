@@ -128,7 +128,9 @@ export function instanceCheckCatalog(): CheckDefinition[] {
     check("INS-USR-10", "user-network", "Licensing, support chat and updates answer", {
       warningOnly: true,
     }),
-    check("INS-USR-11", "user-network", "SSO sign-in with the credentials of an SSO user"),
+    check("INS-USR-11", "user-network", "SSO sign-in with the credentials of an SSO user", {
+      userNetworkOnly: false,
+    }),
 
     check("INS-SAFE-01", "safety", "The verification account cannot see the data of others"),
     check("INS-SAFE-02", "safety", "verify leaves nothing behind"),

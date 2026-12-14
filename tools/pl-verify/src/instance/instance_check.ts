@@ -19,9 +19,5 @@ export interface InstanceCheck {
   run(ctx: VerifyContext, signal: AbortSignal): Promise<CheckOutcome>;
 }
 
-/** pendingReasonDesktopApp: the check needs the verification panel of the Desktop App (D23). */
-export const pendingReasonDesktopApp =
-  "runs in the verification panel of the Desktop App (D23), not built yet";
-
 /** pendingReasonNotBuilt: the check can be built on this backend, but is not built yet. */
 export const pendingReasonNotBuilt = "not built in this version of verify yet";

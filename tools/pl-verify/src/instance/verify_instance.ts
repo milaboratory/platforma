@@ -8,7 +8,8 @@ import { instanceCheckCatalog } from "./check_catalog";
 import type { CheckOutcome, CheckResult } from "./check_result";
 import { errorText, failed, skipped } from "./check_result";
 import type { InstanceCheck } from "./instance_check";
-import { pendingReasonDesktopApp, pendingReasonNotBuilt } from "./instance_check";
+import { pendingReasonNotBuilt } from "./instance_check";
+import { ssoSignInCheck } from "./checks/real_user_checks";
 import { backendCapabilitiesCheck, backendHealthCheck } from "./checks/backend_checks";
 import { parallelJobsCheck } from "./checks/compute_checks";
 import { projectLifecycleCheck } from "./checks/data_checks";
@@ -73,6 +74,7 @@ export function implementedInstanceChecks(): Map<CheckId, InstanceCheck> {
     certificateChainCheck,
     sameRouteCheck,
     ssoCallbackCheck,
+    ssoSignInCheck,
     grpcResolutionCheck,
     listingSizeCheck,
     externalServicesCheck,
@@ -96,7 +98,7 @@ export function implementedInstanceChecks(): Map<CheckId, InstanceCheck> {
 
 /** pendingInstanceChecks returns why each check without an implementation is not built yet. */
 export function pendingInstanceChecks(): Map<CheckId, string> {
-  return new Map<CheckId, string>([["INS-USR-11", pendingReasonDesktopApp]]);
+  return new Map<CheckId, string>();
 }
 
 /**

@@ -8,7 +8,10 @@ import {
   writeInstanceSnapshot,
 } from "./instance/instance_snapshot";
 import { verifyInstance } from "./instance/verify_instance";
+import type { RealUserSignIn } from "./instance/verify_context";
 import { VerifyContext } from "./instance/verify_context";
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
 
 /** stderrLogger writes the log of the clients to stderr, so stdout holds the result only. */
 function stderrLogger(verbose: boolean): MiLogger {
@@ -18,9 +21,65 @@ function stderrLogger(verbose: boolean): MiLogger {
   return { info: write("info"), warn: write("warn"), error: write("error") };
 }
 
+/**
+ * openInBrowser shows the SSO sign-in address on stderr and opens it in the browser of the system
+ * when it can. The address is on stderr also when the browser opens, for a machine without one.
+ */
+function openInBrowser(url: string): void {
+  process.stderr.write(`sign in at the SSO provider in a browser:\n  ${url}\n`);
+  const [command, args] =
+    process.platform === "darwin"
+      ? ["open", [url]]
+      : process.platform === "win32"
+        ? ["cmd", ["/c", "start", "", url]]
+        : ["xdg-open", [url]];
+  const opener = spawn(command, args, { detached: true, stdio: "ignore" });
+  opener.on("error", () => {});
+  opener.unref();
+}
+
+/**
+ * readPassword asks for a password on the terminal and does not show what is typed. Without a
+ * terminal it reads the first line of stdin. The password is never a flag, so it is not in the
+ * shell history or the process list.
+ */
+async function readPassword(prompt: string): Promise<string> {
+  const input = process.stdin;
+  if (!input.isTTY) {
+    const lines = createInterface({ input });
+    for await (const line of lines) {
+      lines.close();
+      return line;
+    }
+    throw new Error("no password on stdin");
+  }
+  process.stderr.write(prompt);
+  input.setRawMode(true);
+  input.resume();
+  input.setEncoding("utf8");
+  let password = "";
+  try {
+    for await (const chunk of input) {
+      for (const char of chunk as string) {
+        if (char === "\r" || char === "\n") return password;
+        if (char === "\u0003") throw new Error("cancelled");
+        if (char === "\u007f" || char === "\b") password = password.slice(0, -1);
+        else password += char;
+      }
+    }
+    return password;
+  } finally {
+    input.setRawMode(false);
+    input.pause();
+    process.stderr.write("\n");
+  }
+}
+
 interface InstanceCommandOptions {
   url: string;
   key?: string;
+  ssoUser?: string | true;
+  user?: string;
   json?: boolean;
   verbose?: boolean;
   snapshot?: string;
@@ -36,6 +95,14 @@ function instanceCommand(): Command {
         "--key <key>",
         "verification key, printed on the backend host by `platforma --print-verification-key`",
       ).env("PL_VERIFY_KEY"),
+    )
+    .option(
+      "--sso-user [provider]",
+      "sign in a real SSO user in the browser, for INS-USR-11 and INS-SAFE-01; the first SSO sign-in when no provider is named",
+    )
+    .option(
+      "--user <name>",
+      "sign in a real LDAP or htpasswd user, for INS-SAFE-01; verify asks for the password",
     )
     .option("--json", "print the result as JSON")
     .option("-v, --verbose", "show every check and the client log")
@@ -54,11 +121,29 @@ function instanceCommand(): Command {
         return;
       }
 
+      if (opts.ssoUser !== undefined && opts.user !== undefined) {
+        throw new Error("give --sso-user or --user, not both");
+      }
+      const realUser: RealUserSignIn | undefined =
+        opts.ssoUser !== undefined
+          ? {
+              kind: "sso",
+              providerId: opts.ssoUser === true ? undefined : opts.ssoUser,
+              openUrl: openInBrowser,
+            }
+          : opts.user !== undefined
+            ? {
+                kind: "password",
+                login: opts.user,
+                password: await readPassword(`password of ${opts.user}: `),
+              }
+            : undefined;
       const before =
         opts.before === undefined ? undefined : await readInstanceSnapshot(opts.before);
       const results = await verifyInstance({
         url: opts.url,
         key: opts.key,
+        realUser,
         before,
         logger,
         onCheckDone: (result) => {

@@ -8,12 +8,24 @@ import { randomBytes, randomUUID } from "node:crypto";
 import type { InstanceSnapshot } from "./instance_snapshot";
 import type { InstanceReadings } from "./instance_readings";
 import { readInstanceReadings, readStatsReadings } from "./instance_readings";
+import { signInWithSso } from "./sso_sign_in";
 
 /** defaultColdStartWaitMs is the wait of one cold start before the one retry (D4). */
 export const defaultColdStartWaitMs = 60_000;
 
 /** PingResponse is the answer of the backend to a ping. */
 type PingResponse = Awaited<ReturnType<UnauthenticatedPlClient["ping"]>>;
+
+/**
+ * RealUserSignIn is how verify signs in a real user of the instance, for INS-USR-11 and INS-SAFE-01.
+ * Nothing of it is stored or sent anywhere but to the backend and the provider.
+ *   - sso: the operator signs in at the provider in a browser, as in the Desktop App; openUrl opens
+ *     the sign-in page. providerId picks the SSO method; the first one when not set.
+ *   - password: the name and password of an LDAP or htpasswd user, which the backend checks.
+ */
+export type RealUserSignIn =
+  | { kind: "sso"; providerId?: string; openUrl: (url: string) => void }
+  | { kind: "password"; login: string; password: string; providerId?: string };
 
 /** VerifyInstanceOptions are the inputs of `verify instance`. */
 export interface VerifyInstanceOptions {
@@ -24,6 +36,8 @@ export interface VerifyInstanceOptions {
   key?: string;
   /** Run the group "The network of the user": set by the Desktop App (D19). */
   userNetwork?: boolean;
+  /** A real user to sign in, for INS-USR-11 and INS-SAFE-01. */
+  realUser?: RealUserSignIn;
   /** The snapshot the updater took before the update (`--before`, D18). */
   before?: InstanceSnapshot;
   /** Wait of one cold start, before the one retry of a failed check (D4). Default: 60 s. */
@@ -49,6 +63,8 @@ export class VerifyContext {
 
   private unauthClient?: UnauthenticatedPlClient;
   private plClient?: PlClient;
+  /** realUserSession is the sign-in of the real user, made once per run. */
+  private realUserSession?: Promise<PlClient | undefined>;
   private pingResponse?: PingResponse;
   private authInformation?: AuthInformation;
   private cachedReadings?: InstanceReadings;
@@ -134,6 +150,43 @@ export class VerifyContext {
     return this.cachedReadings;
   }
 
+  /**
+   * realUserClient signs the real user of the options in, once per run, and returns a client on the
+   * own root of that user; undefined when the options name no real user. A failed sign-in throws, at
+   * every call of the run.
+   */
+  async realUserClient(signal: AbortSignal): Promise<PlClient | undefined> {
+    this.realUserSession ??= this.signInRealUser(signal);
+    return await this.realUserSession;
+  }
+
+  private async signInRealUser(signal: AbortSignal): Promise<PlClient | undefined> {
+    const realUser = this.options.realUser;
+    if (realUser === undefined) return undefined;
+    const unauth = await this.unauthenticated();
+    let authInformation: AuthInformation;
+    if (realUser.kind === "password") {
+      authInformation = await unauth.login(realUser.login, realUser.password, realUser.providerId);
+    } else {
+      await unauth.authMethods();
+      const methods = unauth.loginMethods().flatMap((m) => (m.kind === "sso" ? [m] : []));
+      const method =
+        realUser.providerId === undefined
+          ? methods[0]
+          : methods.find((m) => m.id === realUser.providerId);
+      if (method === undefined) {
+        throw new Error(
+          realUser.providerId === undefined
+            ? "the backend has no SSO sign-in"
+            : `the backend has no SSO sign-in ${realUser.providerId}`,
+        );
+      }
+      authInformation = await signInWithSso(unauth, method, realUser.openUrl, signal);
+    }
+    const rootConfig: PlClientConfig = { ...this.plConfig, alternativeRoot: undefined };
+    return await PlClient.init(rootConfig, { authInformation });
+  }
+
   /** stats returns the instance statistics, read fresh at each call: the runner writes them every 10 s. */
   async stats(): Promise<InstanceReadings> {
     return await readStatsReadings(await this.client());
@@ -189,7 +242,7 @@ export class VerifyContext {
    */
   async removeAlternativeRoot(): Promise<boolean> {
     const authInformation = await this.signIn();
-    await this.close();
+    await this.closeRunClient();
     const rootConfig: PlClientConfig = { ...this.plConfig, alternativeRoot: undefined };
     const rootClient = await PlClient.init(rootConfig, { authInformation });
     try {
@@ -210,10 +263,18 @@ export class VerifyContext {
     return this.rootMade;
   }
 
-  /** close closes every connection of the run, the one that needs no sign-in too. */
+  /** close closes every connection of the run: the one that needs no sign-in and the real user too. */
   async close(): Promise<void> {
+    await this.closeRunClient();
     await this.unauthClient?.ll.close();
     this.unauthClient = undefined;
+    const realUser = await this.realUserSession?.catch(() => undefined);
+    this.realUserSession = undefined;
+    await realUser?.close();
+  }
+
+  /** closeRunClient closes the client of the run and its drivers: a client cannot remove its root. */
+  private async closeRunClient(): Promise<void> {
     this.drivers?.downloadClient.close();
     this.drivers?.uploadClient.close();
     this.drivers = undefined;
