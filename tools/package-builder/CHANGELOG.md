@@ -1,5 +1,12 @@
 # @platforma-sdk/package-builder
 
+## 3.18.2
+
+### Patch Changes
+
+- Updated dependencies [8cc883f]
+  - @platforma-sdk/package-builder-lib@1.7.2
+
 ## 3.18.1
 
 ### Patch Changes

@@ -1,5 +1,14 @@
 # @milaboratories/computable
 
+## 2.9.11
+
+### Patch Changes
+
+- 3232c73: Computable errors now carry the text of a thrown string (or any other non-Error value) in their message instead of "undefined". The text of a thrown value is now available as `thrownMessage` in `@milaboratories/helpers`, which computable uses.
+- Updated dependencies [3232c73]
+  - @milaboratories/helpers@1.15.0
+  - @milaboratories/ts-helpers@1.9.2
+
 ## 2.9.10
 
 ### Patch Changes

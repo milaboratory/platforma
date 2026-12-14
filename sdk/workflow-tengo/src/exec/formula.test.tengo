@@ -1,6 +1,9 @@
 test := import(":test")
 f := import(":exec.formula")
+ll := import(":ll")
 text := import("text")
+slices := import(":slices")
+maps := import(":maps")
 
 // The DSL is fluent-only: every formula is built by chaining off a leaf
 // constructor (size/lineCount, gib/..., const). f.astOf(...) unwraps a chain
@@ -390,3 +393,239 @@ TestFallbackNoFormulasIsPassthrough := func() {
 // comparison reaching a quota, _wrap on a non-node) all go through ll.assert /
 // ll.panic, which are terminal in Tengo (no recover) — they cannot be exercised
 // from a unit test and are verified by reading + the e2e formula_reject tpl.
+
+// ---- custom metrics -------------------------------------------------------------
+
+// A stand-in for assets.importTemplate(): customMetric keys its jobs by the template's id.
+_statsTpl := { id: 101 }
+_gcTpl := { id: 102 }
+
+TestCustomMetricAst := func() {
+	test.isEqual({ op: "metric", metric: "custom", source: "101|tag:reads", name: "reads", tag: "reads" },
+		f.astOf(f.customMetric("reads", "reads", _statsTpl)))
+	test.isEqual(7, f.astOf(f.customMetric("reads", "reads", _statsTpl, { default: 7 })).default)
+	test.isEqual("101|all", f.astOf(f.customMetric("reads", undefined, _statsTpl)).source)
+	explicit := f.astOf(f.customMetric("reads", { "b.fq": "r2", "a.fq": "r1" }, _statsTpl))
+	test.isEqual("101|files:a.fq=r1,b.fq=r2", explicit.source)
+	// the same names over other files: another job
+	other := f.astOf(f.customMetric("reads", { "b.fq": "s2", "a.fq": "s1" }, _statsTpl))
+	test.isEqual("101|files:a.fq=s1,b.fq=s2", other.source)
+	test.isEqual(["a.fq", "b.fq"], slices.quickSort(explicit.files))
+}
+
+TestCustomMetricsShareAJobPerTemplateAndFiles := func() {
+	reads := f.customMetric("reads", "reads", _statsTpl)
+	longest := f.customMetric("longestRead", "reads", _statsTpl)
+	gc := f.customMetric("gc", "reads", _gcTpl)
+	formula := f.when(longest.gt(300), f.gib(8)).
+		otherwise(reads.times(2).plus(gc).between(f.gib(1), f.gib(4))).
+		staticFallback(f.gib(2))
+	sources := f.sourcesOf(formula)
+	test.isEqual(["101|tag:reads", "102|tag:reads"], slices.quickSort(maps.getKeys(sources)))
+	test.isEqual(["longestRead", "reads"], slices.quickSort(sources["101|tag:reads"].names))
+	// another tag is another job
+	test.isEqual(2, len(f.sourcesOf(reads.plus(f.customMetric("reads", "other", _statsTpl)))))
+	test.isEqual({}, f.sourcesOf(f.size("x").plus(1)))
+	test.isEqual({}, f.sourcesOf(f.gib(1)))
+}
+
+TestCustomMetricJobsAreNotLimited := func() {
+	m := f.customMetric("a", "t1", _statsTpl)
+	for tag in ["t2", "t3", "t4", "t5"] {
+		m = m.plus(f.customMetric("a", tag, _statsTpl))
+	}
+	test.isEqual(5, len(f.sourcesOf(m)))
+}
+
+TestCustomMetricKeysAStrictMapTemplateByItsId := func() {
+	// assets.importTemplate returns a smart resource, a strict map: is_map is false for it
+	tpl := ll.toStrict({ _type: "resource", id: 103 })
+	reads := "reads"
+	formula := f.customMetric("reads", reads, tpl).plus(f.customMetric("basesR1", reads, tpl)).
+		plus(f.customMetric("basesR2", reads, tpl)).plus(f.customMetric("longestRead", reads, tpl))
+	test.isEqual(["103|tag:reads"], maps.getKeys(f.sourcesOf(formula)))
+	test.isEqual(["basesR1", "basesR2", "longestRead", "reads"], slices.quickSort(f.sourcesOf(formula)["103|tag:reads"].names))
+}
+
+TestCustomMetricResolvesFilesByTagAllAndExplicit := func() {
+	tagMap := { "reads": ["r2.fq", "r1.fq"] }
+	allFiles := ["r1.fq", "r2.fq", "preset.json"]
+
+	byTag := f.resolveAst(f.customMetric("reads", "reads", _statsTpl), tagMap, allFiles)
+	test.isEqual({ op: "custom", source: "101|tag:reads", name: "reads", files: ["r1.fq", "r2.fq"] }, byTag)
+
+	all := f.resolveAst(f.customMetric("reads", undefined, _statsTpl), tagMap, allFiles)
+	test.isEqual(["preset.json", "r1.fq", "r2.fq"], all.files)
+
+	// explicit files need not be among the exec's own
+	explicit := f.resolveAst(f.customMetric("reads", { "s_R1.fq": "ref1", "s_R2.fq": "ref2" }, _statsTpl), tagMap, allFiles)
+	test.isEqual(["s_R1.fq", "s_R2.fq"], explicit.files)
+
+	// no files: the default stands in, as for a built-in metric
+	none := f.resolveAst(f.customMetric("reads", "missing", _statsTpl, { default: 5 }), tagMap, allFiles)
+	test.isEqual({ op: "const", value: 5 }, none)
+}
+
+TestReferencedSources := func() {
+	formula := f.customMetric("reads", "reads", _statsTpl).times(4).
+		atLeast(f.customMetric("longestRead", "reads", _statsTpl)).plus(f.size("reads"))
+	resolved := f.resolveAst(formula, { "reads": ["b", "a"] }, ["a", "b"])
+	refs := f.referencedSources(resolved)
+	test.isEqual(["101|tag:reads"], maps.getKeys(refs))
+	test.isEqual(["a", "b"], refs["101|tag:reads"].files)
+	test.isEqual(["longestRead", "reads"], slices.quickSort(refs["101|tag:reads"].names))
+	test.isEqual({}, f.referencedSources(f.resolveAst(f.size("reads"), { "reads": ["a"] }, ["a"])))
+}
+
+TestEvaluateCustomMetric := func() {
+	reads := f.customMetric("reads", "reads", _statsTpl)
+	longest := f.customMetric("longestRead", "reads", _statsTpl)
+	values := { reads: 1000000, longestRead: 301 }
+	resolver := {
+		size: func(files) { return 0 },
+		lineCount: func(files) { return 0 },
+		custom: func(node) { return values[node.name] }
+	}
+	// the mixcr scratch shape: max(4 x bases, 11 x reads x longest^2) in whole units
+	formula := reads.times(4).atLeast(reads.dividedBy(1000).times(11).times(longest).times(longest).dividedBy(1000000000))
+	resolved := f.resolveAst(formula, { "reads": ["a"] }, ["a"])
+	test.isEqual(4000000, f.evaluateResource(resolved, resolver, "scratch"))
+}
+
+TestParseMetricOutput := func() {
+	test.isEqual({ values: { reads: 12 } },
+		f.parseMetricOutput(["reads"], bytes("{\"reads\": 12, \"longestRead\": 0}\n")))
+	test.isEqual({ values: { reads: 12, longestRead: 0 } },
+		f.parseMetricOutput(["reads", "longestRead"], bytes("{\"reads\": 12, \"longestRead\": 0}")))
+	// one metric may read a bare integer
+	test.isEqual({ values: { reads: 42 } }, f.parseMetricOutput(["reads"], bytes("42\n")))
+	// tools and jq print whole numbers as floats: a non-negative float is floored
+	test.isEqual({ values: { reads: 12, longestRead: 1200000 } },
+		f.parseMetricOutput(["reads", "longestRead"], bytes("{\"reads\": 12.0, \"longestRead\": 1.2e6}")))
+	test.isEqual({ values: { reads: 1 } }, f.parseMetricOutput(["reads"], bytes("{\"reads\": 1.5}")))
+	test.isEqual({ values: { reads: 42 } }, f.parseMetricOutput(["reads"], bytes("42.9")))
+
+	bad := func(names, data) {
+		res := f.parseMetricOutput(names, bytes(data))
+		test.isTrue(!is_undefined(res.err), "expected an error for " + data)
+		test.isTrue(text.contains(res.err, "reads"), "the error names the metric: " + res.err)
+		return res.err
+	}
+	test.isTrue(text.contains(bad(["reads", "longestRead"], "12"), "JSON object"))
+	test.isTrue(text.contains(bad(["reads"], ""), "JSON object"))
+	test.isTrue(text.contains(bad(["reads"], "{\"other\": 12}"), "did not write it"))
+	test.isTrue(text.contains(bad(["reads"], "{\"reads\": -1}"), "non-negative number"))
+	test.isTrue(text.contains(bad(["reads"], "{\"reads\": -0.5}"), "non-negative number"))
+	test.isTrue(text.contains(bad(["reads"], "-1"), "non-negative number"))
+	test.isTrue(text.contains(bad(["reads"], "{\"reads\": \"12\"}"), "non-negative number"))
+}
+
+TestBindBuiltinMetricsKeepsCustomMetrics := func() {
+	formula := f.size("reads").plus(f.customMetric("longestRead", "reads", _statsTpl)).times(2)
+	resolved := f.resolveAst(formula, { "reads": ["r1.fq"] }, ["r1.fq"])
+	test.isTrue(f.hasCustomMetrics(resolved))
+	test.isFalse(f.hasCustomMetrics(f.resolveAst(f.size("reads").times(2), { "reads": ["r1.fq"] }, ["r1.fq"])))
+	bound := f.bindBuiltinMetrics(resolved, { size: func(files) { return 100 } })
+	test.isEqual({ op: "const", value: 100 }, bound.a.a)
+	test.isEqual("custom", bound.a.b.op)
+	// what exec-impl then evaluates: only the custom metric is left to read
+	test.isEqual(2 * (100 + 7), f._internal.evaluate(bound, { custom: func(node) { return 7 } }))
+}
+
+TestEvaluateWith := func() {
+	reads := f.customMetric("reads", "reads", _statsTpl)
+	formula := f.size("reads").plus(reads.times(f.lineCount("reads")))
+	test.isEqual(10 + 3 * 4, f.evaluateWith(formula, { size: 10, lineCount: 4, reads: 3 }))
+	test.isEqual(f.astOf(f.gib(1)).value, f.evaluateWith(formula.atLeast(f.gib(1)), { size: 10, lineCount: 4, reads: 3 }))
+}
+
+// ---- output metrics ------------------------------------------------------------
+
+// A saved content field, as exec results return it.
+_content := func(resourceId, name) { return { id: { ResourceID: resourceId, Name: name } } }
+
+TestOutputMetricAst := func() {
+	m := f._internal.outputMetric("clones", "align.json", _content(7, "align.json"), { key: "estimatedInitialClones", default: 0 })
+	test.isEqual({ op: "metric", metric: "output", source: "output:align.json", name: "clones", key: "estimatedInitialClones", "default": 0 }, f.astOf(m))
+	test.isEqual(["output:align.json"], maps.getKeys(f.sourcesOf(m)))
+	// the key defaults to the name
+	test.isEqual("aligned", f.astOf(f._internal.outputMetric("aligned", "align.json", _content(7, "align.json"))).key)
+}
+
+TestOutputMetricsOfOneOutputShareAnInput := func() {
+	c := _content(7, "align.json")
+	clones := f._internal.outputMetric("clones", "align.json", c, { key: "estimatedInitialClones" })
+	aligned := f._internal.outputMetric("aligned", "align.json", c)
+	sources := f.sourcesOf(clones.plus(aligned))
+	test.isEqual(1, len(sources))
+	test.isEqual(["clones", "aligned"], sources["output:align.json"].names)
+}
+
+TestOutputMetricResolvesWithoutFiles := func() {
+	m := f._internal.outputMetric("clones", "align.json", _content(7, "align.json"), { key: "estimatedInitialClones", default: 3 })
+	resolved := f.resolveAst(m, { input: ["a.fq"] }, ["a.fq"])
+	test.isEqual({ op: "custom", output: true, source: "output:align.json", name: "clones", key: "estimatedInitialClones", files: [], "default": 3 }, resolved)
+	test.isEqual({ "output:align.json": { files: [], names: ["clones"] } }, f.referencedSources(resolved))
+}
+
+TestParseOutputMetric := func() {
+	node := { name: "clones", key: "estimatedInitialClones" }
+	test.isEqual(2227494, f.parseOutputMetric(node, `{"type":"align","estimatedInitialClones":2227494,"ratio":0.4}`).value)
+	// a float rounds down
+	test.isEqual(12, f.parseOutputMetric(node, `{"estimatedInitialClones":12.7}`).value)
+	// absent or null takes the default
+	withDefault := { name: "clones", key: "estimatedInitialClones", "default": 0 }
+	test.isEqual(0, f.parseOutputMetric(withDefault, `{"aligned":100}`).value)
+	test.isEqual(0, f.parseOutputMetric(withDefault, `{"estimatedInitialClones":null}`).value)
+	// errors name the metric and the key
+	for data in [`{"aligned":100}`, `{"estimatedInitialClones":-1}`, `{"estimatedInitialClones":"many"}`, `not json`, `[1]`] {
+		err := f.parseOutputMetric(node, data).err
+		test.isFalse(is_undefined(err), data)
+		test.isTrue(text.contains(err, "estimatedInitialClones"), err)
+	}
+}
+
+TestPlanMetricsFollowsTheFormula := func() {
+	clones := f._internal.outputMetric("clones", "align.json", _content(7, "align.json"))
+	ram := clones.times(16).plus(f.gib(1))
+	plan := f.planMetrics({ ram: { ast: f.astOf(ram), sources: f.sourcesOf(ram) }, cpu: { ast: undefined } }, {}, [])
+	test.isEqual(["output:align.json"], maps.getKeys(plan.jobs))
+	test.isEqual(0, len(f.planMetrics({ ram: { ast: f.astOf(f.gib(4)), sources: {} } }, {}, []).jobs))
+}
+
+TestTimesTakesADecimalMultiplier := func() {
+	eval := func(node) { return f.evaluateScratch(f.resolveAst(node, {}, []), {}) }
+	test.isEqual(8300, eval(f.const(1000).times(8.3)))
+	// rounded up: 39375951 x 0.32 = 12600304.32
+	test.isEqual(12600305, eval(f.const(39375951).times(0.32)))
+	// a whole float is a plain multiplication
+	test.isEqual({ op: "times", a: { op: "const", value: 7 }, b: { op: "const", value: 25 } }, f.astOf(f.const(7).times(25.0)))
+	test.isEqual(0, eval(f.const(7).times(0.0)))
+	// a negative operand rounds up too: -2 x 1.5 = -3, plus 4 = 1
+	test.isEqual(1, eval(f.const(0).minus(2).times(1.5).plus(4)))
+	test.isEqual(-1, f._internal.evaluate(f.resolveAst(f.const(-3).dividedBy(2), {}, []), {}))
+	test.isEqual(4, eval(f.const(7).dividedBy(2)))
+	// three places, in lowest terms
+	test.isEqual({ op: "dividedBy", a: { op: "times", a: { op: "const", value: 3 }, b: { op: "const", value: 83 } }, b: { op: "const", value: 10 } }, f.astOf(f.const(3).times(8.3)))
+}
+
+TestOutputMetricIsLeftToExecImpl := func() {
+	clones := f._internal.outputMetric("clones", "align.json", _content(7, "align.json"), { key: "estimatedInitialClones" })
+	ram := clones.times(16).plus(f.size())
+	resolved := f.resolveAst(ram, {}, ["a.fq"])
+	// exec.tpl binds the size and hands the output metric to exec-impl
+	test.isTrue(f.hasCustomMetrics(resolved))
+	bound := f.bindBuiltinMetrics(resolved, { size: func(files) { return 100 } })
+	test.isEqual(1700, f.evaluateResource(bound, { custom: func(node) { return 100 } }, "ram"))
+	test.isEqual(1700, f.evaluateWith(ram, { clones: 100, size: 100 }))
+}
+
+TestPlanMetricsJoinsCustomAndOutputMetrics := func() {
+	clones := f._internal.outputMetric("clones", "align.json", _content(7, "align.json"))
+	reads := f.customMetric("reads", "input", _statsTpl)
+	ram := clones.plus(reads)
+	plan := f.planMetrics({ ram: { ast: f.astOf(ram), sources: f.sourcesOf(ram) }, cpu: { ast: f.astOf(reads), sources: f.sourcesOf(reads) } }, { input: ["a.fq"] }, ["a.fq"])
+	test.isEqual(2, len(plan.jobs))
+	test.isEqual(["a.fq"], plan.jobs[maps.getKeys(f.sourcesOf(reads))[0]].files)
+	test.isEqual([], plan.jobs["output:align.json"].files)
+}

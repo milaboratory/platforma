@@ -1,11 +1,12 @@
 import { tplTest } from "@platforma-sdk/test";
 import { vi } from "vitest";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 
 // Payload-size round-trip. Asserts that echoBytes returns exactly `n`
 // bytes for each tested size and that the deterministic pattern survives
 // the host<->guest copy path byte-for-byte. The 8 MiB case dominates
 // runtime; raise testTimeout so we don't false-fail on slower hardware.
-vi.setConfig({ testTimeout: 60_000 });
+vi.setConfig({ testTimeout: 12 * TEST_TIMEOUT });
 
 const PATTERN = "0123456789";
 
@@ -30,7 +31,7 @@ function checkPattern(
 
 tplTest.concurrent(
   "assets.importWasm — echoBytes preserves length and content across sizes",
-  async ({ pl, helper, expect, skip }) => {
+  async ({ pl, helper, expect, skip, testCancel }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;
@@ -44,12 +45,12 @@ tplTest.concurrent(
     );
 
     const [zero, one, k64, m1, m2, m3minus2] = await Promise.all([
-      result.computeOutput("zero", (a) => a?.getDataAsJson()).awaitStableValue(),
-      result.computeOutput("one", (a) => a?.getDataAsJson()).awaitStableValue(),
-      result.computeOutput("k64", (a) => a?.getDataAsJson()).awaitStableValue(),
-      result.computeOutput("m1", (a) => a?.getDataAsJson()).awaitStableValue(),
-      result.computeOutput("m2", (a) => a?.getDataAsJson()).awaitStableValue(),
-      result.computeOutput("m3minus2", (a) => a?.getDataAsJson()).awaitStableValue(),
+      result.computeOutput("zero", (a) => a?.getDataAsJson()).awaitStableValue(testCancel),
+      result.computeOutput("one", (a) => a?.getDataAsJson()).awaitStableValue(testCancel),
+      result.computeOutput("k64", (a) => a?.getDataAsJson()).awaitStableValue(testCancel),
+      result.computeOutput("m1", (a) => a?.getDataAsJson()).awaitStableValue(testCancel),
+      result.computeOutput("m2", (a) => a?.getDataAsJson()).awaitStableValue(testCancel),
+      result.computeOutput("m3minus2", (a) => a?.getDataAsJson()).awaitStableValue(testCancel),
     ]);
 
     checkPattern(zero as string, 0, expect);
@@ -73,7 +74,7 @@ tplTest.concurrent(
 // platform/core/transaction/assertions.go.
 tplTest.concurrent(
   "assets.importWasm — echoBytes payload over the resource-data cap fails the render",
-  async ({ pl, helper, expect, skip }) => {
+  async ({ pl, helper, expect, skip, testCancel }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;
@@ -86,7 +87,7 @@ tplTest.concurrent(
         ["m3"],
         () => ({}),
       );
-      await result.computeOutput("m3", (a) => a?.getDataAsJson()).awaitStableValue();
+      await result.computeOutput("m3", (a) => a?.getDataAsJson()).awaitStableValue(testCancel);
     }).rejects.toThrow(/resource 'data' field could not be larger|3 MiB/);
   },
 );

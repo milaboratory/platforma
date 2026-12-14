@@ -1,5 +1,12 @@
 # @milaboratories/ts-helpers
 
+## 1.9.2
+
+### Patch Changes
+
+- Updated dependencies [3232c73]
+  - @milaboratories/helpers@1.15.0
+
 ## 1.9.1
 
 ### Patch Changes

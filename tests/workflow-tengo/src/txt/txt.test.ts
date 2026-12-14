@@ -3,10 +3,10 @@ import { Pl } from "@milaboratories/pl-middle-layer";
 import { tplTest } from "@platforma-sdk/test";
 import path from "path";
 import * as env from "../env";
-import { getLongTestTimeout } from "@milaboratories/test-helpers";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 import { vi } from "vitest";
 
-const TIMEOUT = getLongTestTimeout(60_000);
+const TIMEOUT = 15 * TEST_TIMEOUT;
 
 vi.setConfig({
   testTimeout: TIMEOUT,
@@ -77,7 +77,10 @@ const cases: TestInput[] = [
 
 tplTest.concurrent.for(cases)(
   "txt.head test: $name",
-  async ({ handleProvider, headOptions, expectedContent }, { helper, expect, driverKit }) => {
+  async (
+    { handleProvider, headOptions, expectedContent },
+    { helper, expect, driverKit, testCancel },
+  ) => {
     const importHandle = await handleProvider(driverKit);
     const result = await helper.renderTemplate(false, "txt.head", ["result", "progress"], (tx) => ({
       importHandle: tx.createValue(Pl.JsonObject, JSON.stringify(importHandle)),
@@ -98,11 +101,11 @@ tplTest.concurrent.for(cases)(
       })
       .withPreCalculatedValueTree();
 
-    const progressStableValue = await progress.awaitStableValue();
+    const progressStableValue = await progress.awaitStableValue(testCancel);
     expect(progressStableValue).toBeDefined();
     expect(progressStableValue).toMatchObject({ done: true });
 
-    const txtStableValue = await txtResult.awaitStableValue();
+    const txtStableValue = await txtResult.awaitStableValue(testCancel);
     expect(txtStableValue).toBeDefined();
     expect(txtStableValue).toEqual(expectedContent);
   },
@@ -111,7 +114,7 @@ tplTest.concurrent.for(cases)(
 // Test error case when maxBytes limit is exceeded
 tplTest.concurrent(
   "txt.head error test: maxBytes exceeded",
-  async ({ helper, expect, driverKit }) => {
+  async ({ helper, expect, driverKit, testCancel }) => {
     const importHandle = await driverKit.lsDriver.getLocalFileHandle(
       path.resolve("../../assets/maybe_the_number_of_lines_is_the_answer.txt"),
     );
@@ -141,11 +144,11 @@ tplTest.concurrent(
         })
         .withPreCalculatedValueTree();
 
-      const progressStableValue = await progress.awaitStableValue();
+      const progressStableValue = await progress.awaitStableValue(testCancel);
       expect(progressStableValue).toBeDefined();
       expect(progressStableValue).toMatchObject({ done: true });
 
-      const txtStableValue = await txtResult.awaitStableValue();
+      const txtStableValue = await txtResult.awaitStableValue(testCancel);
       expect(txtStableValue).toBeDefined();
     }).rejects.toThrow(/would exceed.*byte limit/);
   },

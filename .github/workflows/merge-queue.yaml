@@ -37,10 +37,15 @@ jobs:
     uses: ./.github/workflows/_test.yaml
     secrets: inherit
 
-  monitor-merge-queue:
+  test-localfs-docker:
+    uses: ./.github/workflows/_test-localfs-docker.yaml
+    secrets: inherit
+
+  # The one required check of the branch protection. Every check job MUST be in `needs`.
+  quality-gate:
+    if: ${{ always() }}
+    needs: [init, check-changesets, check-pnpm-consistency, test, test-localfs-docker]
     runs-on: hz-ubuntu-dind
-    if: always()
-    needs: [test]
     steps:
       - name: Check workflow duration
         id: check-duration
@@ -79,3 +84,14 @@ jobs:
                 {"type": "section", "text": {"type": "mrkdwn", "text": "This may indicate Turbo cache issues or infrastructure problems."}}
               ]
             }
+
+      - name: Require every check to pass
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "${NEEDS}" | jq -r '
+            to_entries[]
+            | select(.value.result != "success")
+            | "quality-gate: job \(.key) ended with \(.value.result)"' > failed.txt
+          cat failed.txt
+          test ! -s failed.txt

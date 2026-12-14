@@ -13,7 +13,12 @@ import { executeSingleLambda } from "../js_render";
 import type { SignedResourceId } from "@milaboratories/pl-client";
 import { ConsoleLoggerAdapter, type MiLogger } from "@milaboratories/ts-helpers";
 import { getDebugFlags } from "../debug";
-import { parseArgsDeriveResult, type DerivedArgs } from "./args_derivation";
+import {
+  parseArgsDeriveResult,
+  parsePrerunArgsDeriveResult,
+  type DerivedArgs,
+  type DerivedPrerunArgs,
+} from "./args_derivation";
 
 type EnrichmentTargetsRequest = {
   blockConfig: () => BlockConfig;
@@ -37,14 +42,13 @@ export type MigrationResult =
 
 /**
  * Result of a derivation from storage that either produced a value or failed.
- * Returned by the __pl_prerunArgs_derive and __pl_initializationParams_derive VM callbacks; a
- * newer model adds the issues found in the prerun args, which are not read here.
+ * Returned by the __pl_initializationParams_derive VM callback.
  */
 type DeriveResult = { error: string } | { error?: undefined; value: unknown };
 
 /**
- * Result of building initial storage from params.
- * Returned by the __pl_storage_initialFromParams VM callback.
+ * Result of building storage from params.
+ * Returned by the __pl_storage_initialFromParams and __pl_storage_applyParams VM callbacks.
  */
 type ParamsStorageResult =
   | { error: string }
@@ -135,23 +139,44 @@ export class ProjectHelper {
     if (blockConfig.modelAPIVersion !== BLOCK_STORAGE_FACADE_VERSION) {
       throw new Error("derivePrerunArgsFromStorage is only supported for model API version 2");
     }
+    const derived = this.derivePrerunArgsDetailedFromStorage(blockConfig, storageJson);
+    // Anything but staged args skips the block in staging.
+    return derived.type === "staged" ? derived.args : undefined;
+  }
+
+  /**
+   * {@link derivePrerunArgsFromStorage} with the reason when there are no prerun args to stage:
+   * the issues found in them, the error of a lambda that threw, or a `prerunArgs()` that returned
+   * nothing. Never throws; a failure of the derivation itself is `failed`.
+   *
+   * @param blockConfig The block configuration (provides the model code)
+   * @param storageJson Storage as JSON string
+   */
+  public derivePrerunArgsDetailedFromStorage(
+    blockConfig: BlockConfig,
+    storageJson: string,
+  ): DerivedPrerunArgs {
+    if (blockConfig.modelAPIVersion !== BLOCK_STORAGE_FACADE_VERSION) {
+      return {
+        type: "failed",
+        error: "Prerun args derivation from storage is only supported for model API version 2",
+      };
+    }
 
     try {
-      const result = executeSingleLambda(
-        this.quickJs,
-        blockConfig.blockLifecycleCallbacks[BlockStorageFacadeCallbacks.PrerunArgsDerive],
-        extractCodeWithInfo(blockConfig),
-        storageJson,
-      ) as DeriveResult;
-
-      if (result.error !== undefined) {
-        // Return undefined if derivation fails (skip block in staging)
-        return undefined;
-      }
-      return result.value;
-    } catch {
-      // Return undefined if derivation fails (skip block in staging)
-      return undefined;
+      return parsePrerunArgsDeriveResult(
+        executeSingleLambda(
+          this.quickJs,
+          blockConfig.blockLifecycleCallbacks[BlockStorageFacadeCallbacks.PrerunArgsDerive],
+          extractCodeWithInfo(blockConfig),
+          storageJson,
+        ),
+      );
+    } catch (e) {
+      return {
+        type: "failed",
+        error: `Prerun args derivation from storage failed: ${ensureError(e).message}`,
+      };
     }
   }
 
@@ -452,6 +477,62 @@ export class ProjectHelper {
       // layer in between carries only `message`.
       return {
         error: new Error(`Initial storage creation from params failed: ${cause.message}`, {
+          cause,
+        }),
+      };
+    }
+  }
+
+  /**
+   * Puts params onto a block's live data with the block's own `applyParams`, through the VM
+   * callback `__pl_storage_applyParams`. Nothing is written: the storage comes back as JSON.
+   *
+   * The callback runs the kind's params check first, as
+   * {@link getInitialStorageFromParamsInVM} does, and refuses data that is not at the data
+   * model's current version. Params are live: their references name blocks of this project and
+   * are not relocated.
+   *
+   * @param blockConfig The block configuration (provides the model code)
+   * @param storageJson The block's current storage as JSON string
+   * @param params The new params, whole
+   * @returns The storage with the params applied as JSON string, or why there is none
+   */
+  public applyParamsInVM(
+    blockConfig: BlockConfig,
+    storageJson: string,
+    params: unknown,
+  ): ResultOrError<string> {
+    if (blockConfig.modelAPIVersion !== BLOCK_STORAGE_FACADE_VERSION) {
+      return {
+        error: new Error("applyParamsInVM is only supported for model API version 2"),
+      };
+    }
+
+    // Registered only by a block that declares `applyParams`; anything else builds data
+    // from params with `init` instead, which is the caller's call to make.
+    const callback =
+      blockConfig.blockLifecycleCallbacks[BlockStorageFacadeCallbacks.StorageApplyParams];
+    if (callback === undefined) {
+      return {
+        error: new Error("This version of the block does not put params onto its data itself."),
+      };
+    }
+
+    try {
+      const result = executeSingleLambda(
+        this.quickJs,
+        callback,
+        extractCodeWithInfo(blockConfig),
+        storageJson,
+        JSON.stringify(params ?? {}),
+      ) as ParamsStorageResult;
+
+      if (result.error !== undefined) return { error: new Error(result.error) };
+      return { value: result.storageJson };
+    } catch (e) {
+      const cause = ensureError(e);
+      return {
+        error: new Error(`Applying params to the block's data failed: ${cause.message}`, {
           cause,
         }),
       };

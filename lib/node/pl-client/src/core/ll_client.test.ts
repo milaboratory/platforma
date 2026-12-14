@@ -1,3 +1,4 @@
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 import { LLPlClient } from "./ll_client";
 import {
   getTestConfig,
@@ -262,7 +263,7 @@ test.skipIf(!isLocalHttp)(
       await restarted?.close();
     }
   },
-  40_000,
+  8 * TEST_TIMEOUT,
 );
 
 test("REST status returns to OK on a 2xx or 3xx response", async () => {

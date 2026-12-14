@@ -6,15 +6,15 @@ import { vi } from "vitest";
 import * as env from "../env";
 import {
   hasValuesTree,
-  OUTPUT_TIMEOUT,
   renderWorkflowV2,
   resultFileContent,
   resultJson,
   type V2Render,
 } from "./render-v2";
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 
 // Each test renders a workflow and waits for its imports on a live backend.
-vi.setConfig({ testTimeout: 240_000 });
+vi.setConfig({ testTimeout: 48 * TEST_TIMEOUT });
 
 /*
  * The stored layout of a render's effect, as the engine reads it:
@@ -82,7 +82,7 @@ type EffectLayout = {
 /** The effect's map, its imports section if any, and its entries with the types their fields point
  *  to, once every part is ready. The map's fields are final once its inputs are locked, so a map
  *  locked without `imports` has no imports section. */
-async function settledEffect(render: V2Render): Promise<EffectLayout> {
+async function settledEffect(render: V2Render, testCancel: AbortSignal): Promise<EffectLayout> {
   return await awaitStableState(
     render.computeOutput("effect", (a): EffectLayout | undefined => {
       if (a === undefined || !a.getInputsLocked()) return undefined;
@@ -106,13 +106,18 @@ async function settledEffect(render: V2Render): Promise<EffectLayout> {
       if (!a.getIsReadyOrError() || !imports.getIsReadyOrError()) return undefined;
       return { effect: part(a), imports: part(imports), entries };
     }),
-    OUTPUT_TIMEOUT,
+    testCancel,
   );
 }
 
 /** Starts the upload the effect lists for `source`, as the engine (the client that sends uploads) would,
  *  and waits for it to end. */
-async function runUpload(render: V2Render, source: string, driverKit: MiddleLayerDriverKit) {
+async function runUpload(
+  render: V2Render,
+  source: string,
+  driverKit: MiddleLayerDriverKit,
+  testCancel: AbortSignal,
+) {
   const progress = render
     .computeOutput("effect", (a, ctx) => {
       const upload = input(input(input(a, "imports"), source), "upload");
@@ -120,31 +125,30 @@ async function runUpload(render: V2Render, source: string, driverKit: MiddleLaye
       return driverKit.uploadDriver.getProgressId(upload.persist(), ctx);
     })
     .withPreCalculatedValueTree();
-  return await progress.awaitStableValue();
+  return await progress.awaitStableValue(testCancel);
 }
 
 /** The entry of `source` once its fields are listed, with whether it is ready. */
-async function listedEntry(render: V2Render, source: string) {
+async function listedEntry(render: V2Render, source: string, testCancel: AbortSignal) {
   const entry = render.computeOutput("effect", (a) => {
     const node = input(input(a, "imports"), source);
     if (node === undefined) return undefined;
     return { fields: node.listInputFields().slice().sort(), ready: node.getIsReadyOrError() };
   });
-  const deadline = AbortSignal.timeout(OUTPUT_TIMEOUT);
   for (;;) {
     const value = await entry.getValue();
     if (value !== undefined) return value;
-    await entry.awaitChange(deadline);
+    await entry.awaitChange(testCancel);
   }
 }
 
 /** The step names of the progress map listed for `source`, once stable. */
-async function progressSteps(render: V2Render, source: string) {
+async function progressSteps(render: V2Render, source: string, testCancel: AbortSignal) {
   return await awaitStableState(
     render.computeOutput("effect", (a) =>
       input(input(input(a, "imports"), source), "progress")?.listInputFields(),
     ),
-    OUTPUT_TIMEOUT,
+    testCancel,
   );
 }
 
@@ -152,19 +156,19 @@ const MAP = { type: "EphStdMap/1", inputsLocked: true, ready: true };
 
 tplTest.concurrent(
   "a workflow that imports nothing has an effect that is an empty, final map with no imports section",
-  async ({ helper, pl, expect, skip }) => {
+  async ({ helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const render = await renderWorkflowV2(helper, "v2.effect-none", { blockId: "effect-none" });
-    expect(await resultJson(render, "ran")).eq(true);
-    expect(await settledEffect(render)).toStrictEqual({
+    expect(await resultJson(render, "ran", testCancel)).eq(true);
+    expect(await settledEffect(render, testCancel)).toStrictEqual({
       effect: { ...MAP, fields: [] },
       entries: {},
     });
     expect(
       await awaitStableState(
         render.computeOutput("effect", (a) => a?.getIsFinal()),
-        OUTPUT_TIMEOUT,
+        testCancel,
       ),
     ).eq(true);
   },
@@ -172,7 +176,7 @@ tplTest.concurrent(
 
 tplTest.concurrent.for([{ isProduction: true }, { isProduction: false }])(
   "an uploaded file is listed under its source with its upload, progress and file, and reaches the body (isProduction $isProduction)",
-  async ({ isProduction }, { helper, pl, driverKit, expect, skip }) => {
+  async ({ isProduction }, { helper, pl, driverKit, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const source = await uploadSource(driverKit);
@@ -182,13 +186,13 @@ tplTest.concurrent.for([{ isProduction: true }, { isProduction: false }])(
       args: { sources: [source] },
     });
     // listed before anyone uploads, and waiting for the upload
-    expect(await listedEntry(render, source)).toStrictEqual({
+    expect(await listedEntry(render, source, testCancel)).toStrictEqual({
       fields: ["file", "progress", "upload"],
       ready: false,
     });
-    expect(await runUpload(render, source, driverKit)).toMatchObject({ done: true });
+    expect(await runUpload(render, source, driverKit, testCancel)).toMatchObject({ done: true });
 
-    const layout = await settledEffect(render);
+    const layout = await settledEffect(render, testCancel);
     expect(layout.effect).toStrictEqual({ ...MAP, fields: ["imports"] });
     expect(layout.imports).toStrictEqual({ ...MAP, fields: [source] });
     expect(layout.entries[source]).toMatchObject({
@@ -199,14 +203,14 @@ tplTest.concurrent.for([{ isProduction: true }, { isProduction: false }])(
       targets: { file: "Blob/1", progress: "std/map/1" },
     });
     expect(layout.entries[source].targets.upload).toMatch(/^BlobUpload\/[^/]+\/1$/);
-    expect(await progressSteps(render, source)).toStrictEqual(["01"]);
-    expect(await resultFileContent(render, "file0", driverKit)).eq(ASSET_CONTENT);
+    expect(await progressSteps(render, source, testCancel)).toStrictEqual(["01"]);
+    expect(await resultFileContent(render, "file0", driverKit, testCancel)).eq(ASSET_CONTENT);
   },
 );
 
 tplTest.concurrent(
   "a library file is listed under its source with progress and file and no upload, and reaches the body",
-  async ({ helper, pl, driverKit, expect, skip }) => {
+  async ({ helper, pl, driverKit, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const source = await librarySource(driverKit);
@@ -215,7 +219,7 @@ tplTest.concurrent(
       args: { sources: [source] },
     });
 
-    const layout = await settledEffect(render);
+    const layout = await settledEffect(render, testCancel);
     expect(layout.imports).toStrictEqual({ ...MAP, fields: [source] });
     expect(layout.entries[source]).toStrictEqual({
       type: "ImportEntry/1",
@@ -224,14 +228,14 @@ tplTest.concurrent(
       fields: ["file", "progress"],
       targets: { file: "Blob/1", progress: "std/map/1" },
     });
-    expect((await progressSteps(render, source))?.length).toBeGreaterThan(0);
-    expect(await resultFileContent(render, "file0", driverKit)).eq(ASSET_CONTENT);
+    expect((await progressSteps(render, source, testCancel))?.length).toBeGreaterThan(0);
+    expect(await resultFileContent(render, "file0", driverKit, testCancel)).eq(ASSET_CONTENT);
   },
 );
 
 tplTest.concurrent(
   "a source imported twice is listed once and both imports give the same file; another source gives another file",
-  async ({ helper, pl, driverKit, expect, skip }) => {
+  async ({ helper, pl, driverKit, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const upload = await uploadSource(driverKit);
@@ -241,16 +245,16 @@ tplTest.concurrent(
       blockId: "effect-twice",
       args: { sources: [upload, library, upload] },
     });
-    await runUpload(render, upload, driverKit);
+    await runUpload(render, upload, driverKit, testCancel);
 
-    const layout = await settledEffect(render);
+    const layout = await settledEffect(render, testCancel);
     expect(layout.imports?.fields).toStrictEqual([library, upload].sort());
     const files = await awaitStableState(
       render.computeOutput("result", (a) => {
         const ids = ["file0", "file1", "file2"].map((name) => input(a, name)?.id);
         return ids.includes(undefined) ? undefined : ids;
       }),
-      OUTPUT_TIMEOUT,
+      testCancel,
     );
     expect(files).toHaveLength(3);
     expect(files?.[0]).eq(files?.[2]);
@@ -260,7 +264,7 @@ tplTest.concurrent(
 
 tplTest.concurrent(
   "a workflow with a prepare step lists the imports of its body",
-  async ({ helper, pl, driverKit, expect, skip }) => {
+  async ({ helper, pl, driverKit, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const source = await librarySource(driverKit);
@@ -269,16 +273,16 @@ tplTest.concurrent(
       args: { source },
     });
 
-    expect(await resultJson(render, "x")).eq(1);
-    const layout = await settledEffect(render);
+    expect(await resultJson(render, "x", testCancel)).eq(1);
+    const layout = await settledEffect(render, testCancel);
     expect(layout.imports?.fields).toStrictEqual([source]);
-    expect(await resultFileContent(render, "file0", driverKit)).eq(ASSET_CONTENT);
+    expect(await resultFileContent(render, "file0", driverKit, testCancel)).eq(ASSET_CONTENT);
   },
 );
 
 tplTest.concurrent(
   "a failed import fails the effect: reading its entry under imports gives the import's error",
-  async ({ helper, pl, expect, skip }) => {
+  async ({ helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const source = missingLibrarySource();
@@ -296,16 +300,20 @@ tplTest.concurrent(
             input(input(a, "imports"), source)?.listInputFields();
             return undefined;
           }),
-          OUTPUT_TIMEOUT,
+          testCancel,
         );
         return undefined;
       } catch (e) {
         return String(e);
       }
     };
-    await expect
-      .poll(readError, { timeout: OUTPUT_TIMEOUT, interval: 500 })
-      .toMatch(/\/imports"[\s\S]*no-such-file\.txt[\s\S]*item not found/);
+    const importError = /\/imports"[\s\S]*no-such-file\.txt[\s\S]*item not found/;
+    let error = await readError();
+    while (!importError.test(error ?? "") && !testCancel.aborted) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      error = await readError();
+    }
+    expect(error).toMatch(importError);
   },
 );
 
@@ -318,14 +326,14 @@ tplTest.concurrent.for([
   { name: "a map", source: { path: "/a.txt" }, error: /effect.importFile takes a source string/ },
 ])(
   "a source that is neither an upload grant nor a library file is refused ($name)",
-  async ({ name, source, error }, { helper, pl, expect, skip }) => {
+  async ({ name, source, error }, { helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const render = await renderWorkflowV2(helper, "v2.effect-import", {
       blockId: `effect-refused-${name.replace(/ /g, "-")}`,
       args: { sources: [source] },
     });
-    await expect(resultJson(render, "file0")).rejects.toThrow(error);
+    await expect(resultJson(render, "file0", testCancel)).rejects.toThrow(error);
   },
 );
 
@@ -334,13 +342,15 @@ tplTest.concurrent.for([
   { importInBody: false, what: "after a body that imported nothing" },
 ])(
   "importing through the effect after the body has returned fails the render, even $what",
-  async ({ importInBody }, { helper, pl, driverKit, expect, skip }) => {
+  async ({ importInBody }, { helper, pl, driverKit, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const render = await renderWorkflowV2(helper, "v2.effect-late", {
       blockId: "effect-late",
       args: { source: await librarySource(driverKit), importInBody },
     });
-    await expect(resultJson(render, "ran")).rejects.toThrow(/after the workflow body returned/);
+    await expect(resultJson(render, "ran", testCancel)).rejects.toThrow(
+      /after the workflow body returned/,
+    );
   },
 );

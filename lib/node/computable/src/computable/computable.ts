@@ -17,6 +17,7 @@ import {
   updateCellStateWithoutValue,
 } from "./computable_state";
 import { Aborted, notEmpty } from "@milaboratories/ts-helpers";
+import { thrownMessage } from "@milaboratories/helpers";
 import { randomUUID } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
 import { ensureErrorLike, type ErrorLike } from "@milaboratories/pl-error-like";
@@ -86,14 +87,14 @@ export class ComputableError extends Error {
   name = "ComputableError";
 
   constructor(public readonly cause: any) {
-    super(`Computable error: ${cause.message}`, { cause });
+    super(`Computable error: ${thrownMessage(cause)}`, { cause });
   }
 }
 
 /** Error class for multiple errors encountered simultaneously during computable calculation */
 export class AggregateComputableError extends AggregateError {
   constructor(public readonly errors: any[]) {
-    super(errors, `Computable error: ${errors.map((e) => String(e.message)).join(" ; ")}`);
+    super(errors, `Computable error: ${errors.map(thrownMessage).join(" ; ")}`);
   }
 }
 

@@ -23,7 +23,6 @@
     "fmt": "ts-builder format"
   },
   "dependencies": {
-    "@platforma-open/milaboratories.software-conda-empty": "catalog:",
     "@platforma-sdk/workflow-tengo": "workspace:*",
     "@platforma-tests/wasm-table-fixture": "workspace:*"
   },
@@ -31,17 +30,14 @@
     "@milaboratories/build-configs": "workspace:*",
     "@milaboratories/computable": "workspace:*",
     "@milaboratories/helpers": "workspace:*",
-    "@milaboratories/pf-spec-driver": "workspace:*",
     "@milaboratories/pl-drivers": "workspace:*",
     "@milaboratories/pl-middle-layer": "workspace:*",
-    "@milaboratories/pl-model-common": "workspace:*",
     "@milaboratories/pl-tree": "workspace:*",
     "@milaboratories/test-helpers": "workspace:*",
     "@milaboratories/ts-builder": "workspace:*",
     "@milaboratories/ts-configs": "workspace:*",
     "@milaboratories/ts-helpers": "workspace:*",
     "@platforma-open/milaboratories.software-test-utils": "catalog:",
-    "@platforma-open/milaboratories.software-venv-identity-test": "workspace:*",
     "@platforma-sdk/tengo-builder": "workspace:*",
     "@platforma-sdk/test": "workspace:*",
     "@types/node": "catalog:",

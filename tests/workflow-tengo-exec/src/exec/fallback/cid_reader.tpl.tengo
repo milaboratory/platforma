@@ -1,0 +1,13 @@
+// Reads the canonical id of a render (see cid_render), as hex. The backend sets the id when it
+// deduplicates the resource, once every input is resolved: that is ResourceReady, not InputsLocked,
+// which comes earlier and then reads an empty id. It does not wait for the exec to run: the id is
+// the render's, whatever the run does.
+
+self := import("@platforma-sdk/workflow-tengo:tpl")
+fmt := import("fmt")
+
+self.awaitState("exec", "ResourceReady")
+
+self.body(func(inputs) {
+	return { cid: fmt.sprintf("%x", self.rawInputs().exec.getValue().info().CanonicalID) }
+})

@@ -1,4 +1,5 @@
 export * from "./author_marker";
+export * from "./block_id";
 export * from "./block_links";
 export * from "./block_state";
 export * from "./bmodel";

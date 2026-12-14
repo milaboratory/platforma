@@ -41,6 +41,9 @@ export * from "./components/PlBlockName";
 
 export * from "./defineApp";
 
+// The only .d.ts reference to the polyfill: it carries the Navigator.playHaptics augmentation to blocks.
+export type { HapticEffect } from "@milaboratories/web-haptics-polyfill";
+
 export { usePlugin } from "./composition/usePlugin";
 export type { PluginState } from "./composition/usePlugin";
 export { useOpenBlock } from "./composition/useOpenBlock";

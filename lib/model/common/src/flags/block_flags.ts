@@ -30,6 +30,12 @@ export type BlockCodeKnownFeatureFlags = {
    * would run such incomplete args, so it must refuse the block.
    */
   readonly requiresArgsIssues?: boolean;
+  /**
+   * The block model reads a field of a resource together with its error. A runtime that does
+   * not offer this read refuses the block. The SDK no longer sets it: a model checks the
+   * runtime's `fieldErrorsSupport` and falls back to the old read. Blocks built with model 1.98.0 to 1.98.5 still carry it.
+   */
+  readonly requiresFieldErrors?: boolean;
 } & ServiceRequireFlags;
 
 /**
@@ -51,6 +57,7 @@ export const AllRequiresFeatureFlags = [
   "requiresPFramesVersion",
   "requiresModelAPIVersion",
   "requiresArgsIssues",
+  "requiresFieldErrors",
 ] as const;
 
 //

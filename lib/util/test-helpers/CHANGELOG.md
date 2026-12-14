@@ -1,5 +1,18 @@
 # @milaboratories/test-helpers
 
+## 1.2.10
+
+### Patch Changes
+
+- Updated dependencies [3232c73]
+  - @milaboratories/helpers@1.15.0
+
+## 1.2.9
+
+### Patch Changes
+
+- 2fa2d1f: Add `TEST_TIMEOUT`, the base test budget from `PL_TEST_TIMEOUT`. A slow test sets a multiple of it, so one env var retunes the test budgets of one backend.
+
 ## 1.2.8
 
 ### Patch Changes

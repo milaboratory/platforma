@@ -1,6 +1,5 @@
 import { assertNever } from "@milaboratories/pl-model-common";
 import type {
-  AxisId,
   ColumnUniversalId,
   FilterSpec,
   FilterSpecLeaf,
@@ -11,7 +10,11 @@ import { traverseFilterSpec } from "../traverse";
 
 export type QueryColumnIdAxis = {
   type: "axis";
-  id: AxisId;
+  /**
+   * The axis: a whole axis id (`AxisId`), or a selector the engine matches against the axes of the
+   * query (it refuses a selector that matches no axis or several).
+   */
+  id: SingleAxisSelector;
 };
 
 export type QueryColumnIdColumn = {
@@ -25,7 +28,7 @@ export type QueryColumnId = QueryColumnIdAxis | QueryColumnIdColumn;
 /** Converts a QueryColumnId object into a SpecQueryExpression reference. */
 function resolveColumnRef(col: QueryColumnId): SpecQueryExpression {
   return col.type === "axis"
-    ? { type: "axisRef", value: col.id as SingleAxisSelector }
+    ? { type: "axisRef", value: col.id }
     : { type: "columnRef", value: col.id };
 }
 

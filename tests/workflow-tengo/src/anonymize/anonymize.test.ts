@@ -1,7 +1,7 @@
 import { field, Pl } from "@milaboratories/pl-middle-layer";
 import { tplTest } from "@platforma-sdk/test";
 
-tplTest.concurrent("anonymizeFields simple test", async ({ helper, expect }) => {
+tplTest.concurrent("anonymizeFields simple test", async ({ helper, expect, testCancel }) => {
   const renderAnonymize = async (target: Record<string, string>) => {
     const result = await helper.renderTemplate(
       true,
@@ -41,15 +41,15 @@ tplTest.concurrent("anonymizeFields simple test", async ({ helper, expect }) => 
     anotherField2: values.valB,
   };
 
-  const result1Fields = await (await renderAnonymize(target1)).awaitStableValue();
-  const result2Fields = await (await renderAnonymize(target2)).awaitStableValue();
+  const result1Fields = await (await renderAnonymize(target1)).awaitStableValue(testCancel);
+  const result2Fields = await (await renderAnonymize(target2)).awaitStableValue(testCancel);
 
   expect(result1Fields).toBeDefined();
   expect(result2Fields).toBeDefined();
   expect(result1Fields!.sort()).toEqual(result2Fields!.sort());
 });
 
-tplTest.concurrent("anonymizePKeys simple test", async ({ helper, expect }) => {
+tplTest.concurrent("anonymizePKeys simple test", async ({ helper, expect, testCancel }) => {
   const renderAnonymizePKeys = async (target: Record<string, unknown>, pKeyIndices: number[]) => {
     const result = await helper.renderTemplate(
       true,
@@ -109,11 +109,11 @@ tplTest.concurrent("anonymizePKeys simple test", async ({ helper, expect }) => {
   const anonymizeResult1 = await renderAnonymizePKeys(target1, pKeyIndicesToAnonymize);
   const anonymizeResult2 = await renderAnonymizePKeys(target2, pKeyIndicesToAnonymize);
 
-  const result1Fields = await anonymizeResult1.result.awaitStableValue();
-  const result2Fields = await anonymizeResult2.result.awaitStableValue();
+  const result1Fields = await anonymizeResult1.result.awaitStableValue(testCancel);
+  const result2Fields = await anonymizeResult2.result.awaitStableValue(testCancel);
 
-  const mapping1 = await anonymizeResult1.mapping.awaitStableValue();
-  const mapping2 = await anonymizeResult2.mapping.awaitStableValue();
+  const mapping1 = await anonymizeResult1.mapping.awaitStableValue(testCancel);
+  const mapping2 = await anonymizeResult2.mapping.awaitStableValue(testCancel);
 
   expect(Object.keys(mapping1!)[0]).toMatch(/.*-0/);
   expect(Object.keys(mapping2!)[0]).toMatch(/.*-0/);
@@ -122,8 +122,8 @@ tplTest.concurrent("anonymizePKeys simple test", async ({ helper, expect }) => {
   expect(result2Fields).toBeDefined();
   expect(result1Fields!.sort()).toEqual(result2Fields!.sort());
 
-  const deanonymizeResult1 = await anonymizeResult1.deanonymizeResult.awaitStableValue();
-  const deanonymizeResult2 = await anonymizeResult2.deanonymizeResult.awaitStableValue();
+  const deanonymizeResult1 = await anonymizeResult1.deanonymizeResult.awaitStableValue(testCancel);
+  const deanonymizeResult2 = await anonymizeResult2.deanonymizeResult.awaitStableValue(testCancel);
 
   expect(deanonymizeResult1!.sort()).toEqual(Object.keys(target1).sort());
   expect(deanonymizeResult2!.sort()).toEqual(Object.keys(target2).sort());

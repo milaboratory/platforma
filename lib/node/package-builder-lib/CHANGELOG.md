@@ -1,5 +1,11 @@
 # @platforma-sdk/package-builder-lib
 
+## 1.7.2
+
+### Patch Changes
+
+- 8cc883f: The conda Dockerfile retries the yq download after a failed TLS handshake.
+
 ## 1.7.1
 
 ### Patch Changes

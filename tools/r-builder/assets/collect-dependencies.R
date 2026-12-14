@@ -64,10 +64,13 @@ print(pkgs)
 pdl <- new_pkg_download_proposal(pkgs)
 pdl$resolve()
 deps <- pdl$get_resolution()
+# For each pkg@version ref, pkgdepends also resolves the latest version. Keep only the requested ones.
+deps <- deps[deps$direct, ]
 
 for (i in seq_len(nrow(deps))) {
   urls <- deps$sources[i][[1]]
-  dest <- deps$target[i]
+  # Drop the hash pkgdepends appends to pinned targets: PACKAGES has no File field, so clients expect pkg_version.tar.gz.
+  dest <- sub("-[0-9a-f]{10}(\\.(tar\\.gz|tgz|zip))$", "\\1", deps$target[i])
   get_package(urls[1], dest)
 
   if (length(urls) > 1) {

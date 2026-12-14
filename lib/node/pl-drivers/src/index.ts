@@ -18,6 +18,7 @@ export * from "./drivers/virtual_storages";
 export * from "./drivers/helpers/helpers";
 export * from "./drivers/helpers/polling_ops";
 export * from "./drivers/helpers/trim_cache_dir";
+export { parseIndexHandle, parseUploadHandle } from "./drivers/helpers/ls_remote_import_handle";
 export * from "./helpers/download_errors";
 
 export * from "./drivers/types";

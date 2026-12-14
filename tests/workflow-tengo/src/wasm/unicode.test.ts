@@ -7,7 +7,7 @@ import { tplTest } from "@platforma-sdk/test";
 // turn a successful lookup into a miss.
 tplTest.concurrent(
   "assets.importWasm — Unicode column names round-trip cleanly",
-  async ({ pl, helper, expect, skip }) => {
+  async ({ pl, helper, expect, skip, testCancel }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;
@@ -21,11 +21,11 @@ tplTest.concurrent(
     );
 
     const [emoji, arabic, cjk, spaced, mixed] = await Promise.all([
-      result.computeOutput("emoji", (a) => a?.getDataAsJson()).awaitStableValue(),
-      result.computeOutput("arabic", (a) => a?.getDataAsJson()).awaitStableValue(),
-      result.computeOutput("cjk", (a) => a?.getDataAsJson()).awaitStableValue(),
-      result.computeOutput("spaced", (a) => a?.getDataAsJson()).awaitStableValue(),
-      result.computeOutput("mixed", (a) => a?.getDataAsJson()).awaitStableValue(),
+      result.computeOutput("emoji", (a) => a?.getDataAsJson()).awaitStableValue(testCancel),
+      result.computeOutput("arabic", (a) => a?.getDataAsJson()).awaitStableValue(testCancel),
+      result.computeOutput("cjk", (a) => a?.getDataAsJson()).awaitStableValue(testCancel),
+      result.computeOutput("spaced", (a) => a?.getDataAsJson()).awaitStableValue(testCancel),
+      result.computeOutput("mixed", (a) => a?.getDataAsJson()).awaitStableValue(testCancel),
     ]);
 
     // Each lookup returns ColumnInfo JSON whose `name` field exactly

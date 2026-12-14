@@ -89,10 +89,21 @@ export ll.toStrict({
 	// how a block tells "understood" from "not understood at all".
 	supportsScratchSpaceRequests: _isEnabled("supportsScratchSpaceRequests"),
 
+	// true when the backend enforces a run's time limit: it reads 'timeLimitSeconds' in a
+	// compute quota, kills a run that goes over it and reports the failure as TimeIsUp. A backend
+	// without it ignores the field and runs the command without a bound.
+	runTimeLimit:             _isEnabled("runTimeLimit"),
+
 	// true when THIS DEPLOYMENT backs that guarantee with real scratch storage. Says nothing about
 	// whether the request is understood - see supportsScratchSpaceRequests for that - only whether
 	// the temporary directory sits on a fast device or on the working directory's own filesystem.
 	hasScratchSpace:          _isEnabled("scratchSpace"),
+
+	// true when every runner of the backend fails a command killed for memory with the OOM fail
+	// reason. Without it an OOM reads as UnknownError (k8s backends before 5.1, or one whose job
+	// watch reads no pods), so OOM fallbacks would never fire: the exec starts from its biggest
+	// OOM plan instead.
+	oomFailReason:            _isEnabled("oomFailReason"),
 
 	// true when backend populates the multi-step 'progress' map output field
 	// on Blob* import/upload resources. When false, the SDK synthesizes the
