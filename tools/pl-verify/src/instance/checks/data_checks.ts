@@ -1,10 +1,8 @@
-import { asProjectHolder, MiddleLayer } from "@milaboratories/pl-middle-layer";
+import { asProjectHolder } from "@milaboratories/pl-middle-layer";
 import { randomUUID } from "node:crypto";
-import fs from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
 import type { InstanceCheck } from "../instance_check";
 import { failed, passed } from "../check_result";
+import { withMiddleLayer } from "./middle_layer_session";
 
 /**
  * projectLifecycleCheck (INS-DATA-02): create, save, open and delete a project, with the middle
@@ -16,23 +14,7 @@ export const projectLifecycleCheck: InstanceCheck = {
   needs: "session",
   retryOnFail: true,
   async run(ctx, signal) {
-    const client = await ctx.newClient("projects");
-    const workdir = await fs.mkdtemp(path.join(os.tmpdir(), "pl-verify-ml-"));
-    let ml: MiddleLayer;
-    try {
-      ml = await MiddleLayer.init(client, workdir, {
-        localSecret: MiddleLayer.generateLocalSecret(),
-        openFileDialogCallback: () => {
-          throw new Error("verify opens no file dialog");
-        },
-      });
-    } catch (e: unknown) {
-      // The middle layer closes the client it is given, but only once it is made.
-      await client.close();
-      await fs.rm(workdir, { recursive: true, force: true });
-      throw e;
-    }
-    try {
+    return await withMiddleLayer(ctx, "projects", async (ml) => {
       const holder = asProjectHolder("pl-verify");
       const label = `verify ${randomUUID()}`;
       const id = await ml.createProject({ label });
@@ -73,9 +55,6 @@ export const projectLifecycleCheck: InstanceCheck = {
       }
 
       return passed("created, saved, opened again and deleted a project");
-    } finally {
-      await ml.close();
-      await fs.rm(workdir, { recursive: true, force: true });
-    }
+    });
   },
 };
