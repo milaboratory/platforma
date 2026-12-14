@@ -67,19 +67,28 @@ export const ssoCallbackCheck: InstanceCheck = {
       );
       authUrl.searchParams.set("code_challenge_method", "S256");
       if (method.resource) authUrl.searchParams.set("resource", method.resource);
+      if (method.prompt) authUrl.searchParams.set("prompt", method.prompt);
+      if (method.accessType) authUrl.searchParams.set("access_type", method.accessType);
 
+      const callback = `http://127.0.0.1:${port}/callback`;
       try {
-        const response = await request(authUrl, {
-          dispatcher: unauth.ll.httpDispatcher,
+        const response = await requestFollowingRedirects(
+          authUrl,
+          callback,
+          unauth.ll.httpDispatcher,
           signal,
-          headersTimeout: ssoRequestTimeoutMs,
-          bodyTimeout: ssoRequestTimeoutMs,
-        });
-        await response.body.dump();
+        );
+        if (response.callbackError !== undefined) {
+          problems.push(
+            `${name}: the provider sent the sign-in back to ${callback} with the error ` +
+              `${response.callbackError}`,
+          );
+          continue;
+        }
         if (response.statusCode >= 400 && response.statusCode < 500) {
           problems.push(
             `${name}: the provider refused the sign-in request with the callback address ` +
-              `http://127.0.0.1:${port}/callback (${response.statusCode})`,
+              `${callback} (${response.statusCode})`,
           );
           continue;
         }
@@ -142,4 +151,40 @@ async function firstFreePort(ports: number[]): Promise<number | undefined> {
     if (free) return port;
   }
   return undefined;
+}
+
+/** maxSignInRedirects is how many redirects of the provider INS-USR-08 follows. */
+const maxSignInRedirects = 5;
+
+/**
+ * requestFollowingRedirects sends the sign-in request as a browser does, following the redirects of the
+ * provider to its login page. A redirect to the callback ends it: the provider sends a refused request
+ * back to the callback with an error parameter.
+ */
+export async function requestFollowingRedirects(
+  url: URL,
+  callback: string,
+  dispatcher: Dispatcher,
+  signal: AbortSignal,
+): Promise<{ statusCode: number; callbackError?: string }> {
+  let next = url;
+  for (let redirects = 0; ; redirects++) {
+    const response = await request(next, {
+      dispatcher,
+      signal,
+      headersTimeout: ssoRequestTimeoutMs,
+      bodyTimeout: ssoRequestTimeoutMs,
+    });
+    await response.body.dump();
+    const location = response.headers.location;
+    if (response.statusCode < 300 || response.statusCode >= 400 || typeof location !== "string") {
+      return { statusCode: response.statusCode };
+    }
+    next = new URL(location, next);
+    if (next.href.startsWith(callback)) {
+      const error = next.searchParams.get("error");
+      return { statusCode: response.statusCode, callbackError: error ?? undefined };
+    }
+    if (redirects >= maxSignInRedirects) return { statusCode: response.statusCode };
+  }
 }
