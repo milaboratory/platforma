@@ -20,6 +20,8 @@ import {
   loadTemplate,
   prepareTemplateSpec,
 } from "@milaboratories/pl-middle-layer";
+import type { RetryOptions } from "@milaboratories/ts-helpers";
+import { errorText } from "../check_result";
 import { Templates as WorkflowTemplates } from "@platforma-sdk/pl-verify-workflow";
 import { Templates as SdkTemplates } from "@platforma-sdk/workflow-tengo";
 
@@ -112,16 +114,32 @@ async function renderTemplate(
 }
 
 /**
+ * templateOutputPolling polls an output with no limit of attempts, once a second at most: a job can wait
+ * for a cold node or an image pull much longer than the default polling allows. The signal of the check
+ * ends it.
+ */
+const templateOutputPolling: RetryOptions = {
+  type: "linearBackoff",
+  maxAttempts: Number.POSITIVE_INFINITY,
+  initialDelay: 10,
+  backoffStep: 10,
+  maxDelay: 1_000,
+  jitter: 0,
+};
+
+/**
  * awaitTemplateOutput waits for the value of an output; an error in the field throws. An aborted
  * signal stops the wait.
  */
 export async function awaitTemplateOutput(
   client: PlClient,
   fieldId: FieldId,
-  signal?: AbortSignal,
+  signal: AbortSignal,
 ): Promise<ResourceData> {
-  return await poll(client, async (tx) => {
-    signal?.throwIfAborted();
+  return await poll(
+    client,
+    async (tx) => {
+      signal.throwIfAborted();
     const outputField = await tx.tx.getField(fieldId);
     if (isNotNullSignedResourceId(outputField.error)) {
       const errorResource = await tx.tx.getResourceData(outputField.error, true);
@@ -129,7 +147,31 @@ export async function awaitTemplateOutput(
     }
     if (isNullSignedResourceId(outputField.value)) throw new ContinuePolling();
     return await tx.tx.getResourceData(outputField.value, true);
-  });
+    },
+    templateOutputPolling,
+  );
+}
+
+/**
+ * withTemplateOutputs runs use on the outputs of a template being rendered, then releases them, also when
+ * use fails. A release that fails is not an error of the check: the run root is removed at the end.
+ */
+export async function withTemplateOutputs<T>(
+  client: PlClient,
+  render: Promise<RenderedTemplate>,
+  use: (outputs: RenderedTemplate["outputs"]) => Promise<T>,
+): Promise<T> {
+  const rendered = await render;
+  try {
+    return await use(rendered.outputs);
+  } finally {
+    await releaseTemplateOutputs(client, rendered).catch(() => {});
+  }
+}
+
+/** templateErrorText is the error of a failed step: the backend error of a failed output, else the text. */
+export function templateErrorText(e: unknown): string {
+  return e instanceof TemplateOutputError ? e.backendError.slice(0, 300) : errorText(e);
 }
 
 /** releaseTemplateOutputs resets the output fields, so the backend drops what they hold. */

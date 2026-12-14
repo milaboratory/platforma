@@ -13,7 +13,9 @@ import {
   outputText,
   releaseTemplateOutputs,
   renderWorkflowTemplate,
+  templateErrorText,
   TemplateOutputError,
+  withTemplateOutputs,
 } from "./template_runner";
 
 /** defaultQueueNames are the queues of a runner that does not report its queues. */
@@ -82,7 +84,7 @@ export const verificationWorkflowCheck: InstanceCheck = {
       steps.map((step) => step.run(client, signal, ctx.logger)),
     );
     const failures = results.flatMap((result, i) =>
-      result.status === "rejected" ? [`${steps[i].name}: ${stepErrorText(result.reason)}`] : [],
+      result.status === "rejected" ? [`${steps[i].name}: ${templateErrorText(result.reason)}`] : [],
     );
     if (failures.length > 0) {
       return failed(
@@ -107,14 +109,12 @@ function queueJobStep(queue: string): WorkflowStep {
     name: `job on queue ${queue}`,
     async run(client, signal) {
       const name = `verify-${randomUUID()}`;
-      return await withRendered(
+      return await withTemplateOutputs(
         client,
-        "job",
-        (tx) => ({
+        renderWorkflowTemplate(client, "job", (tx) => ({
           name: tx.createValue(Pl.JsonObject, JSON.stringify(name)),
           queue: tx.createValue(Pl.JsonObject, JSON.stringify(queue)),
-        }),
-        ["greeting", "inContainer"],
+        }), ["greeting", "inContainer"]),
         async (outputs) => {
           const greeting = outputText(await awaitTemplateOutput(client, outputs.greeting, signal));
           if (greeting !== `Hello, ${name}!\n`) {
@@ -137,17 +137,15 @@ const fileStep: WorkflowStep = {
   name: "file written and read back",
   async run(client, signal) {
     const text = `verify ${randomUUID()}\n`;
-    return await withRendered(
-      client,
-      "file",
-      (tx) => ({ text: tx.createValue(Pl.JsonObject, JSON.stringify(text)) }),
-      ["copy"],
-      async (outputs) => {
+    return await withTemplateOutputs(
+        client,
+        renderWorkflowTemplate(client, "file", (tx) => ({ text: tx.createValue(Pl.JsonObject, JSON.stringify(text)) }), ["copy"]),
+        async (outputs) => {
         const copy = outputText(await awaitTemplateOutput(client, outputs.copy, signal));
         if (copy !== text) throw new Error(`the copy holds ${JSON.stringify(copy)}`);
         return undefined;
       },
-    );
+      );
   },
 };
 
@@ -155,19 +153,17 @@ const fileStep: WorkflowStep = {
 const assetStep: WorkflowStep = {
   name: "asset import",
   async run(client, signal) {
-    return await withRendered(
-      client,
-      "asset",
-      () => ({}),
-      ["content"],
-      async (outputs) => {
+    return await withTemplateOutputs(
+        client,
+        renderWorkflowTemplate(client, "asset", () => ({}), ["content"]),
+        async (outputs) => {
         const content = outputText(await awaitTemplateOutput(client, outputs.content, signal));
         if (content !== smallAssetFileContent) {
           throw new Error(`the asset file holds ${JSON.stringify(content)}`);
         }
         return undefined;
       },
-    );
+      );
   },
 };
 
@@ -175,16 +171,14 @@ const assetStep: WorkflowStep = {
 const wasmStep: WorkflowStep = {
   name: "wasm call",
   async run(client, signal) {
-    return await withRendered(
-      client,
-      "wasm",
-      () => ({}),
-      ["result"],
-      async (outputs) => {
+    return await withTemplateOutputs(
+        client,
+        renderWorkflowTemplate(client, "wasm", () => ({}), ["result"]),
+        async (outputs) => {
         await awaitTemplateOutput(client, outputs.result, signal);
         return undefined;
       },
-    );
+      );
   },
 };
 
@@ -196,12 +190,10 @@ const liveLogStep: WorkflowStep = {
   name: "live job log",
   async run(client, signal, logger) {
     const lines = Array.from({ length: logLineCount }, (_, i) => `verify line ${i + 1}`);
-    return await withRendered(
-      client,
-      "log",
-      (tx) => ({ text: tx.createValue(Pl.JsonObject, JSON.stringify(lines.join("\n") + "\n")) }),
-      ["log", "output"],
-      async (outputs) => {
+    return await withTemplateOutputs(
+        client,
+        renderWorkflowTemplate(client, "log", (tx) => ({ text: tx.createValue(Pl.JsonObject, JSON.stringify(lines.join("\n") + "\n")) }), ["log", "output"]),
+        async (outputs) => {
         let ended = false;
         const output = awaitTemplateOutput(client, outputs.output, signal).finally(() => {
           ended = true;
@@ -228,7 +220,7 @@ const liveLogStep: WorkflowStep = {
         if (!seenLive) throw new Error("the log showed no line while the job ran");
         return undefined;
       },
-    );
+      );
   },
 };
 
@@ -298,43 +290,31 @@ export const failingCommandCheck: InstanceCheck = {
   retryOnFail: false,
   async run(ctx, signal) {
     const client = await ctx.client();
-    const rendered = await renderWorkflowTemplate(client, "fail", () => ({}), ["done"]);
-    try {
-      await awaitTemplateOutput(client, rendered.outputs.done, signal);
-      return failed(
-        "a command that fails on purpose ended without an error",
-        "check that the runner reports the exit code of a command",
-      );
-    } catch (e: unknown) {
-      if (!(e instanceof TemplateOutputError)) throw e;
-      if (!e.backendError.includes("Invalid number of seconds")) {
-        return failed(
-          `a command that fails on purpose returned an error without its message: ${e.backendError.slice(0, 300)}`,
-          "check that the runner keeps the last lines of the output of a failed command",
-        );
-      }
-      return passed("a command that fails on purpose returned its error");
-    } finally {
-      await releaseTemplateOutputs(client, rendered).catch(() => {});
-    }
+    return await withTemplateOutputs(
+      client,
+      renderWorkflowTemplate(client, "fail", () => ({}), ["done"]),
+      async (outputs) => {
+        try {
+          await awaitTemplateOutput(client, outputs.done, signal);
+          return failed(
+            "a command that fails on purpose ended without an error",
+            "check that the runner reports the exit code of a command",
+          );
+        } catch (e: unknown) {
+          if (!(e instanceof TemplateOutputError)) throw e;
+          if (!e.backendError.includes("Invalid number of seconds")) {
+            return failed(
+              `a command that fails on purpose returned an error without its message: ${e.backendError.slice(0, 300)}`,
+              "check that the runner keeps the last lines of the output of a failed command",
+            );
+          }
+          return passed("a command that fails on purpose returned its error");
+        }
+      },
+    );
   },
 };
 
-/** withRendered renders a workflow template, runs use on its outputs, and releases them. */
-async function withRendered<T>(
-  client: PlClient,
-  name: Parameters<typeof renderWorkflowTemplate>[1],
-  inputs: Parameters<typeof renderWorkflowTemplate>[2],
-  outputNames: string[],
-  use: (outputs: Record<string, Parameters<typeof awaitTemplateOutput>[1]>) => Promise<T>,
-): Promise<T> {
-  const rendered = await renderWorkflowTemplate(client, name, inputs, outputNames);
-  try {
-    return await use(rendered.outputs);
-  } finally {
-    await releaseTemplateOutputs(client, rendered).catch(() => {});
-  }
-}
 
 /** jobCount is the running and queued jobs of the instance statistics; undefined when not reported. */
 async function jobCount(client: PlClient): Promise<number | undefined> {
@@ -373,7 +353,3 @@ async function liveStreamOf(
   });
 }
 
-/** stepErrorText is the error of a failed step: the backend error of a failed output, else the text. */
-function stepErrorText(e: unknown): string {
-  return e instanceof TemplateOutputError ? e.backendError.slice(0, 300) : errorText(e);
-}

@@ -50,7 +50,7 @@ export const signedUploadDownloadCheck: InstanceCheck = {
         ["progress", "file"],
       );
       try {
-        const progress = await awaitTemplateOutput(client, rendered.outputs.progress);
+        const progress = await awaitTemplateOutput(client, rendered.outputs.progress, signal);
         if (!isUpload(progress)) {
           return failed(
             `the backend did not ask for an upload: got ${progress.type.name}`,
@@ -73,7 +73,7 @@ export const signedUploadDownloadCheck: InstanceCheck = {
           );
         }
 
-        const fileInfo = await awaitTemplateOutput(client, rendered.outputs.file);
+        const fileInfo = await awaitTemplateOutput(client, rendered.outputs.file, signal);
         let downloaded: Buffer;
         try {
           downloaded = await downloadClient.withBlobContent(
