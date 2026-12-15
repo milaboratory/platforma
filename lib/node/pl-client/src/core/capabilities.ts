@@ -47,7 +47,9 @@ export type BackendCapability =
   // written by the executor runner (CPU, RAM, GPU, jobs).
   | "instanceStats:v1"
   // TengoTemplateInstall: the backend materializes a block workflow from a pack stored in a Blob.
-  | "templateInstall:v1";
+  | "templateInstall:v1"
+  // SnapshotAPI: an admin starts a snapshot create and watches it.
+  | "snapshotCreate:v1";
 
 /**
  * Client capability tokens that this client implements. The backend lists the

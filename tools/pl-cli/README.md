@@ -201,6 +201,38 @@ Format (version 1):
 - When the Backend refuses the token (for example, the SSO session ended at the identity provider),
   pl-cli tells you to run `pl-cli login`.
 
+## Snapshots
+
+An admin starts a snapshot create with `pl-cli admin snapshot create`. The command prints the
+snapshot ID and exits; the create runs on the Backend. With `--watch`, the command prints the
+progress until the create ends:
+
+```sh
+pl-cli admin snapshot create --description "before the upgrade" --watch
+```
+
+```
+S0A1B2C3
+2026-12-15 10:00:00Z  Running           the create runs
+2026-12-15 10:00:00Z  WaitingForInputs  waits for the deletion guardrails
+2026-12-15 10:00:02Z  Running           dumps the DB
+2026-12-15 10:00:09Z  Completed         dumps the DB
+2026-12-15 10:00:09Z  Running           backs up the work files
+DB dump size: 1048576 bytes
+2026-12-15 10:03:41Z  Completed         backs up the work files
+2026-12-15 10:03:41Z  Completed         the create runs
+Snapshot S0A1B2C3 is ready.
+```
+
+`pl-cli admin snapshot watch <snapshot-id>` follows a create that another command started. If you
+stop a watch, the create goes on. Both commands exit with code 1 when the create fails.
+
+With `-f json`, each line is one JSON object: first `{"snapshotId": …}` (`create` only), then one
+object for each state of the create.
+
+One create runs at a time: a second one fails with `a snapshot create already runs`. The Backend
+must advertise the `snapshotCreate:v1` capability.
+
 ## Library Use
 
 `createPlConnection` (exported by the package) uses the same precedence and the same session file.

@@ -63,6 +63,9 @@ export interface PlCallOps {
   abortSignal?: AbortSignal;
 }
 
+/** Shortest deadline of {@link LLPlClient.createSnapshot}; a longer configured one wins. */
+const MIN_CREATE_SNAPSHOT_TIMEOUT_MS = 60_000;
+
 /** Bounded retry for idempotent unary calls. Deliberately short: these calls sit on the
  * connect path and gate the UI, so a few quick attempts beat a long grind. */
 const IDEMPOTENT_RETRY_OPTIONS: RetryOptions = {
@@ -1072,11 +1075,7 @@ export class LLPlClient implements WireClientProviderFactory {
   public async listUserResources(
     opts: { login?: string; startFrom?: bigint; limit?: number; abortSignal?: AbortSignal } = {},
   ): Promise<grpcTypes.AuthAPI_ListUserResources_Response[]> {
-    const cl = this.clientProvider.get();
-
-    if (!(cl instanceof GrpcPlApiClient)) {
-      throw new Error("ListUserResources requires gRPC wire protocol; REST is not supported");
-    }
+    const cl = this.grpcClientFor("ListUserResources");
 
     return await withCallAbortSignal(opts.abortSignal, async (abort) => {
       const call = cl.listUserResources(
@@ -1115,11 +1114,7 @@ export class LLPlClient implements WireClientProviderFactory {
    *  becomes known on first login; provisioned users who have never logged in do not
    *  appear. gRPC-only (unary, no REST binding). */
   public async listUsers(): Promise<grpcTypes.AuthAPI_User[]> {
-    const cl = this.clientProvider.get();
-
-    if (!(cl instanceof GrpcPlApiClient)) {
-      throw new Error("ListUsers requires gRPC wire protocol; REST is not supported");
-    }
+    const cl = this.grpcClientFor("ListUsers");
 
     return (await cl.listUsers({})).response.users;
   }
@@ -1130,13 +1125,51 @@ export class LLPlClient implements WireClientProviderFactory {
    *  keeping to another user's root first.
    *  gRPC-only (unary, no REST binding), like {@link listUsers}. */
   public async deleteUser(login: string): Promise<grpcTypes.AuthAPI_DeleteUser_Response> {
-    const cl = this.clientProvider.get();
-
-    if (!(cl instanceof GrpcPlApiClient)) {
-      throw new Error("DeleteUser requires gRPC wire protocol; REST is not supported");
-    }
+    const cl = this.grpcClientFor(`DeleteUser of ${login}`);
 
     return (await cl.deleteUser({ login })).response;
+  }
+
+  /** Starts a manual snapshot create. The response comes before the dump, while the create runs.
+   *  The deadline is longer than the one of other unary calls: after a timeout the create can still
+   *  run, and the caller does not know its snapshot ID.
+   *  Admin/controller credentials only. gRPC-only, like {@link deleteUser}. */
+  public async createSnapshot(
+    description: string,
+  ): Promise<grpcTypes.SnapshotAPI_CreateSnapshot_Response> {
+    const cl = this.grpcClientFor(`CreateSnapshot with the description "${description}"`);
+    const timeout = Math.max(MIN_CREATE_SNAPSHOT_TIMEOUT_MS, this.conf.defaultRequestTimeout);
+
+    return (await cl.createSnapshot({ description }, { timeout })).response;
+  }
+
+  /** Yields each create frame of a snapshot as it arrives, until the create ends. The stream has no
+   *  deadline: a create can run for hours. Stopping the iteration cancels the call.
+   *  Admin/controller credentials only. gRPC-only (server stream, no REST binding). */
+  public async *watchSnapshotCreate(
+    snapshotId: string,
+  ): AsyncGenerator<grpcTypes.SnapshotAPI_WatchSnapshotCreate_Response, void, undefined> {
+    const cl = this.grpcClientFor(`WatchSnapshotCreate of ${snapshotId}`);
+
+    const controller = new AbortController();
+    try {
+      // The explicit undefined replaces the unary deadline that the transport gives every call.
+      const call = cl.watchSnapshotCreate(
+        { snapshotId },
+        { abort: controller.signal, timeout: undefined },
+      );
+      yield* call.responses;
+    } finally {
+      controller.abort();
+    }
+  }
+
+  /** Returns the wire client for a call that has no REST binding.
+   *  @param call - the call and its key input, for the error text. */
+  private grpcClientFor(call: string): GrpcPlApiClient {
+    const cl = this.clientProvider.get();
+    if (cl instanceof GrpcPlApiClient) return cl;
+    throw new Error(`${call} requires gRPC wire protocol; REST is not supported`);
   }
 
   public async txSync(txId: bigint): Promise<void> {

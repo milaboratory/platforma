@@ -35,6 +35,8 @@ import { plAddressToConfig } from "./config";
 import { UserResources } from "./user_resources";
 import type { UserDeletionReport } from "./user_resources";
 import type { BackendCapability } from "./capabilities";
+import { toSnapshotCreateState } from "./snapshot_create_state";
+import type { SnapshotCreateState } from "./snapshot_create_state";
 
 export type TxOps = PlCallOps & {
   sync?: boolean;
@@ -217,6 +219,28 @@ export class PlClient {
    */
   public async deleteUser(login: string): Promise<UserDeletionReport> {
     return await this.userResources.deleteUser(login);
+  }
+
+  /**
+   * Starts a manual snapshot create and returns the ID of the new snapshot, while the create runs.
+   * Needs the `snapshotCreate:v1` capability and admin or controller credentials.
+   * @throws if another snapshot create runs.
+   */
+  public async createSnapshot(description: string): Promise<string> {
+    return (await this.ll.createSnapshot(description)).snapshotId;
+  }
+
+  /**
+   * Yields each state of a snapshot create as it arrives. The last one has `finished` set. A create
+   * that ended before the call gives one state. Needs the same capability and credentials as
+   * {@link createSnapshot}.
+   */
+  public async *watchSnapshotCreate(
+    snapshotId: string,
+  ): AsyncGenerator<SnapshotCreateState, void, undefined> {
+    for await (const frame of this.ll.watchSnapshotCreate(snapshotId)) {
+      yield toSnapshotCreateState(frame);
+    }
   }
 
   /**

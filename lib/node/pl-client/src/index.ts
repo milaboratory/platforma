@@ -15,6 +15,7 @@ export * from "./core/final";
 export * from "./core/finality";
 export * from "./core/tree_filter";
 export * from "./core/user_resources";
+export type { SnapshotCreateState } from "./core/snapshot_create_state";
 export * from "./core/controllers";
 export * from "./core/wire";
 export * from "./helpers/tx_helpers";

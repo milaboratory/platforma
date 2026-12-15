@@ -1,5 +1,6 @@
 // Test support: a fake Backend behind the pl-client classes that pl-cli uses.
 // Not part of the build: only test files import it.
+import type { PlClient } from "@milaboratories/pl-client";
 import { vi } from "vitest";
 
 export interface FakeLoginMethod {
@@ -28,6 +29,8 @@ export interface FakeBackend {
   /** Issuer to write into the tokens that this Backend issues. Default: its instance ID.
    * `null`: no issuer (a Backend older than v3.6.0). */
   tokenIssuer?: string | null;
+  /** Members of the connected client, on top of `close` and `serverInfo`. */
+  clientMembers: Partial<PlClient>;
 }
 
 /** Makes an unsigned JWT with the claims that the Backend writes. */
@@ -53,6 +56,7 @@ export function newFakeBackend(instanceId: string, over: Partial<FakeBackend> = 
     passwords: { alice: "secret" },
     refused: new Set(),
     calls: [],
+    clientMembers: {},
     ...over,
   };
 }
@@ -144,7 +148,11 @@ export async function mockPlClient(
         if (jwtToken !== undefined && b.refused.has(jwtToken)) throw unauthenticated("refused");
         // `instanceIdAfterInit` simulates another Backend that answers between probe and init.
         const instanceId = b.instanceIdAfterInit ?? b.instanceId;
-        return { close: async () => {}, serverInfo: { instanceId } };
+        return {
+          close: async () => void b.calls.push("close"),
+          serverInfo: { instanceId },
+          ...b.clientMembers,
+        };
       },
     },
   };
