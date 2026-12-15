@@ -1,4 +1,4 @@
-import type { AuthInformation, PlClientConfig } from "@milaboratories/pl-client";
+import type { AuthInformation, LoginMethod, PlClientConfig } from "@milaboratories/pl-client";
 import { PlClient, UnauthenticatedPlClient, plAddressToConfig } from "@milaboratories/pl-client";
 import type { ClientDownload, ClientUpload } from "@milaboratories/pl-drivers";
 import { LsDriver, createDownloadClient, createUploadBlobClient } from "@milaboratories/pl-drivers";
@@ -16,19 +16,53 @@ export const defaultColdStartWaitMs = 60_000;
 /** PingResponse is the answer of the backend to a ping. */
 type PingResponse = Awaited<ReturnType<UnauthenticatedPlClient["ping"]>>;
 
+/** defaultVerifyUser is the user that the installer makes for verify (D13), like the admin. */
+export const defaultVerifyUser = "platforma-verification";
+
 /**
  * VerifySignIn is how verify signs in (D13). Nothing of it is stored or sent anywhere but to the backend
  * and the provider.
- *   - password: the name and password of a user of the instance (htpasswd or LDAP). The installer makes
- *     a user for verify and keeps its password in the secret store of the cloud, like the admin.
- *   - sso: the operator signs in at the provider in a browser, as in the Desktop App; openUrl opens the
- *     sign-in page. providerId picks the SSO method; the first one when not set.
+ *   - user: a user of the instance. provider names the sign-in method: the id the backend advertises,
+ *     or a kind: "sso" (the first SSO method), "ldap" or "htpasswd" (the first method with a name and
+ *     password). Not set: the default method of the backend. With SSO the operator signs in at the
+ *     provider in a browser, as in the Desktop App, and login is not used; openUrl opens the sign-in
+ *     page. password is asked only when the method needs it.
  *   - session: a sign-in that the caller already holds, such as the session of the Desktop App.
  */
 export type VerifySignIn =
-  | { kind: "password"; login: string; password: string; providerId?: string }
-  | { kind: "sso"; providerId?: string; openUrl: (url: string) => void }
+  | {
+      kind: "user";
+      login: string;
+      provider?: string;
+      password: () => Promise<string>;
+      openUrl: (url: string) => void;
+    }
   | { kind: "session"; authInformation: AuthInformation };
+
+/**
+ * pickLoginMethod returns the sign-in method that --auth-provider names: the method with that id, else
+ * for "sso" the first SSO method, for "ldap" or "htpasswd" the first method with a name and password
+ * (the client cannot tell the two apart). It returns undefined when provider is not set: the backend
+ * then takes its default method. It throws when the backend has no such method.
+ */
+export function pickLoginMethod(
+  methods: LoginMethod[],
+  provider: string | undefined,
+): LoginMethod | undefined {
+  if (provider === undefined) return undefined;
+  const method =
+    methods.find((m) => m.id === provider) ??
+    (provider === "sso"
+      ? methods.find((m) => m.kind === "sso")
+      : provider === "ldap" || provider === "htpasswd"
+        ? methods.find((m) => m.kind === "basic")
+        : undefined);
+  if (method === undefined) {
+    const known = methods.map((m) => `${m.id} (${m.kind})`).join(", ");
+    throw new Error(`the backend has no sign-in method ${provider}; it has: ${known}`);
+  }
+  return method;
+}
 
 /** VerifyInstanceOptions are the inputs of `verify instance`. */
 export interface VerifyInstanceOptions {
@@ -128,29 +162,16 @@ export class VerifyContext {
     if (signIn === undefined) {
       throw new Error("the backend asks for a sign-in: give the user of verify");
     }
-    switch (signIn.kind) {
-      case "session":
-        return signIn.authInformation;
-      case "password":
-        return await unauth.login(signIn.login, signIn.password, signIn.providerId);
-      case "sso": {
-        await unauth.authMethods();
-        const methods = unauth.loginMethods().flatMap((m) => (m.kind === "sso" ? [m] : []));
-        const method =
-          signIn.providerId === undefined
-            ? methods[0]
-            : methods.find((m) => m.id === signIn.providerId);
-        if (method === undefined) {
-          throw new Error(
-            signIn.providerId === undefined
-              ? "the backend has no SSO sign-in"
-              : `the backend has no SSO sign-in ${signIn.providerId}`,
-          );
-        }
-        const signal = this.options.signal ?? new AbortController().signal;
-        return await signInWithSso(unauth, method, signIn.openUrl, signal);
-      }
+    if (signIn.kind === "session") return signIn.authInformation;
+
+    await unauth.authMethods();
+    const methods = unauth.loginMethods();
+    const method = pickLoginMethod(methods, signIn.provider);
+    if (method?.kind === "sso") {
+      const signal = this.options.signal ?? new AbortController().signal;
+      return await signInWithSso(unauth, method, signIn.openUrl, signal);
     }
+    return await unauth.login(signIn.login, await signIn.password(), method?.id);
   }
 
   /** readings returns the readings of the instance statistics context, read once per run after the

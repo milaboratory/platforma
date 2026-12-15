@@ -1,7 +1,7 @@
 export * from "./instance/check_catalog";
 export * from "./instance/check_result";
 export * from "./instance/instance_snapshot";
-export { VerifyContext } from "./instance/verify_context";
+export { VerifyContext, defaultVerifyUser } from "./instance/verify_context";
 export type { VerifySignIn, VerifyInstanceOptions } from "./instance/verify_context";
 export {
   verifyInstance,

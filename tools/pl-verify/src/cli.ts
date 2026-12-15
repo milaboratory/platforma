@@ -9,7 +9,7 @@ import {
 } from "./instance/instance_snapshot";
 import { verifyInstance } from "./instance/verify_instance";
 import type { VerifySignIn } from "./instance/verify_context";
-import { VerifyContext } from "./instance/verify_context";
+import { VerifyContext, defaultVerifyUser } from "./instance/verify_context";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 
@@ -80,8 +80,8 @@ const passwordEnv = "PL_VERIFY_PASSWORD";
 
 interface InstanceCommandOptions {
   url: string;
-  ssoUser?: string | true;
-  user?: string;
+  user: string;
+  authProvider?: string;
   json?: boolean;
   verbose?: boolean;
   snapshot?: string;
@@ -95,10 +95,11 @@ function instanceCommand(): Command {
     .option(
       "--user <name>",
       `user that verify signs in as; the password comes from ${passwordEnv}, else verify asks for it`,
+      defaultVerifyUser,
     )
     .option(
-      "--sso-user [provider]",
-      "sign in as an SSO user in the browser instead; the first SSO sign-in when no provider is named",
+      "--auth-provider <id>",
+      "sign-in method: the id the backend advertises, or sso, ldap or htpasswd; the default method of the backend when not set",
     )
     .option("--json", "print the result as JSON")
     .option("-v, --verbose", "show every check and the client log")
@@ -107,24 +108,15 @@ function instanceCommand(): Command {
     .action(async (opts: InstanceCommandOptions) => {
       const logger = stderrLogger(opts.verbose ?? false);
 
-      if (opts.ssoUser !== undefined && opts.user !== undefined) {
-        throw new Error("give --user or --sso-user, not both");
-      }
-      const signIn: VerifySignIn | undefined =
-        opts.ssoUser !== undefined
-          ? {
-              kind: "sso",
-              providerId: opts.ssoUser === true ? undefined : opts.ssoUser,
-              openUrl: openInBrowser,
-            }
-          : opts.user !== undefined
-            ? {
-                kind: "password",
-                login: opts.user,
-                password:
-                  process.env[passwordEnv] ?? (await readPassword(`password of ${opts.user}: `)),
-              }
-            : undefined;
+      const user = opts.user;
+      const signIn: VerifySignIn = {
+        kind: "user",
+        login: user,
+        provider: opts.authProvider,
+        password: async () =>
+          process.env[passwordEnv] ?? (await readPassword(`password of ${user}: `)),
+        openUrl: openInBrowser,
+      };
 
       if (opts.snapshot !== undefined) {
         const ctx = new VerifyContext({ url: opts.url, signIn, logger });

@@ -8,8 +8,8 @@ export const licenceWarningDays = 30;
 const msPerDay = 24 * 60 * 60 * 1000;
 
 /**
- * signInCheck (INS-AUTH-01): `verify` signs in as its user (D13): a user of the instance with its name and
- * password, an SSO user in the browser, or the session of the Desktop App.
+ * signInCheck (INS-AUTH-01): `verify` signs in as its user (D13): a user of the instance through the
+ * sign-in method of --auth-provider, or the session of the Desktop App.
  */
 export const signInCheck: InstanceCheck = {
   id: "INS-AUTH-01",

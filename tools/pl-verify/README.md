@@ -7,9 +7,9 @@ backend and the storage, never to Kubernetes or the cloud: the cluster is checke
 Spec: `specs/operations/2026-11-23-instance-verification/` in the product repo.
 
 ```
-pl-verify instance --url https://platforma.example.com --user platforma-verification
-pl-verify instance --url ... --user ann --json
-pl-verify instance --url ... --sso-user                # sign in as an SSO user in the browser
+pl-verify instance --url https://platforma.example.com    # as platforma-verification
+pl-verify instance --url ... --user ann --auth-provider ldap --json
+pl-verify instance --url ... --auth-provider sso        # sign in as an SSO user in the browser
 pl-verify instance --url ... --user ... --snapshot before.json   # the updater, before an update
 pl-verify instance --url ... --user ... --before before.json     # the updater, after an update
 ```
@@ -17,9 +17,11 @@ pl-verify instance --url ... --user ... --before before.json     # the updater, 
 The result is PASS, PASS with warnings, or FAIL; exit code 0 or 1. `--json` gives `ok`, `failed`,
 `warnings` and `skipped`.
 
-verify signs in as an ordinary user of the instance (D13): `--user <name>` with the password from
-`PL_VERIFY_PASSWORD` or the prompt, or `--sso-user` in the browser. The installer makes a user for
-verify like the admin and keeps its password in the secret store of the cloud. The Desktop App passes
+verify signs in as an ordinary user of the instance (D13): `--user <name>`, by default
+`platforma-verification`, with the password from `PL_VERIFY_PASSWORD` or the prompt. `--auth-provider`
+picks the sign-in method: the id the backend advertises, or `sso` (in the browser), `ldap` or
+`htpasswd`; by default the default method of the backend. The installer makes `platforma-verification`
+like the admin and keeps its password in the secret store of the cloud. The Desktop App passes
 its own session. verify reads the health readings of the backend (free space of the volumes,
 unclean stops) and the instance statistics from the instance statistics context.
 
