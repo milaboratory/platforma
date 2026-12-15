@@ -4,6 +4,8 @@
  *
  * §4.1 — pruning parity: projectTreePruning ⇄ projectTreeFieldFilter
  *         and ProjectsListTreePruningFunction ⇄ projectsListFieldFilter
+ * §4.1b — pruning parity with calculation: ProjectsListWithCalculationPruningFunction ⇄
+ *          projectsListWithCalculationFieldFilter
  * §4.2 — stop-rule isolation coverage for projectTreeTraverseStopRules
  * §4.3 — final-predicate parity: DefaultFinalResourceDataPredicate ⇄ projectTreeTraverseStopRules
  */

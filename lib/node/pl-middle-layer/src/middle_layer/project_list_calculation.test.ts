@@ -19,7 +19,10 @@ import { withMl } from "../test/with_ml";
 
 const StdMapType = { name: "StdMap", version: "1" };
 
-/** Waits until the project's list entry reports the given calculation. */
+/**
+ * Waits until the project's list entry reports the given calculation in a stable list. The desktop
+ * waits for a stable list before showing it, so a running block must not keep the list unstable.
+ */
 async function awaitCalculation(
   ml: MiddleLayer,
   projectId: string,
@@ -27,16 +30,22 @@ async function awaitCalculation(
   timeoutMs: number,
 ): Promise<void> {
   const abortSignal = AbortSignal.timeout(timeoutMs);
-  let last: ProjectCalculationSummary | undefined;
+  let last: { calculation?: ProjectCalculationSummary; stable: boolean } | undefined;
   while (true) {
-    const entry = ((await ml.projectList.getValue()) ?? []).find((e) => e.id === projectId);
-    last = entry?.calculation;
-    if (last?.running === expected.running && last?.failed === expected.failed) return;
+    const { value, stable } = await ml.projectList.getFullValue();
+    const calculation = (value ?? []).find((e) => e.id === projectId)?.calculation;
+    last = { calculation, stable };
+    if (
+      stable &&
+      calculation?.running === expected.running &&
+      calculation?.failed === expected.failed
+    )
+      return;
     try {
       await ml.projectList.awaitChange(abortSignal);
     } catch (e: unknown) {
       throw new Error(
-        `calculation never became ${JSON.stringify(expected)}; last ${JSON.stringify(last)}`,
+        `calculation never became ${JSON.stringify(expected)} in a stable list; last ${JSON.stringify(last)}`,
         { cause: e },
       );
     }
@@ -55,6 +64,18 @@ async function plantOutput(
     tx.createField(field(out, "data"), "Input");
     if (state === "failed") tx.setResourceError(out, tx.createError("planted failure"));
     tx.setField(field(projectRid, projectFieldName(blockId, "prodOutput")), out);
+    await tx.commit();
+  });
+}
+
+/** Leaves the block's prodUiCtx field with no value, as a run in progress does. */
+async function unresolveUiCtx(
+  pl: PlClient,
+  projectRid: SignedResourceId,
+  blockId: string,
+): Promise<void> {
+  await pl.withWriteTx("UnresolveUiCtx", async (tx) => {
+    tx.resetField(field(projectRid, projectFieldName(blockId, "prodUiCtx")));
     await tx.commit();
   });
 }
@@ -96,5 +117,9 @@ test("the project list follows a block from done to running to failed", async ()
 
     await plantOutput(ml.pl, projectRid, blockId, "failed");
     await awaitCalculation(ml, projectId, { running: 0, failed: 1 }, 30_000);
+
+    // A run in progress leaves its context field without a value until the render resolves it.
+    await unresolveUiCtx(ml.pl, projectRid, blockId);
+    await awaitCalculation(ml, projectId, { running: 1, failed: 0 }, 30_000);
   });
 }, 180_000);

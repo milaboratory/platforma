@@ -290,7 +290,12 @@ export class PlTreeResource implements ResourceDataWithFinalState {
       const ret = {} as ValueAndError<SignedResourceId>;
       if (isNotNullSignedResourceId(field.value)) ret.value = field.value;
       if (isNotNullSignedResourceId(field.error)) ret.error = field.error;
-      if (ret.value === undefined && ret.error === undefined && !this._finalState)
+      if (
+        ret.value === undefined &&
+        ret.error === undefined &&
+        !this._finalState &&
+        !step.stableIfNotResolved
+      )
         // this method returns value and error of the field, thus those values are considered to be accessed;
         // any existing but not resolved field here is considered to be unstable, in the sense it is
         // considered to acquire some resolved value eventually; on a final resource it never will

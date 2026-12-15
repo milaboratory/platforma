@@ -18,6 +18,7 @@ import type { TreeAndComputableU } from "./types";
 import type { WatchableValue } from "@milaboratories/computable";
 import { Computable } from "@milaboratories/computable";
 import type {
+  ProjectField,
   ProjectId,
   ProjectListEntry,
   ProjectRenderingState,
@@ -66,8 +67,21 @@ export const ProjectsListTreePruningFunction: PruningFunction = (resource) => {
 
 export const projectsListFieldFilter: Filter = treeFilter.resourceTypeEq("Projects");
 
-/** The project fields the list reads a block's calculation from. */
-const ProjectCalculationFieldPattern = /-(prodOutput|prodUiCtx)$/;
+/**
+ * The fields of a block the list reads its calculation from: its production results. One list, from
+ * which the backend pattern and the local predicate are both derived, so a misspelling is a type
+ * error.
+ */
+const ProjectCalculationFieldNames = [
+  "prodOutput",
+  "prodUiCtx",
+] as const satisfies readonly ProjectField["fieldName"][];
+
+type ProjectCalculationFieldName = (typeof ProjectCalculationFieldNames)[number];
+
+/** {@link ProjectCalculationFieldNames} as a pattern over a project field name. */
+const ProjectCalculationFieldPattern = `-(${ProjectCalculationFieldNames.join("|")})$`;
+const projectCalculationFieldRegex = new RegExp(ProjectCalculationFieldPattern);
 
 /**
  * {@link ProjectsListTreePruningFunction} extended one level down: from each project, its blocks'
@@ -77,7 +91,7 @@ const ProjectCalculationFieldPattern = /-(prodOutput|prodUiCtx)$/;
 export const ProjectsListWithCalculationPruningFunction: PruningFunction = (resource) => {
   if (resourceTypesEqual(resource.type, ProjectsResourceType)) return resource.fields;
   if (resource.type.name === ProjectResourceType.name)
-    return resource.fields.filter((f) => ProjectCalculationFieldPattern.test(f.name));
+    return resource.fields.filter((f) => projectCalculationFieldRegex.test(f.name));
   return [];
 };
 
@@ -86,7 +100,7 @@ export const projectsListWithCalculationFieldFilter: Filter = treeFilter.or(
   treeFilter.resourceTypeEq("Projects"),
   treeFilter.and(
     treeFilter.resourceTypeEq(ProjectResourceType.name),
-    treeFilter.fieldNameMatch(ProjectCalculationFieldPattern.source),
+    treeFilter.fieldNameMatch(ProjectCalculationFieldPattern),
   ),
 );
 
@@ -152,7 +166,7 @@ export async function createProjectList(
 
 /** The part of a tree node this reader needs from a block's production result. */
 interface ProductionResultNode {
-  getIsReadyOrError(): boolean;
+  getIsReadyOrError(opts: { stableIfNotReady: true }): boolean;
   getError(): object | undefined;
 }
 
@@ -171,6 +185,7 @@ interface ProjectListEntryNode {
     field: string;
     assertFieldType: "Dynamic";
     stableIfNotFound: true;
+    stableIfNotResolved: true;
   }): ProductionResultField | undefined;
 }
 
@@ -256,17 +271,25 @@ export function projectCalculation(prj: ProjectListEntryNode): ProjectCalculatio
 function productionResult(
   prj: ProjectListEntryNode,
   blockId: string,
-  fieldName: "prodOutput" | "prodUiCtx",
+  fieldName: ProjectCalculationFieldName,
 ): ProductionResultField | undefined {
   return prj.getField({
     field: projectFieldName(blockId, fieldName),
     assertFieldType: "Dynamic",
     stableIfNotFound: true,
+    // A field a run has not resolved yet is a running block, not a list still loading.
+    stableIfNotResolved: true,
   });
 }
 
+/**
+ * Reads readiness without making the list unstable: a running block is a settled fact about the
+ * project, and a list that stayed unstable while anything runs would never load for a reader that
+ * waits for a stable list.
+ */
 function isSettled(f: ProductionResultField): boolean {
-  return (f.value?.getIsReadyOrError() ?? false) || (f.error?.getIsReadyOrError() ?? false);
+  const opts = { stableIfNotReady: true } as const;
+  return (f.value?.getIsReadyOrError(opts) ?? false) || (f.error?.getIsReadyOrError(opts) ?? false);
 }
 
 function hasError(f: ProductionResultField): boolean {

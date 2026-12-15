@@ -298,7 +298,8 @@ export class PlTreeNodeAccessor {
           };
         // existing but unpopulated field is unstable because it must be resolved at some point,
         // unless its resource is final and so never will be
-        if (!current.resource.finalState) this.onUnstableLambda("unpopulated_field:" + step.field);
+        if (!current.resource.finalState && !step.stableIfNotResolved)
+          this.onUnstableLambda("unpopulated_field:" + step.field);
         return undefined;
       }
 
@@ -342,10 +343,16 @@ export class PlTreeNodeAccessor {
     return result;
   }
 
-  public getIsReadyOrError(): boolean {
+  /**
+   * Whether the resource is ready or failed. A resource not yet ready makes the computable unstable,
+   * unless `stableIfNotReady` is set: for a reader that reports the readiness itself, such as a
+   * status, a resource still being computed is a stable answer, not a value still loading.
+   */
+  public getIsReadyOrError(opts: { stableIfNotReady?: boolean } = {}): boolean {
     this.instanceData.guard();
     const result = this.resource.getIsReadyOrError(this.instanceData.ctx.watcher);
-    if (!result) this.instanceData.ctx.markUnstable("not_ready:" + this.resourceType.name);
+    if (!result && !opts.stableIfNotReady)
+      this.instanceData.ctx.markUnstable("not_ready:" + this.resourceType.name);
     return result;
   }
 
