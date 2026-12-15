@@ -276,7 +276,7 @@ export function parseDataInfoResource(
         throw new PFrameDriverError(`no partition keys for super key ${superKey}`);
 
       for (const key of keys) {
-        const resource = data.traverse({ field: key, errorIfFieldNotSet: true });
+        const resource = superPart.traverse({ field: key, errorIfFieldNotSet: true });
 
         const partKey = JSON.stringify([
           ...(JSON.parse(superKey) as PColumnValue[]),
