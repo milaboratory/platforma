@@ -295,11 +295,12 @@ export class PlTreeResource implements ResourceDataWithFinalState {
         ret.error === undefined &&
         !this._finalState &&
         !step.stableIfNotResolved
-      )
+      ) {
         // this method returns value and error of the field, thus those values are considered to be accessed;
         // any existing but not resolved field here is considered to be unstable, in the sense it is
         // considered to acquire some resolved value eventually; on a final resource it never will
         onUnstable("field_not_resolved:" + step.field);
+      }
       return ret;
     }
   }

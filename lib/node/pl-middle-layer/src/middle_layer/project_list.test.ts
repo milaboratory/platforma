@@ -81,7 +81,9 @@ function projectsNode(...entries: Entry[]) {
         getKeyValueAsJson: <T>(key: string) => (entry.kv ?? {})[key] as T | undefined,
         getField: (step: { field: string }) => {
           const f = entry.results?.[step.field];
-          if (f === undefined) return undefined;
+          if (f === undefined) {
+            return undefined;
+          }
           return {
             value: f.value === undefined ? undefined : resultNode(f.value),
             error: f.error === undefined ? undefined : resultNode(f.error),
@@ -215,7 +217,7 @@ describe("opened flag", () => {
   });
 });
 
-// ── Calculation ──────────────────────────────────────────────────────────────
+// ── Blocks statuses ─────────────────────────────────────────────────────────
 
 const Ready: ResultField = { value: { ready: true } };
 const NotReady: ResultField = { value: { ready: false } };
@@ -227,8 +229,12 @@ function projectWithBlocks(
 ) {
   const results: Record<string, ResultField> = {};
   for (const [id, { output, uiCtx }] of Object.entries(blocks)) {
-    if (output !== undefined) results[projectFieldName(id, "prodOutput")] = output;
-    if (uiCtx !== undefined) results[projectFieldName(id, "prodUiCtx")] = uiCtx;
+    if (output !== undefined) {
+      results[projectFieldName(id, "prodOutput")] = output;
+    }
+    if (uiCtx !== undefined) {
+      results[projectFieldName(id, "prodUiCtx")] = uiCtx;
+    }
   }
   const base = project("uuid-a", 1, "A", 1, 1);
   return {
@@ -257,7 +263,7 @@ function projectWithBlocks(
   } satisfies Entry;
 }
 
-describe("calculation", () => {
+describe("blocks statuses", () => {
   it("counts a block running while either production result is not ready", () => {
     const [entry] = projectListEntries(
       projectsNode(
@@ -272,7 +278,7 @@ describe("calculation", () => {
       true,
     );
 
-    expect(entry.calculation).toStrictEqual({ running: 3, failed: 0 });
+    expect(entry.blocksStatuses).toStrictEqual({ running: 3, failed: 0 });
   });
 
   it("counts a block failed when a settled result carries an error, in its field or itself", () => {
@@ -289,7 +295,7 @@ describe("calculation", () => {
       true,
     );
 
-    expect(entry.calculation).toStrictEqual({ running: 0, failed: 3 });
+    expect(entry.blocksStatuses).toStrictEqual({ running: 0, failed: 3 });
   });
 
   it("counts a block still running even when the result it has so far failed", () => {
@@ -303,7 +309,7 @@ describe("calculation", () => {
       true,
     );
 
-    expect(entry.calculation).toStrictEqual({ running: 1, failed: 0 });
+    expect(entry.blocksStatuses).toStrictEqual({ running: 1, failed: 0 });
   });
 
   it("leaves out blocks never run and blocks in limbo", () => {
@@ -322,15 +328,15 @@ describe("calculation", () => {
       true,
     );
 
-    expect(entry.calculation).toStrictEqual({ running: 0, failed: 0 });
+    expect(entry.blocksStatuses).toStrictEqual({ running: 0, failed: 0 });
   });
 
-  it("leaves the calculation out of every entry when the list does not track it", () => {
+  it("leaves the blocks statuses out of every entry when the list does not track it", () => {
     const [entry] = projectListEntries(
       projectsNode(projectWithBlocks({ b: { output: NotReady, uiCtx: NotReady } })),
       NoneOpened,
     );
 
-    expect(entry).not.toHaveProperty("calculation");
+    expect(entry).not.toHaveProperty("blocksStatuses");
   });
 });

@@ -298,8 +298,9 @@ export class PlTreeNodeAccessor {
           };
         // existing but unpopulated field is unstable because it must be resolved at some point,
         // unless its resource is final and so never will be
-        if (!current.resource.finalState && !step.stableIfNotResolved)
+        if (!current.resource.finalState && !step.stableIfNotResolved) {
           this.onUnstableLambda("unpopulated_field:" + step.field);
+        }
         return undefined;
       }
 
@@ -351,8 +352,9 @@ export class PlTreeNodeAccessor {
   public getIsReadyOrError(opts: { stableIfNotReady?: boolean } = {}): boolean {
     this.instanceData.guard();
     const result = this.resource.getIsReadyOrError(this.instanceData.ctx.watcher);
-    if (!result && !opts.stableIfNotReady)
+    if (!result && !opts.stableIfNotReady) {
       this.instanceData.ctx.markUnstable("not_ready:" + this.resourceType.name);
+    }
     return result;
   }
 

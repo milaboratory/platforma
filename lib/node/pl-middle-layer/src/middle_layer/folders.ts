@@ -153,7 +153,7 @@ export const foldersFieldFilter: Filter = treeFilter.resourceTypeEq(FoldersResou
 export async function createFolderList(
   pl: PlClient,
   rid: SignedResourceId,
-  projectsListP: Promise<Pick<ProjectListTree, "tree" | "tracksCalculation">>,
+  projectsListP: Promise<Pick<ProjectListTree, "tree" | "tracksBlocksStatuses">>,
   templatesTreeP: Promise<SynchronizedTreeState>,
   openedProjects: WatchableValue<ProjectId[]>,
   env: MiddleLayerEnvironment,
@@ -173,7 +173,7 @@ export async function createFolderList(
     projectsListP,
     templatesTreeP,
   ]);
-  const { tree: projectsTree, tracksCalculation } = projectsList;
+  const { tree: projectsTree, tracksBlocksStatuses } = projectsList;
 
   const c = Computable.make((ctx) => {
     const projectsNode = ctx.accessor(projectsTree.entry()).node();
@@ -187,7 +187,7 @@ export async function createFolderList(
     const entries = projectListEntries(
       projectsNode,
       openedProjects.getValue(ctx),
-      tracksCalculation,
+      tracksBlocksStatuses,
     );
     const templates = templateListEntries(templatesNode);
     const result = foldersListing(foldersNode, entries, templates);

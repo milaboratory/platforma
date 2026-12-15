@@ -1,5 +1,5 @@
 /**
- * The project list following its projects' calculation against a real backend: the extended tree
+ * The project list counting its projects' blocks statuses against a real backend: the extended tree
  * reaches the blocks' production results, sees them settle, and sees them fail.
  *
  * A real block run proves that a finished run leaves no running mark behind. The running and failed
@@ -9,7 +9,7 @@
  * list resolves a resource error, which the backend walk does not send with the resource.
  */
 
-import type { ProjectCalculationSummary } from "@milaboratories/pl-model-middle-layer";
+import type { ProjectBlocksStatuses } from "@milaboratories/pl-model-middle-layer";
 import type { PlClient, SignedResourceId } from "@milaboratories/pl-client";
 import { field } from "@milaboratories/pl-client";
 import { test } from "vitest";
@@ -20,32 +20,33 @@ import { withMl } from "../test/with_ml";
 const StdMapType = { name: "StdMap", version: "1" };
 
 /**
- * Waits until the project's list entry reports the given calculation in a stable list. The desktop
+ * Waits until the project's list entry reports the given blocks statuses in a stable list. The desktop
  * waits for a stable list before showing it, so a running block must not keep the list unstable.
  */
-async function awaitCalculation(
+async function awaitBlocksStatuses(
   ml: MiddleLayer,
   projectId: string,
-  expected: ProjectCalculationSummary,
+  expected: ProjectBlocksStatuses,
   timeoutMs: number,
 ): Promise<void> {
   const abortSignal = AbortSignal.timeout(timeoutMs);
-  let last: { calculation?: ProjectCalculationSummary; stable: boolean } | undefined;
+  let last: { blocksStatuses?: ProjectBlocksStatuses; stable: boolean } | undefined;
   while (true) {
     const { value, stable } = await ml.projectList.getFullValue();
-    const calculation = (value ?? []).find((e) => e.id === projectId)?.calculation;
-    last = { calculation, stable };
+    const blocksStatuses = (value ?? []).find((e) => e.id === projectId)?.blocksStatuses;
+    last = { blocksStatuses, stable };
     if (
       stable &&
-      calculation?.running === expected.running &&
-      calculation?.failed === expected.failed
-    )
+      blocksStatuses?.running === expected.running &&
+      blocksStatuses?.failed === expected.failed
+    ) {
       return;
+    }
     try {
       await ml.projectList.awaitChange(abortSignal);
     } catch (e: unknown) {
       throw new Error(
-        `calculation never became ${JSON.stringify(expected)} in a stable list; last ${JSON.stringify(last)}`,
+        `blocks statuses never became ${JSON.stringify(expected)} in a stable list; last ${JSON.stringify(last)}`,
         { cause: e },
       );
     }
@@ -62,7 +63,9 @@ async function plantOutput(
   await pl.withWriteTx("PlantOutput", async (tx) => {
     const out = tx.createStruct(StdMapType);
     tx.createField(field(out, "data"), "Input");
-    if (state === "failed") tx.setResourceError(out, tx.createError("planted failure"));
+    if (state === "failed") {
+      tx.setResourceError(out, tx.createError("planted failure"));
+    }
     tx.setField(field(projectRid, projectFieldName(blockId, "prodOutput")), out);
     await tx.commit();
   });
@@ -82,12 +85,12 @@ async function unresolveUiCtx(
 
 test("the project list follows a block from done to running to failed", async () => {
   await withMl(async (ml) => {
-    if (!ml.projectListTracksCalculation) {
-      console.warn("backend lacks treeChangedSince:v2; the list does not track calculation");
+    if (!ml.projectListTracksBlocksStatuses) {
+      console.warn("backend lacks treeChangedSince:v2; the list does not count blocks statuses");
       return;
     }
 
-    const projectId = await ml.createProject({ label: "Calculation" });
+    const projectId = await ml.createProject({ label: "Blocks statuses" });
     await ml.openProject(projectId);
     const prj = ml.getOpenedProject(projectId);
     const projectRid = prj.rid;
@@ -98,28 +101,30 @@ test("the project list follows a block from done to running to failed", async ()
     });
 
     // Never run: in neither count.
-    await awaitCalculation(ml, projectId, { running: 0, failed: 0 }, 30_000);
+    await awaitBlocksStatuses(ml, projectId, { running: 0, failed: 0 }, 30_000);
 
     await prj.setBlockArgs(blockId, { numbers: [1, 2, 3] });
     await prj.runBlock(blockId);
     const abortSignal = AbortSignal.timeout(60_000);
     while (true) {
       const block = (await prj.overview.getValue())!.blocks.find((b) => b.id === blockId);
-      if (block?.calculationStatus === "Done") break;
+      if (block?.calculationStatus === "Done") {
+        break;
+      }
       await prj.overview.awaitChange(abortSignal);
     }
     // Done: the finished run leaves no running mark.
-    await awaitCalculation(ml, projectId, { running: 0, failed: 0 }, 30_000);
+    await awaitBlocksStatuses(ml, projectId, { running: 0, failed: 0 }, 30_000);
     await ml.closeProject(projectId);
 
     await plantOutput(ml.pl, projectRid, blockId, "running");
-    await awaitCalculation(ml, projectId, { running: 1, failed: 0 }, 30_000);
+    await awaitBlocksStatuses(ml, projectId, { running: 1, failed: 0 }, 30_000);
 
     await plantOutput(ml.pl, projectRid, blockId, "failed");
-    await awaitCalculation(ml, projectId, { running: 0, failed: 1 }, 30_000);
+    await awaitBlocksStatuses(ml, projectId, { running: 0, failed: 1 }, 30_000);
 
     // A run in progress leaves its context field without a value until the render resolves it.
     await unresolveUiCtx(ml.pl, projectRid, blockId);
-    await awaitCalculation(ml, projectId, { running: 1, failed: 0 }, 30_000);
+    await awaitBlocksStatuses(ml, projectId, { running: 1, failed: 0 }, 30_000);
   });
 }, 180_000);

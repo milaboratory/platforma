@@ -19,15 +19,16 @@ export interface ProjectListEntry {
    * cannot keep the list up to date with it cheaply: one that does not advertise
    * `treeChangedSince:v2`.
    */
-  calculation?: ProjectCalculationSummary;
+  blocksStatuses?: ProjectBlocksStatuses;
 }
 
 /**
- * Where the production results of a project's blocks stand, as the project list sees them. A block
+ * How many of a project's blocks are in each status, as the project list sees them: counts, not one
+ * status per block. A block
  * is counted the way the project overview reports its `calculationStatus`: a block in limbo, or one
  * never run, is in neither count.
  */
-export interface ProjectCalculationSummary {
+export interface ProjectBlocksStatuses {
   /** Blocks whose production results are not ready yet: being calculated, or waiting to be. */
   readonly running: number;
   /** Blocks whose production results are ready and carry an error. */

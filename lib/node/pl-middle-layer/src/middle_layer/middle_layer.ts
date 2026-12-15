@@ -243,8 +243,8 @@ export class MiddleLayer {
     /** Contains a reactive list of projects along with their meta information. */
     public readonly projectList: ComputableStableDefined<ProjectListEntry[]>,
     /** Whether the entries of {@link projectList} and {@link folders} carry
-     *  {@link ProjectListEntry.calculation}: true on a backend whose trees poll by delta. */
-    public readonly projectListTracksCalculation: boolean,
+     *  {@link ProjectListEntry.blocksStatuses}: true on a backend whose trees poll by delta. */
+    public readonly projectListTracksBlocksStatuses: boolean,
     /** Contains a reactive list of stored templates along with their labels and provenance. */
     public readonly templateList: ComputableStableDefined<TemplateListEntry[]>,
     /** The folder tree and the project list, already joined. The desktop reads this and never
@@ -2244,7 +2244,7 @@ export class MiddleLayer {
       availableSharesTree,
       v2RegistryProvider,
       projectListTC.computable,
-      projectListTC.tracksCalculation,
+      projectListTC.tracksBlocksStatuses,
       templateListTC.computable,
       foldersTC.computable,
       outgoingTC.computable,

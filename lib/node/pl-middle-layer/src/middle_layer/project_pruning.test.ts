@@ -4,8 +4,8 @@
  *
  * §4.1 — pruning parity: projectTreePruning ⇄ projectTreeFieldFilter
  *         and ProjectsListTreePruningFunction ⇄ projectsListFieldFilter
- * §4.1b — pruning parity with calculation: ProjectsListWithCalculationPruningFunction ⇄
- *          projectsListWithCalculationFieldFilter
+ * §4.1b — pruning parity with blocks statuses: pruneProjectsListWithBlocksStatuses ⇄
+ *          PROJECTS_LIST_WITH_BLOCKS_STATUSES_FIELD_FILTER
  * §4.2 — stop-rule isolation coverage for projectTreeTraverseStopRules
  * §4.3 — final-predicate parity: DefaultFinalResourceDataPredicate ⇄ projectTreeTraverseStopRules
  */
@@ -19,8 +19,8 @@ import {
 import {
   projectsListFieldFilter,
   ProjectsListTreePruningFunction,
-  projectsListWithCalculationFieldFilter,
-  ProjectsListWithCalculationPruningFunction,
+  PROJECTS_LIST_WITH_BLOCKS_STATUSES_FIELD_FILTER,
+  pruneProjectsListWithBlocksStatuses,
 } from "./project_list";
 import { ProjectStatusFieldNames, ProjectStatusFieldPattern } from "../model/project_model";
 import type { Filter } from "@milaboratories/pl-client";
@@ -349,10 +349,10 @@ describe("§4.1 projects-list pruning parity", () => {
   }
 });
 
-// ── §4.1b — Pruning parity with calculation: ProjectsListWithCalculationPruningFunction ⇄
-//            projectsListWithCalculationFieldFilter
+// ── §4.1b — Pruning parity with blocks statuses: pruneProjectsListWithBlocksStatuses ⇄
+//            PROJECTS_LIST_WITH_BLOCKS_STATUSES_FIELD_FILTER
 
-const projectsListWithCalculationCases: Array<{
+const projectsListWithBlocksStatusesCases: Array<{
   name: string;
   typeName: string;
   fields: string[];
@@ -393,13 +393,13 @@ const projectsListWithCalculationCases: Array<{
   },
 ];
 
-describe("§4.1b projects-list pruning parity with calculation", () => {
-  const filter = projectsListWithCalculationFieldFilter;
+describe("§4.1b projects-list pruning parity with blocks statuses", () => {
+  const filter = PROJECTS_LIST_WITH_BLOCKS_STATUSES_FIELD_FILTER;
 
-  for (const c of projectsListWithCalculationCases) {
+  for (const c of projectsListWithBlocksStatusesCases) {
     it(`${c.name} — BFS keeps [${c.expected.join(",")}]`, () => {
       const resource = makeResource(c.typeName, c.fields);
-      const kept = ProjectsListWithCalculationPruningFunction(resource).map((f) => f.name);
+      const kept = pruneProjectsListWithBlocksStatuses(resource).map((f) => f.name);
       expect(kept).toEqual(c.expected);
     });
 

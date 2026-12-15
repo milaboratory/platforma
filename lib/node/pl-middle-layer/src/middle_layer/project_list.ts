@@ -35,7 +35,7 @@ import {
 } from "../model/project_model";
 import { allBlocks } from "../model/project_model_util";
 import type { MiddleLayerEnvironment } from "./middle_layer";
-import type { ProjectCalculationSummary, ProjectMeta } from "@milaboratories/pl-model-middle-layer";
+import type { ProjectBlocksStatuses, ProjectMeta } from "@milaboratories/pl-model-middle-layer";
 import { asProjectId } from "@milaboratories/pl-model-common";
 
 export const ProjectsField = "projects";
@@ -68,44 +68,47 @@ export const ProjectsListTreePruningFunction: PruningFunction = (resource) => {
 export const projectsListFieldFilter: Filter = treeFilter.resourceTypeEq("Projects");
 
 /**
- * The fields of a block the list reads its calculation from: its production results. One list, from
+ * The fields of a block the list reads its status from: its production results. One list, from
  * which the backend pattern and the local predicate are both derived, so a misspelling is a type
  * error.
  */
-const ProjectCalculationFieldNames = [
+const BLOCKS_STATUSES_FIELD_NAMES = [
   "prodOutput",
   "prodUiCtx",
 ] as const satisfies readonly ProjectField["fieldName"][];
 
-type ProjectCalculationFieldName = (typeof ProjectCalculationFieldNames)[number];
+type BlocksStatusesFieldName = (typeof BLOCKS_STATUSES_FIELD_NAMES)[number];
 
-/** {@link ProjectCalculationFieldNames} as a pattern over a project field name. */
-const ProjectCalculationFieldPattern = `-(${ProjectCalculationFieldNames.join("|")})$`;
-const projectCalculationFieldRegex = new RegExp(ProjectCalculationFieldPattern);
+/** {@link BLOCKS_STATUSES_FIELD_NAMES} as a pattern over a project field name. */
+const BLOCKS_STATUSES_FIELD_PATTERN = `-(${BLOCKS_STATUSES_FIELD_NAMES.join("|")})$`;
+const BLOCKS_STATUSES_FIELD_REGEX = new RegExp(BLOCKS_STATUSES_FIELD_PATTERN);
 
 /**
  * {@link ProjectsListTreePruningFunction} extended one level down: from each project, its blocks'
  * production results, and nothing under them. A result holds the whole subtree of its render, so
  * the list stops at the result itself, which tells whether it is ready and whether it failed.
  */
-export const ProjectsListWithCalculationPruningFunction: PruningFunction = (resource) => {
-  if (resourceTypesEqual(resource.type, ProjectsResourceType)) return resource.fields;
-  if (resource.type.name === ProjectResourceType.name)
-    return resource.fields.filter((f) => projectCalculationFieldRegex.test(f.name));
+export const pruneProjectsListWithBlocksStatuses: PruningFunction = (resource) => {
+  if (resourceTypesEqual(resource.type, ProjectsResourceType)) {
+    return resource.fields;
+  }
+  if (resource.type.name === ProjectResourceType.name) {
+    return resource.fields.filter((f) => BLOCKS_STATUSES_FIELD_REGEX.test(f.name));
+  }
   return [];
 };
 
-/** The backend side of {@link ProjectsListWithCalculationPruningFunction}. */
-export const projectsListWithCalculationFieldFilter: Filter = treeFilter.or(
+/** The backend side of {@link pruneProjectsListWithBlocksStatuses}. */
+export const PROJECTS_LIST_WITH_BLOCKS_STATUSES_FIELD_FILTER: Filter = treeFilter.or(
   treeFilter.resourceTypeEq("Projects"),
   treeFilter.and(
     treeFilter.resourceTypeEq(ProjectResourceType.name),
-    treeFilter.fieldNameMatch(ProjectCalculationFieldPattern),
+    treeFilter.fieldNameMatch(BLOCKS_STATUSES_FIELD_PATTERN),
   ),
 );
 
 /**
- * Whether the project list follows its projects' calculation, which it does only where that is
+ * Whether the project list can count its projects' blocks statuses, which it does only where that is
  * cheap: on a tree polled by delta. There a finished result is final and leaves the poll, so each
  * poll costs one seed per block still being calculated, and nothing for the rest. Any other
  * algorithm re-reads every held resource it cannot prove final, which would put every block of
@@ -113,7 +116,7 @@ export const projectsListWithCalculationFieldFilter: Filter = treeFilter.or(
  *
  * Decided once, when the tree is made, from the same inputs the tree resolves its algorithm from.
  */
-export function projectListTracksCalculation(
+export function canTrackBlocksStatuses(
   capabilities: readonly string[],
   traversalMode: TraversalMode | undefined,
 ): boolean {
@@ -123,10 +126,10 @@ export function projectListTracksCalculation(
   );
 }
 
-/** The project list's tree, the computable over it, and whether it follows calculation. */
+/** The project list's tree, the computable over it, and whether it counts blocks statuses. */
 export type ProjectListTree = TreeAndComputableU<ProjectListEntry[]> & {
-  /** See {@link projectListTracksCalculation}. */
-  readonly tracksCalculation: boolean;
+  /** See {@link canTrackBlocksStatuses}. */
+  readonly tracksBlocksStatuses: boolean;
 };
 
 export async function createProjectList(
@@ -135,7 +138,7 @@ export async function createProjectList(
   openedProjects: WatchableValue<ProjectId[]>,
   env: MiddleLayerEnvironment,
 ): Promise<ProjectListTree> {
-  const tracksCalculation = projectListTracksCalculation(
+  const tracksBlocksStatuses = canTrackBlocksStatuses(
     pl.serverInfo.capabilities ?? [],
     env.ops.defaultTreeOptions.traversalMode,
   );
@@ -144,11 +147,11 @@ export async function createProjectList(
     rid,
     {
       ...env.ops.defaultTreeOptions,
-      pruning: tracksCalculation
-        ? ProjectsListWithCalculationPruningFunction
+      pruning: tracksBlocksStatuses
+        ? pruneProjectsListWithBlocksStatuses
         : ProjectsListTreePruningFunction,
-      fieldFilter: tracksCalculation
-        ? projectsListWithCalculationFieldFilter
+      fieldFilter: tracksBlocksStatuses
+        ? PROJECTS_LIST_WITH_BLOCKS_STATUSES_FIELD_FILTER
         : projectsListFieldFilter,
     },
     env.logger,
@@ -158,10 +161,10 @@ export async function createProjectList(
     const node = ctx.accessor(tree.entry()).node();
     const oProjects = openedProjects.getValue(ctx);
     if (node === undefined) return undefined;
-    return projectListEntries(node, oProjects, tracksCalculation);
+    return projectListEntries(node, oProjects, tracksBlocksStatuses);
   }).withStableType();
 
-  return { computable: c, tree, tracksCalculation };
+  return { computable: c, tree, tracksBlocksStatuses };
 }
 
 /** The part of a tree node this reader needs from a block's production result. */
@@ -206,13 +209,13 @@ interface ProjectsListNode {
  * The resource type is matched by name only: the point is to exclude foreign resources, not to
  * hide a project stored under an earlier resource-type version.
  *
- * @param tracksCalculation - Whether the tree holds the blocks' production results, so each entry
- *   carries its {@link ProjectListEntry.calculation}; see {@link projectListTracksCalculation}
+ * @param tracksBlocksStatuses - Whether the tree holds the blocks' production results, so each entry
+ *   carries its {@link ProjectListEntry.blocksStatuses}; see {@link canTrackBlocksStatuses}
  */
 export function projectListEntries(
   node: ProjectsListNode,
   openedProjects: readonly ProjectId[],
-  tracksCalculation: boolean = false,
+  tracksBlocksStatuses: boolean = false,
 ): ProjectListEntry[] {
   const result: ProjectListEntry[] = [];
 
@@ -234,7 +237,7 @@ export function projectListEntries(
       lastModified: new Date(lastModified),
       opened: openedProjects.indexOf(projectId) >= 0,
       meta,
-      ...(tracksCalculation ? { calculation: projectCalculation(prj) } : {}),
+      ...(tracksBlocksStatuses ? { blocksStatuses: countBlocksStatuses(prj) } : {}),
     });
   }
 
@@ -248,9 +251,11 @@ export function projectListEntries(
  * running, one whose results are ready with an error has failed. A block in limbo is in neither
  * count, nor is one never run. A project whose structure has not synced counts nothing.
  */
-export function projectCalculation(prj: ProjectListEntryNode): ProjectCalculationSummary {
+export function countBlocksStatuses(prj: ProjectListEntryNode): ProjectBlocksStatuses {
   const structure = prj.getKeyValueAsJson<ProjectStructure>(ProjectStructureKey);
-  if (structure === undefined) return { running: 0, failed: 0 };
+  if (structure === undefined) {
+    return { running: 0, failed: 0 };
+  }
   const limbo = new Set(
     prj.getKeyValueAsJson<ProjectRenderingState>(BlockRenderingStateKey)?.blocksInLimbo ?? [],
   );
@@ -258,12 +263,17 @@ export function projectCalculation(prj: ProjectListEntryNode): ProjectCalculatio
   let running = 0;
   let failed = 0;
   for (const { id } of allBlocks(structure)) {
-    if (limbo.has(id)) continue;
+    if (limbo.has(id)) {
+      continue;
+    }
     const output = productionResult(prj, id, "prodOutput");
     const uiCtx = productionResult(prj, id, "prodUiCtx");
-    if (output === undefined || uiCtx === undefined) continue;
-    if (!isSettled(output) || !isSettled(uiCtx)) running++;
-    else if (hasError(output) || hasError(uiCtx)) failed++;
+    if (output === undefined || uiCtx === undefined) {
+      continue;
+    }
+    if (!isSettled(output) || !isSettled(uiCtx)) {
+      running++;
+    } else if (hasError(output) || hasError(uiCtx)) failed++;
   }
   return { running, failed };
 }
@@ -271,7 +281,7 @@ export function projectCalculation(prj: ProjectListEntryNode): ProjectCalculatio
 function productionResult(
   prj: ProjectListEntryNode,
   blockId: string,
-  fieldName: ProjectCalculationFieldName,
+  fieldName: BlocksStatusesFieldName,
 ): ProductionResultField | undefined {
   return prj.getField({
     field: projectFieldName(blockId, fieldName),
