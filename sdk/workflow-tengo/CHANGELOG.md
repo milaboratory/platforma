@@ -1,5 +1,11 @@
 # @platforma-sdk/workflow-tengo
 
+## 7.7.1
+
+### Patch Changes
+
+- 4256173: `oomRetry()` also retries MMseqs2's own out-of-memory errors: "Cannot fit databases into ..." and failed allocations.
+
 ## 7.7.0
 
 ### Minor Changes
