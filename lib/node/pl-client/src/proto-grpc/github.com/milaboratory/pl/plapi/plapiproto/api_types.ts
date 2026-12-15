@@ -332,6 +332,12 @@ export interface Notification_Events {
      * @generated from protobuf field: bool resource_recovered = 17
      */
     resourceRecovered: boolean;
+    /**
+     * A round can retire a resource with zero references after its blocking acks, even while a later round waits.
+     *
+     * @generated from protobuf field: bool resource_before_delete = 18
+     */
+    resourceBeforeDelete: boolean;
 }
 /**
  * @generated from protobuf message MiLaboratories.PL.API.Notification.FieldChange
@@ -1057,7 +1063,8 @@ class Notification_Events$Type extends MessageType<Notification_Events> {
             { no: 9, name: "all_outputs_set", kind: "scalar", T: 8 /*ScalarType.BOOL*/ },
             { no: 14, name: "generic_otw_set", kind: "scalar", T: 8 /*ScalarType.BOOL*/ },
             { no: 10, name: "dynamic_changed", kind: "scalar", T: 8 /*ScalarType.BOOL*/ },
-            { no: 17, name: "resource_recovered", kind: "scalar", T: 8 /*ScalarType.BOOL*/ }
+            { no: 17, name: "resource_recovered", kind: "scalar", T: 8 /*ScalarType.BOOL*/ },
+            { no: 18, name: "resource_before_delete", kind: "scalar", T: 8 /*ScalarType.BOOL*/ }
         ]);
     }
     create(value?: PartialMessage<Notification_Events>): Notification_Events {
@@ -1078,6 +1085,7 @@ class Notification_Events$Type extends MessageType<Notification_Events> {
         message.genericOtwSet = false;
         message.dynamicChanged = false;
         message.resourceRecovered = false;
+        message.resourceBeforeDelete = false;
         if (value !== undefined)
             reflectionMergePartial<Notification_Events>(this, message, value);
         return message;
@@ -1134,6 +1142,9 @@ class Notification_Events$Type extends MessageType<Notification_Events> {
                     break;
                 case /* bool resource_recovered */ 17:
                     message.resourceRecovered = reader.bool();
+                    break;
+                case /* bool resource_before_delete */ 18:
+                    message.resourceBeforeDelete = reader.bool();
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -1195,6 +1206,9 @@ class Notification_Events$Type extends MessageType<Notification_Events> {
         /* bool resource_recovered = 17; */
         if (message.resourceRecovered !== false)
             writer.tag(17, WireType.Varint).bool(message.resourceRecovered);
+        /* bool resource_before_delete = 18; */
+        if (message.resourceBeforeDelete !== false)
+            writer.tag(18, WireType.Varint).bool(message.resourceBeforeDelete);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);

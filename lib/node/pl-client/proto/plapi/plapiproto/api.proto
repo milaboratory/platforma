@@ -278,6 +278,43 @@ service Platform {
   }
 
   //
+  // Snapshots
+  //
+
+  // CreateSnapshot starts a manual snapshot create and returns its snapshot ID after the tree commit, before the
+  // dump. Admin and controller only. A create while another create runs fails with FAILED_PRECONDITION and the
+  // message "a snapshot create already runs". A backend that does not advertise snapshotCreate:v1 in Ping answers
+  // UNIMPLEMENTED.
+  rpc CreateSnapshot(SnapshotAPI.CreateSnapshot.Request) returns (SnapshotAPI.CreateSnapshot.Response) {
+    option (google.api.http) = {
+      post: "/v1/snapshots/create"
+      body: "*"
+    };
+  }
+  // WatchSnapshotCreate streams the create frames of one snapshot create until the last frame has finished set.
+  // Admin and controller only. A create that is no longer in progress gets one terminal frame from its snapshot
+  // record; an unknown snapshot ID gets NOT_FOUND and no frame.
+  rpc WatchSnapshotCreate(SnapshotAPI.WatchSnapshotCreate.Request) returns (stream SnapshotAPI.WatchSnapshotCreate.Response) {}
+  // ListSnapshots returns every snapshot record of the bucket in time order, with its availability. Admin and
+  // controller only. A record that does not read is an entry with its read error. A failed read of an instance record
+  // fails the whole list with INTERNAL.
+  rpc ListSnapshots(SnapshotAPI.ListSnapshots.Request) returns (SnapshotAPI.ListSnapshots.Response) {
+    option (google.api.http) = {
+      post: "/v1/snapshots/list"
+      body: "*"
+    };
+  }
+  // DeleteSnapshot marks a snapshot record Deleted and clears currentSnapshot when it names the snapshot. Admin and
+  // controller only. It removes no data. A delete of a Deleted snapshot succeeds again. A snapshot that a restore
+  // uses gives FAILED_PRECONDITION with SNAPSHOT_IN_USE and changes nothing; an unknown snapshot gives NOT_FOUND.
+  rpc DeleteSnapshot(SnapshotAPI.DeleteSnapshot.Request) returns (SnapshotAPI.DeleteSnapshot.Response) {
+    option (google.api.http) = {
+      post: "/v1/snapshots/delete"
+      body: "*"
+    };
+  }
+
+  //
   // Other stuff
   //
   rpc ListResourceTypes(MiscAPI.ListResourceTypes.Request) returns (MiscAPI.ListResourceTypes.Response) {
@@ -501,6 +538,8 @@ enum ErrorReason {
   NOT_SUPPORTED = 34;
   // UNIMPLEMENTED: the method was removed; it stays in the protocol only for wire compatibility.
   DEPRECATED_API = 35;
+  // FAILED_PRECONDITION: a restore uses the snapshot that the request wants to delete.
+  SNAPSHOT_IN_USE = 36;
 
   // INTERNAL, or UNKNOWN for an error the server could not classify: a server-side failure. The
   // message may be hidden. It is also the reason of a status of any other code that a server
@@ -2092,6 +2131,80 @@ message LocksAPI {
       }
       message Response {}
     }
+  }
+}
+
+message SnapshotAPI {
+  message CreateSnapshot {
+    message Request {
+      // description is free text of the admin, kept in the snapshot record.
+      string description = 1;
+    }
+    message Response {
+      // snapshot_id is the ID of the new snapshot, with its S prefix.
+      string snapshot_id = 1;
+    }
+  }
+  message WatchSnapshotCreate {
+    message Request {
+      string snapshot_id = 1;
+    }
+    // Response is one create frame: the create context of the snapshot as a tree read, finished, and create_error.
+    // The watch sends a frame only when the context changed.
+    message Response {
+      // tree is the action context of the create with its key-values: the transitions in the namespace snapshot
+      // and the reading dumpBytes. It is empty in a frame read from the snapshot record.
+      repeated ResourceAPI.Tree.Response tree = 1;
+      // finished is set in the last frame.
+      bool finished = 2;
+      // create_error is the error of a failed create; a running or a successful create has none.
+      optional string create_error = 3;
+    }
+  }
+  message ListSnapshots {
+    message Request {}
+    message Response {
+      // snapshots holds one entry per snapshot record of the bucket, in time order of the snapshot IDs.
+      repeated Entry snapshots = 1;
+    }
+    message Entry {
+      string snapshot_id = 1;
+      oneof result {
+        Record record = 2;
+        // record_error is the read error of a snapshot record that does not read.
+        string record_error = 3;
+      }
+    }
+    message Record {
+      enum Phase {
+        PHASE_UNSPECIFIED = 0;
+        CREATING = 1;
+        READY = 2;
+        DELETED = 3;
+      }
+      enum Origin {
+        // ORIGIN_UNSPECIFIED is the origin of a record written before the field existed.
+        ORIGIN_UNSPECIFIED = 0;
+        MANUAL = 1;
+        AUTOMATIC = 2;
+      }
+      Phase phase = 1;
+      // instance_id is the instance that made the snapshot.
+      string instance_id = 2;
+      string family = 3;
+      // read_at is the read point of the dump, unset for a record with no dump.
+      google.protobuf.Timestamp read_at = 4;
+      Origin origin = 5;
+      // available is true when the snapshot is Ready and no Restoring instance record names it, at the time of the
+      // read.
+      bool available = 6;
+    }
+  }
+  message DeleteSnapshot {
+    message Request {
+      string snapshot_id = 1;
+    }
+    message Response {}
   }
 }
 

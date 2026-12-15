@@ -3757,6 +3757,224 @@ export interface LocksAPI_Lease_Release_Request {
 export interface LocksAPI_Lease_Release_Response {
 }
 /**
+ * @generated from protobuf message MiLaboratories.PL.API.SnapshotAPI
+ */
+export interface SnapshotAPI {
+}
+/**
+ * @generated from protobuf message MiLaboratories.PL.API.SnapshotAPI.CreateSnapshot
+ */
+export interface SnapshotAPI_CreateSnapshot {
+}
+/**
+ * @generated from protobuf message MiLaboratories.PL.API.SnapshotAPI.CreateSnapshot.Request
+ */
+export interface SnapshotAPI_CreateSnapshot_Request {
+    /**
+     * description is free text of the admin, kept in the snapshot record.
+     *
+     * @generated from protobuf field: string description = 1
+     */
+    description: string;
+}
+/**
+ * @generated from protobuf message MiLaboratories.PL.API.SnapshotAPI.CreateSnapshot.Response
+ */
+export interface SnapshotAPI_CreateSnapshot_Response {
+    /**
+     * snapshot_id is the ID of the new snapshot, with its S prefix.
+     *
+     * @generated from protobuf field: string snapshot_id = 1
+     */
+    snapshotId: string;
+}
+/**
+ * @generated from protobuf message MiLaboratories.PL.API.SnapshotAPI.WatchSnapshotCreate
+ */
+export interface SnapshotAPI_WatchSnapshotCreate {
+}
+/**
+ * @generated from protobuf message MiLaboratories.PL.API.SnapshotAPI.WatchSnapshotCreate.Request
+ */
+export interface SnapshotAPI_WatchSnapshotCreate_Request {
+    /**
+     * @generated from protobuf field: string snapshot_id = 1
+     */
+    snapshotId: string;
+}
+/**
+ * Response is one create frame: the create context of the snapshot as a tree read, finished, and create_error.
+ * The watch sends a frame only when the context changed.
+ *
+ * @generated from protobuf message MiLaboratories.PL.API.SnapshotAPI.WatchSnapshotCreate.Response
+ */
+export interface SnapshotAPI_WatchSnapshotCreate_Response {
+    /**
+     * tree is the action context of the create with its key-values: the transitions in the namespace snapshot
+     * and the reading dumpBytes. It is empty in a frame read from the snapshot record.
+     *
+     * @generated from protobuf field: repeated MiLaboratories.PL.API.ResourceAPI.Tree.Response tree = 1
+     */
+    tree: ResourceAPI_Tree_Response[];
+    /**
+     * finished is set in the last frame.
+     *
+     * @generated from protobuf field: bool finished = 2
+     */
+    finished: boolean;
+    /**
+     * create_error is the error of a failed create; a running or a successful create has none.
+     *
+     * @generated from protobuf field: optional string create_error = 3
+     */
+    createError?: string;
+}
+/**
+ * @generated from protobuf message MiLaboratories.PL.API.SnapshotAPI.ListSnapshots
+ */
+export interface SnapshotAPI_ListSnapshots {
+}
+/**
+ * @generated from protobuf message MiLaboratories.PL.API.SnapshotAPI.ListSnapshots.Request
+ */
+export interface SnapshotAPI_ListSnapshots_Request {
+}
+/**
+ * @generated from protobuf message MiLaboratories.PL.API.SnapshotAPI.ListSnapshots.Response
+ */
+export interface SnapshotAPI_ListSnapshots_Response {
+    /**
+     * snapshots holds one entry per snapshot record of the bucket, in time order of the snapshot IDs.
+     *
+     * @generated from protobuf field: repeated MiLaboratories.PL.API.SnapshotAPI.ListSnapshots.Entry snapshots = 1
+     */
+    snapshots: SnapshotAPI_ListSnapshots_Entry[];
+}
+/**
+ * @generated from protobuf message MiLaboratories.PL.API.SnapshotAPI.ListSnapshots.Entry
+ */
+export interface SnapshotAPI_ListSnapshots_Entry {
+    /**
+     * @generated from protobuf field: string snapshot_id = 1
+     */
+    snapshotId: string;
+    /**
+     * @generated from protobuf oneof: result
+     */
+    result: {
+        oneofKind: "record";
+        /**
+         * @generated from protobuf field: MiLaboratories.PL.API.SnapshotAPI.ListSnapshots.Record record = 2
+         */
+        record: SnapshotAPI_ListSnapshots_Record;
+    } | {
+        oneofKind: "recordError";
+        /**
+         * record_error is the read error of a snapshot record that does not read.
+         *
+         * @generated from protobuf field: string record_error = 3
+         */
+        recordError: string;
+    } | {
+        oneofKind: undefined;
+    };
+}
+/**
+ * @generated from protobuf message MiLaboratories.PL.API.SnapshotAPI.ListSnapshots.Record
+ */
+export interface SnapshotAPI_ListSnapshots_Record {
+    /**
+     * @generated from protobuf field: MiLaboratories.PL.API.SnapshotAPI.ListSnapshots.Record.Phase phase = 1
+     */
+    phase: SnapshotAPI_ListSnapshots_Record_Phase;
+    /**
+     * instance_id is the instance that made the snapshot.
+     *
+     * @generated from protobuf field: string instance_id = 2
+     */
+    instanceId: string;
+    /**
+     * @generated from protobuf field: string family = 3
+     */
+    family: string;
+    /**
+     * read_at is the read point of the dump, unset for a record with no dump.
+     *
+     * @generated from protobuf field: google.protobuf.Timestamp read_at = 4
+     */
+    readAt?: Timestamp;
+    /**
+     * @generated from protobuf field: MiLaboratories.PL.API.SnapshotAPI.ListSnapshots.Record.Origin origin = 5
+     */
+    origin: SnapshotAPI_ListSnapshots_Record_Origin;
+    /**
+     * available is true when the snapshot is Ready and no Restoring instance record names it, at the time of the
+     * read.
+     *
+     * @generated from protobuf field: bool available = 6
+     */
+    available: boolean;
+}
+/**
+ * @generated from protobuf enum MiLaboratories.PL.API.SnapshotAPI.ListSnapshots.Record.Phase
+ */
+export enum SnapshotAPI_ListSnapshots_Record_Phase {
+    /**
+     * @generated from protobuf enum value: PHASE_UNSPECIFIED = 0;
+     */
+    PHASE_UNSPECIFIED = 0,
+    /**
+     * @generated from protobuf enum value: CREATING = 1;
+     */
+    CREATING = 1,
+    /**
+     * @generated from protobuf enum value: READY = 2;
+     */
+    READY = 2,
+    /**
+     * @generated from protobuf enum value: DELETED = 3;
+     */
+    DELETED = 3
+}
+/**
+ * @generated from protobuf enum MiLaboratories.PL.API.SnapshotAPI.ListSnapshots.Record.Origin
+ */
+export enum SnapshotAPI_ListSnapshots_Record_Origin {
+    /**
+     * ORIGIN_UNSPECIFIED is the origin of a record written before the field existed.
+     *
+     * @generated from protobuf enum value: ORIGIN_UNSPECIFIED = 0;
+     */
+    ORIGIN_UNSPECIFIED = 0,
+    /**
+     * @generated from protobuf enum value: MANUAL = 1;
+     */
+    MANUAL = 1,
+    /**
+     * @generated from protobuf enum value: AUTOMATIC = 2;
+     */
+    AUTOMATIC = 2
+}
+/**
+ * @generated from protobuf message MiLaboratories.PL.API.SnapshotAPI.DeleteSnapshot
+ */
+export interface SnapshotAPI_DeleteSnapshot {
+}
+/**
+ * @generated from protobuf message MiLaboratories.PL.API.SnapshotAPI.DeleteSnapshot.Request
+ */
+export interface SnapshotAPI_DeleteSnapshot_Request {
+    /**
+     * @generated from protobuf field: string snapshot_id = 1
+     */
+    snapshotId: string;
+}
+/**
+ * @generated from protobuf message MiLaboratories.PL.API.SnapshotAPI.DeleteSnapshot.Response
+ */
+export interface SnapshotAPI_DeleteSnapshot_Response {
+}
+/**
  * @generated from protobuf message MiLaboratories.PL.API.AuthAPI
  */
 export interface AuthAPI {
@@ -5209,6 +5427,12 @@ export enum ErrorReason {
      * @generated from protobuf enum value: DEPRECATED_API = 35;
      */
     DEPRECATED_API = 35,
+    /**
+     * FAILED_PRECONDITION: a restore uses the snapshot that the request wants to delete.
+     *
+     * @generated from protobuf enum value: SNAPSHOT_IN_USE = 36;
+     */
+    SNAPSHOT_IN_USE = 36,
     /**
      * INTERNAL, or UNKNOWN for an error the server could not classify: a server-side failure. The
      * message may be hidden. It is also the reason of a status of any other code that a server
@@ -18227,6 +18451,723 @@ class LocksAPI_Lease_Release_Response$Type extends MessageType<LocksAPI_Lease_Re
  */
 export const LocksAPI_Lease_Release_Response = new LocksAPI_Lease_Release_Response$Type();
 // @generated message type with reflection information, may provide speed optimized methods
+class SnapshotAPI$Type extends MessageType<SnapshotAPI> {
+    constructor() {
+        super("MiLaboratories.PL.API.SnapshotAPI", []);
+    }
+    create(value?: PartialMessage<SnapshotAPI>): SnapshotAPI {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        if (value !== undefined)
+            reflectionMergePartial<SnapshotAPI>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: SnapshotAPI): SnapshotAPI {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: SnapshotAPI, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message MiLaboratories.PL.API.SnapshotAPI
+ */
+export const SnapshotAPI = new SnapshotAPI$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class SnapshotAPI_CreateSnapshot$Type extends MessageType<SnapshotAPI_CreateSnapshot> {
+    constructor() {
+        super("MiLaboratories.PL.API.SnapshotAPI.CreateSnapshot", []);
+    }
+    create(value?: PartialMessage<SnapshotAPI_CreateSnapshot>): SnapshotAPI_CreateSnapshot {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        if (value !== undefined)
+            reflectionMergePartial<SnapshotAPI_CreateSnapshot>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: SnapshotAPI_CreateSnapshot): SnapshotAPI_CreateSnapshot {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: SnapshotAPI_CreateSnapshot, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message MiLaboratories.PL.API.SnapshotAPI.CreateSnapshot
+ */
+export const SnapshotAPI_CreateSnapshot = new SnapshotAPI_CreateSnapshot$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class SnapshotAPI_CreateSnapshot_Request$Type extends MessageType<SnapshotAPI_CreateSnapshot_Request> {
+    constructor() {
+        super("MiLaboratories.PL.API.SnapshotAPI.CreateSnapshot.Request", [
+            { no: 1, name: "description", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
+        ]);
+    }
+    create(value?: PartialMessage<SnapshotAPI_CreateSnapshot_Request>): SnapshotAPI_CreateSnapshot_Request {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.description = "";
+        if (value !== undefined)
+            reflectionMergePartial<SnapshotAPI_CreateSnapshot_Request>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: SnapshotAPI_CreateSnapshot_Request): SnapshotAPI_CreateSnapshot_Request {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* string description */ 1:
+                    message.description = reader.string();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: SnapshotAPI_CreateSnapshot_Request, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* string description = 1; */
+        if (message.description !== "")
+            writer.tag(1, WireType.LengthDelimited).string(message.description);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message MiLaboratories.PL.API.SnapshotAPI.CreateSnapshot.Request
+ */
+export const SnapshotAPI_CreateSnapshot_Request = new SnapshotAPI_CreateSnapshot_Request$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class SnapshotAPI_CreateSnapshot_Response$Type extends MessageType<SnapshotAPI_CreateSnapshot_Response> {
+    constructor() {
+        super("MiLaboratories.PL.API.SnapshotAPI.CreateSnapshot.Response", [
+            { no: 1, name: "snapshot_id", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
+        ]);
+    }
+    create(value?: PartialMessage<SnapshotAPI_CreateSnapshot_Response>): SnapshotAPI_CreateSnapshot_Response {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.snapshotId = "";
+        if (value !== undefined)
+            reflectionMergePartial<SnapshotAPI_CreateSnapshot_Response>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: SnapshotAPI_CreateSnapshot_Response): SnapshotAPI_CreateSnapshot_Response {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* string snapshot_id */ 1:
+                    message.snapshotId = reader.string();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: SnapshotAPI_CreateSnapshot_Response, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* string snapshot_id = 1; */
+        if (message.snapshotId !== "")
+            writer.tag(1, WireType.LengthDelimited).string(message.snapshotId);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message MiLaboratories.PL.API.SnapshotAPI.CreateSnapshot.Response
+ */
+export const SnapshotAPI_CreateSnapshot_Response = new SnapshotAPI_CreateSnapshot_Response$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class SnapshotAPI_WatchSnapshotCreate$Type extends MessageType<SnapshotAPI_WatchSnapshotCreate> {
+    constructor() {
+        super("MiLaboratories.PL.API.SnapshotAPI.WatchSnapshotCreate", []);
+    }
+    create(value?: PartialMessage<SnapshotAPI_WatchSnapshotCreate>): SnapshotAPI_WatchSnapshotCreate {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        if (value !== undefined)
+            reflectionMergePartial<SnapshotAPI_WatchSnapshotCreate>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: SnapshotAPI_WatchSnapshotCreate): SnapshotAPI_WatchSnapshotCreate {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: SnapshotAPI_WatchSnapshotCreate, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message MiLaboratories.PL.API.SnapshotAPI.WatchSnapshotCreate
+ */
+export const SnapshotAPI_WatchSnapshotCreate = new SnapshotAPI_WatchSnapshotCreate$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class SnapshotAPI_WatchSnapshotCreate_Request$Type extends MessageType<SnapshotAPI_WatchSnapshotCreate_Request> {
+    constructor() {
+        super("MiLaboratories.PL.API.SnapshotAPI.WatchSnapshotCreate.Request", [
+            { no: 1, name: "snapshot_id", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
+        ]);
+    }
+    create(value?: PartialMessage<SnapshotAPI_WatchSnapshotCreate_Request>): SnapshotAPI_WatchSnapshotCreate_Request {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.snapshotId = "";
+        if (value !== undefined)
+            reflectionMergePartial<SnapshotAPI_WatchSnapshotCreate_Request>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: SnapshotAPI_WatchSnapshotCreate_Request): SnapshotAPI_WatchSnapshotCreate_Request {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* string snapshot_id */ 1:
+                    message.snapshotId = reader.string();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: SnapshotAPI_WatchSnapshotCreate_Request, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* string snapshot_id = 1; */
+        if (message.snapshotId !== "")
+            writer.tag(1, WireType.LengthDelimited).string(message.snapshotId);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message MiLaboratories.PL.API.SnapshotAPI.WatchSnapshotCreate.Request
+ */
+export const SnapshotAPI_WatchSnapshotCreate_Request = new SnapshotAPI_WatchSnapshotCreate_Request$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class SnapshotAPI_WatchSnapshotCreate_Response$Type extends MessageType<SnapshotAPI_WatchSnapshotCreate_Response> {
+    constructor() {
+        super("MiLaboratories.PL.API.SnapshotAPI.WatchSnapshotCreate.Response", [
+            { no: 1, name: "tree", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => ResourceAPI_Tree_Response },
+            { no: 2, name: "finished", kind: "scalar", T: 8 /*ScalarType.BOOL*/ },
+            { no: 3, name: "create_error", kind: "scalar", opt: true, T: 9 /*ScalarType.STRING*/ }
+        ]);
+    }
+    create(value?: PartialMessage<SnapshotAPI_WatchSnapshotCreate_Response>): SnapshotAPI_WatchSnapshotCreate_Response {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.tree = [];
+        message.finished = false;
+        if (value !== undefined)
+            reflectionMergePartial<SnapshotAPI_WatchSnapshotCreate_Response>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: SnapshotAPI_WatchSnapshotCreate_Response): SnapshotAPI_WatchSnapshotCreate_Response {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* repeated MiLaboratories.PL.API.ResourceAPI.Tree.Response tree */ 1:
+                    message.tree.push(ResourceAPI_Tree_Response.internalBinaryRead(reader, reader.uint32(), options));
+                    break;
+                case /* bool finished */ 2:
+                    message.finished = reader.bool();
+                    break;
+                case /* optional string create_error */ 3:
+                    message.createError = reader.string();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: SnapshotAPI_WatchSnapshotCreate_Response, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* repeated MiLaboratories.PL.API.ResourceAPI.Tree.Response tree = 1; */
+        for (let i = 0; i < message.tree.length; i++)
+            ResourceAPI_Tree_Response.internalBinaryWrite(message.tree[i], writer.tag(1, WireType.LengthDelimited).fork(), options).join();
+        /* bool finished = 2; */
+        if (message.finished !== false)
+            writer.tag(2, WireType.Varint).bool(message.finished);
+        /* optional string create_error = 3; */
+        if (message.createError !== undefined)
+            writer.tag(3, WireType.LengthDelimited).string(message.createError);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message MiLaboratories.PL.API.SnapshotAPI.WatchSnapshotCreate.Response
+ */
+export const SnapshotAPI_WatchSnapshotCreate_Response = new SnapshotAPI_WatchSnapshotCreate_Response$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class SnapshotAPI_ListSnapshots$Type extends MessageType<SnapshotAPI_ListSnapshots> {
+    constructor() {
+        super("MiLaboratories.PL.API.SnapshotAPI.ListSnapshots", []);
+    }
+    create(value?: PartialMessage<SnapshotAPI_ListSnapshots>): SnapshotAPI_ListSnapshots {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        if (value !== undefined)
+            reflectionMergePartial<SnapshotAPI_ListSnapshots>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: SnapshotAPI_ListSnapshots): SnapshotAPI_ListSnapshots {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: SnapshotAPI_ListSnapshots, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message MiLaboratories.PL.API.SnapshotAPI.ListSnapshots
+ */
+export const SnapshotAPI_ListSnapshots = new SnapshotAPI_ListSnapshots$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class SnapshotAPI_ListSnapshots_Request$Type extends MessageType<SnapshotAPI_ListSnapshots_Request> {
+    constructor() {
+        super("MiLaboratories.PL.API.SnapshotAPI.ListSnapshots.Request", []);
+    }
+    create(value?: PartialMessage<SnapshotAPI_ListSnapshots_Request>): SnapshotAPI_ListSnapshots_Request {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        if (value !== undefined)
+            reflectionMergePartial<SnapshotAPI_ListSnapshots_Request>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: SnapshotAPI_ListSnapshots_Request): SnapshotAPI_ListSnapshots_Request {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: SnapshotAPI_ListSnapshots_Request, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message MiLaboratories.PL.API.SnapshotAPI.ListSnapshots.Request
+ */
+export const SnapshotAPI_ListSnapshots_Request = new SnapshotAPI_ListSnapshots_Request$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class SnapshotAPI_ListSnapshots_Response$Type extends MessageType<SnapshotAPI_ListSnapshots_Response> {
+    constructor() {
+        super("MiLaboratories.PL.API.SnapshotAPI.ListSnapshots.Response", [
+            { no: 1, name: "snapshots", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => SnapshotAPI_ListSnapshots_Entry }
+        ]);
+    }
+    create(value?: PartialMessage<SnapshotAPI_ListSnapshots_Response>): SnapshotAPI_ListSnapshots_Response {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.snapshots = [];
+        if (value !== undefined)
+            reflectionMergePartial<SnapshotAPI_ListSnapshots_Response>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: SnapshotAPI_ListSnapshots_Response): SnapshotAPI_ListSnapshots_Response {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* repeated MiLaboratories.PL.API.SnapshotAPI.ListSnapshots.Entry snapshots */ 1:
+                    message.snapshots.push(SnapshotAPI_ListSnapshots_Entry.internalBinaryRead(reader, reader.uint32(), options));
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: SnapshotAPI_ListSnapshots_Response, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* repeated MiLaboratories.PL.API.SnapshotAPI.ListSnapshots.Entry snapshots = 1; */
+        for (let i = 0; i < message.snapshots.length; i++)
+            SnapshotAPI_ListSnapshots_Entry.internalBinaryWrite(message.snapshots[i], writer.tag(1, WireType.LengthDelimited).fork(), options).join();
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message MiLaboratories.PL.API.SnapshotAPI.ListSnapshots.Response
+ */
+export const SnapshotAPI_ListSnapshots_Response = new SnapshotAPI_ListSnapshots_Response$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class SnapshotAPI_ListSnapshots_Entry$Type extends MessageType<SnapshotAPI_ListSnapshots_Entry> {
+    constructor() {
+        super("MiLaboratories.PL.API.SnapshotAPI.ListSnapshots.Entry", [
+            { no: 1, name: "snapshot_id", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 2, name: "record", kind: "message", oneof: "result", T: () => SnapshotAPI_ListSnapshots_Record },
+            { no: 3, name: "record_error", kind: "scalar", oneof: "result", T: 9 /*ScalarType.STRING*/ }
+        ]);
+    }
+    create(value?: PartialMessage<SnapshotAPI_ListSnapshots_Entry>): SnapshotAPI_ListSnapshots_Entry {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.snapshotId = "";
+        message.result = { oneofKind: undefined };
+        if (value !== undefined)
+            reflectionMergePartial<SnapshotAPI_ListSnapshots_Entry>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: SnapshotAPI_ListSnapshots_Entry): SnapshotAPI_ListSnapshots_Entry {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* string snapshot_id */ 1:
+                    message.snapshotId = reader.string();
+                    break;
+                case /* MiLaboratories.PL.API.SnapshotAPI.ListSnapshots.Record record */ 2:
+                    message.result = {
+                        oneofKind: "record",
+                        record: SnapshotAPI_ListSnapshots_Record.internalBinaryRead(reader, reader.uint32(), options, (message.result as any).record)
+                    };
+                    break;
+                case /* string record_error */ 3:
+                    message.result = {
+                        oneofKind: "recordError",
+                        recordError: reader.string()
+                    };
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: SnapshotAPI_ListSnapshots_Entry, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* string snapshot_id = 1; */
+        if (message.snapshotId !== "")
+            writer.tag(1, WireType.LengthDelimited).string(message.snapshotId);
+        /* MiLaboratories.PL.API.SnapshotAPI.ListSnapshots.Record record = 2; */
+        if (message.result.oneofKind === "record")
+            SnapshotAPI_ListSnapshots_Record.internalBinaryWrite(message.result.record, writer.tag(2, WireType.LengthDelimited).fork(), options).join();
+        /* string record_error = 3; */
+        if (message.result.oneofKind === "recordError")
+            writer.tag(3, WireType.LengthDelimited).string(message.result.recordError);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message MiLaboratories.PL.API.SnapshotAPI.ListSnapshots.Entry
+ */
+export const SnapshotAPI_ListSnapshots_Entry = new SnapshotAPI_ListSnapshots_Entry$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class SnapshotAPI_ListSnapshots_Record$Type extends MessageType<SnapshotAPI_ListSnapshots_Record> {
+    constructor() {
+        super("MiLaboratories.PL.API.SnapshotAPI.ListSnapshots.Record", [
+            { no: 1, name: "phase", kind: "enum", T: () => ["MiLaboratories.PL.API.SnapshotAPI.ListSnapshots.Record.Phase", SnapshotAPI_ListSnapshots_Record_Phase] },
+            { no: 2, name: "instance_id", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 3, name: "family", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 4, name: "read_at", kind: "message", T: () => Timestamp },
+            { no: 5, name: "origin", kind: "enum", T: () => ["MiLaboratories.PL.API.SnapshotAPI.ListSnapshots.Record.Origin", SnapshotAPI_ListSnapshots_Record_Origin] },
+            { no: 6, name: "available", kind: "scalar", T: 8 /*ScalarType.BOOL*/ }
+        ]);
+    }
+    create(value?: PartialMessage<SnapshotAPI_ListSnapshots_Record>): SnapshotAPI_ListSnapshots_Record {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.phase = 0;
+        message.instanceId = "";
+        message.family = "";
+        message.origin = 0;
+        message.available = false;
+        if (value !== undefined)
+            reflectionMergePartial<SnapshotAPI_ListSnapshots_Record>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: SnapshotAPI_ListSnapshots_Record): SnapshotAPI_ListSnapshots_Record {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* MiLaboratories.PL.API.SnapshotAPI.ListSnapshots.Record.Phase phase */ 1:
+                    message.phase = reader.int32();
+                    break;
+                case /* string instance_id */ 2:
+                    message.instanceId = reader.string();
+                    break;
+                case /* string family */ 3:
+                    message.family = reader.string();
+                    break;
+                case /* google.protobuf.Timestamp read_at */ 4:
+                    message.readAt = Timestamp.internalBinaryRead(reader, reader.uint32(), options, message.readAt);
+                    break;
+                case /* MiLaboratories.PL.API.SnapshotAPI.ListSnapshots.Record.Origin origin */ 5:
+                    message.origin = reader.int32();
+                    break;
+                case /* bool available */ 6:
+                    message.available = reader.bool();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: SnapshotAPI_ListSnapshots_Record, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* MiLaboratories.PL.API.SnapshotAPI.ListSnapshots.Record.Phase phase = 1; */
+        if (message.phase !== 0)
+            writer.tag(1, WireType.Varint).int32(message.phase);
+        /* string instance_id = 2; */
+        if (message.instanceId !== "")
+            writer.tag(2, WireType.LengthDelimited).string(message.instanceId);
+        /* string family = 3; */
+        if (message.family !== "")
+            writer.tag(3, WireType.LengthDelimited).string(message.family);
+        /* google.protobuf.Timestamp read_at = 4; */
+        if (message.readAt)
+            Timestamp.internalBinaryWrite(message.readAt, writer.tag(4, WireType.LengthDelimited).fork(), options).join();
+        /* MiLaboratories.PL.API.SnapshotAPI.ListSnapshots.Record.Origin origin = 5; */
+        if (message.origin !== 0)
+            writer.tag(5, WireType.Varint).int32(message.origin);
+        /* bool available = 6; */
+        if (message.available !== false)
+            writer.tag(6, WireType.Varint).bool(message.available);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message MiLaboratories.PL.API.SnapshotAPI.ListSnapshots.Record
+ */
+export const SnapshotAPI_ListSnapshots_Record = new SnapshotAPI_ListSnapshots_Record$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class SnapshotAPI_DeleteSnapshot$Type extends MessageType<SnapshotAPI_DeleteSnapshot> {
+    constructor() {
+        super("MiLaboratories.PL.API.SnapshotAPI.DeleteSnapshot", []);
+    }
+    create(value?: PartialMessage<SnapshotAPI_DeleteSnapshot>): SnapshotAPI_DeleteSnapshot {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        if (value !== undefined)
+            reflectionMergePartial<SnapshotAPI_DeleteSnapshot>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: SnapshotAPI_DeleteSnapshot): SnapshotAPI_DeleteSnapshot {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: SnapshotAPI_DeleteSnapshot, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message MiLaboratories.PL.API.SnapshotAPI.DeleteSnapshot
+ */
+export const SnapshotAPI_DeleteSnapshot = new SnapshotAPI_DeleteSnapshot$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class SnapshotAPI_DeleteSnapshot_Request$Type extends MessageType<SnapshotAPI_DeleteSnapshot_Request> {
+    constructor() {
+        super("MiLaboratories.PL.API.SnapshotAPI.DeleteSnapshot.Request", [
+            { no: 1, name: "snapshot_id", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
+        ]);
+    }
+    create(value?: PartialMessage<SnapshotAPI_DeleteSnapshot_Request>): SnapshotAPI_DeleteSnapshot_Request {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.snapshotId = "";
+        if (value !== undefined)
+            reflectionMergePartial<SnapshotAPI_DeleteSnapshot_Request>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: SnapshotAPI_DeleteSnapshot_Request): SnapshotAPI_DeleteSnapshot_Request {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* string snapshot_id */ 1:
+                    message.snapshotId = reader.string();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: SnapshotAPI_DeleteSnapshot_Request, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* string snapshot_id = 1; */
+        if (message.snapshotId !== "")
+            writer.tag(1, WireType.LengthDelimited).string(message.snapshotId);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message MiLaboratories.PL.API.SnapshotAPI.DeleteSnapshot.Request
+ */
+export const SnapshotAPI_DeleteSnapshot_Request = new SnapshotAPI_DeleteSnapshot_Request$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class SnapshotAPI_DeleteSnapshot_Response$Type extends MessageType<SnapshotAPI_DeleteSnapshot_Response> {
+    constructor() {
+        super("MiLaboratories.PL.API.SnapshotAPI.DeleteSnapshot.Response", []);
+    }
+    create(value?: PartialMessage<SnapshotAPI_DeleteSnapshot_Response>): SnapshotAPI_DeleteSnapshot_Response {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        if (value !== undefined)
+            reflectionMergePartial<SnapshotAPI_DeleteSnapshot_Response>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: SnapshotAPI_DeleteSnapshot_Response): SnapshotAPI_DeleteSnapshot_Response {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: SnapshotAPI_DeleteSnapshot_Response, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message MiLaboratories.PL.API.SnapshotAPI.DeleteSnapshot.Response
+ */
+export const SnapshotAPI_DeleteSnapshot_Response = new SnapshotAPI_DeleteSnapshot_Response$Type();
+// @generated message type with reflection information, may provide speed optimized methods
 class AuthAPI$Type extends MessageType<AuthAPI> {
     constructor() {
         super("MiLaboratories.PL.API.AuthAPI", []);
@@ -22005,6 +22946,10 @@ export const Platform = new ServiceType("MiLaboratories.PL.API.Platform", [
     { name: "ListUserResources", serverStreaming: true, options: {}, I: AuthAPI_ListUserResources_Request, O: AuthAPI_ListUserResources_Response },
     { name: "ListUsers", options: {}, I: AuthAPI_ListUsers_Request, O: AuthAPI_ListUsers_Response },
     { name: "DeleteUser", options: { "google.api.http": { post: "/v1/auth/delete-user", body: "*" } }, I: AuthAPI_DeleteUser_Request, O: AuthAPI_DeleteUser_Response },
+    { name: "CreateSnapshot", options: { "google.api.http": { post: "/v1/snapshots/create", body: "*" } }, I: SnapshotAPI_CreateSnapshot_Request, O: SnapshotAPI_CreateSnapshot_Response },
+    { name: "WatchSnapshotCreate", serverStreaming: true, options: {}, I: SnapshotAPI_WatchSnapshotCreate_Request, O: SnapshotAPI_WatchSnapshotCreate_Response },
+    { name: "ListSnapshots", options: { "google.api.http": { post: "/v1/snapshots/list", body: "*" } }, I: SnapshotAPI_ListSnapshots_Request, O: SnapshotAPI_ListSnapshots_Response },
+    { name: "DeleteSnapshot", options: { "google.api.http": { post: "/v1/snapshots/delete", body: "*" } }, I: SnapshotAPI_DeleteSnapshot_Request, O: SnapshotAPI_DeleteSnapshot_Response },
     { name: "ListResourceTypes", options: { "google.api.http": { get: "/v1/resource-types" } }, I: MiscAPI_ListResourceTypes_Request, O: MiscAPI_ListResourceTypes_Response },
     { name: "Ping", options: { "google.api.http": { get: "/v1/ping" } }, I: MaintenanceAPI_Ping_Request, O: MaintenanceAPI_Ping_Response },
     { name: "License", options: { "google.api.http": { get: "/v1/license" } }, I: MaintenanceAPI_License_Request, O: MaintenanceAPI_License_Response }
