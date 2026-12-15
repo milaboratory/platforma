@@ -28,7 +28,6 @@ export type CheckId =
   | "INS-STO-02"
   | "INS-STO-03"
   | "INS-DATA-02"
-  | "INS-CMP-01"
   | "INS-CMP-02"
   | "INS-CMP-03"
   | "INS-CMP-04"
@@ -98,7 +97,6 @@ export function instanceCheckCatalog(): CheckDefinition[] {
 
     check("INS-DATA-02", "data", "Create, save, open and delete a project"),
 
-    check("INS-CMP-01", "compute", "The runner settings agree with the cluster"),
     check("INS-CMP-02", "compute", "The verification workflow runs"),
     check("INS-CMP-03", "compute", "Three small jobs at once all finish"),
     check("INS-CMP-04", "compute", "A cancelled job is gone and frees its quota"),

@@ -39,11 +39,6 @@ export interface VerifyInstanceOptions {
   userNetwork?: boolean;
   /** A real user to sign in, for INS-AUTH-02, INS-USR-11 and INS-SAFE-01. */
   realUser?: RealUserSignIn;
-  /** A kubeconfig of the cluster of the backend, for INS-CMP-01. verify reads the cluster with it
-   * through kubectl; without it INS-CMP-01 is skipped. */
-  kubeconfig?: string;
-  /** The namespace of the backend in the cluster; needed when the cluster has more than one backend. */
-  namespace?: string;
   /** The snapshot the updater took before the update (`--before`, D18). */
   before?: InstanceSnapshot;
   /** Wait of one cold start, before the one retry of a failed check (D4). Default: 60 s. */

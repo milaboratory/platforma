@@ -1,8 +1,8 @@
 # pl-verify
 
 `pl-verify instance` checks that an installed Platforma instance works (MILAB-7534). It is built
-on the client of the Desktop App, so it connects exactly like the Desktop App. It talks to the backend
-and the storage; with `--kubeconfig` it also reads the cluster of the backend through `kubectl`.
+on the client of the Desktop App, so it connects exactly like the Desktop App. It talks only to the
+backend and the storage, never to Kubernetes or the cloud: the cluster is checked by `verify infra`.
 
 Spec: `specs/operations/2026-11-23-instance-verification/` in the product repo.
 
@@ -11,7 +11,6 @@ pl-verify instance --url https://platforma.example.com
 pl-verify instance --url ... --json
 pl-verify instance --url ... --user ann                # sign in a real LDAP or htpasswd user too
 pl-verify instance --url ... --sso-user                # sign in a real SSO user in the browser
-pl-verify instance --url ... --kubeconfig ~/.kube/config [--namespace platforma]
 pl-verify instance --url ... --snapshot before.json   # the updater, before an update
 pl-verify instance --url ... --before before.json     # the updater, after an update
 ```

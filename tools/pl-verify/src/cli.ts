@@ -78,8 +78,6 @@ async function readPassword(prompt: string): Promise<string> {
 interface InstanceCommandOptions {
   url: string;
   ssoUser?: string | true;
-  kubeconfig?: string;
-  namespace?: string;
   user?: string;
   json?: boolean;
   verbose?: boolean;
@@ -99,11 +97,6 @@ function instanceCommand(): Command {
       "--user <name>",
       "sign in a real LDAP or htpasswd user, for INS-SAFE-01; verify asks for the password",
     )
-    .option(
-      "--kubeconfig <file>",
-      "kubeconfig of the cluster of the backend, for INS-CMP-01; verify reads the cluster with kubectl",
-    )
-    .option("--namespace <name>", "namespace of the backend, when the cluster has more than one")
     .option("--json", "print the result as JSON")
     .option("-v, --verbose", "show every check and the client log")
     .option("--snapshot <file>", "write the snapshot to compare after an update, run no check")
@@ -143,8 +136,6 @@ function instanceCommand(): Command {
       const results = await verifyInstance({
         url: opts.url,
         realUser,
-        kubeconfig: opts.kubeconfig,
-        namespace: opts.namespace,
         before,
         logger,
         onCheckDone: (result) => {

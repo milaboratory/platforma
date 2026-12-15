@@ -4,7 +4,6 @@ import type { InstanceSnapshot } from "../instance_snapshot";
 import type { RealUserSignIn, VerifyContext } from "../verify_context";
 import { uncleanStopsCheck, volumeSpaceCheck } from "./status_checks";
 import { authProviderCheck } from "./real_user_checks";
-import { argValues, parseQuantity } from "./cluster_checks";
 import { jwtExpiryMs } from "./safety_checks";
 
 const hourMs = 60 * 60 * 1000;
@@ -119,26 +118,6 @@ describe("authProviderCheck", () => {
     const outcome = await authProviderCheck.run(ctx, signal);
     expect(outcome.status).toBe("fail");
     expect(outcome.message).toContain("ldap: no answer");
-  });
-});
-
-describe("cluster check helpers", () => {
-  it("reads-flag-values-in-both-forms", () => {
-    const args = [
-      "--k8s-kueue-cluster-queue=ui",
-      "--k8s-kueue-cluster-queue",
-      "batch",
-      "--other=1",
-    ];
-    expect(argValues(args, "--k8s-kueue-cluster-queue")).toEqual(["ui", "batch"]);
-  });
-
-  it("reads-kubernetes-quantities", () => {
-    expect(parseQuantity("500m")).toBe(0.5);
-    expect(parseQuantity("15")).toBe(15);
-    expect(parseQuantity("2Gi")).toBe(2 * 1024 ** 3);
-    expect(parseQuantity(4)).toBe(4);
-    expect(() => parseQuantity("lots")).toThrow();
   });
 });
 

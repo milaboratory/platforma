@@ -24,7 +24,6 @@ import {
   sessionLifetimeCheck,
 } from "./checks/safety_checks";
 import { uncleanStopsCheck, volumeSpaceCheck } from "./checks/status_checks";
-import { runnerClusterCheck } from "./checks/cluster_checks";
 import { licenceCheck, signInCheck } from "./checks/sign_in_checks";
 import { signedUploadDownloadCheck } from "./checks/storage_checks";
 import {
@@ -72,7 +71,6 @@ export function implementedInstanceChecks(): Map<CheckId, InstanceCheck> {
     authProviderCheck,
     volumeSpaceCheck,
     dataLibrariesCheck,
-    runnerClusterCheck,
     othersDataCheck,
     sessionLifetimeCheck,
   ];
