@@ -70,6 +70,10 @@ export interface VerifyInstanceOptions {
   url: string;
   /** Run the group "The network of the user": set by the Desktop App (D19). */
   userNetwork?: boolean;
+  /** The proxy of the gRPC connection to the backend, as the Desktop App connects (D17, D23). */
+  grpcProxy?: PlClientConfig["grpcProxy"];
+  /** The proxy of the HTTP calls of the drivers (upload, download), as the Desktop App makes them. */
+  httpProxy?: PlClientConfig["httpProxy"];
   /** How verify signs in. Needed when the backend asks for a sign-in. */
   signIn?: VerifySignIn;
   /** The snapshot the updater took before the update (`--before`, D18). */
@@ -113,6 +117,8 @@ export class VerifyContext {
   constructor(public readonly options: VerifyInstanceOptions) {
     this.plConfig = plAddressToConfig(options.url);
     this.plConfig.alternativeRoot = this.alternativeRoot;
+    if (options.grpcProxy !== undefined) this.plConfig.grpcProxy = options.grpcProxy;
+    if (options.httpProxy !== undefined) this.plConfig.httpProxy = options.httpProxy;
   }
 
   /**

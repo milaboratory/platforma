@@ -1,6 +1,6 @@
 import type { LoginMethod } from "@milaboratories/pl-client";
 import { describe, expect, it } from "vitest";
-import { pickLoginMethod } from "./verify_context";
+import { VerifyContext, pickLoginMethod } from "./verify_context";
 
 const basic = (id: string): LoginMethod => ({ kind: "basic", id, title: id, description: "" });
 const sso = (id: string) => ({ kind: "sso", id }) as unknown as LoginMethod;
@@ -30,5 +30,29 @@ describe("pickLoginMethod", () => {
 
   it("names-the-methods-when-none-fits", () => {
     expect(() => pickLoginMethod([basic("admin")], "sso")).toThrow("it has: admin (basic)");
+  });
+});
+
+describe("VerifyContext proxy", () => {
+  it("takes-the-proxies-of-the-caller", () => {
+    const ctx = new VerifyContext({
+      url: "https://platforma.example.com",
+      grpcProxy: "http://proxy.example.com:3128",
+      httpProxy: { url: "http://proxy.example.com:3128", auth: "user:pass" },
+      logger: console,
+    });
+    expect(ctx.plConfig.grpcProxy).toBe("http://proxy.example.com:3128");
+    expect(ctx.plConfig.httpProxy).toEqual({
+      url: "http://proxy.example.com:3128",
+      auth: "user:pass",
+    });
+  });
+
+  it("keeps-the-proxies-of-the-address-without-them", () => {
+    const ctx = new VerifyContext({
+      url: "https://platforma.example.com?grpc-proxy=http://p:1",
+      logger: console,
+    });
+    expect(ctx.plConfig.grpcProxy).toBe("http://p:1");
   });
 });
