@@ -5155,6 +5155,15 @@ importers:
       '@platforma-sdk/workflow-tengo':
         specifier: workspace:*
         version: link:../../sdk/workflow-tengo
+      '@protobuf-ts/grpc-transport':
+        specifier: 'catalog:'
+        version: 2.11.1(@grpc/grpc-js@1.14.6)
+      '@protobuf-ts/runtime':
+        specifier: 'catalog:'
+        version: 2.11.1
+      '@protobuf-ts/runtime-rpc':
+        specifier: 'catalog:'
+        version: 2.11.1
       commander:
         specifier: 'catalog:'
         version: 15.0.0

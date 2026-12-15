@@ -38,6 +38,9 @@
     "@milaboratories/ts-helpers": "workspace:*",
     "@platforma-sdk/pl-verify-workflow": "workspace:*",
     "@platforma-sdk/workflow-tengo": "workspace:*",
+    "@protobuf-ts/grpc-transport": "catalog:",
+    "@protobuf-ts/runtime": "catalog:",
+    "@protobuf-ts/runtime-rpc": "catalog:",
     "commander": "catalog:",
     "undici": "catalog:"
   },

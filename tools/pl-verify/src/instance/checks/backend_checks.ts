@@ -3,8 +3,9 @@ import { request } from "undici";
 import type { InstanceCheck } from "../instance_check";
 import { errorText, failed, passed, skipped, warned } from "../check_result";
 import type { VerifyContext } from "../verify_context";
+import { GrpcServingStatus, grpcHealthCheck } from "../grpc_health";
 
-/** healthRequestTimeoutMs is the limit of the HTTP /health call. */
+/** healthRequestTimeoutMs is the limit of the health call, over gRPC or HTTP. */
 const healthRequestTimeoutMs = 10_000;
 
 /** healthUrlForBackend returns the /health address on the same host and port as the API. */
@@ -34,6 +35,28 @@ export const backendHealthCheck: InstanceCheck = {
     }
 
     const unauth = await ctx.unauthenticated();
+    const wire = unauth.ll.wireConnection;
+    if (wire.type === "grpc") {
+      let status: GrpcServingStatus;
+      try {
+        status = await grpcHealthCheck(wire.Transport, healthRequestTimeoutMs, ctx.options.signal);
+      } catch (e: unknown) {
+        return warned(
+          `backend ${backendVersionText(ping)} answers; its gRPC health service does not ` +
+            `(${errorText(e)}), so the readiness of its services is not known`,
+          "check the readiness of the services in the backend log",
+        );
+      }
+      if (status === GrpcServingStatus.SERVING) {
+        return passed(`backend ${backendVersionText(ping)} is SERVING`);
+      }
+      return failed(
+        `the backend answers, but its health service says ${GrpcServingStatus[status]}: ` +
+          `not every service is ready`,
+        "read the backend log for the services that did not start, then run verify instance again",
+      );
+    }
+
     const url = healthUrlForBackend(ctx);
     let statusCode: number;
     let body: string;
