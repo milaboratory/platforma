@@ -1,5 +1,5 @@
 import type { InstanceCheck } from "../instance_check";
-import { errorText, failed, passed } from "../check_result";
+import { errorText, failed, passed, failedFrom } from "../check_result";
 
 /**
  * leavesNothingBehindCheck (INS-SAFE-02): every resource of the run is under the alternative
@@ -8,7 +8,7 @@ import { errorText, failed, passed } from "../check_result";
 export const leavesNothingBehindCheck: InstanceCheck = {
   id: "INS-SAFE-02",
   needs: "session",
-  retryOnFail: true,
+  retry: "transient",
   async run(ctx) {
     try {
       const existed = await ctx.removeAlternativeRoot();
@@ -27,7 +27,7 @@ export const leavesNothingBehindCheck: InstanceCheck = {
       }
       return passed("everything this run made is removed");
     } catch (e: unknown) {
-      return failed(`removing what this run made failed: ${errorText(e)}`);
+      return failedFrom(e, `removing what this run made failed: ${errorText(e)}`);
     }
   },
 };

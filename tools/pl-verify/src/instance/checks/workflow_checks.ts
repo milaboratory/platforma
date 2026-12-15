@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { InstanceCheck } from "../instance_check";
 import type { VerifyContext } from "../verify_context";
-import { failed, passed } from "../check_result";
+import { failed, passed, failedFrom } from "../check_result";
 import {
   awaitTemplateOutput,
   outputText,
@@ -77,7 +77,7 @@ interface StepSkipped {
 export const verificationWorkflowCheck: InstanceCheck = {
   id: "INS-CMP-02",
   needs: "session",
-  retryOnFail: true,
+  retry: "always",
   async run(ctx, signal) {
     const client = await ctx.client();
     const queues = workflowQueues(ctx);
@@ -307,7 +307,7 @@ const liveLogStep: WorkflowStep = {
 export const cancelledJobCheck: InstanceCheck = {
   id: "INS-CMP-04",
   needs: "session",
-  retryOnFail: true,
+  retry: "always",
   async run(ctx, signal) {
     const client = await ctx.client();
     const baseline = await jobCount(ctx);
@@ -362,7 +362,7 @@ export const cancelledJobCheck: InstanceCheck = {
 export const failingCommandCheck: InstanceCheck = {
   id: "INS-CMP-05",
   needs: "session",
-  retryOnFail: false,
+  retry: "never",
   async run(ctx, signal) {
     const client = await ctx.client();
     return await withTemplateOutputs(
@@ -378,7 +378,8 @@ export const failingCommandCheck: InstanceCheck = {
         } catch (e: unknown) {
           if (!(e instanceof TemplateOutputError)) throw e;
           if (!e.backendError.includes("Invalid number of seconds")) {
-            return failed(
+            return failedFrom(
+              e,
               `a command that fails on purpose returned an error without its message: ${e.backendError.slice(0, 300)}`,
               "check that the runner keeps the last lines of the output of a failed command",
             );

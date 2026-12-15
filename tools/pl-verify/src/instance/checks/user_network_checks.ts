@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import type { Dispatcher } from "undici";
 import { request } from "undici";
 import type { InstanceCheck } from "../instance_check";
-import { errorText, failed, passed, warned } from "../check_result";
+import { errorText, failed, passed, warned, failedFrom } from "../check_result";
 import { withMiddleLayer } from "./middle_layer_session";
 import { licenceTokenFromBody } from "./sign_in_checks";
 
@@ -40,7 +40,7 @@ const externalRequestTimeoutMs = 10_000;
 export const blockRegistryCheck: InstanceCheck = {
   id: "INS-USR-01",
   needs: "session",
-  retryOnFail: true,
+  retry: "transient",
   async run(ctx, signal) {
     return await withMiddleLayer(ctx, "block", async (ml) => {
       const registry = ml.blockRegistryProvider.getRegistry(blockRegistryUrl);
@@ -52,7 +52,8 @@ export const blockRegistryCheck: InstanceCheck = {
           signal,
         );
       } catch (e: unknown) {
-        return failed(
+        return failedFrom(
+          e,
           `the block registry does not answer from this machine: ${errorText(e)}`,
           `allow ${new URL(blockRegistryUrl).host} through the proxy of this network`,
         );
@@ -67,7 +68,8 @@ export const blockRegistryCheck: InstanceCheck = {
         try {
           await opened.project.addBlock(block.overview.meta.title, block.overview.spec);
         } catch (e: unknown) {
-          return failed(
+          return failedFrom(
+            e,
             `the block ${name} does not fit this backend or cannot be fetched: ${errorText(e)}`,
             "update the backend, or allow the block registry through the proxy of this network",
           );
@@ -125,7 +127,7 @@ async function smallestStableBlock(
 export const addressCheck: InstanceCheck = {
   id: "INS-USR-02",
   needs: "nothing",
-  retryOnFail: false,
+  retry: "never",
   async run(ctx) {
     if (!ctx.options.url.includes("://")) {
       return failed(
@@ -137,7 +139,7 @@ export const addressCheck: InstanceCheck = {
     try {
       url = new URL(ctx.options.url);
     } catch (e: unknown) {
-      return failed(`the address ${ctx.options.url} is not an address: ${errorText(e)}`);
+      return failedFrom(e, `the address ${ctx.options.url} is not an address: ${errorText(e)}`);
     }
     if (url.protocol !== "https:") {
       return failed(
@@ -162,7 +164,7 @@ export const addressCheck: InstanceCheck = {
 export const callTimeLimitsCheck: InstanceCheck = {
   id: "INS-USR-07",
   needs: "session",
-  retryOnFail: true,
+  retry: "transient",
   async run(ctx) {
     const client = await ctx.client();
     const limitMs = ctx.plConfig.defaultRequestTimeout;
@@ -194,7 +196,7 @@ export const callTimeLimitsCheck: InstanceCheck = {
 export const sameInstanceCheck: InstanceCheck = {
   id: "INS-USR-09",
   needs: "backend",
-  retryOnFail: true,
+  retry: "transient",
   async run(ctx) {
     const instanceIds = new Set<string>();
     for (let i = 0; i < sameInstanceConnections; i++) {
@@ -227,7 +229,7 @@ export const sameInstanceCheck: InstanceCheck = {
 export const externalServicesCheck: InstanceCheck = {
   id: "INS-USR-10",
   needs: "session",
-  retryOnFail: true,
+  retry: "transient",
   async run(ctx, signal) {
     const dispatcher = (await ctx.unauthenticated()).ll.httpDispatcher;
     const licence = await (await ctx.client()).license();

@@ -12,7 +12,7 @@ import { withMiddleLayer } from "./middle_layer_session";
 export const projectLifecycleCheck: InstanceCheck = {
   id: "INS-DATA-02",
   needs: "session",
-  retryOnFail: true,
+  retry: "always",
   async run(ctx, signal) {
     return await withMiddleLayer(ctx, "projects", async (ml) => {
       const holder = asProjectHolder("pl-verify");

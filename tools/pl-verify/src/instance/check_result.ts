@@ -10,6 +10,8 @@ export interface CheckOutcome {
   message: string;
   /** For warn and fail: what the operator does next. */
   next?: string;
+  /** For fail: a cold start can cure it, so a check with retry "transient" runs once more (D4). */
+  transient?: boolean;
 }
 
 /** CheckResult is the outcome of one check with its definition and the time it took. */
@@ -70,6 +72,55 @@ export function buildVerifyResultJson(results: CheckResult[]): VerifyResultJson 
 }
 
 /** errorText returns the message of an error for a result line. */
+/** failedTransient is a failure that a cold start can cure, such as a backend that still starts. */
+export function failedTransient(message: string, next?: string): CheckOutcome {
+  return { status: "fail", message, next, transient: true };
+}
+
+/** failedFrom is a failure caused by the error e; it is transient when e is a network error. */
+export function failedFrom(e: unknown, message: string, next?: string): CheckOutcome {
+  return { status: "fail", message, next, transient: isTransientError(e) };
+}
+
+/** transientErrorCodes are the codes of node, undici and gRPC that a cold start can cure. */
+const transientErrorCodes = new Set<string | number>([
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ETIMEDOUT",
+  "EAI_AGAIN",
+  "EPIPE",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+  "UND_ERR_SOCKET",
+  "UNAVAILABLE",
+  "DEADLINE_EXCEEDED",
+  // gRPC status numbers of grpc-js: 14 UNAVAILABLE, 4 DEADLINE_EXCEEDED.
+  14,
+  4,
+]);
+
+/**
+ * isTransientError tells if e, or an error in its cause chain, is a network error or a time limit:
+ * a failure that the next attempt can pass. A refused sign-in or a missing resource is not.
+ */
+export function isTransientError(e: unknown): boolean {
+  for (let cur: unknown = e, depth = 0; cur !== undefined && cur !== null && depth < 8; depth++) {
+    if (typeof cur !== "object") return false;
+    const err = cur as { code?: unknown; name?: unknown; cause?: unknown };
+    if (
+      (typeof err.code === "string" || typeof err.code === "number") &&
+      transientErrorCodes.has(err.code)
+    )
+      return true;
+    if (err.name === "TimeoutError") return true;
+    cur = err.cause;
+  }
+  return false;
+}
+
 export function errorText(e: unknown): string {
   if (e instanceof Error) return e.message;
   return String(e);

@@ -1,7 +1,15 @@
 import { missingClientCapabilities } from "@milaboratories/pl-client";
 import { request } from "undici";
 import type { InstanceCheck } from "../instance_check";
-import { errorText, failed, passed, skipped, warned } from "../check_result";
+import {
+  errorText,
+  failed,
+  failedTransient,
+  passed,
+  skipped,
+  warned,
+  failedFrom,
+} from "../check_result";
 import type { VerifyContext } from "../verify_context";
 import { GrpcServingStatus, grpcHealthCheck } from "../grpc_health";
 
@@ -22,13 +30,14 @@ export function healthUrlForBackend(ctx: VerifyContext): URL {
 export const backendHealthCheck: InstanceCheck = {
   id: "INS-BE-01",
   needs: "nothing",
-  retryOnFail: true,
+  retry: "transient",
   async run(ctx) {
     let ping;
     try {
       ping = await ctx.ping();
     } catch (e: unknown) {
-      return failed(
+      return failedFrom(
+        e,
         `the backend at ${ctx.options.url} does not answer: ${errorText(e)}`,
         "check that the backend runs and that this machine reaches its address",
       );
@@ -50,7 +59,7 @@ export const backendHealthCheck: InstanceCheck = {
       if (status === GrpcServingStatus.SERVING) {
         return passed(`backend ${backendVersionText(ping)} is SERVING`);
       }
-      return failed(
+      return failedTransient(
         `the backend answers, but its health service says ${GrpcServingStatus[status]}: ` +
           `not every service is ready`,
         "read the backend log for the services that did not start, then run verify instance again",
@@ -88,7 +97,7 @@ export const backendHealthCheck: InstanceCheck = {
         "serve /health on the address of the API, or check the readiness of the services in the backend log",
       );
     }
-    return failed(
+    return failedTransient(
       `the backend answers, but /health says ${statusCode} ${body}: not every service is ready`,
       "read the backend log for the services that did not start, then run verify instance again",
     );
@@ -107,7 +116,7 @@ function backendVersionText(ping: { coreVersion: string; coreFullVersion: string
 export const backendCapabilitiesCheck: InstanceCheck = {
   id: "INS-BE-03",
   needs: "backend",
-  retryOnFail: false,
+  retry: "never",
   async run(ctx) {
     const before = ctx.options.before;
     if (before === undefined) return skipped("no snapshot");

@@ -15,7 +15,7 @@ import { discoverSsoEndpoints, newSsoRequest, ssoRequestTimeoutMs } from "../sso
 export const ssoCallbackCheck: InstanceCheck = {
   id: "INS-USR-08",
   needs: "backend",
-  retryOnFail: true,
+  retry: "transient",
   async run(ctx, signal) {
     const unauth = await ctx.unauthenticated();
     await unauth.authMethods();

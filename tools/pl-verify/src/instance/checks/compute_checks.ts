@@ -20,7 +20,7 @@ export const parallelJobCount = 3;
 export const parallelJobsCheck: InstanceCheck = {
   id: "INS-CMP-03",
   needs: "session",
-  retryOnFail: true,
+  retry: "always",
   async run(ctx, signal) {
     const client = await ctx.client();
     const names = Array.from({ length: parallelJobCount }, () => `verify-${randomUUID()}`);

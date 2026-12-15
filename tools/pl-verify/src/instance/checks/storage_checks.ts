@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { buffer } from "node:stream/consumers";
 import type { InstanceCheck } from "../instance_check";
-import { errorText, failed, passed } from "../check_result";
+import { errorText, failed, passed, failedFrom } from "../check_result";
 import {
   awaitTemplateOutput,
   outputText,
@@ -36,7 +36,7 @@ const rangeReadBytes = 4096;
 export const signedUploadDownloadCheck: InstanceCheck = {
   id: "INS-STO-03",
   needs: "session",
-  retryOnFail: true,
+  retry: "transient",
   async run(ctx, signal) {
     const client = await ctx.client();
     const { lsDriver, uploadClient, downloadClient } = await ctx.storageDrivers();
@@ -72,7 +72,8 @@ export const signedUploadDownloadCheck: InstanceCheck = {
             maxSpeed: uploadParallelParts,
           });
         } catch (e: unknown) {
-          return failed(
+          return failedFrom(
+            e,
             `the upload to the storage failed: ${errorText(e)}`,
             "allow uploads from this machine to the storage of the backend " +
               "(bucket policy, proxy, CORS), then run verify instance again",
@@ -89,7 +90,8 @@ export const signedUploadDownloadCheck: InstanceCheck = {
             async (stream) => await buffer(stream),
           );
         } catch (e: unknown) {
-          return failed(
+          return failedFrom(
+            e,
             `the signed download link does not open from this machine: ${errorText(e)}`,
             "allow downloads from the storage to the networks of the users, " +
               "then run verify instance again",

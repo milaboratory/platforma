@@ -9,13 +9,21 @@ import type { VerifyContext } from "./verify_context";
  */
 export type InstanceCheckNeeds = "nothing" | "backend" | "session";
 
+/**
+ * InstanceCheckRetry tells which failures a cold start can cure (D4):
+ * - "always": every failure, for checks that run jobs, which wait for compute to scale up;
+ * - "transient": only a failure marked transient (a time limit, a network error, a backend that
+ *   is still starting); a definite answer, such as a rejected sign-in, fails at once;
+ * - "never": the result does not change with time.
+ */
+export type InstanceCheckRetry = "always" | "transient" | "never";
+
 /** InstanceCheck is the implementation of one check of the catalog. */
 export interface InstanceCheck {
   id: CheckId;
   needs: InstanceCheckNeeds;
-  /** retryOnFail: a failed attempt waits one cold start and runs once more (D4).
-   * Off for checks whose result does not change with time. */
-  retryOnFail: boolean;
+  /** retry tells which failed attempt waits one cold start and runs once more (D4). */
+  retry: InstanceCheckRetry;
   run(ctx: VerifyContext, signal: AbortSignal): Promise<CheckOutcome>;
 }
 

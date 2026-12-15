@@ -17,7 +17,7 @@ const listItemOverheadBytes = 48;
 export const listingSizeCheck: InstanceCheck = {
   id: "INS-USR-06",
   needs: "session",
-  retryOnFail: true,
+  retry: "transient",
   async run(ctx) {
     const { lsDriver } = await ctx.storageDrivers();
     const libraries = (await lsDriver.getStorageList()).filter((storage) =>
@@ -68,7 +68,7 @@ export const listingSizeCheck: InstanceCheck = {
 export const dataLibrariesCheck: InstanceCheck = {
   id: "INS-STO-02",
   needs: "session",
-  retryOnFail: true,
+  retry: "transient",
   async run(ctx) {
     const { lsDriver } = await ctx.storageDrivers();
     const libraries = (await lsDriver.getStorageList()).filter((storage) =>

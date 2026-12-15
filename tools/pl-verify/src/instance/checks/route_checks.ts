@@ -6,7 +6,7 @@ import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import type { InstanceCheck } from "../instance_check";
 import type { VerifyContext } from "../verify_context";
-import { errorText, failed, passed, skipped, warned } from "../check_result";
+import { errorText, failed, passed, skipped, warned, failedFrom } from "../check_result";
 import type { NetworkRoute } from "../network_route";
 import { backendRoute, describeRoute, httpRoute, sameRoute } from "../network_route";
 
@@ -29,7 +29,7 @@ const chainErrorCodes = new Set([
 export const certificateChainCheck: InstanceCheck = {
   id: "INS-USR-03",
   needs: "backend",
-  retryOnFail: true,
+  retry: "transient",
   async run(ctx, signal) {
     const { host, port, tls } = ctx.backend;
     if (!tls) return skipped("the client connects without TLS (see INS-USR-02)");
@@ -42,7 +42,7 @@ export const certificateChainCheck: InstanceCheck = {
     try {
       socket = await openTls(route, host, port, signal);
     } catch (e: unknown) {
-      return failed(`no TLS connection to ${on}: ${errorText(e)}`);
+      return failedFrom(e, `no TLS connection to ${on}: ${errorText(e)}`);
     }
     try {
       if (!socket.authorized) {
@@ -81,7 +81,7 @@ export const certificateChainCheck: InstanceCheck = {
 export const sameRouteCheck: InstanceCheck = {
   id: "INS-USR-04",
   needs: "backend",
-  retryOnFail: false,
+  retry: "never",
   async run(ctx) {
     const wire = await wireOf(ctx);
     const backend = backendRoute(ctx.plConfig, wire, ctx.backend.host);

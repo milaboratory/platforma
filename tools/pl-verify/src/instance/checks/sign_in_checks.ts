@@ -1,6 +1,6 @@
 import { decodeLicenseToken } from "@milaboratories/pl-client";
 import type { InstanceCheck } from "../instance_check";
-import { errorText, failed, passed, warned } from "../check_result";
+import { errorText, failed, passed, warned, failedFrom } from "../check_result";
 
 /** licenceWarningDays is how long before its end a licence gives a warning (INS-LIC-01). */
 export const licenceWarningDays = 30;
@@ -14,7 +14,7 @@ const msPerDay = 24 * 60 * 60 * 1000;
 export const signInCheck: InstanceCheck = {
   id: "INS-AUTH-01",
   needs: "backend",
-  retryOnFail: true,
+  retry: "transient",
   async run(ctx) {
     try {
       const auth = await ctx.signIn();
@@ -24,7 +24,8 @@ export const signInCheck: InstanceCheck = {
       }
       return passed("signed in");
     } catch (e: unknown) {
-      return failed(
+      return failedFrom(
+        e,
         `sign-in failed: ${errorText(e)}`,
         "check the name and the password of the user; the installer keeps them in the secret store of the cloud",
       );
@@ -39,7 +40,7 @@ export const signInCheck: InstanceCheck = {
 export const licenceCheck: InstanceCheck = {
   id: "INS-LIC-01",
   needs: "session",
-  retryOnFail: true,
+  retry: "transient",
   async run(ctx) {
     const client = await ctx.client();
     const licence = await client.license();
@@ -54,7 +55,8 @@ export const licenceCheck: InstanceCheck = {
     try {
       payload = decodeLicenseToken(licenceTokenFromBody(licence.responseBody));
     } catch (e: unknown) {
-      return failed(
+      return failedFrom(
+        e,
         `the licence the backend holds cannot be read: ${errorText(e)}`,
         "restart the backend so it fetches the licence again",
       );

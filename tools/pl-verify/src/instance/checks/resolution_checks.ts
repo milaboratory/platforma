@@ -1,7 +1,7 @@
 import { lookup } from "node:dns/promises";
 import { connect, isIP } from "node:net";
 import type { InstanceCheck } from "../instance_check";
-import { errorText, failed, passed, skipped, warned } from "../check_result";
+import { errorText, failed, passed, skipped, warned, failedFrom } from "../check_result";
 import { backendRoute } from "../network_route";
 import { wireOf } from "./route_checks";
 
@@ -18,7 +18,7 @@ const connectTimeoutMs = 5_000;
 export const grpcResolutionCheck: InstanceCheck = {
   id: "INS-USR-05",
   needs: "nothing",
-  retryOnFail: true,
+  retry: "transient",
   async run(ctx) {
     if (process.platform !== "win32") return skipped("runs on Windows only");
 
@@ -32,7 +32,7 @@ export const grpcResolutionCheck: InstanceCheck = {
     try {
       addresses = await lookup(host, { all: true });
     } catch (e: unknown) {
-      return failed(`${host} does not resolve as gRPC resolves it: ${errorText(e)}`);
+      return failedFrom(e, `${host} does not resolve as gRPC resolves it: ${errorText(e)}`);
     }
     if (addresses.length === 0) return failed(`${host} resolves to no address`);
 

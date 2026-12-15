@@ -6,7 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { CheckDefinition, CheckId } from "./check_catalog";
 import { instanceCheckCatalog } from "./check_catalog";
 import type { CheckOutcome, CheckResult } from "./check_result";
-import { errorText, failed, skipped } from "./check_result";
+import { errorText, failed, failedFrom, failedTransient, skipped } from "./check_result";
 import type { InstanceCheck } from "./instance_check";
 import { pendingReasonNotBuilt } from "./instance_check";
 import { backendCapabilitiesCheck, backendHealthCheck } from "./checks/backend_checks";
@@ -201,7 +201,9 @@ async function runCheckWithRetry(
 ): Promise<CheckOutcome> {
   const attemptLimitMs = Math.min(options.checkTimeoutMs ?? defaultCheckTimeoutMs, budgetLeftMs);
   const first = await runCheckAttempt(ctx, impl, attemptLimitMs, options.signal);
-  if (first.status !== "fail" || !impl.retryOnFail) return first;
+  if (first.status !== "fail") return first;
+  if (impl.retry === "never") return first;
+  if (impl.retry === "transient" && first.transient !== true) return first;
 
   const coldStartWaitMs = ctx.coldStartWaitMs;
   const leftAfterWaitMs = budgetLeftMs - attemptLimitMs - coldStartWaitMs;
@@ -240,7 +242,7 @@ async function runCheckAttempt(
     const onAbort = () =>
       resolve(
         timeoutSignal.aborted
-          ? failed(`the check did not finish in ${Math.round(limitMs / 1000)} s`)
+          ? failedTransient(`the check did not finish in ${Math.round(limitMs / 1000)} s`)
           : failed("the run was cancelled"),
       );
     // A signal that is already aborted sends no abort event.
@@ -250,6 +252,6 @@ async function runCheckAttempt(
   try {
     return await Promise.race([impl.run(ctx, signal), aborted]);
   } catch (e: unknown) {
-    return failed(`the check failed with an error: ${errorText(e)}`);
+    return failedFrom(e, `the check failed with an error: ${errorText(e)}`);
   }
 }

@@ -37,7 +37,7 @@ export const uncleanStopsCheck: InstanceCheck = {
   // "backend", not "session": BE-02 comes before INS-AUTH-01 in the catalog, and readings() signs
   // in by itself.
   needs: "backend",
-  retryOnFail: false,
+  retry: "never",
   async run(ctx) {
     const readings = await ctx.readings();
     const stops = readings.uncleanStops;
@@ -72,7 +72,7 @@ export const uncleanStopsCheck: InstanceCheck = {
 export const volumeSpaceCheck: InstanceCheck = {
   id: "INS-STO-01",
   needs: "session",
-  retryOnFail: false,
+  retry: "never",
   async run(ctx) {
     const readings = await ctx.readings();
     const volumes = readings.volumes;
