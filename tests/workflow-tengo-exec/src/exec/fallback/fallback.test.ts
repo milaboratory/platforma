@@ -153,6 +153,18 @@ const memoryErrors = (plan: string) => [
   { exitCode: 2, messageMatch: "Not enough memory", plan },
   { messageMatch: "java\\.lang\\.OutOfMemoryError", plan },
   { exitCode: 1, messageMatch: "(?m)^\\S*MemoryError\\b", plan },
+  {
+    exitCode: 1,
+    messageMatch:
+      "(?m)^Cannot fit databases into \\S+\\. Please use a computer with more main memory",
+    plan,
+  },
+  {
+    exitCode: 1,
+    messageMatch:
+      "(?m)^(?:Can ?not (?:re)?allocate \\S+ (?:memory\\b|bytes for |for DBWriter$|in CacheFriendlyOperations$)|Can not allocate memory(?: in \\S+)?$)",
+    plan,
+  },
 ];
 
 // .oomRetry(): on a backend that reports OOM the root plan names oomRetry1 for OOM and for the

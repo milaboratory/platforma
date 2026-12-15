@@ -318,7 +318,16 @@ Test_oomRetry_memoryErrors := func() {
 		[1, ["numpy.core._exceptions._ArrayMemoryError: Unable to allocate 8.00 GiB for an array with shape (1073741824,) and data type float64"]],
 		[1, ["pyarrow.lib.ArrowMemoryError: malloc of size 4294967296 failed"]],
 		// the backend's own line after the output
-		[1, ["MemoryError", "[job-script] Process exited with code 1"]]
+		[1, ["MemoryError", "[job-script] Process exited with code 1"]],
+		// MMseqs2 prefilter, its memory limit below its index table
+		[1, ["Cannot fit databases into 3G. Please use a computer with more main memory.", "[job-script] Process exited with code 1"]],
+		// MMseqs2 failing an allocation
+		[1, ["Cannot allocate buffer for DBWriter"]],
+		[1, ["Cannot allocate index memory in DBReader"]],
+		[1, ["Can not allocate memory"]],
+		[1, ["Can not allocate memory in findMissingLinks"]],
+		[1, ["Can not allocate 17179869184 bytes for entries in IndexTable::initMemory"]],
+		[1, ["Cannot reallocate tmpElementBuffer in CacheFriendlyOperations"]]
 	]
 	for m in matches {
 		test.isEqual("oomRetry1", fallback.pick(flat.policy, { reason: "SoftwareError", exitCode: m[0] }, m[1]))
@@ -331,6 +340,15 @@ Test_oomRetry_memoryErrors := func() {
 		// MemoryError only as part of another word, or inside a trace line
 		[1, ["MemoryErrorHandler started", "ValueError: bad input"]],
 		[1, ["    raise MemoryError"]],
+		// MMseqs2's messages with another exit code, or only mentioned mid-line
+		[2, ["Cannot fit databases into 3G. Please use a computer with more main memory."]],
+		[1, ["Error: Cannot fit databases into 3G. Please use a computer with more main memory."]],
+		[1, ["retry: Cannot allocate buffer for DBWriter", "Cannot allocate GPU device", "Cannot allocate"]],
+		// the system's error text, not MMseqs2's
+		[1, ["Cannot allocate memory"]],
+		[1, ["fork: Cannot allocate memory"]],
+		// MMseqs2's split-mode misconfiguration: more RAM does not help
+		[1, ["--split-mode was set to query-split (1) but memory limit requires target-split. Please use a computer with more main memory or run with default --split-mode setting."]],
 		// no output
 		[2, []]
 	]

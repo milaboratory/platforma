@@ -57,7 +57,11 @@ MEMORY_ERRORS := [
 	// any other Java program on a full heap
 	{ messageMatch: "java\\.lang\\.OutOfMemoryError" },
 	// Python, also numpy's _ArrayMemoryError and pyarrow's ArrowMemoryError
-	{ exitCode: 1, messageMatch: "(?m)^\\S*MemoryError\\b" }
+	{ exitCode: 1, messageMatch: "(?m)^\\S*MemoryError\\b" },
+	// MMseqs2 prefilter, its --split-memory-limit below its k-mer index: "Cannot fit databases into 3G. ..."
+	{ exitCode: 1, messageMatch: "(?m)^Cannot fit databases into \\S+\\. Please use a computer with more main memory" },
+	// MMseqs2 failing an allocation (Util::checkAllocation): "Cannot allocate buffer for DBWriter"
+	{ exitCode: 1, messageMatch: "(?m)^(?:Can ?not (?:re)?allocate \\S+ (?:memory\\b|bytes for |for DBWriter$|in CacheFriendlyOperations$)|Can not allocate memory(?: in \\S+)?$)" }
 ]
 
 _ENTRY_KEYS := { name: true, builder: true }
