@@ -9,7 +9,6 @@ import type { CheckOutcome, CheckResult } from "./check_result";
 import { errorText, failed, skipped } from "./check_result";
 import type { InstanceCheck } from "./instance_check";
 import { pendingReasonNotBuilt } from "./instance_check";
-import { authProviderCheck, ssoSignInCheck } from "./checks/real_user_checks";
 import { backendCapabilitiesCheck, backendHealthCheck } from "./checks/backend_checks";
 import { parallelJobsCheck } from "./checks/compute_checks";
 import { projectLifecycleCheck } from "./checks/data_checks";
@@ -18,11 +17,7 @@ import {
   failingCommandCheck,
   verificationWorkflowCheck,
 } from "./checks/workflow_checks";
-import {
-  leavesNothingBehindCheck,
-  othersDataCheck,
-  sessionLifetimeCheck,
-} from "./checks/safety_checks";
+import { leavesNothingBehindCheck } from "./checks/safety_checks";
 import { uncleanStopsCheck, volumeSpaceCheck } from "./checks/status_checks";
 import { licenceCheck, signInCheck } from "./checks/sign_in_checks";
 import { signedUploadDownloadCheck } from "./checks/storage_checks";
@@ -62,17 +57,13 @@ export function implementedInstanceChecks(): Map<CheckId, InstanceCheck> {
     certificateChainCheck,
     sameRouteCheck,
     ssoCallbackCheck,
-    ssoSignInCheck,
     grpcResolutionCheck,
     listingSizeCheck,
     externalServicesCheck,
     leavesNothingBehindCheck,
     uncleanStopsCheck,
-    authProviderCheck,
     volumeSpaceCheck,
     dataLibrariesCheck,
-    othersDataCheck,
-    sessionLifetimeCheck,
   ];
   return new Map(checks.map((c) => [c.id, c]));
 }

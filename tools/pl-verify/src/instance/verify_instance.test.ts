@@ -11,10 +11,10 @@ import { verifyVerdict } from "./verify_report";
 import { licenceTokenFromBody } from "./checks/sign_in_checks";
 
 describe("instanceCheckCatalog", () => {
-  it("has-the-28-checks-with-unique-ids", () => {
+  it("has-the-24-checks-with-unique-ids", () => {
     const ids = instanceCheckCatalog().map((c) => c.id);
-    expect(ids).toHaveLength(28);
-    expect(new Set(ids).size).toBe(28);
+    expect(ids).toHaveLength(24);
+    expect(new Set(ids).size).toBe(24);
   });
 
   it("every-check-is-implemented-or-pending-never-both", () => {

@@ -10,10 +10,6 @@ import type { InstanceReadings } from "./instance_readings";
 import { readInstanceReadings } from "./instance_readings";
 import { signInWithSso } from "./sso_sign_in";
 
-/** verificationAccountLogin is the name of the verification account (D13). The backend lets it sign in
- * with no password for two hours after the backend starts; each sign-in resets the account. */
-export const verificationAccountLogin = "platforma-verification";
-
 /** defaultColdStartWaitMs is the wait of one cold start before the one retry (D4). */
 export const defaultColdStartWaitMs = 60_000;
 
@@ -21,15 +17,18 @@ export const defaultColdStartWaitMs = 60_000;
 type PingResponse = Awaited<ReturnType<UnauthenticatedPlClient["ping"]>>;
 
 /**
- * RealUserSignIn is how verify signs in a real user of the instance, for INS-USR-11 and INS-SAFE-01.
- * Nothing of it is stored or sent anywhere but to the backend and the provider.
- *   - sso: the operator signs in at the provider in a browser, as in the Desktop App; openUrl opens
- *     the sign-in page. providerId picks the SSO method; the first one when not set.
- *   - password: the name and password of an LDAP or htpasswd user, which the backend checks.
+ * VerifySignIn is how verify signs in (D13). Nothing of it is stored or sent anywhere but to the backend
+ * and the provider.
+ *   - password: the name and password of a user of the instance (htpasswd or LDAP). The installer makes
+ *     a user for verify and keeps its password in the secret store of the cloud, like the admin.
+ *   - sso: the operator signs in at the provider in a browser, as in the Desktop App; openUrl opens the
+ *     sign-in page. providerId picks the SSO method; the first one when not set.
+ *   - session: a sign-in that the caller already holds, such as the session of the Desktop App.
  */
-export type RealUserSignIn =
+export type VerifySignIn =
+  | { kind: "password"; login: string; password: string; providerId?: string }
   | { kind: "sso"; providerId?: string; openUrl: (url: string) => void }
-  | { kind: "password"; login: string; password: string; providerId?: string };
+  | { kind: "session"; authInformation: AuthInformation };
 
 /** VerifyInstanceOptions are the inputs of `verify instance`. */
 export interface VerifyInstanceOptions {
@@ -37,8 +36,8 @@ export interface VerifyInstanceOptions {
   url: string;
   /** Run the group "The network of the user": set by the Desktop App (D19). */
   userNetwork?: boolean;
-  /** A real user to sign in, for INS-AUTH-02, INS-USR-11 and INS-SAFE-01. */
-  realUser?: RealUserSignIn;
+  /** How verify signs in. Needed when the backend asks for a sign-in. */
+  signIn?: VerifySignIn;
   /** The snapshot the updater took before the update (`--before`, D18). */
   before?: InstanceSnapshot;
   /** Wait of one cold start, before the one retry of a failed check (D4). Default: 60 s. */
@@ -64,8 +63,6 @@ export class VerifyContext {
 
   private unauthClient?: UnauthenticatedPlClient;
   private plClient?: PlClient;
-  /** realUserSession is the sign-in of the real user, made once per run. */
-  private realUserSession?: Promise<PlClient | undefined>;
   private pingResponse?: PingResponse;
   private authInformation?: AuthInformation;
   private cachedReadings?: InstanceReadings;
@@ -120,18 +117,40 @@ export class VerifyContext {
 
   /** signIn signs in once per run; INS-AUTH-01 calls it first. */
   async signIn(): Promise<AuthInformation> {
-    if (this.authInformation !== undefined) return this.authInformation;
-    const unauth = await this.unauthenticated();
-    if (!(await unauth.requireAuth())) {
-      this.authInformation = {};
-      return this.authInformation;
-    }
-    // A basic login whatever login methods the backend advertises: the backend takes the name of the
-    // verification account before its login methods, with no password, for two hours after it starts.
-    this.authInformation = {
-      jwtToken: await unauth.ll.loginBasic(verificationAccountLogin, ""),
-    };
+    this.authInformation ??= await this.signInOnce();
     return this.authInformation;
+  }
+
+  private async signInOnce(): Promise<AuthInformation> {
+    const unauth = await this.unauthenticated();
+    if (!(await unauth.requireAuth())) return {};
+    const signIn = this.options.signIn;
+    if (signIn === undefined) {
+      throw new Error("the backend asks for a sign-in: give the user of verify");
+    }
+    switch (signIn.kind) {
+      case "session":
+        return signIn.authInformation;
+      case "password":
+        return await unauth.login(signIn.login, signIn.password, signIn.providerId);
+      case "sso": {
+        await unauth.authMethods();
+        const methods = unauth.loginMethods().flatMap((m) => (m.kind === "sso" ? [m] : []));
+        const method =
+          signIn.providerId === undefined
+            ? methods[0]
+            : methods.find((m) => m.id === signIn.providerId);
+        if (method === undefined) {
+          throw new Error(
+            signIn.providerId === undefined
+              ? "the backend has no SSO sign-in"
+              : `the backend has no SSO sign-in ${signIn.providerId}`,
+          );
+        }
+        const signal = this.options.signal ?? new AbortController().signal;
+        return await signInWithSso(unauth, method, signIn.openUrl, signal);
+      }
+    }
   }
 
   /** readings returns the readings of the instance statistics context, read once per run after the
@@ -139,43 +158,6 @@ export class VerifyContext {
   async readings(): Promise<InstanceReadings> {
     this.cachedReadings ??= await readInstanceReadings(await this.client());
     return this.cachedReadings;
-  }
-
-  /**
-   * realUserClient signs the real user of the options in, once per run, and returns a client on the
-   * own root of that user; undefined when the options name no real user. A failed sign-in throws, at
-   * every call of the run.
-   */
-  async realUserClient(signal: AbortSignal): Promise<PlClient | undefined> {
-    this.realUserSession ??= this.signInRealUser(signal);
-    return await this.realUserSession;
-  }
-
-  private async signInRealUser(signal: AbortSignal): Promise<PlClient | undefined> {
-    const realUser = this.options.realUser;
-    if (realUser === undefined) return undefined;
-    const unauth = await this.unauthenticated();
-    let authInformation: AuthInformation;
-    if (realUser.kind === "password") {
-      authInformation = await unauth.login(realUser.login, realUser.password, realUser.providerId);
-    } else {
-      await unauth.authMethods();
-      const methods = unauth.loginMethods().flatMap((m) => (m.kind === "sso" ? [m] : []));
-      const method =
-        realUser.providerId === undefined
-          ? methods[0]
-          : methods.find((m) => m.id === realUser.providerId);
-      if (method === undefined) {
-        throw new Error(
-          realUser.providerId === undefined
-            ? "the backend has no SSO sign-in"
-            : `the backend has no SSO sign-in ${realUser.providerId}`,
-        );
-      }
-      authInformation = await signInWithSso(unauth, method, realUser.openUrl, signal);
-    }
-    const rootConfig: PlClientConfig = { ...this.plConfig, alternativeRoot: undefined };
-    return await PlClient.init(rootConfig, { authInformation });
   }
 
   /** stats returns the instance statistics, read fresh at each call: the runner writes them every 10 s. */
@@ -254,14 +236,11 @@ export class VerifyContext {
     return this.rootMade;
   }
 
-  /** close closes every connection of the run: the one that needs no sign-in and the real user too. */
+  /** close closes every connection of the run, the one that needs no sign-in too. */
   async close(): Promise<void> {
     await this.closeRunClient();
     await this.unauthClient?.ll.close();
     this.unauthClient = undefined;
-    const realUser = await this.realUserSession?.catch(() => undefined);
-    this.realUserSession = undefined;
-    await realUser?.close();
   }
 
   /** closeRunClient closes the client of the run and its drivers: a client cannot remove its root. */

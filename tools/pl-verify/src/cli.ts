@@ -8,7 +8,7 @@ import {
   writeInstanceSnapshot,
 } from "./instance/instance_snapshot";
 import { verifyInstance } from "./instance/verify_instance";
-import type { RealUserSignIn } from "./instance/verify_context";
+import type { VerifySignIn } from "./instance/verify_context";
 import { VerifyContext } from "./instance/verify_context";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
@@ -75,6 +75,9 @@ async function readPassword(prompt: string): Promise<string> {
   }
 }
 
+/** passwordEnv is the variable with the password of --user, for runs with no terminal (the updater Job). */
+const passwordEnv = "PL_VERIFY_PASSWORD";
+
 interface InstanceCommandOptions {
   url: string;
   ssoUser?: string | true;
@@ -90,12 +93,12 @@ function instanceCommand(): Command {
     .description("Check that an installed Platforma instance works")
     .requiredOption("--url <address>", "address of the backend, as in the Desktop App")
     .option(
-      "--sso-user [provider]",
-      "sign in a real SSO user in the browser, for INS-USR-11 and INS-SAFE-01; the first SSO sign-in when no provider is named",
+      "--user <name>",
+      `user that verify signs in as; the password comes from ${passwordEnv}, else verify asks for it`,
     )
     .option(
-      "--user <name>",
-      "sign in a real LDAP or htpasswd user, for INS-SAFE-01; verify asks for the password",
+      "--sso-user [provider]",
+      "sign in as an SSO user in the browser instead; the first SSO sign-in when no provider is named",
     )
     .option("--json", "print the result as JSON")
     .option("-v, --verbose", "show every check and the client log")
@@ -104,20 +107,10 @@ function instanceCommand(): Command {
     .action(async (opts: InstanceCommandOptions) => {
       const logger = stderrLogger(opts.verbose ?? false);
 
-      if (opts.snapshot !== undefined) {
-        const ctx = new VerifyContext({ url: opts.url, logger });
-        try {
-          await writeInstanceSnapshot(opts.snapshot, await takeInstanceSnapshot(ctx));
-        } finally {
-          await ctx.close();
-        }
-        return;
-      }
-
       if (opts.ssoUser !== undefined && opts.user !== undefined) {
-        throw new Error("give --sso-user or --user, not both");
+        throw new Error("give --user or --sso-user, not both");
       }
-      const realUser: RealUserSignIn | undefined =
+      const signIn: VerifySignIn | undefined =
         opts.ssoUser !== undefined
           ? {
               kind: "sso",
@@ -128,14 +121,26 @@ function instanceCommand(): Command {
             ? {
                 kind: "password",
                 login: opts.user,
-                password: await readPassword(`password of ${opts.user}: `),
+                password:
+                  process.env[passwordEnv] ?? (await readPassword(`password of ${opts.user}: `)),
               }
             : undefined;
+
+      if (opts.snapshot !== undefined) {
+        const ctx = new VerifyContext({ url: opts.url, signIn, logger });
+        try {
+          await writeInstanceSnapshot(opts.snapshot, await takeInstanceSnapshot(ctx));
+        } finally {
+          await ctx.close();
+        }
+        return;
+      }
+
       const before =
         opts.before === undefined ? undefined : await readInstanceSnapshot(opts.before);
       const results = await verifyInstance({
         url: opts.url,
-        realUser,
+        signIn,
         before,
         logger,
         onCheckDone: (result) => {

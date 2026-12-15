@@ -9,7 +9,7 @@ import { discoverSsoEndpoints, newSsoRequest, ssoRequestTimeoutMs } from "../sso
  * ssoCallbackCheck (INS-USR-08): for each SSO sign-in of the backend, as the Desktop App does it: a
  * callback port can be opened on this machine, the provider answers from this machine with its
  * discovery document, and it does not refuse the sign-in request with the callback address
- * http://127.0.0.1:<port>/callback. Nobody signs in; INS-USR-11 does that. A provider that refuses an
+ * http://127.0.0.1:<port>/callback. Nobody signs in; INS-AUTH-01 does that with --sso-user. A provider that refuses an
  * unregistered callback address answers 4xx; one that accepts it shows its sign-in page.
  */
 export const ssoCallbackCheck: InstanceCheck = {

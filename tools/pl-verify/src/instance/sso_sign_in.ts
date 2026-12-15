@@ -83,7 +83,7 @@ export function newSsoRequest(
 }
 
 /**
- * signInWithSso signs a real user in with the SSO method, as the Desktop App does: the operator signs
+ * signInWithSso signs a user in with the SSO method, as the Desktop App does: the operator signs
  * in at the provider in the browser that openUrl opens, the provider sends the code to a callback
  * on 127.0.0.1, verify trades the code for the token answer of the provider, and the backend trades
  * that for a session. Nothing of the sign-in is kept.

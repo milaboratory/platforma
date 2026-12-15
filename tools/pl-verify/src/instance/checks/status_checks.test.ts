@@ -1,10 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { InstanceReadings, parseReadings } from "../instance_readings";
 import type { InstanceSnapshot } from "../instance_snapshot";
-import type { RealUserSignIn, VerifyContext } from "../verify_context";
+import type { VerifyContext } from "../verify_context";
 import { uncleanStopsCheck, volumeSpaceCheck } from "./status_checks";
-import { authProviderCheck } from "./real_user_checks";
-import { jwtExpiryMs } from "./safety_checks";
 
 const hourMs = 60 * 60 * 1000;
 
@@ -12,14 +10,11 @@ const hourMs = 60 * 60 * 1000;
 function testContext(
   health: Record<string, unknown>,
   before?: Partial<InstanceSnapshot>,
-  realUser?: { signIn: RealUserSignIn; error?: Error },
 ): VerifyContext {
   const readings = new InstanceReadings(new Map(Object.entries(health)), new Map());
   return {
-    options: { url: "http://test", logger: console, before, realUser: realUser?.signIn },
+    options: { url: "http://test", logger: console, before },
     readings: () => Promise.resolve(readings),
-    realUserClient: () =>
-      realUser?.error === undefined ? Promise.resolve({}) : Promise.reject(realUser.error),
   } as unknown as VerifyContext;
 }
 
@@ -92,38 +87,5 @@ describe("health checks", () => {
     );
     expect(more.status).toBe("fail");
     expect(more.message).toContain("2 times since the update");
-  });
-});
-
-describe("authProviderCheck", () => {
-  const password: RealUserSignIn = { kind: "password", login: "ann", password: "x" };
-
-  it("skips-without-a-real-user", async () => {
-    expect((await authProviderCheck.run(testContext({}), signal)).status).toBe("skip");
-  });
-
-  it("passes-when-the-real-user-signs-in", async () => {
-    const outcome = await authProviderCheck.run(
-      testContext({}, undefined, { signIn: password }),
-      signal,
-    );
-    expect(outcome.status).toBe("pass");
-  });
-
-  it("fails-when-the-real-user-cannot-sign-in", async () => {
-    const ctx = testContext({}, undefined, {
-      signIn: password,
-      error: new Error("ldap: no answer"),
-    });
-    const outcome = await authProviderCheck.run(ctx, signal);
-    expect(outcome.status).toBe("fail");
-    expect(outcome.message).toContain("ldap: no answer");
-  });
-});
-
-describe("jwtExpiryMs", () => {
-  it("reads-the-exp-claim", () => {
-    const payload = Buffer.from(JSON.stringify({ exp: 100 })).toString("base64url");
-    expect(jwtExpiryMs(`h.${payload}.s`)).toBe(100_000);
   });
 });

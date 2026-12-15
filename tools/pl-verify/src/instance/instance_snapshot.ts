@@ -22,7 +22,7 @@ export interface InstanceSnapshot {
 }
 
 /** takeInstanceSnapshot reads what the after-update checks compare with. It signs in as the
- * verification account to read the health readings of the backend. */
+ * user of verify to read the health readings of the backend. */
 export async function takeInstanceSnapshot(ctx: VerifyContext): Promise<InstanceSnapshot> {
   const ping = await ctx.ping();
   const readings = await ctx.readings();

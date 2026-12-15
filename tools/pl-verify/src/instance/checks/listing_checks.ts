@@ -23,7 +23,7 @@ export const listingSizeCheck: InstanceCheck = {
     const libraries = (await lsDriver.getStorageList()).filter((storage) =>
       storage.handle.startsWith("remote://"),
     );
-    if (libraries.length === 0) return skipped("the verification account sees no data library");
+    if (libraries.length === 0) return skipped("the user of verify sees no data library");
 
     const tooLarge: string[] = [];
     const large: string[] = [];
@@ -62,7 +62,7 @@ export const listingSizeCheck: InstanceCheck = {
 };
 
 /**
- * dataLibrariesCheck (INS-STO-02): every data library is usable. The verification account lists the
+ * dataLibrariesCheck (INS-STO-02): every data library is usable. The user of verify lists the
  * root of each data library it sees, as the Desktop App does when a user opens it.
  */
 export const dataLibrariesCheck: InstanceCheck = {
@@ -74,7 +74,7 @@ export const dataLibrariesCheck: InstanceCheck = {
     const libraries = (await lsDriver.getStorageList()).filter((storage) =>
       storage.handle.startsWith("remote://"),
     );
-    if (libraries.length === 0) return skipped("the verification account sees no data library");
+    if (libraries.length === 0) return skipped("the user of verify sees no data library");
 
     const unusable: string[] = [];
     for (const library of libraries) {

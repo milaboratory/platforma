@@ -22,7 +22,6 @@ export type CheckId =
   | "INS-BE-02"
   | "INS-BE-03"
   | "INS-AUTH-01"
-  | "INS-AUTH-02"
   | "INS-LIC-01"
   | "INS-STO-01"
   | "INS-STO-02"
@@ -42,10 +41,7 @@ export type CheckId =
   | "INS-USR-08"
   | "INS-USR-09"
   | "INS-USR-10"
-  | "INS-USR-11"
-  | "INS-SAFE-01"
-  | "INS-SAFE-02"
-  | "INS-SAFE-03";
+  | "INS-SAFE-02";
 
 /** CheckDefinition describes one check: what it proves, not how. */
 export interface CheckDefinition {
@@ -86,8 +82,7 @@ export function instanceCheckCatalog(): CheckDefinition[] {
       afterUpdate: true,
     }),
 
-    check("INS-AUTH-01", "sign-in", "Sign-in with the verification account"),
-    check("INS-AUTH-02", "sign-in", "The sign-in provider answers"),
+    check("INS-AUTH-01", "sign-in", "The user of verify signs in"),
 
     check("INS-LIC-01", "licence", "The licence is valid"),
 
@@ -114,12 +109,7 @@ export function instanceCheckCatalog(): CheckDefinition[] {
     check("INS-USR-10", "user-network", "Licensing, support chat and updates answer", {
       warningOnly: true,
     }),
-    check("INS-USR-11", "user-network", "SSO sign-in with the credentials of an SSO user", {
-      userNetworkOnly: false,
-    }),
 
-    check("INS-SAFE-01", "safety", "The verification account cannot see the data of others"),
     check("INS-SAFE-02", "safety", "verify leaves nothing behind"),
-    check("INS-SAFE-03", "safety", "The verification account ends within two hours"),
   ];
 }

@@ -7,24 +7,23 @@ backend and the storage, never to Kubernetes or the cloud: the cluster is checke
 Spec: `specs/operations/2026-11-23-instance-verification/` in the product repo.
 
 ```
-pl-verify instance --url https://platforma.example.com
-pl-verify instance --url ... --json
-pl-verify instance --url ... --user ann                # sign in a real LDAP or htpasswd user too
-pl-verify instance --url ... --sso-user                # sign in a real SSO user in the browser
-pl-verify instance --url ... --snapshot before.json   # the updater, before an update
-pl-verify instance --url ... --before before.json     # the updater, after an update
+pl-verify instance --url https://platforma.example.com --user platforma-verification
+pl-verify instance --url ... --user ann --json
+pl-verify instance --url ... --sso-user                # sign in as an SSO user in the browser
+pl-verify instance --url ... --user ... --snapshot before.json   # the updater, before an update
+pl-verify instance --url ... --user ... --before before.json     # the updater, after an update
 ```
 
 The result is PASS, PASS with warnings, or FAIL; exit code 0 or 1. `--json` gives `ok`, `failed`,
 `warnings` and `skipped`.
 
-verify signs in as the verification account `platforma-verification` (D13), with no key and no
-password. The backend lets it in only for two hours after the backend starts (an update restarts the
-backend); restart the backend to verify later. Each sign-in resets the account, and the backend deletes
-it when the two hours end. verify reads the health readings of the backend (free space of the volumes,
+verify signs in as an ordinary user of the instance (D13): `--user <name>` with the password from
+`PL_VERIFY_PASSWORD` or the prompt, or `--sso-user` in the browser. The installer makes a user for
+verify like the admin and keeps its password in the secret store of the cloud. The Desktop App passes
+its own session. verify reads the health readings of the backend (free space of the volumes,
 unclean stops) and the instance statistics from the instance statistics context.
 
-The Desktop App uses the library: `verifyInstance({ url, userNetwork: true, logger })`.
+The Desktop App uses the library: `verifyInstance({ url, userNetwork: true, signIn: { kind: "session", authInformation }, logger })`.
 
 The compute checks render the templates of the verification workflow (D15), from
 `@platforma-sdk/pl-verify-workflow` (`tools/pl-verify-workflow`): one job on each queue of the runner

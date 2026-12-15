@@ -8,8 +8,8 @@ export const licenceWarningDays = 30;
 const msPerDay = 24 * 60 * 60 * 1000;
 
 /**
- * signInCheck (INS-AUTH-01): `verify` signs in as the verification account (D13), by its name with no
- * password. The backend lets it in for two hours after the backend starts; the sign-in resets the account.
+ * signInCheck (INS-AUTH-01): `verify` signs in as its user (D13): a user of the instance with its name and
+ * password, an SSO user in the browser, or the session of the Desktop App.
  */
 export const signInCheck: InstanceCheck = {
   id: "INS-AUTH-01",
@@ -22,11 +22,11 @@ export const signInCheck: InstanceCheck = {
       if (auth.jwtToken === undefined) {
         return passed("the backend asks for no sign-in");
       }
-      return passed("signed in as the verification account");
+      return passed("signed in");
     } catch (e: unknown) {
       return failed(
         `sign-in failed: ${errorText(e)}`,
-        "restart the backend: the verification account signs in only for two hours after the backend starts",
+        "check the name and the password of the user; the installer keeps them in the secret store of the cloud",
       );
     }
   },
