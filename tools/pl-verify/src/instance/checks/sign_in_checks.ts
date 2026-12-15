@@ -1,7 +1,6 @@
 import { decodeLicenseToken } from "@milaboratories/pl-client";
 import type { InstanceCheck } from "../instance_check";
 import { errorText, failed, passed, warned } from "../check_result";
-import { MissingCredentialsError } from "../verify_context";
 
 /** licenceWarningDays is how long before its end a licence gives a warning (INS-LIC-01). */
 export const licenceWarningDays = 30;
@@ -9,8 +8,8 @@ export const licenceWarningDays = 30;
 const msPerDay = 24 * 60 * 60 * 1000;
 
 /**
- * signInCheck (INS-AUTH-01): `verify` signs in as the verification account, with the verification
- * key (D13). The sign-in resets the account and writes the readings of the backend into its root.
+ * signInCheck (INS-AUTH-01): `verify` signs in as the verification account (D13), by its name with no
+ * password. The backend lets it in for two hours after the backend starts; the sign-in resets the account.
  */
 export const signInCheck: InstanceCheck = {
   id: "INS-AUTH-01",
@@ -25,15 +24,9 @@ export const signInCheck: InstanceCheck = {
       }
       return passed("signed in as the verification account");
     } catch (e: unknown) {
-      if (e instanceof MissingCredentialsError) {
-        return failed(
-          e.message,
-          "print a key on the backend host with `platforma --print-verification-key`, pass it with --key",
-        );
-      }
       return failed(
         `sign-in failed: ${errorText(e)}`,
-        "print a new key with `platforma --print-verification-key`: a key ends two hours after it is printed",
+        "restart the backend: the verification account signs in only for two hours after the backend starts",
       );
     }
   },

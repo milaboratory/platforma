@@ -23,22 +23,16 @@ export type CheckId =
   | "INS-BE-03"
   | "INS-AUTH-01"
   | "INS-AUTH-02"
-  | "INS-AUTH-03"
-  | "INS-AUTH-05"
   | "INS-LIC-01"
   | "INS-STO-01"
   | "INS-STO-02"
   | "INS-STO-03"
-  | "INS-DATA-01"
   | "INS-DATA-02"
-  | "INS-DATA-03"
-  | "INS-DATA-04"
   | "INS-CMP-01"
   | "INS-CMP-02"
   | "INS-CMP-03"
   | "INS-CMP-04"
   | "INS-CMP-05"
-  | "INS-CMP-06"
   | "INS-USR-01"
   | "INS-USR-02"
   | "INS-USR-03"
@@ -95,8 +89,6 @@ export function instanceCheckCatalog(): CheckDefinition[] {
 
     check("INS-AUTH-01", "sign-in", "Sign-in with the verification account"),
     check("INS-AUTH-02", "sign-in", "The sign-in provider answers"),
-    check("INS-AUTH-03", "sign-in", "At least one admin exists"),
-    check("INS-AUTH-05", "sign-in", "User count after the update", { afterUpdate: true }),
 
     check("INS-LIC-01", "licence", "The licence is valid"),
 
@@ -104,17 +96,13 @@ export function instanceCheckCatalog(): CheckDefinition[] {
     check("INS-STO-02", "storage", "Every data library is usable"),
     check("INS-STO-03", "storage", "Upload in parts, signed download and range read"),
 
-    check("INS-DATA-01", "data", "The newest database backup is recent", { warningOnly: true }),
     check("INS-DATA-02", "data", "Create, save, open and delete a project"),
-    check("INS-DATA-03", "data", "The database migration ran", { afterUpdate: true }),
-    check("INS-DATA-04", "data", "The context tree of the blocks has no items with errors"),
 
-    check("INS-CMP-01", "compute", "The settings of the backend agree with its runner"),
+    check("INS-CMP-01", "compute", "The runner settings agree with the cluster"),
     check("INS-CMP-02", "compute", "The verification workflow runs"),
     check("INS-CMP-03", "compute", "Three small jobs at once all finish"),
     check("INS-CMP-04", "compute", "A cancelled job is gone and frees its quota"),
     check("INS-CMP-05", "compute", "A failing command returns a clear error"),
-    check("INS-CMP-06", "compute", "No job waits more than twice the cold start wait"),
 
     check("INS-USR-01", "user-network", "Fetch one block from the block registry"),
     check("INS-USR-02", "user-network", "The address is right"),

@@ -61,6 +61,39 @@ export const listingSizeCheck: InstanceCheck = {
   },
 };
 
+/**
+ * dataLibrariesCheck (INS-STO-02): every data library is usable. The verification account lists the
+ * root of each data library it sees, as the Desktop App does when a user opens it.
+ */
+export const dataLibrariesCheck: InstanceCheck = {
+  id: "INS-STO-02",
+  needs: "session",
+  retryOnFail: true,
+  async run(ctx) {
+    const { lsDriver } = await ctx.storageDrivers();
+    const libraries = (await lsDriver.getStorageList()).filter((storage) =>
+      storage.handle.startsWith("remote://"),
+    );
+    if (libraries.length === 0) return skipped("the verification account sees no data library");
+
+    const unusable: string[] = [];
+    for (const library of libraries) {
+      try {
+        await lsDriver.listFiles(library.handle, library.initialFullPath);
+      } catch (e: unknown) {
+        unusable.push(`${library.name} (${errorText(e)})`);
+      }
+    }
+    if (unusable.length > 0) {
+      return failed(
+        `data libraries that cannot be listed: ${unusable.join("; ")}`,
+        "check the settings and the secrets of these data libraries, then restart the backend",
+      );
+    }
+    return passed(`${libraries.length} data libraries can be listed`);
+  },
+};
+
 function formatMiB(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
 }

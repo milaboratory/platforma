@@ -1,4 +1,4 @@
-import { Command, Option } from "commander";
+import { Command } from "commander";
 import type { MiLogger } from "@milaboratories/ts-helpers";
 import { buildVerifyResultJson } from "./instance/check_result";
 import { formatCheckLine, formatVerifyReport } from "./instance/verify_report";
@@ -77,8 +77,9 @@ async function readPassword(prompt: string): Promise<string> {
 
 interface InstanceCommandOptions {
   url: string;
-  key?: string;
   ssoUser?: string | true;
+  kubeconfig?: string;
+  namespace?: string;
   user?: string;
   json?: boolean;
   verbose?: boolean;
@@ -90,12 +91,6 @@ function instanceCommand(): Command {
   return new Command("instance")
     .description("Check that an installed Platforma instance works")
     .requiredOption("--url <address>", "address of the backend, as in the Desktop App")
-    .addOption(
-      new Option(
-        "--key <key>",
-        "verification key, printed on the backend host by `platforma --print-verification-key`",
-      ).env("PL_VERIFY_KEY"),
-    )
     .option(
       "--sso-user [provider]",
       "sign in a real SSO user in the browser, for INS-USR-11 and INS-SAFE-01; the first SSO sign-in when no provider is named",
@@ -104,6 +99,11 @@ function instanceCommand(): Command {
       "--user <name>",
       "sign in a real LDAP or htpasswd user, for INS-SAFE-01; verify asks for the password",
     )
+    .option(
+      "--kubeconfig <file>",
+      "kubeconfig of the cluster of the backend, for INS-CMP-01; verify reads the cluster with kubectl",
+    )
+    .option("--namespace <name>", "namespace of the backend, when the cluster has more than one")
     .option("--json", "print the result as JSON")
     .option("-v, --verbose", "show every check and the client log")
     .option("--snapshot <file>", "write the snapshot to compare after an update, run no check")
@@ -112,7 +112,7 @@ function instanceCommand(): Command {
       const logger = stderrLogger(opts.verbose ?? false);
 
       if (opts.snapshot !== undefined) {
-        const ctx = new VerifyContext({ url: opts.url, key: opts.key, logger });
+        const ctx = new VerifyContext({ url: opts.url, logger });
         try {
           await writeInstanceSnapshot(opts.snapshot, await takeInstanceSnapshot(ctx));
         } finally {
@@ -142,8 +142,9 @@ function instanceCommand(): Command {
         opts.before === undefined ? undefined : await readInstanceSnapshot(opts.before);
       const results = await verifyInstance({
         url: opts.url,
-        key: opts.key,
         realUser,
+        kubeconfig: opts.kubeconfig,
+        namespace: opts.namespace,
         before,
         logger,
         onCheckDone: (result) => {

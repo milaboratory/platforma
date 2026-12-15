@@ -7,8 +7,12 @@ import { HmacSha256Signer } from "@milaboratories/ts-helpers";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { InstanceSnapshot } from "./instance_snapshot";
 import type { InstanceReadings } from "./instance_readings";
-import { readInstanceReadings, readStatsReadings } from "./instance_readings";
+import { readInstanceReadings } from "./instance_readings";
 import { signInWithSso } from "./sso_sign_in";
+
+/** verificationAccountLogin is the name of the verification account (D13). The backend lets it sign in
+ * with no password for two hours after the backend starts; each sign-in resets the account. */
+export const verificationAccountLogin = "platforma-verification";
 
 /** defaultColdStartWaitMs is the wait of one cold start before the one retry (D4). */
 export const defaultColdStartWaitMs = 60_000;
@@ -31,13 +35,15 @@ export type RealUserSignIn =
 export interface VerifyInstanceOptions {
   /** The address of the backend, as the Desktop App takes it. */
   url: string;
-  /** The verification key that `platforma --print-verification-key` prints (D13). verify signs in
-   * with it as the verification account; each sign-in resets that account. */
-  key?: string;
   /** Run the group "The network of the user": set by the Desktop App (D19). */
   userNetwork?: boolean;
-  /** A real user to sign in, for INS-USR-11 and INS-SAFE-01. */
+  /** A real user to sign in, for INS-AUTH-02, INS-USR-11 and INS-SAFE-01. */
   realUser?: RealUserSignIn;
+  /** A kubeconfig of the cluster of the backend, for INS-CMP-01. verify reads the cluster with it
+   * through kubectl; without it INS-CMP-01 is skipped. */
+  kubeconfig?: string;
+  /** The namespace of the backend in the cluster; needed when the cluster has more than one backend. */
+  namespace?: string;
   /** The snapshot the updater took before the update (`--before`, D18). */
   before?: InstanceSnapshot;
   /** Wait of one cold start, before the one retry of a failed check (D4). Default: 60 s. */
@@ -125,28 +131,18 @@ export class VerifyContext {
       this.authInformation = {};
       return this.authInformation;
     }
-    if (this.options.key === undefined) {
-      throw new MissingCredentialsError();
-    }
-    // The key is a token credential whatever login methods the backend advertises: the backend
-    // takes a valid verification key before its login methods.
-    this.authInformation = { jwtToken: await unauth.ll.loginWithToken(this.options.key) };
+    // A basic login whatever login methods the backend advertises: the backend takes the name of the
+    // verification account before its login methods, with no password, for two hours after it starts.
+    this.authInformation = {
+      jwtToken: await unauth.ll.loginBasic(verificationAccountLogin, ""),
+    };
     return this.authInformation;
   }
 
-  /** readings returns the readings of the instance, read once per run after the sign-in: the backend
-   * writes the status readings at the sign-in (D14). */
+  /** readings returns the readings of the instance statistics context, read once per run after the
+   * sign-in: the instance statistics of the runner and the health readings of the health controller. */
   async readings(): Promise<InstanceReadings> {
-    if (this.cachedReadings === undefined) {
-      const authInformation = await this.signIn();
-      const rootConfig: PlClientConfig = { ...this.plConfig, alternativeRoot: undefined };
-      const rootClient = await PlClient.init(rootConfig, { authInformation });
-      try {
-        this.cachedReadings = await readInstanceReadings(rootClient);
-      } finally {
-        await rootClient.close();
-      }
-    }
+    this.cachedReadings ??= await readInstanceReadings(await this.client());
     return this.cachedReadings;
   }
 
@@ -189,7 +185,7 @@ export class VerifyContext {
 
   /** stats returns the instance statistics, read fresh at each call: the runner writes them every 10 s. */
   async stats(): Promise<InstanceReadings> {
-    return await readStatsReadings(await this.client());
+    return await readInstanceReadings(await this.client());
   }
 
   /** client returns the signed-in client; its root is the alternative root of this run. */
@@ -280,13 +276,5 @@ export class VerifyContext {
     this.drivers = undefined;
     await this.plClient?.close();
     this.plClient = undefined;
-  }
-}
-
-/** MissingCredentialsError tells that the backend asks for a sign-in and the run has no credentials. */
-export class MissingCredentialsError extends Error {
-  constructor() {
-    super("the backend asks for a sign-in, but no verification key was given (--key)");
-    this.name = "MissingCredentialsError";
   }
 }

@@ -1,4 +1,4 @@
-import { listingSizeCheck } from "./checks/listing_checks";
+import { dataLibrariesCheck, listingSizeCheck } from "./checks/listing_checks";
 import { grpcResolutionCheck } from "./checks/resolution_checks";
 import { ssoCallbackCheck } from "./checks/sso_checks";
 import { certificateChainCheck, sameRouteCheck } from "./checks/route_checks";
@@ -9,7 +9,7 @@ import type { CheckOutcome, CheckResult } from "./check_result";
 import { errorText, failed, skipped } from "./check_result";
 import type { InstanceCheck } from "./instance_check";
 import { pendingReasonNotBuilt } from "./instance_check";
-import { ssoSignInCheck } from "./checks/real_user_checks";
+import { authProviderCheck, ssoSignInCheck } from "./checks/real_user_checks";
 import { backendCapabilitiesCheck, backendHealthCheck } from "./checks/backend_checks";
 import { parallelJobsCheck } from "./checks/compute_checks";
 import { projectLifecycleCheck } from "./checks/data_checks";
@@ -23,19 +23,8 @@ import {
   othersDataCheck,
   sessionLifetimeCheck,
 } from "./checks/safety_checks";
-import {
-  adminExistsCheck,
-  authProviderCheck,
-  contextErrorsCheck,
-  dataLibrariesCheck,
-  databaseBackupCheck,
-  jobWaitCheck,
-  migrationCheck,
-  runnerSettingsCheck,
-  uncleanStopsCheck,
-  userCountCheck,
-  volumeSpaceCheck,
-} from "./checks/status_checks";
+import { uncleanStopsCheck, volumeSpaceCheck } from "./checks/status_checks";
+import { runnerClusterCheck } from "./checks/cluster_checks";
 import { licenceCheck, signInCheck } from "./checks/sign_in_checks";
 import { signedUploadDownloadCheck } from "./checks/storage_checks";
 import {
@@ -81,15 +70,9 @@ export function implementedInstanceChecks(): Map<CheckId, InstanceCheck> {
     leavesNothingBehindCheck,
     uncleanStopsCheck,
     authProviderCheck,
-    adminExistsCheck,
-    userCountCheck,
     volumeSpaceCheck,
     dataLibrariesCheck,
-    databaseBackupCheck,
-    migrationCheck,
-    contextErrorsCheck,
-    runnerSettingsCheck,
-    jobWaitCheck,
+    runnerClusterCheck,
     othersDataCheck,
     sessionLifetimeCheck,
   ];

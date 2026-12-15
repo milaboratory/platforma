@@ -1,38 +1,26 @@
 import { describe, expect, it } from "vitest";
 import { InstanceReadings, parseReadings } from "../instance_readings";
 import type { InstanceSnapshot } from "../instance_snapshot";
-import type { VerifyContext } from "../verify_context";
-import {
-  adminExistsCheck,
-  authProviderCheck,
-  contextErrorsCheck,
-  dataLibrariesCheck,
-  databaseBackupCheck,
-  jobWaitCheck,
-  runnerSettingsCheck,
-  uncleanStopsCheck,
-  userCountCheck,
-  volumeSpaceCheck,
-} from "./status_checks";
+import type { RealUserSignIn, VerifyContext } from "../verify_context";
+import { uncleanStopsCheck, volumeSpaceCheck } from "./status_checks";
+import { authProviderCheck } from "./real_user_checks";
+import { argValues, parseQuantity } from "./cluster_checks";
 import { jwtExpiryMs } from "./safety_checks";
 
 const hourMs = 60 * 60 * 1000;
 
-/** testContext is a context whose readings are the given ones, with no connection. */
+/** testContext is a context whose health readings are the given ones, with no connection. */
 function testContext(
-  status: Record<string, unknown>,
-  stats: Record<string, unknown> = {},
+  health: Record<string, unknown>,
   before?: Partial<InstanceSnapshot>,
+  realUser?: { signIn: RealUserSignIn; error?: Error },
 ): VerifyContext {
-  const readings = new InstanceReadings(
-    new Map(Object.entries(status)),
-    new Map(Object.entries(stats)),
-  );
+  const readings = new InstanceReadings(new Map(Object.entries(health)), new Map());
   return {
-    options: { url: "http://test", logger: console, before },
-    coldStartWaitMs: 60_000,
+    options: { url: "http://test", logger: console, before, realUser: realUser?.signIn },
     readings: () => Promise.resolve(readings),
-    stats: () => Promise.resolve(readings),
+    realUserClient: () =>
+      realUser?.error === undefined ? Promise.resolve({}) : Promise.reject(realUser.error),
   } as unknown as VerifyContext;
 }
 
@@ -42,146 +30,115 @@ describe("parseReadings", () => {
   it("keeps-the-keys-of-the-prefix-without-it", () => {
     const readings = parseReadings(
       [
-        { key: "reading/status/users", value: '{"total":2}' },
-        { key: "verification/session", value: "x" },
+        { key: "reading/health/volumes", value: '{"db":{"totalBytes":2,"freeBytes":1}}' },
+        { key: "reading/instance/cpu", value: '{"current":0}' },
       ],
-      "reading/status/",
+      "reading/health/",
     );
-    expect([...readings.keys()]).toEqual(["users"]);
-    expect(readings.get("users")).toEqual({ total: 2 });
+    expect([...readings.keys()]).toEqual(["volumes"]);
   });
 });
 
-describe("status checks", () => {
-  it("a-missing-reading-names-the-source-error", async () => {
-    const outcome = await volumeSpaceCheck.run(
-      testContext({ "source-errors": ["cannot read the volume of /data"] }),
-      signal,
-    );
-    expect(outcome.status).toBe("fail");
-    expect(outcome.message).toContain("/data");
-  });
-
-  it("a-backend-without-status-skips", async () => {
+describe("health checks", () => {
+  it("skips-without-a-health-controller", async () => {
     const outcome = await volumeSpaceCheck.run(testContext({}), signal);
     expect(outcome.status).toBe("skip");
+    expect(outcome.message).toContain("no health controller");
   });
 
-  it("a-recent-unclean-stop-fails-an-old-one-warns", async () => {
-    const now = Date.now();
-    const recent = {
-      starts: 3,
-      uncleanStops: 1,
-      lastStartMs: now - hourMs,
-      lastUncleanStopFoundMs: now - hourMs,
+  it("warns-on-a-volume-with-little-space", async () => {
+    const volumes = {
+      db: { totalBytes: 100, freeBytes: 50 },
+      work: { totalBytes: 100, freeBytes: 5 },
     };
-    expect((await uncleanStopsCheck.run(testContext({ starts: recent }), signal)).status).toBe(
-      "fail",
-    );
-
-    const old = {
-      ...recent,
-      lastStartMs: now - 48 * hourMs,
-      lastUncleanStopFoundMs: now - 48 * hourMs,
-    };
-    expect((await uncleanStopsCheck.run(testContext({ starts: old }), signal)).status).toBe("warn");
+    const outcome = await volumeSpaceCheck.run(testContext({ volumes }), signal);
+    expect(outcome.status).toBe("warn");
+    expect(outcome.message).toContain("work (5% free)");
   });
 
-  it("an-unclean-stop-after-the-update-fails", async () => {
-    const starts = { starts: 5, uncleanStops: 2, lastStartMs: Date.now() };
+  it("fails-on-a-full-volume", async () => {
+    const volumes = { db: { totalBytes: 100, freeBytes: 0 } };
+    expect((await volumeSpaceCheck.run(testContext({ volumes }), signal)).status).toBe("fail");
+  });
+
+  it("passes-with-no-unclean-stop", async () => {
     const outcome = await uncleanStopsCheck.run(
-      testContext({ starts }, {}, { uncleanStops: 1 }),
+      testContext({ "unclean-stops": { count: 0 } }),
       signal,
     );
-    expect(outcome.status).toBe("fail");
+    expect(outcome.status).toBe("pass");
   });
 
-  it("an-admin-grant-is-enough-for-an-admin", async () => {
-    const users = { total: 1, admins: 0, adminGrants: 1, duplicateLogins: 0 };
-    expect((await adminExistsCheck.run(testContext({ users }), signal)).status).toBe("pass");
-
-    const none = { ...users, adminGrants: 0 };
-    expect((await adminExistsCheck.run(testContext({ users: none }), signal)).status).toBe("fail");
-  });
-
-  it("lost-users-and-duplicate-logins-fail-after-an-update", async () => {
-    const users = { total: 4, admins: 1, adminGrants: 0, duplicateLogins: 0 };
+  it("fails-on-a-recent-unclean-stop-and-warns-on-an-old-one", async () => {
+    const recent = { count: 1, lastAt: new Date(Date.now() - hourMs).toISOString() };
+    const old = { count: 2, lastAt: new Date(Date.now() - 48 * hourMs).toISOString() };
     expect(
-      (await userCountCheck.run(testContext({ users }, {}, { usersTotal: 5 }), signal)).status,
+      (await uncleanStopsCheck.run(testContext({ "unclean-stops": recent }), signal)).status,
     ).toBe("fail");
-    const duplicates = { ...users, total: 5, duplicateLogins: 1 };
     expect(
-      (await userCountCheck.run(testContext({ users: duplicates }, {}, { usersTotal: 5 }), signal))
-        .status,
-    ).toBe("fail");
-  });
-
-  it("a-volume-below-15-percent-warns", async () => {
-    const volumes = { db: { path: "/db", totalBytes: 100, freeBytes: 10 } };
-    expect((await volumeSpaceCheck.run(testContext({ volumes }), signal)).status).toBe("warn");
-  });
-
-  it("a-frozen-data-library-fails", async () => {
-    const libraries = { lib1: { name: "Library", status: "frozen" } };
-    const outcome = await dataLibrariesCheck.run(
-      testContext({ "data-libraries": libraries }),
-      signal,
-    );
-    expect(outcome.status).toBe("fail");
-    expect(outcome.message).toContain("Library (frozen)");
-  });
-
-  it("an-old-backup-warns", async () => {
-    const backup = { enabled: true, newestMs: Date.now() - 48 * hourMs };
-    expect(
-      (await databaseBackupCheck.run(testContext({ "db-backup": backup }), signal)).status,
+      (await uncleanStopsCheck.run(testContext({ "unclean-stops": old }), signal)).status,
     ).toBe("warn");
   });
 
-  it("a-failed-resolver-fails-the-context-check", async () => {
-    const errors = { contexts: 0, resolvers: 1 };
-    expect(
-      (await contextErrorsCheck.run(testContext({ "context-errors": errors }), signal)).status,
-    ).toBe("fail");
-  });
-
-  it("the-runner-check-names-a-refused-verb-and-a-missing-gpu-quota", async () => {
-    const runner = {
-      gpuEnabled: true,
-      extendedSelfCheckPassed: false,
-      queues: [
-        {
-          name: "heavy",
-          maxCpuRequest: 64000,
-          maxRamRequest: 0,
-          gpuMaxCpuRequest: 0,
-          gpuMaxRamRequest: 0,
-          maxGpuMemoryRequest: 0,
-        },
-      ],
-      clusterSources: [
-        {
-          group: "kueue.x-k8s.io",
-          version: "v1beta2",
-          resource: "workloads",
-          served: true,
-          deniedVerbs: ["watch"],
-        },
-      ],
-    };
-    const outcome = await runnerSettingsCheck.run(
-      testContext({}, { runner, source: "kueue", gpu: null, cpu: { total: 32000, current: 0 } }),
+  it("compares-the-unclean-stops-with-the-snapshot", async () => {
+    const stops = { count: 3, lastAt: new Date().toISOString() };
+    const same = await uncleanStopsCheck.run(
+      testContext({ "unclean-stops": stops }, { uncleanStops: 3 }),
       signal,
     );
-    expect(outcome.status).toBe("fail");
-    expect(outcome.message).toContain("may not watch workloads.kueue.x-k8s.io/v1beta2");
-    expect(outcome.message).toContain("no GPU quota");
-    expect(outcome.message).toContain("queue heavy asks 64000m CPU");
+    expect(same.status).toBe("pass");
+    const more = await uncleanStopsCheck.run(
+      testContext({ "unclean-stops": stops }, { uncleanStops: 1 }),
+      signal,
+    );
+    expect(more.status).toBe("fail");
+    expect(more.message).toContain("2 times since the update");
+  });
+});
+
+describe("authProviderCheck", () => {
+  const password: RealUserSignIn = { kind: "password", login: "ann", password: "x" };
+
+  it("skips-without-a-real-user", async () => {
+    expect((await authProviderCheck.run(testContext({}), signal)).status).toBe("skip");
   });
 
-  it("a-long-wait-of-a-user-job-warns", async () => {
-    const jobs = { running: 0, queued: 1, oldestQueuedSinceMs: Date.now() - 10 * 60_000 };
-    expect((await jobWaitCheck.run(testContext({}, { jobs }), signal)).status).toBe("warn");
+  it("passes-when-the-real-user-signs-in", async () => {
+    const outcome = await authProviderCheck.run(
+      testContext({}, undefined, { signIn: password }),
+      signal,
+    );
+    expect(outcome.status).toBe("pass");
+  });
+
+  it("fails-when-the-real-user-cannot-sign-in", async () => {
+    const ctx = testContext({}, undefined, {
+      signIn: password,
+      error: new Error("ldap: no answer"),
+    });
+    const outcome = await authProviderCheck.run(ctx, signal);
+    expect(outcome.status).toBe("fail");
+    expect(outcome.message).toContain("ldap: no answer");
+  });
+});
+
+describe("cluster check helpers", () => {
+  it("reads-flag-values-in-both-forms", () => {
+    const args = [
+      "--k8s-kueue-cluster-queue=ui",
+      "--k8s-kueue-cluster-queue",
+      "batch",
+      "--other=1",
+    ];
+    expect(argValues(args, "--k8s-kueue-cluster-queue")).toEqual(["ui", "batch"]);
+  });
+
+  it("reads-kubernetes-quantities", () => {
+    expect(parseQuantity("500m")).toBe(0.5);
+    expect(parseQuantity("15")).toBe(15);
+    expect(parseQuantity("2Gi")).toBe(2 * 1024 ** 3);
+    expect(parseQuantity(4)).toBe(4);
+    expect(() => parseQuantity("lots")).toThrow();
   });
 });
 
@@ -189,32 +146,5 @@ describe("jwtExpiryMs", () => {
   it("reads-the-exp-claim", () => {
     const payload = Buffer.from(JSON.stringify({ exp: 100 })).toString("base64url");
     expect(jwtExpiryMs(`h.${payload}.s`)).toBe(100_000);
-  });
-});
-
-describe("authProviderCheck", () => {
-  it("passes-when-every-provider-answers", async () => {
-    const ctx = testContext({ "auth-providers": [{ id: "corp", kind: "ldap" }] });
-    const outcome = await authProviderCheck.run(ctx, signal);
-    expect(outcome.status).toBe("pass");
-    expect(outcome.message).toContain("ldap corp");
-  });
-
-  it("fails-and-names-the-provider-that-does-not-answer", async () => {
-    const ctx = testContext({
-      "auth-providers": [
-        { id: "corp", kind: "ldap" },
-        { id: "okta", kind: "sso", error: "sso issuer check failed: 404" },
-      ],
-    });
-    const outcome = await authProviderCheck.run(ctx, signal);
-    expect(outcome.status).toBe("fail");
-    expect(outcome.message).toContain("1 of 2");
-    expect(outcome.message).toContain("sso okta: sso issuer check failed: 404");
-  });
-
-  it("skips-without-an-ldap-or-sso-provider", async () => {
-    const ctx = testContext({ users: { total: 1 } });
-    expect((await authProviderCheck.run(ctx, signal)).status).toBe("skip");
   });
 });

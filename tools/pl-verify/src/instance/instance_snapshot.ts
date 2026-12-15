@@ -17,14 +17,12 @@ export interface InstanceSnapshot {
   coreVersion: string;
   coreFullVersion: string;
   capabilities: string[];
-  /** The readings of the backend before the update (D14). Absent when the backend had none. */
-  usersTotal?: number;
-  dbSchemaVersion?: number;
+  /** The count of unclean stops before the update. Absent when the backend had no health controller. */
   uncleanStops?: number;
 }
 
-/** takeInstanceSnapshot reads what the after-update checks compare with. It signs in with the
- * verification key to read the readings of the backend. */
+/** takeInstanceSnapshot reads what the after-update checks compare with. It signs in as the
+ * verification account to read the health readings of the backend. */
 export async function takeInstanceSnapshot(ctx: VerifyContext): Promise<InstanceSnapshot> {
   const ping = await ctx.ping();
   const readings = await ctx.readings();
@@ -35,9 +33,7 @@ export async function takeInstanceSnapshot(ctx: VerifyContext): Promise<Instance
     coreVersion: ping.coreVersion,
     coreFullVersion: ping.coreFullVersion,
     capabilities: [...ping.capabilities],
-    usersTotal: readings.users?.total,
-    dbSchemaVersion: readings.dbSchemaVersion,
-    uncleanStops: readings.starts?.uncleanStops,
+    uncleanStops: readings.uncleanStops?.count,
   };
 }
 

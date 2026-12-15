@@ -30,3 +30,30 @@ export const ssoSignInCheck: InstanceCheck = {
     return passed("an SSO user signed in for real and opened their own data");
   },
 };
+
+/**
+ * authProviderCheck (INS-AUTH-02): the LDAP or SSO sign-in provider answers. A real user signs in
+ * through it (--user or --sso-user): the backend asks the provider, so a sign-in proves the provider
+ * answers the backend.
+ */
+export const authProviderCheck: InstanceCheck = {
+  id: "INS-AUTH-02",
+  needs: "session",
+  retryOnFail: false,
+  async run(ctx, signal) {
+    const realUser = ctx.options.realUser;
+    if (realUser === undefined) {
+      return skipped("no real user to sign in: run verify with --user or --sso-user");
+    }
+    try {
+      await ctx.realUserClient(signal);
+    } catch (e: unknown) {
+      return failed(
+        `a real user could not sign in: ${errorText(e)}`,
+        "check the address, the TLS settings and the search user of the provider, and the network from the backend to it",
+      );
+    }
+    const provider = realUser.providerId === undefined ? "" : ` ${realUser.providerId}`;
+    return passed(`a real user signed in through the ${realUser.kind} provider${provider}`);
+  },
+};

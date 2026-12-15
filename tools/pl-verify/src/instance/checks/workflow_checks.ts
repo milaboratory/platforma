@@ -41,15 +41,13 @@ const statsPollMs = 2_000;
 const cancelledJobSeconds = 600;
 
 /**
- * workflowQueues returns the queues the workflow runs a job on: the queues the runner reports, or
- * defaultQueueNames. The heavy queue only at install, not after an update.
+ * workflowQueues returns the queues the workflow runs a job on: the queues of the backend
+ * (defaultQueueNames). The heavy queue only at install, not after an update.
  */
-export async function workflowQueues(ctx: VerifyContext): Promise<string[]> {
-  const reported = (await ctx.readings()).runner?.queues.map((queue) => queue.name) ?? [];
-  const queues = reported.length > 0 ? reported : defaultQueueNames;
+export function workflowQueues(ctx: VerifyContext): string[] {
   return ctx.options.before === undefined
-    ? queues
-    : queues.filter((queue) => queue !== heavyQueueName);
+    ? defaultQueueNames
+    : defaultQueueNames.filter((queue) => queue !== heavyQueueName);
 }
 
 /** WorkflowStep is one step of the verification workflow: its name, and a run that throws when the
@@ -82,7 +80,7 @@ export const verificationWorkflowCheck: InstanceCheck = {
   retryOnFail: true,
   async run(ctx, signal) {
     const client = await ctx.client();
-    const queues = await workflowQueues(ctx);
+    const queues = workflowQueues(ctx);
     const steps: WorkflowStep[] = [
       ...queues.map((queue) => queueJobStep(queue, "any")),
       queueJobStep(queues[0], "package"),
@@ -319,7 +317,7 @@ export const cancelledJobCheck: InstanceCheck = {
         "update the backend: the runner writes the instance statistics since MILAB-7312",
       );
     }
-    const queue = (await workflowQueues(ctx)).find((name) => name !== "ui-tasks") ?? "light";
+    const queue = workflowQueues(ctx).find((name) => name !== "ui-tasks") ?? "light";
 
     const rendered = await renderWorkflowTemplate(
       client,
