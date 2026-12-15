@@ -118,7 +118,8 @@ export async function verifyInstance(options: VerifyInstanceOptions): Promise<Ch
             "run verify instance again; if it repeats, the instance is too slow",
           );
         }
-        return await runCheckWithRetry(ctx, impl, options, budgetLeftMs);
+        options.onCheckStarted?.(definition);
+        return await runCheckWithRetry(ctx, definition, impl, options, budgetLeftMs);
       })();
 
       const result: CheckResult = {
@@ -193,6 +194,7 @@ function applyWarningOnly(definition: CheckDefinition, outcome: CheckOutcome): C
  */
 async function runCheckWithRetry(
   ctx: VerifyContext,
+  definition: CheckDefinition,
   impl: InstanceCheck,
   options: VerifyInstanceOptions,
   budgetLeftMs: number,
@@ -207,6 +209,11 @@ async function runCheckWithRetry(
   ctx.logger.info(
     `verify: ${impl.id} failed (${first.message}), retrying after ${coldStartWaitMs} ms`,
   );
+  options.onCheckRetry?.({
+    check: definition,
+    firstMessage: first.message,
+    waitMs: coldStartWaitMs,
+  });
   try {
     await sleep(coldStartWaitMs, undefined, { signal: options.signal });
   } catch {

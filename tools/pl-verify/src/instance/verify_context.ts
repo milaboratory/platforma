@@ -88,6 +88,22 @@ export interface VerifyInstanceOptions {
   signal?: AbortSignal;
   /** Called after each check, for progress in the Desktop App panel and the CLI. */
   onCheckDone?: (result: import("./check_result").CheckResult) => void;
+  /** Called when a check starts, so a caller can show which check runs now. */
+  onCheckStarted?: (check: import("./check_catalog").CheckDefinition) => void;
+  /**
+   * Called when a failed check waits one cold start before its second attempt (D4). The wait can
+   * be minutes; without this a caller sees no progress for that time.
+   */
+  onCheckRetry?: (retry: VerifyCheckRetry) => void;
+}
+
+/** VerifyCheckRetry tells that a check failed once and waits before its second attempt. */
+export interface VerifyCheckRetry {
+  check: import("./check_catalog").CheckDefinition;
+  /** The message of the failed first attempt. */
+  firstMessage: string;
+  /** The wait before the second attempt, in milliseconds. */
+  waitMs: number;
 }
 
 /** VerifyContext holds the connection to the instance, shared by the checks of one run. */
