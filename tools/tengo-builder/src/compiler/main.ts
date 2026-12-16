@@ -115,7 +115,9 @@ function resolvePackageJsonPackage(root: string, depPackageName: string): string
 
 function findInNodeModules(root: string, depPackageName: string): string | undefined {
   const candidate = path.join(root, "node_modules", depPackageName, "package.json");
-  if (pathType(candidate) === "file") return candidate;
+  // the real path: pnpm links a package from node_modules into its store, where the package's own
+  // dependencies are its neighbours
+  if (pathType(candidate) === "file") return fs.realpathSync(candidate);
   const parent = path.dirname(root);
   if (parent === root) return undefined;
   return findInNodeModules(parent, depPackageName);
