@@ -1,0 +1,33 @@
+{
+  "name": "@platforma-sdk/pl-verify-workflow",
+  "version": "0.1.0",
+  "description": "The verification workflow of pl-verify instance: the templates its compute checks render",
+  "license": "UNLICENSED",
+  "type": "module",
+  "types": "./dist/index.d.ts",
+  "main": "./dist/index.js",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "files": [
+    "./dist/**/*"
+  ],
+  "scripts": {
+    "build": "shx rm -rf dist && pl-tengo build",
+    "types:check": "pl-tengo imports && pl-tengo check"
+  },
+  "dependencies": {
+    "@milaboratories/pframes-rs-wasip2": "catalog:",
+    "@platforma-open/milaboratories.software-small-binaries": "catalog:",
+    "@platforma-open/milaboratories.software-test-utils": "catalog:",
+    "@platforma-sdk/workflow-tengo": "workspace:*"
+  },
+  "devDependencies": {
+    "@platforma-sdk/tengo-builder": "workspace:*",
+    "shx": "catalog:"
+  }
+}

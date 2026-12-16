@@ -1,0 +1,115 @@
+/**
+ * The catalog of the checks of `verify instance`.
+ * The IDs, groups and names come from the spec of MILAB-7048
+ * (product repo, specs/operations/2026-11-23-instance-verification/README.md).
+ * IDs are stable: never renumber or reuse one.
+ */
+
+/** CheckGroup is the part of the system a check covers; it is the first word of a result line. */
+export type CheckGroup =
+  | "backend"
+  | "sign-in"
+  | "licence"
+  | "storage"
+  | "data"
+  | "compute"
+  | "user-network"
+  | "safety";
+
+/** CheckId is the stable ID of one check of `verify instance`. */
+export type CheckId =
+  | "INS-BE-01"
+  | "INS-BE-02"
+  | "INS-BE-03"
+  | "INS-AUTH-01"
+  | "INS-LIC-01"
+  | "INS-STO-01"
+  | "INS-STO-02"
+  | "INS-STO-03"
+  | "INS-DATA-02"
+  | "INS-CMP-02"
+  | "INS-CMP-03"
+  | "INS-CMP-04"
+  | "INS-CMP-05"
+  | "INS-USR-01"
+  | "INS-USR-02"
+  | "INS-USR-03"
+  | "INS-USR-04"
+  | "INS-USR-05"
+  | "INS-USR-06"
+  | "INS-USR-07"
+  | "INS-USR-08"
+  | "INS-USR-09"
+  | "INS-USR-10"
+  | "INS-SAFE-02";
+
+/** CheckDefinition describes one check: what it proves, not how. */
+export interface CheckDefinition {
+  id: CheckId;
+  group: CheckGroup;
+  /** Short name, used in the result and in the JSON. */
+  name: string;
+  /** The check compares with the snapshot taken before an update (`--before`). */
+  afterUpdate: boolean;
+  /** The check runs only from the network of the users: the Desktop App sets the userNetwork option. */
+  userNetworkOnly: boolean;
+  /** A failure of the check is reported as a warning only. */
+  warningOnly: boolean;
+}
+
+function check(
+  id: CheckId,
+  group: CheckGroup,
+  name: string,
+  flags: Partial<Pick<CheckDefinition, "afterUpdate" | "userNetworkOnly" | "warningOnly">> = {},
+): CheckDefinition {
+  return {
+    id,
+    group,
+    name,
+    afterUpdate: flags.afterUpdate ?? false,
+    userNetworkOnly: flags.userNetworkOnly ?? group === "user-network",
+    warningOnly: flags.warningOnly ?? false,
+  };
+}
+
+/** instanceCheckCatalog returns every check of `verify instance` in the order they run. */
+export function instanceCheckCatalog(): CheckDefinition[] {
+  return [
+    check("INS-BE-01", "backend", "The backend and its services are healthy"),
+    check("INS-BE-02", "backend", "No restart, panic or out of memory since the start"),
+    check("INS-BE-03", "backend", "Capabilities did not shrink, and this client fits the backend", {
+      afterUpdate: true,
+    }),
+
+    check("INS-AUTH-01", "sign-in", "The user of verify signs in"),
+
+    check("INS-LIC-01", "licence", "The licence is valid"),
+
+    check("INS-STO-01", "storage", "The volumes have free space"),
+    check("INS-STO-02", "storage", "Every data library is usable"),
+    check("INS-STO-03", "storage", "Upload in parts, signed download and range read"),
+
+    check("INS-DATA-02", "data", "Create, save, open and delete a project"),
+
+    check("INS-CMP-02", "compute", "The verification workflow runs"),
+    check("INS-CMP-03", "compute", "Three small jobs at once all finish"),
+    check("INS-CMP-04", "compute", "A cancelled job is gone and frees its quota"),
+    check("INS-CMP-05", "compute", "A failing command returns a clear error"),
+
+    check("INS-USR-01", "user-network", "Fetch one block from the block registry"),
+    check("INS-USR-02", "user-network", "The address is right"),
+    check("INS-USR-03", "user-network", "Complete certificate chain and HTTP/2 through the proxy"),
+    check("INS-USR-04", "user-network", "Backend, storage and block registry take the same route"),
+    check("INS-USR-05", "user-network", "On Windows, the address resolves like gRPC resolves it"),
+    check("INS-USR-06", "user-network", "A large listing stays under the 4 MiB message limit"),
+    check("INS-USR-07", "user-network", "Calls stay within the time limits of the Desktop App"),
+    check("INS-USR-08", "user-network", "SSO callback ports are registered, the provider answers"),
+    check("INS-USR-09", "user-network", "One backend behind the address"),
+    check("INS-USR-10", "user-network", "Licensing, support chat and updates answer", {
+      warningOnly: true,
+    }),
+
+    check("INS-SAFE-02", "safety", "verify leaves nothing behind"),
+  ];
+}

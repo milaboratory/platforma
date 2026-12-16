@@ -1,0 +1,17 @@
+// wasm calls a WebAssembly component in the template (INS-CMP-02). The call runs in the workflow
+// controller of the backend, not in a job.
+//
+// Outputs: result, the axis specs the component reads back from a list of one axis.
+
+self := import("@platforma-sdk/workflow-tengo:tpl")
+assets := import("@platforma-sdk/workflow-tengo:assets")
+
+self.defineOutputs(["result"])
+
+self.body(func(inputs) {
+	api := assets.importWasm("@milaboratories/pframes-rs-wasip2:main")["milaboratories:pframes/spec"]
+
+	return {
+		result: string(api.axes.fromJson("[{\"type\":\"String\",\"name\":\"sample\"}]").expand())
+	}
+})
