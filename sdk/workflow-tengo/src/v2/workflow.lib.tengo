@@ -16,12 +16,14 @@
  *
  * A ref names a value another block's workflow exports:
  *
- *     { block: "<block id>", workflow: "<workflow name>", name: "<value name>" }
+ *     { workflow: { block: "<block id>", workflow: "<workflow name>" }, path: ["<folder>", "<value>"] }
  *
- * exactly these three fields, each a non-empty string, `block` and `workflow` without "/"; the value
- * name is its path in that workflow's exported tree joined with ".". `resolve`, the anchors of
- * `anchoredQuery`, the bundle collector's refs and the table builder's ref inputs take refs in this
- * form, and query results carry them in this form.
+ * with exactly these fields: `path` holds the names of the folders from the root of that workflow's
+ * exported tree to the value, then the value's name. This is the form the block's model gives refs in.
+ * A block or workflow name that is empty or contains "/", or a path name that an exported tree cannot
+ * have (see `:v2.node-rules`), fails the render. `resolve`, the anchors of `anchoredQuery`, the bundle
+ * collector's refs and the table builder's ref inputs take refs in this form, and query results carry
+ * them in this form.
  *
  * Queries resolve with the BContext/2 family (`:v2.bquery`). A query finds every match (none is an
  * empty list); a single lookup — `resolve`, or `query` with `single` — finds exactly one value, and
@@ -170,7 +172,7 @@ _resolveOne := func(r, ...options) {
 /**
  * Resolves one ref into { spec, data }: exactly one value must be found, else the render fails.
  *
- * @param ref: a ref {block, workflow, name} (see the header)
+ * @param ref: a ref (see the header)
  * @param options: optional {spec?: bool, data?: bool} — fetch the spec or the data (both by default;
  *        a result without its spec cannot be decoded, only read field by field)
  */

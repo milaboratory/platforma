@@ -38,6 +38,12 @@ export type RenderV2Options = {
 const BContext2 = { name: "BContext", version: "2" };
 const BContextEnd = { name: "BContextEnd", version: "1" };
 
+/** A reference to an item a v2 block's run workflow exports: the names from the root of its exports to the item. */
+export const upstreamRef = (block: string, path: readonly string[], workflow = "main") => ({
+  workflow: { block, workflow },
+  path: [...path],
+});
+
 /** A chain as the project builds it: one input-locked BContext/2 per upstream block, `id` the
  *  JSON string "<block>/<workflow>", `parent/000` the next context, `values` the block's `exports`. */
 export function contextChain(tx: PlTransaction, upstream: readonly Upstream[]): AnyRef {

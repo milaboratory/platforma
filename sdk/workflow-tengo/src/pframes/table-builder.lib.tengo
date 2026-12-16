@@ -472,7 +472,7 @@ tableBuilderWith := func(q, format, ...ctxArg) {
 			resolveColumn := func(value) {
 				if is_string(value) {
 					if maps.containsKey(q, "isRef") {
-						ll.panic("serialized value ids are not supported by this query API; pass a ref {block, workflow, name}, got %v", value)
+						ll.panic("serialized value ids are not supported by this query API; pass a ref, got %v", value)
 					}
 					ref := decodeBlockOutputId(value)
 					r := q.resolve(ref, _ctx)

@@ -1,12 +1,19 @@
 import { vi } from "vitest";
 import { tplTest } from "@platforma-sdk/test";
-import { describeNode, exportsAt, hasValuesTree, renderWorkflowV2, resultJson } from "./render-v2";
+import {
+  describeNode,
+  exportsAt,
+  hasValuesTree,
+  renderWorkflowV2,
+  resultJson,
+  upstreamRef,
+} from "./render-v2";
 import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 
 // Each test renders several templates on a live backend.
 vi.setConfig({ testTimeout: 48 * TEST_TIMEOUT });
 
-const numbersRef = (block: string) => ({ block, workflow: "main", name: "numbers" });
+const numbersRef = (block: string) => upstreamRef(block, ["numbers"]);
 
 tplTest.concurrent(
   "a v2 workflow returns result and its collection as exports, with the inputs the project passes",
@@ -66,7 +73,7 @@ tplTest.concurrent(
 
     const consumer = await renderWorkflowV2(helper, "v2.consumer", {
       blockId: "consumer-3",
-      args: { source: { block: "forward-3", workflow: "main", name: "ids" } },
+      args: { source: upstreamRef("forward-3", ["ids"]) },
       upstream: [{ block: "forward-3", render: producer }],
     });
     expect(await resultJson(consumer, "data", testCancel)).toStrictEqual([7, 8]);
