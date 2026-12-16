@@ -111,8 +111,10 @@ message Notification {
     bool dynamic_changed = 10;
 
     bool resource_recovered = 17;
+    // A round can retire a resource with zero references after its blocking acks, even while a later round waits.
+    bool resource_before_delete = 18;
 
-    // next free: 18;
+    // next free: 19;
   }
 
   message FieldChange {

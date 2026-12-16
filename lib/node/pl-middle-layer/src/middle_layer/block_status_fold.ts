@@ -157,7 +157,9 @@ function rank(t: Transition): number {
  * A value that is not the JSON the reporters write is left out: a report is diagnostic, and a
  * malformed one must not break the surface. Its timestamp still counts.
  */
-export function readTransitions(node: ActionContextNode): ContextReports {
+export function readTransitions(
+  node: Pick<ActionContextNode, "listKeyValuesAsString">,
+): ContextReports {
   const out: ContextReports = { all: [] };
 
   for (const { key, value } of node.listKeyValuesAsString(TransitionPrefix)) {

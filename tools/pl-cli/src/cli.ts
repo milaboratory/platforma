@@ -20,6 +20,8 @@ import adminCopyProjectCommand from "./cmd/admin/copy-project";
 import adminUserListCommand from "./cmd/admin/user-list";
 import adminDeleteUserCommand from "./cmd/admin/delete-user";
 import adminInstanceStatsCommand from "./cmd/admin/instance-stats";
+import adminSnapshotCreateCommand from "./cmd/admin/snapshot-create";
+import adminSnapshotWatchCommand from "./cmd/admin/snapshot-watch";
 import maintenanceListResourcesCommand from "./cmd/maintenance/list-resources";
 import maintenanceSetResourceErrorCommand from "./cmd/maintenance/set-resource-error";
 
@@ -74,6 +76,10 @@ ping answer of the Backend, not by its address. They are stored in
   admin.addCommand(adminUserListCommand());
   admin.addCommand(adminDeleteUserCommand());
   admin.addCommand(adminInstanceStatsCommand());
+  const snapshot = new Command("snapshot").description("Snapshots of the Backend instance");
+  snapshot.addCommand(adminSnapshotCreateCommand());
+  snapshot.addCommand(adminSnapshotWatchCommand());
+  admin.addCommand(snapshot);
   program.addCommand(admin);
 
   const maintenance = new Command("maintenance").description(

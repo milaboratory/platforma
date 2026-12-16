@@ -193,6 +193,10 @@ export interface NotificationFilter_EventFilter {
      * @generated from protobuf field: optional bool dynamic_changed = 11
      */
     dynamicChanged?: boolean;
+    /**
+     * @generated from protobuf field: optional bool resource_before_delete = 19
+     */
+    resourceBeforeDelete?: boolean;
 }
 /**
  * @generated from protobuf message MiLaboratories.PL.RTypes.NotificationFilter.Payload
@@ -501,7 +505,8 @@ class NotificationFilter_EventFilter$Type extends MessageType<NotificationFilter
             { no: 9, name: "output_set", kind: "scalar", opt: true, T: 8 /*ScalarType.BOOL*/ },
             { no: 10, name: "all_outputs_set", kind: "scalar", opt: true, T: 8 /*ScalarType.BOOL*/ },
             { no: 15, name: "generic_otw_set", kind: "scalar", opt: true, T: 8 /*ScalarType.BOOL*/ },
-            { no: 11, name: "dynamic_changed", kind: "scalar", opt: true, T: 8 /*ScalarType.BOOL*/ }
+            { no: 11, name: "dynamic_changed", kind: "scalar", opt: true, T: 8 /*ScalarType.BOOL*/ },
+            { no: 19, name: "resource_before_delete", kind: "scalar", opt: true, T: 8 /*ScalarType.BOOL*/ }
         ]);
     }
     create(value?: PartialMessage<NotificationFilter_EventFilter>): NotificationFilter_EventFilter {
@@ -566,6 +571,9 @@ class NotificationFilter_EventFilter$Type extends MessageType<NotificationFilter
                 case /* optional bool dynamic_changed */ 11:
                     message.dynamicChanged = reader.bool();
                     break;
+                case /* optional bool resource_before_delete */ 19:
+                    message.resourceBeforeDelete = reader.bool();
+                    break;
                 default:
                     let u = options.readUnknownField;
                     if (u === "throw")
@@ -629,6 +637,9 @@ class NotificationFilter_EventFilter$Type extends MessageType<NotificationFilter
         /* optional bool resource_recovered = 18; */
         if (message.resourceRecovered !== undefined)
             writer.tag(18, WireType.Varint).bool(message.resourceRecovered);
+        /* optional bool resource_before_delete = 19; */
+        if (message.resourceBeforeDelete !== undefined)
+            writer.tag(19, WireType.Varint).bool(message.resourceBeforeDelete);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);

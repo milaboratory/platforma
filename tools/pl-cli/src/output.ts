@@ -10,6 +10,11 @@ export function outputJson(data: unknown): void {
   console.log(JSON.stringify(data, null, 2));
 }
 
+/** Outputs data as JSON on one line to stdout, for a command that prints a sequence of objects. */
+export function outputJsonLine(data: unknown): void {
+  console.log(JSON.stringify(data));
+}
+
 /** Outputs a header row + data rows as RFC-4180-ish CSV to stdout. */
 export function outputCsv(headers: string[], rows: string[][]): void {
   const esc = (v: string) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);

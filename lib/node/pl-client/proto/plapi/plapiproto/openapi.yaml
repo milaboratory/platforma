@@ -1734,6 +1734,8 @@ components:
                     type: boolean
                 dynamicChanged:
                     type: boolean
+                resourceBeforeDelete:
+                    type: boolean
         NotificationFilter_Payload:
             type: object
             properties:
@@ -1777,6 +1779,9 @@ components:
                     type: boolean
                 resourceRecovered:
                     type: boolean
+                resourceBeforeDelete:
+                    type: boolean
+                    description: A round can retire a resource with zero references after its blocking acks, even while a later round waits.
         Notification_FieldChange:
             type: object
             properties:

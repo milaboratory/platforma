@@ -68,8 +68,9 @@ message NotificationFilter {
 
     optional bool generic_otw_set = 15;
     optional bool dynamic_changed = 11;
+    optional bool resource_before_delete = 19;
 
-    // next free: 19;
+    // next free: 20;
   }
 
   message Payload {

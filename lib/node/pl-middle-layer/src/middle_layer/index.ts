@@ -32,4 +32,6 @@ export type {
   BlockActionContextNode,
   BlockActionTransition,
 } from "./block_action_context";
+export { nsToMs, readTransitions } from "./block_status_fold";
+export type { Transition } from "./block_status_fold";
 export { InstanceStatsContextTypeName, parseInstanceStats } from "./instance_stats";

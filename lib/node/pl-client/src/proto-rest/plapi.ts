@@ -1168,6 +1168,7 @@ export interface components {
       allOutputsSet: boolean;
       genericOtwSet: boolean;
       dynamicChanged: boolean;
+      resourceBeforeDelete: boolean;
     };
     NotificationFilter_Payload: {
       values: {
@@ -1191,6 +1192,8 @@ export interface components {
       genericOtwSet: boolean;
       dynamicChanged: boolean;
       resourceRecovered: boolean;
+      /** @description A round can retire a resource with zero references after its blocking acks, even while a later round waits. */
+      resourceBeforeDelete: boolean;
     };
     Notification_FieldChange: {
       old: components["schemas"]["Field"];
