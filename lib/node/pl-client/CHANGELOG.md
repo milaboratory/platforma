@@ -1,5 +1,11 @@
 # @milaboratories/pl-client
 
+## 3.29.0
+
+### Minor Changes
+
+- 8235be7: `pl-cli admin snapshot create [--description <text>] [--watch]` starts a snapshot create on a Backend with `snapshotCreate:v1` and prints the snapshot ID. `pl-cli admin snapshot watch <snapshot-id>` prints the progress of a create until it ends, and exits with code 1 if it fails. `pl-client` gains `PlClient.createSnapshot` and `PlClient.watchSnapshotCreate`.
+
 ## 3.28.9
 
 ### Patch Changes

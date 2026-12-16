@@ -1,5 +1,11 @@
 # @platforma-sdk/block-tools
 
+## 2.24.8
+
+### Patch Changes
+
+- @milaboratories/pl-model-backend@1.4.66
+
 ## 2.24.7
 
 ### Patch Changes
