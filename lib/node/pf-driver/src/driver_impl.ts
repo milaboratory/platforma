@@ -1,3 +1,4 @@
+import type { DataQuery } from "@milaboratories/pl-model-common";
 import {
   mapPObjectData,
   mapPTableDef,
@@ -43,8 +44,13 @@ import {
   type MiLogger,
 } from "@milaboratories/ts-helpers";
 import { isNil, PoolEntryGuard, type PoolEntry } from "@milaboratories/helpers";
+import {
+  createPFrame as createPFrameSpec,
+  expandAxes,
+  findTableColumn,
+  rewriteLegacyFilters,
+} from "@milaboratories/pf-spec";
 import { PFrameFactory } from "@milaboratories/pframes-rs-node";
-import { expandAxes, findTableColumn, rewriteLegacyFilters } from "@milaboratories/pf-spec";
 import { tmpdir } from "node:os";
 import * as fs from "node:fs";
 import { Readable } from "node:stream";
@@ -58,6 +64,7 @@ import type {
   ExportPTableOptions,
 } from "./driver_decl";
 import { logPFrames } from "./logging";
+import { PartitionSlicer, collectColumnSlices } from "./partition_slices";
 import {
   PFramePool,
   type LocalBlobProvider as PoolLocalBlobProvider,
@@ -106,6 +113,13 @@ export type DataInfoResolver<PColumnData, TreeEntry extends JsonSerializable> = 
   data: PColumnData,
 ) => PFrameInternal.DataInfo<TreeEntry>;
 
+/**
+ * Identity of a column's data: `resolveDataInfo` gives the same result for equal keys and equal
+ * numbers of axes, whatever else the specs say. `undefined` when the data has no identity, which
+ * only costs speed: many slices of one column then resolve its data each.
+ */
+export type DataKeyResolver<PColumnData> = (data: PColumnData) => string | undefined;
+
 export class AbstractPFrameDriver<
   PColumnData,
   TreeEntry extends JsonSerializable,
@@ -116,6 +130,7 @@ export class AbstractPFrameDriver<
   private readonly remoteBlobProvider: RemoteBlobProvider<TreeEntry>;
 
   private readonly resolveDataInfo: DataInfoResolver<PColumnData, TreeEntry>;
+  private readonly resolveDataKey: DataKeyResolver<PColumnData>;
 
   private readonly pFrames: PFramePool<TreeEntry>;
   private readonly pTableDefs: PTableDefPool;
@@ -146,6 +161,7 @@ export class AbstractPFrameDriver<
     spillPath = tmpdir(),
     options = AbstractPFrameDriverOpsDefaults,
     resolveDataInfo,
+    resolveDataKey = () => undefined,
   }: {
     logger?: PFrameInternal.Logger;
     localBlobProvider: LocalBlobProvider<TreeEntry>;
@@ -153,6 +169,7 @@ export class AbstractPFrameDriver<
     spillPath?: string;
     options?: AbstractPFrameDriverOps;
     resolveDataInfo: DataInfoResolver<PColumnData, TreeEntry>;
+    resolveDataKey?: DataKeyResolver<PColumnData>;
   }) {
     this.logger = logger;
 
@@ -160,6 +177,7 @@ export class AbstractPFrameDriver<
     this.remoteBlobProvider = remoteBlobProvider;
 
     this.resolveDataInfo = resolveDataInfo;
+    this.resolveDataKey = resolveDataKey;
 
     this.frameConcurrencyLimiter = new ConcurrencyLimitingExecutor(options.pFrameConcurrency);
     this.tableConcurrencyLimiter = new ConcurrencyLimitingExecutor(options.pTableConcurrency);
@@ -196,16 +214,35 @@ export class AbstractPFrameDriver<
   //
 
   public createPFrame(def: PFrameDef<PColumn<PColumnData>>): PoolEntry<PFrameHandle> {
-    const ValueTypes = new Set(Object.values(ValueType));
-    const supportedColumns = def
-      .filter((column) => ValueTypes.has(column.spec.valueType))
-      .map((c) => ({ ...c, spec: resolveAnnotationParents(c.spec) }));
-    const uniqueColumns = uniqueBy(supportedColumns, (column) => column.id);
-    const columns = uniqueColumns.map((c) =>
-      mapPObjectData(c, (d) => this.resolveDataInfo(c.spec, d)),
+    const columns = supportedColumns(def).map((column) =>
+      mapPObjectData(column, (data) => this.resolveDataInfo(column.spec, data)),
     );
 
     return this.pFrames.acquire(columns);
+  }
+
+  private createPFrameForQuery(
+    columns: PColumn<PColumnData>[],
+    query: DataQuery,
+  ): PoolEntry<PFrameHandle> {
+    const slices = collectColumnSlices(query);
+    const slicers = new Map<unknown, PartitionSlicer<TreeEntry>>();
+    return this.pFrames.acquire(
+      columns.map((column) =>
+        mapPObjectData(column, (data) => {
+          const dataKey = this.resolveDataKey(data);
+          // Data that is not there yet resolves by the number of axes.
+          const key = dataKey === undefined ? column : `${column.spec.axesSpec.length}:${dataKey}`;
+          // Use Map.getOrInsertComputed when Node has it (24 does not).
+          let slicer = slicers.get(key);
+          if (slicer === undefined) {
+            slicer = new PartitionSlicer(this.resolveDataInfo(column.spec, data));
+            slicers.set(key, slicer);
+          }
+          return slicer.narrow(slices.get(column.id) ?? [[]]);
+        }),
+      ),
+    );
   }
 
   public createPTable(rawDef: PTableDef<PColumn<PColumnData>>): PoolEntry<PTableHandle> {
@@ -247,13 +284,17 @@ export class AbstractPFrameDriver<
   }
 
   public createPTableV2(def: PTableDefV2<PColumn<PColumnData>>): PoolEntry<PTableHandle> {
-    const columns = uniqueBy(collectSpecQueryColumns(def.query), (c) => c.id);
-    using pFrameGuard = new PoolEntryGuard(this.createPFrame(columns));
-    const pFrameSpec = this.pFrames.getByKey(pFrameGuard.key).pFrameSpec;
-    const sortedQuery = sortSpecQuery(mapSpecQueryColumns(def.query, { column: (c) => c.id }));
+    const columns = supportedColumns(collectSpecQueryColumns(def.query));
+    using pFrameSpec = createPFrameSpec(
+      Object.fromEntries(columns.map(({ id, spec }) => [id, spec])),
+    );
+    const sortedQuery = sortSpecQuery(
+      mapSpecQueryColumns(def.query, { column: (column) => column.id }),
+    );
     const { tableSpec, dataQuery } = pFrameSpec.evaluateQuery(
       embedInlineColumnTypeSpecs(sortedQuery),
     );
+    using pFrameGuard = new PoolEntryGuard(this.createPFrameForQuery(columns, dataQuery));
 
     using pTableGuard = new PoolEntryGuard(
       this.pTableDefs.acquire({
@@ -673,6 +714,15 @@ function clipRange(range: undefined | TableRange, shape: PTableShape): TableRang
   const clampedOffset = Math.min(range.offset, shape.rows);
   const clampedLength = Math.min(range.length, shape.rows - clampedOffset);
   return { offset: clampedOffset, length: clampedLength };
+}
+
+/** The columns a PFrame can hold, one per id, with the parents of their annotations resolved. */
+function supportedColumns<Data>(columns: PColumn<Data>[]): PColumn<Data>[] {
+  const valueTypes = new Set(Object.values(ValueType));
+  const supported = columns
+    .filter(({ spec }) => valueTypes.has(spec.valueType))
+    .map((column) => ({ ...column, spec: resolveAnnotationParents(column.spec) }));
+  return uniqueBy(supported, ({ id }) => id);
 }
 
 function migrateFilters(
