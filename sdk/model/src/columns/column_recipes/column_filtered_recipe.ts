@@ -17,6 +17,7 @@ import {
   splitColumnSpec,
   stringifyColumnFilteredId,
 } from "@milaboratories/pl-model-common";
+import { uniqBy } from "es-toolkit";
 import type { GlobalCfgRenderCtx } from "../../render/internal";
 import { readStoredTrace, splitTraceEntry } from "../split_trace";
 import type { ColumnFieldStatus, ColumnResolutionStatus } from "./types";
@@ -193,6 +194,11 @@ export class ColumnSplitRecipe extends ColumnFilteredRecipe {
     this.#labels = labels;
   }
 
+  /** The same for all columns of one split: the source and the split axes, without the values. */
+  getSplitKey(): string {
+    return JSON.stringify([this.inner.id, this.axisFilters.map(([index]) => index)]);
+  }
+
   override buildSpec(): PColumnSpec {
     const innerSpec = this.inner.getSpec();
     const splitTrace = this.axisFilters.map(([index, value], position) =>
@@ -215,6 +221,16 @@ export class ColumnSplitRecipe extends ColumnFilteredRecipe {
     const domain = splitColumnDomain(this.inner.getSpec(), this.axisFilters);
     return overriddenColumnQuery(super.buildQuery(), this.id, this.id, { domain });
   }
+}
+
+/**
+ * Distinct `columns`, with only the first column of each split. Columns with spec
+ * overrides on top of a split all stay: the overrides may differ.
+ */
+export function onePerSplit(columns: ColumnRecipe[]): ColumnRecipe[] {
+  return uniqBy(columns, (column) =>
+    column instanceof ColumnSplitRecipe ? column.getSplitKey() : column.id,
+  );
 }
 
 function assertFiltersFitSpec({ axesSpec }: PColumnSpec, axisFilters: AxisFilterByIdx[]): void {

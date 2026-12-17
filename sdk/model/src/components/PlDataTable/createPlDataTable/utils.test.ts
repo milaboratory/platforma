@@ -1,10 +1,10 @@
+import type { PColumnSpec, PObjectId } from "@milaboratories/pl-model-common";
 import {
   Annotation,
   createGlobalPObjectId,
-  type PColumnSpec,
-  type PObjectId,
+  extractPObjectId,
 } from "@milaboratories/pl-model-common";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { buildDataStatusMap, deriveAllLabels, evaluateRules, type LabelableColumn } from "./utils";
 import type { ColumnOrderRule, ColumnVisibilityRule } from "./createPlDataTableV3";
 import { DataColumn, type DataColumnRecipe } from "../../../columns";
@@ -16,6 +16,7 @@ import {
   installStubRegistry,
   type StubLeafConfig,
 } from "../../../columns/__test_helpers__/stub_registry";
+import { ColumnSplitRecipe } from "../../../columns/column_recipes/column_filtered_recipe";
 import { getCfgRenderCtx } from "../../../internal";
 
 // ---------------------------------------------------------------------------
@@ -241,6 +242,36 @@ describe("evaluateRules", () => {
 
     expect(result.get(gid("n"))?.visibility).toBe("hidden");
     expect(result.get(gid("s"))?.visibility).toBe("optional");
+  });
+
+  test("matches one column per split and applies the rule to all of them", () => {
+    const axesSpec: PColumnSpec["axesSpec"] = [
+      { name: "sample", type: "String" },
+      { name: "id", type: "String" },
+    ];
+    const fraction = makeLazyColumn("f", { name: "fraction", axesSpec });
+    const reads = makeLazyColumn("r", { name: "reads", axesSpec });
+    const splits = [fraction, reads].flatMap((column) =>
+      ["s1", "s2", "s3"].map((sample) => ColumnSplitRecipe.wrap(column, [[0, sample]])),
+    );
+    const create = vi.spyOn(driverHandle.driver, "create");
+
+    const result = evaluateRules<ColumnVisibilityRule>(
+      [{ match: { name: "^fraction$" }, visibility: "optional" }],
+      splits,
+    );
+
+    expect(splits.map((split) => result.get(extractPObjectId(split.id))?.visibility)).toEqual([
+      "optional",
+      "optional",
+      "optional",
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(create).toHaveBeenCalledWith([
+      { kind: "ids", ids: [splits[0].id, splits[3].id], isFinal: true },
+    ]);
   });
 
   test("dedupes columns by id before building spec frame (no duplicate-key crash)", () => {
