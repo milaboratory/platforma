@@ -11,13 +11,10 @@ import { HttpHelpers } from "@milaboratories/pframes-rs-node";
 import fs from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
-import type { AbstractInternalPFrameDriver } from "./driver_decl";
-import {
-  AbstractPFrameDriver,
-  type LocalBlobProvider,
-  type RemoteBlobProvider,
-} from "./driver_impl";
 import { makeJsonDataInfo } from "./data_info_helpers";
+import type { AbstractInternalPFrameDriver } from "./driver_decl";
+import type { DataKeyResolver, LocalBlobProvider, RemoteBlobProvider } from "./driver_impl";
+import { AbstractPFrameDriver } from "./driver_impl";
 
 export type FileName = Branded<string, "FileName">;
 export type FilePath = Branded<string, "FilePath">;
@@ -136,9 +133,11 @@ export type InternalPFrameDriverDouble = AbstractInternalPFrameDriver<
 export async function createPFrameDriverDouble({
   dataFolder = tmpdir() as FolderPath,
   logger = console.log,
+  resolveDataKey,
 }: {
   dataFolder?: FolderPath;
   logger?: PFrameInternal.Logger;
+  resolveDataKey?: DataKeyResolver<PFrameInternal.DataInfo<FileName> | PColumnValues>;
 }): Promise<InternalPFrameDriverDouble> {
   const localBlobProvider = new LocalBlobProviderImpl(dataFolder);
   const remoteBlobProvider = await RemoteBlobProviderImpl.init(dataFolder, logger, {});
@@ -153,5 +152,6 @@ export async function createPFrameDriverDouble({
     localBlobProvider,
     remoteBlobProvider,
     resolveDataInfo,
+    ...(resolveDataKey !== undefined && { resolveDataKey }),
   });
 }
