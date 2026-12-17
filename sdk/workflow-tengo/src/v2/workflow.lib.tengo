@@ -38,6 +38,8 @@
  *    specs are ready;
  *  - as a table builder input: the table's run fails (see `tableBuilder`).
  *
+ * A workflow whose exports a spec function of the block gives builds them with `:v2.spec-function`.
+ *
  * Unstable: this module and every `:v2.*` module may change in any release.
  */
 
@@ -51,6 +53,7 @@ exports := import(":v2.exports")
 pBundle := import(":pframes.bundle")
 pTableBuilder := import(":pframes.table-builder")
 file := import(":file")
+prepareStep := import(":v2.prepare")
 
 self := import(":tpl")
 
@@ -191,6 +194,8 @@ anchoredQuery := func(anchors, queryMap, ...opts) {
 /**
  * Requests resources the body needs resolved: `cb(args)` returns a map of references; the body runs
  * once they are ready, with each under its name in `args`. Applies to run and auto workflows alike.
+ * Call it at the top level of the template, before `body`; it may be called more than once, each call
+ * returning names of its own.
  * Files are imported in the body, not here (see `body`): an upload grant imported here with `:file`'s
  * `importFile` is not listed for the engine: when a reference this callback returns depends on its
  * file, the body waits until something else uploads it.
@@ -198,14 +203,7 @@ anchoredQuery := func(anchors, queryMap, ...opts) {
  * @param cb: func(args) map
  */
 prepare := func(cb) {
-	self.prepare(func(_) {
-		raw := cb(args())
-		prefixed := {}
-		for k, v in raw {
-			prefixed[_PREPARED_INPUTS_PREFIX + k] = v
-		}
-		return prefixed
-	})
+	prepareStep.add("wf.prepare", _PREPARED_INPUTS_PREFIX, func() { return cb(args()) })
 }
 
 /**
@@ -362,6 +360,7 @@ _buildOutputs := func(results, effect) {
  */
 body := func(fn) {
 	_assertOwnOutputs()
+	prepareStep.close()
 	self.body(func(_) {
 		effect := _newEffect()
 		return _buildOutputs(fn(args(), effect.api), effect)

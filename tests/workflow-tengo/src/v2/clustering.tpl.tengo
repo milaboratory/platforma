@@ -1,0 +1,15 @@
+// A run workflow whose spec function is clustering/spec.ts, which tengo-builder compiles into the library
+// :v2.clustering.spec. It exports args.counts as the data of the column the spec function announces. Its output
+// specs is what announced.specs() gives.
+wf := import("@platforma-sdk/workflow-tengo:v2.workflow")
+specFunction := import("@platforma-sdk/workflow-tengo:v2.spec-function")
+spec := import(":v2.clustering.spec")
+
+announced := specFunction.load(spec)
+
+wf.body(func(args, effect) {
+	return {
+		outputs: { specs: announced.specs() },
+		exports: announced.exports({ clusters: { abundance: args.counts } })
+	}
+})

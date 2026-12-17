@@ -1,0 +1,193 @@
+/*
+ * A run workflow's spec function: the TypeScript pair of functions, `refs` and `specs`, that gives the spec of
+ * everything the workflow exports. The block's model calls it to announce what a run will export; here the
+ * workflow calls the same code, in a QuickJS sandbox, and exports its data under the specs it gives. So when
+ * their inputs are equal, the block announces exactly what its run exports.
+ *
+ * The spec function is in `src/spec.ts` of the workflow package, which exports it as `spec`. The builder
+ * compiles that file into the library `:spec`. The run workflow loads it and exports the data of what it
+ * announces:
+ *
+ *     wf := import("@platforma-sdk/workflow-tengo:v2.workflow")
+ *     specFunction := import("@platforma-sdk/workflow-tengo:v2.spec-function")
+ *     spec := import(":spec") // the spec function from spec.ts
+ *
+ *     announced := specFunction.load(spec)
+ *
+ *     wf.body(func(args, effect) {
+ *         // spec.ts announces one column: abundance, in the folder clusters
+ *         abundance := runClustering(args, announced.specs().clusters.abundance) // the block's own code
+ *         return { outputs: {}, exports: announced.exports({ clusters: { abundance: abundance } }) }
+ *     })
+ *
+ * Assign the import to a name, as in `spec := import(":spec")`: the builder does not see an import inside a
+ * call, such as `load(import(":spec"))`. The spec function gets the args as the project saved them, the specs of the references its `refs` gives as the
+ * runs above exported them, and the block's id. It fails the render when it throws, and so does a reference
+ * it gives that no run above exports.
+ *
+ * A template that imports this library carries the QuickJS component, about 400 KB compressed, and runs only on
+ * a backend with the capability `wasm:v1`.
+ *
+ * Unstable: this module may change in any release.
+ */
+
+ll := import(":ll")
+maps := import(":maps")
+smart := import(":smart")
+assets := import(":assets")
+constants := import(":constants")
+json := import("json")
+text := import("text")
+wf := import(":v2.workflow")
+bquery := import(":v2.bquery")
+valuesTree := import(":v2.exports")
+prepareStep := import(":v2.prepare")
+tplutil := import(":tpl.util")
+// the JavaScript that renames the fields of column specs, for the sandbox (`spec-names.ts`)
+specNames := import(":v2.spec-names")
+
+self := import(":tpl")
+
+// the prefix of the inputs this library prepares
+_PREFIX := "specFunction/"
+
+_loaded := false
+
+// A new sandbox with this JavaScript loaded. The QuickJS component calls the functions the code registers,
+// with their arguments as the JSON text of a list and the answer as JSON text; an error a function
+// throws fails the render with its message.
+_sandbox := func(code) {
+	sandbox := assets.importWasm("@milaboratories/sandbox-runtimes:sandbox-js-1")["milaboratories:sandbox/runtime"]
+	sandbox.load(code)
+	return sandbox
+}
+
+// The text of a JSON list of these items, each given as JSON text.
+_list := func(...items) {
+	return "[" + text.join(items, ",") + "]"
+}
+
+// The prepare part: the args' resource, the references the spec function asks for, and the spec of
+// each, resolved upstream. The args' resource is passed on because the base encodes the inputs anew
+// for the body's render, which changes integers of 2^63 or more.
+_prepare := func(code) {
+	args := self.rawInputs().args.getValue()
+	refs := json.decode(_sandbox(code).call("refs", _list(string(args.getData()))))
+	ll.assert(is_array(refs), "the spec function's refs gives %v, not a list of references", refs)
+	prepared := { args: args, refs: refs }
+	for i, ref in refs {
+		prepared["spec/" + string(i)] = bquery.resolve(ref, wf.getParentBCtx(), { data: false })
+	}
+	return prepared
+}
+
+// The announced tree; each item is [the text of the spec the backend stores, a text of the spec that
+// Tengo's decoder reads without change]. No spec passes through Tengo's decoder on the way, which
+// turns every integer of 2^63 or more into the largest one it holds.
+_announced := func(code) {
+	inputs := self.inputs()
+	if !maps.containsKey(inputs, _PREFIX + "refs") {
+		ll.panic("the spec function gives its specs in the body of the workflow: call specs and exports inside wf.body")
+	}
+	refs := inputs[_PREFIX + "refs"]
+	prepared := self.rawInputs()[tplutil.PREPARE_MAP_FIELD_NAME].getValue()
+	argsText := string(prepared.get(_PREFIX + "args").getData())
+	stored := []
+	for i, _ in refs {
+		result := prepared.get(_PREFIX + "spec/" + string(i))
+		stored = append(stored, string(result.get("spec").getData()))
+	}
+
+	names := _sandbox(specNames)
+	resolved := names.call("resolved", _list(string(json.encode(refs)), string(json.encode(stored))))
+	announcement := _sandbox(code).call("specs",
+		_list(argsText, resolved, string(json.encode(wf.getBlockId()))))
+	return json.decode(names.call("stored", _list(announcement)))
+}
+
+// The specs of an announced tree, decoded anew, so that a change to them never reaches the exports.
+_specs := func(announced) {
+	if is_array(announced) {
+		return json.decode(announced[1])
+	}
+	specs := {}
+	for name, child in announced {
+		specs[name] = _specs(child)
+	}
+	return specs
+}
+
+// The exports node of a folder or collection of the announced tree, with the data at the same paths.
+// Messages join the names of a path with ".", which no name contains.
+_node := func(announced, data, path) {
+	where := len(path) == 0 ? "the exports" : text.join(path, ".")
+	names := maps.getKeys(announced)
+	if !ll.isMap(data) || smart.isReference(data) {
+		ll.panic("%s: expected a map with the data of %v, got %v", where, names, data)
+	}
+	for name in maps.getKeys(data) {
+		if !maps.containsKey(announced, name) {
+			ll.panic("%s: the spec function gives no %q, only %v", where, name, names)
+		}
+	}
+
+	items := {}
+	folders := {}
+	for name in names {
+		child := append(path, name)
+		if !maps.containsKey(data, name) || is_undefined(data[name]) {
+			ll.panic("%s has no data: give the data of everything the spec function gives", text.join(child, "."))
+		}
+		spec := announced[name]
+		if is_array(spec) {
+			items[name] = { spec: smart.createValueResource(constants.RTYPE_BOBJECT_SPEC, bytes(spec[0])), data: data[name] }
+		} else {
+			folders[name] = _node(spec, data[name], child)
+		}
+	}
+	// a tree with no names is an empty collection
+	return len(folders) > 0 ? valuesTree.folder(folders) : valuesTree.collection(items)
+}
+
+/**
+ * Loads the workflow's spec function. Call it once, at the top level of the template, before `wf.body`.
+ *
+ * The returned object is used in the body:
+ *  - `specs()` gives the specs the spec function gives, at their paths. A column's fields come in the names
+ *    Tengo code uses: the spec function gives `type`, `axes` and `parents`, and `specs()` gives them as
+ *    `valueType`, `axesSpec` and `parentAxes`, e.g. for a tool that writes the column. Each call decodes a new
+ *    copy; an integer too large for Tengo comes as a float of the same value. A change to the copy does not
+ *    change the exported specs.
+ *  - `exports(data)` gives the node the body returns as `exports`. `data` has the shape of the tree the spec
+ *    function gives: a map for each folder and collection, and the data of each item, a reference or a JSON
+ *    value. Every item needs its data. Data under a name the spec function does not give, or anything but a map
+ *    where it gives a folder or a collection, fails the render. Data passed on from an upstream item is linked as
+ *    it is: if the item is already known to have no data, the export leaves it out; if that is known only later,
+ *    the export still holds a field for it.
+ *
+ * @param spec: string - the spec function from `src/spec.ts`, as `import(":spec")` gives it
+ * @return {specs: func() map, exports: func(data map) node}
+ */
+load := func(spec) {
+	ll.assert(is_string(spec) && len(spec) > 0,
+		"load takes the spec function from spec.ts, as import(\":spec\") gives it, got %v", spec)
+	ll.assert(!_loaded, "load is called twice; a workflow has one spec function")
+	prepareStep.add("load of the spec function", _PREFIX, func() { return _prepare(spec) })
+	_loaded = true
+
+	announced := undefined
+	tree := func() {
+		if is_undefined(announced) {
+			announced = _announced(spec)
+		}
+		return announced
+	}
+	return ll.toStrict({
+		specs: func() { return _specs(tree()) },
+		exports: func(data) { return _node(tree(), data, []) }
+	})
+}
+
+export ll.toStrict({
+	load: load
+})

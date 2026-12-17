@@ -145,7 +145,7 @@ tplTest.concurrent(
 );
 
 tplTest.concurrent(
-  "wf.query finds every value a producer exports, each ref decoded as {block, workflow, name}, with data where the producer has data",
+  "wf.query finds every value a producer exports, each ref decoded as {workflow: {block, workflow}, path}, with data where the producer has data",
   async ({ helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
@@ -580,7 +580,7 @@ const renderCalls = (
 ) => renderWorkflowV2(helper, "v2.query", { blockId, args: { calls }, upstream: [pool] });
 
 tplTest.concurrent(
-  "a decoded ref is exactly {block, workflow, name} through query and resolve, and it resolves again to the same value",
+  "a decoded ref is exactly {workflow: {block, workflow}, path} through query and resolve, and it resolves again to the same value",
   async ({ helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
@@ -766,7 +766,17 @@ tplTest.concurrent.for([
   },
   { kind: "an empty block", malformed: ref("", "numbers"), message: /block is empty/ },
   { kind: "an empty name", malformed: upstreamRef("b", ["a", ""]), message: /name .*is empty/ },
+  {
+    kind: 'a "." in a folder name',
+    malformed: upstreamRef("b", ["a.b", "c"]),
+    message: /name "a\.b" .*"\."/,
+  },
   { kind: 'a name that holds "."', malformed: ref("b", "a.b"), message: /name "a\.b" .*"\."/ },
+  {
+    kind: "a name the backend reserves",
+    malformed: ref("b", "resourceError"),
+    message: /name "resourceError" is reserved by the backend/,
+  },
 ])(
   "wf.resolve of a ref with $kind fails the render",
   async ({ malformed, message }, { helper, pl, expect, skip, testCancel }) => {

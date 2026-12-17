@@ -1,0 +1,10 @@
+{
+  "name": "@milaboratory/spec-function-core",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A stand-in for platforma2's @milaboratory/spec-function-core, which is not on npm, for the tests of spec.ts. Its registerSpecFunction registers a spec function's refs and specs with the sandbox. It does not do the real one's checks; the comment in guest.js lists the differences.",
+  "type": "module",
+  "exports": {
+    "./guest": "./guest.js"
+  }
+}

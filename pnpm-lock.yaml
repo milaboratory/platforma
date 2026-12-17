@@ -200,6 +200,12 @@ catalogs:
     '@milaboratories/pframes-rs-wasip2':
       specifier: 1.3.1
       version: 1.3.1
+    '@milaboratories/sandbox-js-1-guest':
+      specifier: 0.4.2
+      version: 0.4.2
+    '@milaboratories/sandbox-runtimes':
+      specifier: 0.4.2
+      version: 0.4.2
     '@milaboratories/software-pframes-conv':
       specifier: 2.2.9
       version: 2.2.9
@@ -4235,6 +4241,9 @@ importers:
       '@milaboratories/pframes-rs-wasip2':
         specifier: 'catalog:'
         version: 1.3.1
+      '@milaboratories/sandbox-runtimes':
+        specifier: 'catalog:'
+        version: 0.4.2
       '@milaboratories/software-pframes-conv':
         specifier: 'catalog:'
         version: 2.2.9
@@ -4248,6 +4257,12 @@ importers:
         specifier: 'catalog:'
         version: 2.3.1
     devDependencies:
+      '@milaboratories/sandbox-js-1-guest':
+        specifier: 'catalog:'
+        version: 0.4.2
+      '@milaboratories/ts-builder':
+        specifier: workspace:*
+        version: link:../../tools/ts-builder
       '@platforma-sdk/tengo-builder':
         specifier: workspace:*
         version: link:../../tools/tengo-builder
@@ -4627,6 +4642,9 @@ importers:
       '@milaboratories/pl-tree':
         specifier: workspace:*
         version: link:../../lib/node/pl-tree
+      '@milaboratories/sandbox-js-1-guest':
+        specifier: 'catalog:'
+        version: 0.4.2
       '@milaboratories/test-helpers':
         specifier: workspace:*
         version: link:../../lib/util/test-helpers
@@ -4639,6 +4657,9 @@ importers:
       '@milaboratories/ts-helpers':
         specifier: workspace:*
         version: link:../../lib/node/ts-helpers
+      '@milaboratory/spec-function-core':
+        specifier: link:./spec-function-core-stand-in
+        version: link:spec-function-core-stand-in
       '@platforma-open/milaboratories.software-test-utils':
         specifier: 'catalog:'
         version: 1.2.1
@@ -6108,6 +6129,18 @@ packages:
 
   '@milaboratories/pframes-rs-wasip2@1.3.1':
     resolution: {integrity: sha512-GWS1kYf6LidplEc5I4kb4b86zjHUPi1Vq4LolHM+3tSPj+3Jwk85BUuqjkEeNR7e9dXfs3n9cVYwN5OU9HLoHA==}
+
+  '@milaboratories/sandbox-contract@0.4.2':
+    resolution: {integrity: sha512-0C7wwtYuxeI5hGpkXFKiiXEsTOmp85TMWktV9gMEmFwAieXXc40yPghur0zvPjr0OOXyOZblcihkGZZoJ0EilQ==}
+    engines: {node: '>=22'}
+
+  '@milaboratories/sandbox-js-1-guest@0.4.2':
+    resolution: {integrity: sha512-en+N0Na93Z4JKN9tsR86tp0L8cdWP2dZmvBP51efElpicBqhqkyI/li5eulqjhhIYHGU/9gTrobib55uGlNFYQ==}
+    engines: {node: '>=22'}
+
+  '@milaboratories/sandbox-runtimes@0.4.2':
+    resolution: {integrity: sha512-q3hqyHqdFs97QwgC/No7rwU+fqx+k6oKDf4M+1g/xEzEx7dFcI1jAMDY/JWyrou1CXKg/DqBlLLRNtCVYDI6Hg==}
+    engines: {node: '>=22'}
 
   '@milaboratories/software-pframes-conv@2.2.9':
     resolution: {integrity: sha512-w+GaazDSqEgqYUJ38I5lgOsggyZJpcBVGvDMHIX1pyTdvPjWAOWu3mLkScaYuWeitFfh8aAedf5vrLqXtnX8bw==}
@@ -11170,6 +11203,14 @@ snapshots:
       selfsigned: 5.5.0
 
   '@milaboratories/pframes-rs-wasip2@1.3.1': {}
+
+  '@milaboratories/sandbox-contract@0.4.2': {}
+
+  '@milaboratories/sandbox-js-1-guest@0.4.2': {}
+
+  '@milaboratories/sandbox-runtimes@0.4.2':
+    dependencies:
+      '@milaboratories/sandbox-contract': 0.4.2
 
   '@milaboratories/software-pframes-conv@2.2.9': {}
 

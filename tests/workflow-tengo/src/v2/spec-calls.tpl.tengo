@@ -1,0 +1,34 @@
+// Calls of the spec-function library where args.mode says: "twice", a second load; "late", a load in the body;
+// "outside", specs() outside the body; "prepared", the author's own wf.prepare beside the load.
+wf := import("@platforma-sdk/workflow-tengo:v2.workflow")
+specFunction := import("@platforma-sdk/workflow-tengo:v2.spec-function")
+echoSpec := import(":v2.echo-spec")
+
+// not wf.args(): at the top level of the body's render, the prepared inputs may not be ready yet
+mode := wf.rawInputs().args.getValueAsJson().mode
+announced := undefined
+
+if mode != "late" {
+	announced = specFunction.load(echoSpec)
+}
+if mode == "twice" {
+	specFunction.load(echoSpec)
+}
+if mode == "outside" {
+	announced.specs()
+}
+if mode == "prepared" {
+	// "args" is also a name the library prepares under its own prefix
+	wf.prepare(func(args) { return { upstream: wf.resolve(args.refs[0]), args: "the author's" } })
+}
+
+wf.body(func(args, effect) {
+	if mode == "late" {
+		announced = specFunction.load(echoSpec)
+	}
+	outputs := { specs: announced.specs() }
+	if mode == "prepared" {
+		outputs.upstream = { ref: args.upstream.ref, name: args.upstream.spec.name, data: args.upstream.data, args: args.args }
+	}
+	return { outputs: outputs, exports: announced.exports(args.data) }
+})

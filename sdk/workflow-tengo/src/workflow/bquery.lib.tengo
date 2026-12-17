@@ -213,8 +213,9 @@ create := func(spec, ctx, ...options) {
  *    reference still means the data is pending, and no `data` key with `ops.data` false means the
  *    data was not requested;
  *  - every ref is a family-2 ref (see `forFamily`), so a ref a query returned can be passed to
- *    `resolve` again. `getResultRef` of an anchored query gives the backend's address instead, a
- *    field with the JSON `{blockId: "<block>/<workflow>", name: "<names joined with ".">"}`.
+ *    `resolve` again. `getResultRef` of an anchored query gives, for a single result, the backend's
+ *    address instead: a field with the JSON `{blockId: "<block>/<workflow>", name: "<names joined
+ *    with ".">"}`. A result of several values has no such field; each decoded item has its `ref`.
  */
 resultUnmarshaller := func() {
 	return  {
