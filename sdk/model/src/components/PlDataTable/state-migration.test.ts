@@ -215,7 +215,12 @@ describe("v8 -> v9", () => {
       ROW_NUMBER,
       colIdJson(currentDirect as ColumnUniversalId),
     ]);
-    expect(shownEntryOf(state)).toEqual({ ...state.stateCache[0], sorting, hiddenColIds });
+    expect(shownEntryOf(state)).toEqual({
+      ...state.stateCache[0],
+      sorting,
+      hiddenColIds,
+      columnChanges: null,
+    });
   });
 });
 
@@ -363,7 +368,11 @@ describe("v9 -> v10", () => {
 
     expect(
       upgradePlDataTableStateV2({ version: 9, stateCache: [entry(oldSplit)], pTableParams }),
-    ).toEqual({ version: 10, stateCache: [entry(newSplit)], pTableParams });
+    ).toEqual({
+      version: 10,
+      stateCache: [{ ...entry(newSplit), columnChanges: null }],
+      pTableParams,
+    });
   });
 
   test("settings kept only in the table parameters are rewritten and adopted", () => {

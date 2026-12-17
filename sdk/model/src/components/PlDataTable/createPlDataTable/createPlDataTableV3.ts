@@ -1,8 +1,8 @@
 import type {
   ColumnUniversalId,
   FilterSpecNode,
+  MatchingMode,
   PObjectId,
-  PTableColumnId,
   PTableColumnIdColumn,
   PTableSorting,
   MultiColumnSelector,
@@ -25,6 +25,7 @@ import type {
 } from "../typesV8";
 import { upgradePlDataTableStateV2 } from "../state-migration";
 import type { PlDataTableStateV2 } from "../state-migration";
+import type { PlDataTableUserVisibility } from "../tableParams";
 import {
   collectSearchColumns,
   createSearchFilter,
@@ -33,8 +34,8 @@ import {
   joinFilters,
   joinSorting,
   readPlDataTableUserParams,
+  resolveHiddenColumns,
 } from "../tableParams";
-import type { MatchingMode } from "@milaboratories/pl-model-common";
 import {
   hasSingleDataColumn,
   hitQualifications,
@@ -145,8 +146,8 @@ export function createPlDataTableV3<A, U>(
     // table, so they shouldn't influence label disambiguation (#1623).
     // The link icon and its hover text tell same-named columns apart, so they get no "via" text.
     columns: labelable
-      .filter((c) => !isColumnHidden(c.spec))
-      .map((c) => ({ ...c, marker: linkHints.get(c.id) })),
+      .filter((column) => !isColumnHidden(column.spec))
+      .map((column) => ({ ...column, marker: linkHints.get(column.id) })),
     deriveLabelsOptions: {
       includeNativeLabel: true,
       ...options.labelsOptions,
@@ -166,26 +167,26 @@ export function createPlDataTableV3<A, U>(
   const resolver = createColumnResolver([
     ...primary,
     ...direct,
-    ...linked.flatMap((lc) => [...collectLinkerColumns(lc), lc]),
+    ...linked.flatMap((column) => [...collectLinkerColumns(column), column]),
   ]);
 
   const tableColumns = [...primary, ...direct, ...linked];
   // The table shows only the axes of its primary columns.
   const primaryAxisKeys = new Set(
-    primary.flatMap((c) => c.getSpec().axesSpec.map((a) => canonicalizeAxisId(a))),
+    primary.flatMap((column) => column.getSpec().axesSpec.map((axis) => canonicalizeAxisId(axis))),
   );
   const searchFilter = createSearchFilter(
     params.searchString,
     collectSearchColumns({
-      columns: tableColumns.map((c) => ({
-        id: c.id,
-        spec: c.getSpec(),
-        visibility: getEffectiveVisibility(toRuleColumn(c), visibilityByColId) ?? "default",
+      columns: tableColumns.map((column) => ({
+        id: column.id,
+        spec: column.getSpec(),
+        visibility: getEffectiveVisibility(toRuleColumn(column), visibilityByColId) ?? "default",
       })),
       isAxisHidden: (axis) =>
         !primaryAxisKeys.has(canonicalizeAxisId(axis)) || isColumnHidden(axis),
       sheetAxes: params.sheetsState.filter(isSheetFixedToOneValue).map((sheet) => sheet.axisId),
-      hiddenColIds: params.hiddenColIds,
+      userVisibility: params,
     }),
   );
 
@@ -224,11 +225,7 @@ export function createPlDataTableV3<A, U>(
   // so strip the rich recipe ids down to their physical leaf id and dedupe:
   // multiple discovered variants of the same hit collapse to the same bare id.
   const pframeHandle = ctx.createPFrame(
-    uniq([
-      ...primary.map((v) => extractPObjectId(v.id)),
-      ...direct.map((v) => extractPObjectId(v.id)),
-      ...linked.map((v) => extractPObjectId(v.id)),
-    ]),
+    uniq(tableColumns.map((column) => extractPObjectId(column.id))),
   );
 
   const hiddenColumnIds = computeHiddenColumns({
@@ -236,13 +233,13 @@ export function createPlDataTableV3<A, U>(
     visibilityByColId,
     sorting,
     filters,
-    hiddenSpecs: params.hiddenColIds,
+    userVisibility: params,
   });
 
   const visible = {
     primary,
-    direct: direct.filter((c) => !hiddenColumnIds.has(c.id)),
-    linked: linked.filter((c) => !hiddenColumnIds.has(c.id)),
+    direct: direct.filter((column) => !hiddenColumnIds.has(column.id)),
+    linked: linked.filter((column) => !hiddenColumnIds.has(column.id)),
   };
   const visibleDef = createPTableDefV3({
     primaryJoinType,
@@ -484,16 +481,19 @@ function computeHiddenColumns(params: {
   visibilityByColId: Map<PObjectId, ColumnVisibilityRule>;
   sorting: Nil | PTableSorting[];
   filters: Nil | PlDataTableFilters;
-  hiddenSpecs: Nil | PTableColumnId[];
+  userVisibility: PlDataTableUserVisibility;
 }): Set<ColumnUniversalId> {
-  const { columns, visibilityByColId, sorting, filters, hiddenSpecs } = params;
-  const visibilityOf = (c: ColumnRecipe) =>
-    getEffectiveVisibility(toRuleColumn(c), visibilityByColId);
-  const alwaysHidden = columns.filter((c) => visibilityOf(c) === "hidden").map((c) => c.id);
-  const optionalHidden = !isNil(hiddenSpecs)
-    ? hiddenSpecs.filter((s): s is PTableColumnIdColumn => s.type === "column").map((s) => s.id)
-    : columns.filter((c) => visibilityOf(c) === "optional").map((c) => c.id);
-  const initial = [...alwaysHidden, ...optionalHidden];
+  const { columns, visibilityByColId, sorting, filters, userVisibility } = params;
+  const visibilities = columns.map((column) => ({
+    id: column.id,
+    visibility: getEffectiveVisibility(toRuleColumn(column), visibilityByColId),
+  }));
+  const idsWith = (visibility: "hidden" | "optional"): ColumnUniversalId[] =>
+    visibilities.filter((entry) => entry.visibility === visibility).map(({ id }) => id);
+  const initial = [
+    ...idsWith("hidden"),
+    ...resolveHiddenColumns(idsWith("optional"), userVisibility),
+  ];
   const preserved = collectPreservedColumnIds(sorting, filters);
 
   return new Set(initial.filter((id) => !preserved.has(id)));

@@ -2,7 +2,6 @@ import type {
   ColumnUniversalId,
   FilterSpecNode,
   PColumn,
-  PTableColumnIdColumn,
   PTableSorting,
 } from "@milaboratories/pl-model-common";
 import {
@@ -38,6 +37,7 @@ import {
   isSheetFixedToOneValue,
   joinFilters,
   readPlDataTableUserParams,
+  resolveHiddenColumns,
 } from "../tableParams";
 import { DataColumn } from "../../../columns";
 import { createColumnResolver, type ColumnResolver } from "../columnResolver";
@@ -74,14 +74,14 @@ export function createPlDataTableV2<A, U>(
 
   let fullLabelColumns = getMatchingLabelColumns(columns, allLabelColumns);
   fullLabelColumns = deriveLabels(fullLabelColumns, identity, { includeNativeLabel: true }).map(
-    (v) => {
+    ({ value, label }) => {
       return {
-        ...v.value,
+        ...value,
         spec: {
-          ...v.value.spec,
+          ...value.spec,
           annotations: {
-            ...v.value.spec.annotations,
-            [Annotation.Label]: v.label,
+            ...value.spec.annotations,
+            [Annotation.Label]: label,
           },
         },
       };
@@ -90,23 +90,23 @@ export function createPlDataTableV2<A, U>(
 
   const fullColumns = [...columns, ...fullLabelColumns];
 
-  const resolver = createColumnResolver(fullColumns.map((c) => DataColumn.fromColumn(c)));
+  const resolver = createColumnResolver(fullColumns.map((column) => DataColumn.fromColumn(column)));
 
   const searchFilter = createSearchFilter(
     params.searchString,
     collectSearchColumns({
-      columns: fullColumns.map((c) => ({
-        id: c.id,
-        spec: c.spec,
-        visibility: isColumnHidden(c.spec)
+      columns: fullColumns.map((column) => ({
+        id: column.id,
+        spec: column.spec,
+        visibility: isColumnHidden(column.spec)
           ? "hidden"
-          : isColumnOptional(c.spec)
+          : isColumnOptional(column.spec)
             ? "optional"
             : "default",
       })),
       isAxisHidden: (axis) => isColumnHidden(axis),
       sheetAxes: params.sheetsState.filter(isSheetFixedToOneValue).map((sheet) => sheet.axisId),
-      hiddenColIds: params.hiddenColIds,
+      userVisibility: params,
     }),
   );
 
@@ -143,48 +143,48 @@ export function createPlDataTableV2<A, U>(
   const pframeHandle = ctx.createPFrame(fullColumns);
   if (!fullHandle || !pframeHandle) return undefined;
 
+  const optionalColumns = columns
+    .filter((column) => isColumnOptional(column.spec))
+    .map((column) => column.id);
   const hiddenColumns = new Set<ColumnUniversalId>(
-    ((): ColumnUniversalId[] => {
-      // Inner join works as a filter - all columns must be present
-      if (coreJoinType === "inner") return [];
-
-      const hiddenColIds = params.hiddenColIds;
-      if (hiddenColIds !== null) {
-        return hiddenColIds
-          .filter((s): s is PTableColumnIdColumn => s.type === "column")
-          .map((s) => s.id);
-      }
-
-      return columns.filter((c) => isColumnOptional(c.spec)).map((c) => c.id);
-    })(),
+    // Inner join works as a filter - all columns must be present
+    coreJoinType === "inner" ? [] : resolveHiddenColumns(optionalColumns, params),
   );
 
   // Preserve linker columns
-  columns.filter((c) => isLinkerColumn(c.spec)).forEach((c) => hiddenColumns.delete(c.id));
+  for (const column of columns) {
+    if (isLinkerColumn(column.spec)) {
+      hiddenColumns.delete(column.id);
+    }
+  }
 
   // Preserve core columns as they change the shape of join.
   const coreColumnPredicate = options?.coreColumnPredicate;
   if (coreColumnPredicate) {
-    const coreColumns = columns.flatMap((c) =>
-      coreColumnPredicate(getColumnIdAndSpec(c)) ? [c.id] : [],
-    );
-    coreColumns.forEach((c) => hiddenColumns.delete(c));
+    for (const column of columns) {
+      if (coreColumnPredicate(getColumnIdAndSpec(column))) {
+        hiddenColumns.delete(column.id);
+      }
+    }
   }
 
   // Preserve sorted columns from being hidden
-  sorting
-    .map((s) => s.column)
-    .filter((c): c is PTableColumnIdColumn => c.type === "column")
-    .forEach((c) => hiddenColumns.delete(c.id));
+  for (const { column } of sorting) {
+    if (column.type === "column") {
+      hiddenColumns.delete(column.id);
+    }
+  }
 
   // Preserve filter columns from being hidden
   if (filters) {
-    collectFilterSpecColumns(filters)
-      .flatMap((c) => (c.type === "column" ? [c.id] : []))
-      .forEach((c) => hiddenColumns.delete(c));
+    for (const column of collectFilterSpecColumns(filters)) {
+      if (column.type === "column") {
+        hiddenColumns.delete(column.id);
+      }
+    }
   }
 
-  const visibleColumns = columns.filter((c) => !hiddenColumns.has(c.id));
+  const visibleColumns = columns.filter((column) => !hiddenColumns.has(column.id));
   const visibleLabelColumns = getMatchingLabelColumns(
     visibleColumns.map(getColumnIdAndSpec),
     allLabelColumns,

@@ -11,6 +11,7 @@ import {
 import { describe, expect, it } from "vitest";
 import { effectScope, nextTick, shallowRef } from "vue";
 import type { PlDataTableSettingsV2 } from "../types";
+import { UNTOUCHED_GRID_FIELDS } from "./grid-state";
 import { reduceTableState, resolveSheetsState, useTableState } from "./table-state-v2";
 
 describe("reduceTableState", () => {
@@ -155,20 +156,19 @@ describe("useTableState", () => {
   it("stores a grid report under the source the grid was built for", async () => {
     const { tableState, table, stop } = setup(state("A", [entry("A")]), settings("B"));
     await nextTick();
-    table.updateGrid("A", {
-      gridState: { sort: { sortModel: [] } },
-      sorting: [],
-      hiddenColIds: null,
-    });
-    const stored = normalized(tableState.value);
-    expect(stored.stateCache.find((e) => e.sourceId === "A")).toMatchObject({
-      gridState: { sort: { sortModel: [] } },
-      sorting: [],
-    });
-    expect(stored.stateCache.find((e) => e.sourceId === "B")).toMatchObject({
-      gridState: {},
-      sorting: null,
-    });
+    table.updateGrid("A", { ...UNTOUCHED_GRID_FIELDS, sorting: [] });
+    const { stateCache } = normalized(tableState.value);
+    expect(stateCache.find(({ sourceId }) => sourceId === "A")?.sorting).toEqual([]);
+    expect(stateCache.find(({ sourceId }) => sourceId === "B")?.sorting).toBeNull();
+    stop();
+  });
+
+  it("writes nothing for a report of a table the user did not touch", async () => {
+    const before = reduceTableState(state("A", []), target("A"), []);
+    const { tableState, table, stop } = setup(before, settings("A"));
+    await nextTick();
+    table.updateGrid("A", UNTOUCHED_GRID_FIELDS);
+    expect(tableState.value).toBe(before);
     stop();
   });
 });
@@ -193,9 +193,7 @@ function entry(
 ): PlDataTableStateV2CacheEntry {
   return {
     sourceId,
-    gridState: {},
-    sorting: null,
-    hiddenColIds: null,
+    ...UNTOUCHED_GRID_FIELDS,
     sheetsState: [],
     filtersState: null,
     defaultFiltersState: null,
