@@ -2,6 +2,7 @@ import type { AnchoredPColumnId } from "./selectors";
 import {
   applyAxisFilters,
   isColumnFilteredKey,
+  splitColumnSpec,
   type ColumnFilteredId,
   type ColumnFilteredKey,
   type FilteredPColumnId,
@@ -353,7 +354,8 @@ export function extractPObjectId(id: ColumnUniversalId | ColumnUniversalKey): PO
  * - {@link ColumnDiscoveredKey}: pass-through, descends into `column`.
  * - {@link ColumnFilteredKey}: drops the axes whose positional index appears in
  *   `axisFilters[i][0]` from the inner spec's `axesSpec` — mirrors
- *   `ColumnFilteredRecipe.getSpec()`.
+ *   `ColumnFilteredRecipe.getSpec()`. With `valuesInDomain`, also adds the fixed
+ *   values to the domain.
  * - {@link ColumnOverriddenKey}: applies `specOverrides` via
  *   {@link applySpecOverrides} on top of the inner spec.
  */
@@ -373,7 +375,8 @@ export function reconstructSpecFromId(
   if (isPObjectKey(id)) return baseSpec;
   if (isColumnDiscoveredKey(id)) return reconstructSpecFromId(baseSpec, id.column);
   if (isColumnFilteredKey(id)) {
-    return applyAxisFilters(reconstructSpecFromId(baseSpec, id.source), id.axisFilters);
+    const applyFilters = id.valuesInDomain ? splitColumnSpec : applyAxisFilters;
+    return applyFilters(reconstructSpecFromId(baseSpec, id.source), id.axisFilters);
   }
   if (isColumnOverriddenKey(id)) {
     const inner = reconstructSpecFromId(baseSpec, id.source);

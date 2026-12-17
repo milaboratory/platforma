@@ -353,7 +353,7 @@ function state(
   sourceId: null | string,
   stateCache: PlDataTableStateV2CacheEntry[],
 ): PlDataTableStateV2Normalized {
-  return { version: 9, stateCache, pTableParams: nullParams(sourceId) };
+  return { version: 10, stateCache, pTableParams: nullParams(sourceId) };
 }
 
 /** A state as it comes out of storage, in a shape the current types may no longer describe. */

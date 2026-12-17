@@ -11,6 +11,7 @@ import {
   isColumnDiscoveredKey,
   parseColumnIdSafely,
   parseColumnOverriddenId,
+  reconstructSpecFromId,
   stringifyColumnDiscoveredId,
   stringifyColumnFilteredId,
   type ColumnDiscoveredKey,
@@ -721,6 +722,14 @@ describe("ColumnRecipe(id).getQuery() equals columnIdQuery of the recipe's id", 
       [2, "IGH"],
     ],
   });
+  const split = createColumnFilteredId({
+    source: hit,
+    axisFilters: [
+      [0, "s1"],
+      [2, "IGH"],
+    ],
+    valuesInDomain: true,
+  });
   const overridden = createColumnOverriddenId({
     source: hit,
     specOverrides: overrides({
@@ -763,6 +772,19 @@ describe("ColumnRecipe(id).getQuery() equals columnIdQuery of the recipe's id", 
     "local leaf": local,
     filtered,
     "filtered on two axes": twoFilters,
+    "split on two axes": split,
+    "filtered over split": createColumnFilteredId({
+      source: createColumnFilteredId({
+        source: hit,
+        axisFilters: [[0, "s1"]],
+        valuesInDomain: true,
+      }),
+      axisFilters: [[1, "IGH"]],
+    }),
+    "overridden over split": createColumnOverriddenId({
+      source: split,
+      specOverrides: overrides({ domain: { "pl7.app/variant": "x" } }),
+    }),
     overridden,
     "filtered over overridden": filteredOverridden,
     "overridden over filtered": overriddenFiltered,
@@ -795,6 +817,24 @@ describe("ColumnRecipe(id).getQuery() equals columnIdQuery of the recipe's id", 
     const recipe = ColumnRecipe(id) ?? throwError(`no recipe for ${id}`);
     expect(recipe.id).toBe(id);
     expect(recipe.getQuery()).toEqual(columnIdQuery(recipe.id, specOf));
+  });
+
+  test("a split column slices its axes and names the fixed values in its domain", () => {
+    setupCtx(specs);
+    const recipe = ColumnRecipe(split) ?? throwError(`no recipe for ${split}`);
+    const domain = { sampleId: "s1", chain: "IGH" };
+
+    expect(recipe.getQuery()).toEqual({
+      type: "specOverride",
+      input: { ...columnIdQuery(twoFilters, specOf), input: { type: "column", column: split } },
+      override: { domain },
+    });
+    expect(reconstructSpecFromId(specs[hit], split)).toEqual({
+      ...specs[hit],
+      axesSpec: axes("clonotypeKey"),
+      domain,
+    });
+    expect(recipe.getSpec()).toMatchObject({ axesSpec: axes("clonotypeKey"), domain });
   });
 
   test("a recipe wrapped with filters out of axis order slices in the order given", () => {

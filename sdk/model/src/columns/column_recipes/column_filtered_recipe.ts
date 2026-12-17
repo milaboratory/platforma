@@ -1,16 +1,24 @@
+import type {
+  AxisFilterByIdx,
+  ColumnFilteredId,
+  ColumnFilteredKey,
+  PColumnSpec,
+  PObjectId,
+  SpecOverrides,
+  SpecQuery,
+} from "@milaboratories/pl-model-common";
 import {
+  Annotation,
   applyAxisFilters,
   filteredColumnQuery,
+  getAxisId,
+  overriddenColumnQuery,
+  splitColumnDomain,
+  splitColumnSpec,
   stringifyColumnFilteredId,
-  type AxisFilterByIdx,
-  type ColumnFilteredId,
-  type ColumnFilteredKey,
-  type PColumnSpec,
-  type PObjectId,
-  type SpecOverrides,
-  type SpecQuery,
 } from "@milaboratories/pl-model-common";
 import type { GlobalCfgRenderCtx } from "../../render/internal";
+import { readStoredTrace, splitTraceEntry } from "../split_trace";
 import type { ColumnFieldStatus, ColumnResolutionStatus } from "./types";
 import { ColumnRecipe } from "./index";
 import { ColumnOverriddenRecipe } from "./column_overrided_recipe";
@@ -20,7 +28,7 @@ import { ColumnOverriddenRecipe } from "./column_overrided_recipe";
  * (axis slicing). The id is `FilteredPColumnId { source: inner.id,
  * axisFilters }`.
  *
- * Flat-merge invariant: `inner` is never another {@link ColumnFilteredRecipe}.
+ * Flat-merge invariant: `inner` is never another plain {@link ColumnFilteredRecipe}.
  * Repeated {@link wrap} concatenates `axisFilters` at the current level.
  *
  * Layering: `withSpecs` on a Filtered recipe yields
@@ -43,31 +51,15 @@ export class ColumnFilteredRecipe implements ColumnRecipe<ColumnFilteredId> {
    * only affects canonicalize/equality.
    */
   static wrap(col: ColumnRecipe, axisFilters: AxisFilterByIdx[]): ColumnFilteredRecipe {
-    const combined =
-      col instanceof ColumnFilteredRecipe ? [...col.axisFilters, ...axisFilters] : axisFilters;
-    const base = col instanceof ColumnFilteredRecipe ? col.inner : col;
-
-    if (combined.length === 0) {
-      throw new Error("ColumnFilteredRecipe.wrap: at least one axis filter must be provided");
-    }
-
-    const innerSpec = base.getSpec();
-    const fixed = new Set<number>();
-    for (const [idx] of combined) {
-      if (innerSpec.axesSpec[idx] === undefined) {
-        throw new Error(
-          `ColumnFilteredRecipe.wrap: axis index ${idx} out of range (inner has ${innerSpec.axesSpec.length} axes)`,
-        );
-      }
-      fixed.add(idx);
-    }
-    if (fixed.size >= innerSpec.axesSpec.length) {
-      throw new Error(
-        `ColumnFilteredRecipe.wrap: filters fix all ${innerSpec.axesSpec.length} axes — at least one axis must remain`,
-      );
-    }
-
-    return new ColumnFilteredRecipe(base, combined);
+    // A split column names its fixed values in its domain; filters added on top must not.
+    const isMergeable = col instanceof ColumnFilteredRecipe && !(col instanceof ColumnSplitRecipe);
+    const combined = isMergeable ? [...col.axisFilters, ...axisFilters] : axisFilters;
+    const base = isMergeable ? col.inner : col;
+    return new ColumnFilteredRecipe(
+      base,
+      combined,
+      stringifyColumnFilteredId({ source: base.id, axisFilters: combined }),
+    );
   }
 
   /**
@@ -87,19 +79,16 @@ export class ColumnFilteredRecipe implements ColumnRecipe<ColumnFilteredId> {
     return ColumnRecipe.getStatus(key.source, opts);
   }
 
-  readonly id: ColumnFilteredId;
   private specCache?: { readonly value: PColumnSpec };
   private queryCache?: { readonly value: SpecQuery };
   private dataStatusCache?: { readonly value: ColumnFieldStatus };
 
-  private constructor(
-    private readonly inner: ColumnRecipe,
-    private readonly axisFilters: AxisFilterByIdx[],
+  protected constructor(
+    protected readonly inner: ColumnRecipe,
+    protected readonly axisFilters: AxisFilterByIdx[],
+    readonly id: ColumnFilteredId,
   ) {
-    this.id = stringifyColumnFilteredId({
-      source: inner.id,
-      axisFilters,
-    });
+    assertFiltersFitSpec(inner.getSpec(), axisFilters);
   }
 
   /** Wrapped recipe — exposed so external walkers can descend. */
@@ -126,9 +115,13 @@ export class ColumnFilteredRecipe implements ColumnRecipe<ColumnFilteredId> {
    */
   getSpec(): PColumnSpec {
     if (this.specCache === undefined) {
-      this.specCache = { value: applyAxisFilters(this.inner.getSpec(), this.axisFilters) };
+      this.specCache = { value: this.buildSpec() };
     }
     return this.specCache.value;
+  }
+
+  protected buildSpec(): PColumnSpec {
+    return applyAxisFilters(this.inner.getSpec(), this.axisFilters);
   }
 
   /**
@@ -138,20 +131,22 @@ export class ColumnFilteredRecipe implements ColumnRecipe<ColumnFilteredId> {
    */
   getQuery(): SpecQuery {
     if (this.queryCache === undefined) {
-      // The inner leaf is rebranded to this.id, so wrappers in the chain don't
-      // reintroduce the inner's id at the leaf — keeps the resolver/leaf-id
-      // contract uniform. Without filters the inner query passes through.
-      this.queryCache = {
-        value: filteredColumnQuery(
-          this.inner.getQuery(),
-          this.inner.id,
-          this.id,
-          () => this.inner.getSpec(),
-          this.axisFilters,
-        ),
-      };
+      this.queryCache = { value: this.buildQuery() };
     }
     return this.queryCache.value;
+  }
+
+  protected buildQuery(): SpecQuery {
+    // The inner leaf is rebranded to this.id, so wrappers in the chain don't
+    // reintroduce the inner's id at the leaf — keeps the resolver/leaf-id
+    // contract uniform. Without filters the inner query passes through.
+    return filteredColumnQuery(
+      this.inner.getQuery(),
+      this.inner.id,
+      this.id,
+      () => this.inner.getSpec(),
+      this.axisFilters,
+    );
   }
 
   /**
@@ -160,5 +155,81 @@ export class ColumnFilteredRecipe implements ColumnRecipe<ColumnFilteredId> {
    */
   withSpecs(overrides: SpecOverrides): ColumnRecipe {
     return ColumnOverriddenRecipe.wrap(this, overrides);
+  }
+}
+
+/**
+ * One column of a split by axes: a filtered recipe whose domain holds the fixed
+ * values and whose trace holds their labels.
+ *
+ * The id holds the source and the values only. It stays the same when a label
+ * changes or values are added, so state saved with it keeps pointing at the column.
+ */
+export class ColumnSplitRecipe extends ColumnFilteredRecipe {
+  /**
+   * @param labels Label of each entry of `axisFilters`; the raw value stands in for
+   *   a missing one, as in a recipe built from an id.
+   */
+  static override wrap(
+    col: ColumnRecipe,
+    axisFilters: AxisFilterByIdx[],
+    labels: readonly (string | undefined)[] = [],
+  ): ColumnSplitRecipe {
+    return new ColumnSplitRecipe(col, axisFilters, labels);
+  }
+
+  readonly #labels: readonly (string | undefined)[];
+
+  constructor(
+    inner: ColumnRecipe,
+    axisFilters: AxisFilterByIdx[],
+    labels: readonly (string | undefined)[],
+  ) {
+    super(
+      inner,
+      axisFilters,
+      stringifyColumnFilteredId({ source: inner.id, axisFilters, valuesInDomain: true }),
+    );
+    this.#labels = labels;
+  }
+
+  override buildSpec(): PColumnSpec {
+    const innerSpec = this.inner.getSpec();
+    const splitTrace = this.axisFilters.map(([index, value], position) =>
+      splitTraceEntry(
+        getAxisId(innerSpec.axesSpec[index]),
+        this.#labels[position] ?? String(value),
+      ),
+    );
+    const spec = splitColumnSpec(innerSpec, this.axisFilters);
+    return {
+      ...spec,
+      annotations: {
+        ...spec.annotations,
+        [Annotation.Trace]: JSON.stringify([...readStoredTrace(innerSpec), ...splitTrace]),
+      },
+    };
+  }
+
+  override buildQuery(): SpecQuery {
+    const domain = splitColumnDomain(this.inner.getSpec(), this.axisFilters);
+    return overriddenColumnQuery(super.buildQuery(), this.id, this.id, { domain });
+  }
+}
+
+function assertFiltersFitSpec({ axesSpec }: PColumnSpec, axisFilters: AxisFilterByIdx[]): void {
+  if (axisFilters.length === 0) {
+    throw new Error("ColumnFilteredRecipe.wrap: at least one axis filter must be provided");
+  }
+  const missing = axisFilters.find(([index]) => axesSpec[index] === undefined);
+  if (missing !== undefined) {
+    throw new Error(
+      `ColumnFilteredRecipe.wrap: axis index ${missing[0]} out of range (inner has ${axesSpec.length} axes)`,
+    );
+  }
+  if (new Set(axisFilters.map(([index]) => index)).size >= axesSpec.length) {
+    throw new Error(
+      `ColumnFilteredRecipe.wrap: filters fix all ${axesSpec.length} axes — at least one axis must remain`,
+    );
   }
 }

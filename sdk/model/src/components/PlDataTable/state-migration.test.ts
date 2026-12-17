@@ -1,15 +1,29 @@
-import { describe, expect, test } from "vitest";
-import {
-  canonicalizeJson,
-  createGlobalPObjectId,
-  type ColumnUniversalId,
-  type PTableColumnId,
+import type {
+  AxisFilterByIdx,
+  AxisId,
+  ColumnUniversalId,
+  PTableColumnId,
+  SpecOverrides,
 } from "@milaboratories/pl-model-common";
 import {
-  type PlDataTableStateV2,
-  type PlDataTableStateV2V8,
+  Annotation,
+  canonicalizeJson,
+  createColumnDiscoveredId,
+  createColumnFilteredId,
+  createColumnOverriddenId,
+  createGlobalPObjectId,
+} from "@milaboratories/pl-model-common";
+import { describe, expect, test } from "vitest";
+import type {
+  PlDataTableStateV2,
+  PlDataTableStateV2V8,
+  PlDataTableStateV2V9,
+} from "./state-migration";
+import {
+  createDefaultPTableParams,
   upgradeLegacyColumnId,
   upgradePlDataTableStateV2,
+  upgradeSplitColumnId,
 } from "./state-migration";
 import type { PlDataTableFiltersWithMeta, PlTableColumnIdJson } from "./typesV8";
 
@@ -139,7 +153,7 @@ describe("v8 -> v9", () => {
       }),
     );
     const upgraded = upgradePlDataTableStateV2(state);
-    expect(upgraded.version).toBe(9);
+    expect(upgraded.version).toBe(10);
     expect(sortingOf(state)).toEqual([
       {
         column: col(currentDirect as ColumnUniversalId),
@@ -203,8 +217,172 @@ describe("v8 -> v9", () => {
     ]);
     expect(shownEntryOf(state)).toEqual({ ...state.stateCache[0], sorting, hiddenColIds });
   });
+});
 
-  test("a fresh state is already v9", () => {
-    expect(upgradePlDataTableStateV2(undefined).version).toBe(9);
+describe("v9 -> v10", () => {
+  const sampleAxis: AxisId = { name: "pl7.app/sampleId", type: "String", domain: { run: "r1" } };
+  const splitEntry = (label: string) => ({
+    type: `split:${canonicalizeJson<AxisId>(sampleAxis)}`,
+    label,
+    importance: 1_000_000,
+  });
+
+  /** A split column's id as `splitByAxes` built it before v10. */
+  const oldSplit = (sample: string, extra: SpecOverrides = {}): ColumnUniversalId =>
+    createColumnOverriddenId({
+      source: createColumnFilteredId({ source: property, axisFilters: [[0, sample]] }),
+      specOverrides: {
+        domain: { [sampleAxis.name]: sample, ...extra.domain },
+        annotations: {
+          [Annotation.Trace]: JSON.stringify([
+            { type: "import", label: "Import" },
+            splitEntry(`Label of ${sample}`),
+          ]),
+          ...extra.annotations,
+        },
+      },
+    });
+  const newSplit = (sample: string): ColumnUniversalId =>
+    createColumnFilteredId({
+      source: property,
+      axisFilters: [[0, sample]],
+      valuesInDomain: true,
+    });
+
+  test("an old split id keeps its source and fixed value only", () => {
+    expect(upgradeSplitColumnId(oldSplit("s1"))).toBe(newSplit("s1"));
+  });
+
+  test("a split over a numeric value is recognized", () => {
+    const filter = { source: property, axisFilters: [[0, 7]] satisfies AxisFilterByIdx[] };
+    const old = createColumnOverriddenId({
+      source: createColumnFilteredId(filter),
+      specOverrides: {
+        domain: { [sampleAxis.name]: "7" },
+        annotations: { [Annotation.Trace]: JSON.stringify([splitEntry("Seven")]) },
+      },
+    });
+    expect(upgradeSplitColumnId(old)).toBe(
+      createColumnFilteredId({ ...filter, valuesInDomain: true }),
+    );
+  });
+
+  test("a split whose upstream trace has an entry without a label is rewritten", () => {
+    const upstream = { type: "import" };
+    const old = createColumnOverriddenId({
+      source: createColumnFilteredId({ source: property, axisFilters: [[0, "s1"]] }),
+      specOverrides: {
+        domain: { [sampleAxis.name]: "s1" },
+        annotations: { [Annotation.Trace]: JSON.stringify([upstream, splitEntry("One")]) },
+      },
+    });
+    expect(upgradeSplitColumnId(old)).toBe(newSplit("s1"));
+  });
+
+  test.each<SpecOverrides>([
+    { domain: { unit: "reads" }, annotations: { [Annotation.Label]: "Reads" } },
+    { domain: { unit: "reads" } },
+    { annotations: { [Annotation.Label]: "Reads" } },
+  ])("overrides a block put on a split column stay: %j", (extra) => {
+    expect(upgradeSplitColumnId(oldSplit("s1", extra))).toBe(
+      createColumnOverriddenId({ source: newSplit("s1"), specOverrides: extra }),
+    );
+  });
+
+  test("a split under another layer is rewritten", () => {
+    const path = [{ type: "linker" as const, column: linker }];
+    expect(upgradeSplitColumnId(createColumnDiscoveredId({ column: oldSplit("s1"), path }))).toBe(
+      createColumnDiscoveredId({ column: newSplit("s1"), path }),
+    );
+    const specOverrides = { annotations: { [Annotation.Label]: "Reads" } };
+    const relabeled = (column: ColumnUniversalId) =>
+      createColumnOverriddenId({
+        source: createColumnDiscoveredId({ column, path }),
+        specOverrides,
+      });
+    expect(upgradeSplitColumnId(relabeled(oldSplit("s1")))).toBe(relabeled(newSplit("s1")));
+  });
+
+  test.each<[string, ColumnUniversalId]>([
+    ["a leaf", property],
+    ["a split in the current form", newSplit("s1")],
+    ["a plain filter", createColumnFilteredId({ source: property, axisFilters: [[0, "s1"]] })],
+    [
+      "an override of a plain filter",
+      createColumnOverriddenId({
+        source: createColumnFilteredId({ source: property, axisFilters: [[0, "s1"]] }),
+        specOverrides: {
+          domain: { [sampleAxis.name]: "s1" },
+          annotations: {
+            [Annotation.Trace]: JSON.stringify([{ type: "import", label: "Import" }]),
+          },
+        },
+      }),
+    ],
+  ])("%s stays as it is", (_name, id) => {
+    expect(upgradeSplitColumnId(id)).toBe(id);
+  });
+
+  test("every column id of the state is rewritten", () => {
+    const sorting = (id: ColumnUniversalId) => [
+      { column: col(id), ascending: true, naAndAbsentAreLeastValues: false },
+    ];
+    const entry = (splitId: (sample: string) => ColumnUniversalId) => {
+      const filtersState: PlDataTableFiltersWithMeta = {
+        id: 1,
+        type: "and",
+        filters: [
+          { id: 2, type: "isNA", column: col(splitId("s1")) },
+          {
+            id: 3,
+            type: "not",
+            filter: {
+              id: 4,
+              type: "equalToColumn",
+              column: col(property),
+              rhs: col(splitId("s2")),
+            },
+          },
+        ],
+      };
+      return {
+        sourceId: '"static"',
+        gridState: {
+          columnOrder: { orderedColIds: [ROW_NUMBER, colIdJson(splitId("s1"))] },
+          sort: { sortModel: [{ colId: colIdJson(splitId("s1")), sort: "asc" as const }] },
+          columnVisibility: { hiddenColIds: [colIdJson(splitId("s2"))] },
+        },
+        sorting: sorting(splitId("s1")),
+        hiddenColIds: [col(splitId("s2")), col(property)],
+        sheetsState: [],
+        filtersState,
+        defaultFiltersState: filtersState,
+      };
+    };
+    const pTableParams = { ...createDefaultPTableParams(), sourceId: '"static"' };
+
+    expect(
+      upgradePlDataTableStateV2({ version: 9, stateCache: [entry(oldSplit)], pTableParams }),
+    ).toEqual({ version: 10, stateCache: [entry(newSplit)], pTableParams });
+  });
+
+  test("settings kept only in the table parameters are rewritten and adopted", () => {
+    const state: PlDataTableStateV2V9 = {
+      ...v8(params({ hiddenColIds: [col(oldSplit("s1"))] })),
+      version: 9,
+    };
+    expect(shownEntryOf(state).hiddenColIds).toEqual([col(newSplit("s1"))]);
+  });
+
+  test("a filter group the user emptied stays", () => {
+    const state: PlDataTableStateV2V9 = {
+      ...v8(params({}), [], { id: 1, type: "and", filters: [] }),
+      version: 9,
+    };
+    expect(shownEntryOf(state).filtersState).toEqual({ id: 1, type: "and", filters: [] });
+  });
+
+  test("a fresh state is already v10", () => {
+    expect(upgradePlDataTableStateV2(undefined).version).toBe(10);
   });
 });
