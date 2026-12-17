@@ -299,14 +299,18 @@ function adoptLegacyTableParams(
             : isShown
               ? legacy.hiddenColIds
               : null,
+        columnChanges: null,
       };
     }),
     pTableParams: { ...createDefaultPTableParams(), sourceId: legacy.sourceId },
   };
 }
 
-/** A cache entry as stored, possibly by an SDK version without the sorting fields. */
-type StoredCacheEntry = Omit<PlDataTableStateV2CacheEntry, "sorting" | "hiddenColIds"> &
+/** A cache entry as stored before v10, possibly by an SDK version without the sorting fields. */
+type StoredCacheEntry = Omit<
+  PlDataTableStateV2CacheEntry,
+  "sorting" | "hiddenColIds" | "columnChanges"
+> &
   Partial<Pick<PlDataTableStateV2CacheEntry, "sorting" | "hiddenColIds">>;
 
 /** Migrate v5 to v6: unwrap `{source, labeled}` colIds in gridState. */

@@ -3,7 +3,6 @@ import type {
   AxisSpec,
   ColumnUniversalId,
   PColumnSpec,
-  PTableColumnId,
   PTableSorting,
 } from "@milaboratories/pl-model-common";
 import {
@@ -23,6 +22,7 @@ import { DataColumn } from "../../../columns/data_column";
 import { RenderCtxBase } from "../../../render";
 import { upgradeSplitColumnId } from "../state-migration";
 import type {
+  PlDataTableColumnChanges,
   PlDataTableFiltersWithMeta,
   PlDataTableStateV2CacheEntry,
   PlDataTableStateV2Normalized,
@@ -46,7 +46,7 @@ afterEach(async () => {
 
 class TestRenderCtx extends RenderCtxBase {}
 
-type Saved = Pick<PlDataTableStateV2CacheEntry, "sorting" | "filtersState" | "hiddenColIds">;
+type Saved = Pick<PlDataTableStateV2CacheEntry, "sorting" | "filtersState" | "columnChanges">;
 
 const sortingBy = (id: ColumnUniversalId): PTableSorting[] => [
   { column: { type: "column", id }, ascending: true, naAndAbsentAreLeastValues: true },
@@ -56,7 +56,11 @@ const filterBy = (id: ColumnUniversalId): PlDataTableFiltersWithMeta => ({
   type: "and",
   filters: [{ id: 2, type: "greaterThan", column: { type: "column", id }, x: 10 }],
 });
-const hiding = (id: ColumnUniversalId): PTableColumnId[] => [{ type: "column", id }];
+const hiding = (id: ColumnUniversalId): PlDataTableColumnChanges => ({
+  shown: [],
+  hidden: [{ type: "column", id }],
+  moved: [],
+});
 
 function stateWith(saved: Partial<Saved>): PlDataTableStateV2Normalized {
   return {
@@ -67,6 +71,7 @@ function stateWith(saved: Partial<Saved>): PlDataTableStateV2Normalized {
         gridState: {},
         sorting: null,
         hiddenColIds: null,
+        columnChanges: null,
         sheetsState: [],
         filtersState: null,
         defaultFiltersState: null,
@@ -144,7 +149,7 @@ function followsTheColumn(
 const SETTINGS: [string, (id: ColumnUniversalId) => Partial<Saved>][] = [
   ["sorting", (id) => ({ sorting: sortingBy(id) })],
   ["filter", (id) => ({ filtersState: filterBy(id) })],
-  ["hidden column", (id) => ({ hiddenColIds: hiding(id) })],
+  ["hidden column (columnChanges)", (id) => ({ columnChanges: hiding(id) })],
 ];
 
 describe("a split column", () => {

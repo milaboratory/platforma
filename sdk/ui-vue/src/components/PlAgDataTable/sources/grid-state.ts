@@ -9,69 +9,78 @@ import {
   type PTableSorting,
 } from "@platforma-sdk/model";
 import { isNil } from "es-toolkit";
+import type { DefaultColumnLayout, StoredColumnFields } from "./column-changes";
+import { diffColumnLayout, readColumnChanges, readColumnLayout } from "./column-changes";
 
 /** The fields of a cache entry that the grid's state report determines. */
-export type PlDataTableGridFields = Pick<
-  PlDataTableStateV2CacheEntry,
-  "gridState" | "sorting" | "hiddenColIds"
->;
+export type PlDataTableGridFields = StoredColumnFields &
+  Pick<PlDataTableStateV2CacheEntry, "sorting">;
+
+/** The fields of a source whose table the user did not sort or arrange. */
+export const UNTOUCHED_GRID_FIELDS: PlDataTableGridFields = {
+  gridState: {},
+  sorting: null,
+  hiddenColIds: null,
+  columnChanges: null,
+};
 
 /**
  * Read what a grid state report means for the entry of the source the grid
- * shows. The report itself is kept as it came, to restore the grid from; the
- * sorting and hidden columns the table is built with are taken out of it.
+ * shows: its sorting, and how its columns differ from the default layout.
  *
- * AG Grid leaves out what carries no information — no `sort` while nothing is
- * sorted, no `columnVisibility` while every column is shown — so a missing part
- * means "cleared" once the user has set it before, and "untouched" otherwise.
- * Untouched sorting keeps the block's default; untouched visibility hides the
- * optional columns, which the grid does hide, so an untouched report names them.
+ * AG Grid leaves out what carries no information. No `sort` means "cleared" once
+ * the user has sorted before, and "untouched" otherwise, which keeps the block's
+ * default. No `columnVisibility` means that every column is shown. No
+ * `columnOrder` means that the grid does not have its columns yet, so the report
+ * says nothing about them.
  */
 export function readGridReport(
   reported: PlDataTableGridStateCore,
-  previous: undefined | Pick<PlDataTableStateV2CacheEntry, "sorting" | "hiddenColIds">,
-  defaultHiddenColIds: () => PlTableColumnIdJson[],
+  { previous, defaults }: { previous: PlDataTableGridFields; defaults: DefaultColumnLayout },
 ): PlDataTableGridFields {
+  const previousChanges = readColumnChanges(defaults, previous);
   return {
-    gridState: reported,
+    gridState: {},
     sorting: readSorting(),
-    hiddenColIds: readHiddenColIds(),
+    hiddenColIds: null,
+    columnChanges: isNil(reported.columnOrder)
+      ? previousChanges
+      : diffColumnLayout({
+          defaults,
+          layout: {
+            order: reported.columnOrder.orderedColIds,
+            hidden: reported.columnVisibility?.hiddenColIds ?? [],
+          },
+          previous: previousChanges,
+        }),
   };
 
   function readSorting(): null | PTableSorting[] {
     if (!isNil(reported.sort)) return convertAgSortingToPTableSorting(reported.sort);
-    return isNil(previous?.sorting) ? null : [];
-  }
-
-  function readHiddenColIds(): null | PTableColumnId[] {
-    if (!isNil(reported.columnVisibility)) {
-      return reported.columnVisibility.hiddenColIds.map((id) => parseJson<PTableColumnId>(id));
-    }
-    if (!isNil(previous?.hiddenColIds)) return [];
-    const defaults = defaultHiddenColIds();
-    return defaults.length > 0 ? defaults.map((id) => parseJson<PTableColumnId>(id)) : null;
+    return isNil(previous.sorting) ? null : [];
   }
 }
 
 /**
- * The state to restore the grid from: the stored report, with the user's
- * choices that a report leaves out spelled out. AG Grid omits a cleared sorting
- * and an all-shown column set from its reports; without them, a grid still
- * showing an older choice, such as one open in another view, would keep it and
- * report it back.
+ * The state to restore the grid from. It spells out a cleared sorting and an
+ * all-shown column set, which AG Grid omits from its reports: without them, a
+ * grid still showing an older choice, such as one open in another view, would
+ * keep it and report it back. Without `defaults` the grid has no columns to
+ * arrange, and only the sorting is restored.
  */
-export function createGridRestoreState(fields: PlDataTableGridFields): PlDataTableGridStateCore {
-  const { gridState, sorting, hiddenColIds } = fields;
+export function createGridRestoreState(
+  fields: PlDataTableGridFields,
+  defaults: null | DefaultColumnLayout,
+): PlDataTableGridStateCore {
+  const { gridState, sorting } = fields;
+  const sortModel = gridState.sort?.sortModel ?? sorting?.map(convertPTableSortingToAgSortItem);
+  const layout = defaults === null ? null : readColumnLayout(defaults, fields);
   return {
-    ...gridState,
-    ...(isNil(gridState.sort) &&
-      !isNil(sorting) && { sort: { sortModel: sorting.map(convertPTableSortingToAgSortItem) } }),
-    ...(isNil(gridState.columnVisibility) &&
-      !isNil(hiddenColIds) && {
-        columnVisibility: {
-          hiddenColIds: hiddenColIds.map((id) => canonicalizeJson<PTableColumnId>(id)),
-        },
-      }),
+    ...(sortModel !== undefined && { sort: { sortModel } }),
+    ...(layout !== null && {
+      columnOrder: { orderedColIds: layout.order },
+      columnVisibility: { hiddenColIds: layout.hidden },
+    }),
   };
 }
 

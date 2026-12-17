@@ -44,9 +44,13 @@ export type PlDataTableUserParams = {
   searchString: null | string;
   /** `null` while untouched, so the block's default sorting applies; `[]` once cleared. */
   sorting: null | PTableSorting[];
-  /** Columns the user hid; `null` while untouched, so optional columns stay hidden. */
-  hiddenColIds: null | PTableColumnId[];
-};
+} & PlDataTableUserVisibility;
+
+/** What the stored state says about hidden columns, see {@link resolveHiddenColIds}. */
+export type PlDataTableUserVisibility = Pick<
+  PlDataTableStateV2CacheEntry,
+  "hiddenColIds" | "columnChanges"
+>;
 
 /** A column the fast search looks into. */
 export type PlDataTableSearchColumn = {
@@ -76,6 +80,7 @@ export function readPlDataTableUserParams(
       searchString: null,
       sorting: null,
       hiddenColIds: null,
+      columnChanges: null,
     };
   }
 
@@ -91,7 +96,40 @@ export function readPlDataTableUserParams(
     searchString: entry.searchString?.trim() || null,
     sorting: entry.sorting,
     hiddenColIds: entry.hiddenColIds,
+    columnChanges: entry.columnChanges ?? null,
   };
+}
+
+/** The columns hidden by the user's choice, or by default while the user made none about them. */
+export function resolveHiddenColIds(
+  optionalColIds: PTableColumnId[],
+  { hiddenColIds, columnChanges }: PlDataTableUserVisibility,
+): PTableColumnId[] {
+  // An entry that a block without type checks wrote may lack the field.
+  if (!isNil(hiddenColIds)) {
+    return hiddenColIds;
+  }
+  if (isNil(columnChanges)) {
+    return optionalColIds;
+  }
+  const shown = new Set(columnChanges.shown.map((id) => canonicalizeJson<PTableColumnId>(id)));
+  return [
+    ...optionalColIds.filter((id) => !shown.has(canonicalizeJson<PTableColumnId>(id))),
+    ...columnChanges.hidden,
+  ];
+}
+
+/** {@link resolveHiddenColIds} for a table whose axes cannot be hidden. */
+export function resolveHiddenColumns(
+  optionalColumns: ColumnUniversalId[],
+  userVisibility: PlDataTableUserVisibility,
+): ColumnUniversalId[] {
+  return resolveHiddenColIds(
+    optionalColumns.map((id) => ({ type: "column", id })),
+    userVisibility,
+  )
+    .map((colId) => (colId.type === "column" ? colId.id : undefined))
+    .filter((id) => id !== undefined);
 }
 
 /**
@@ -137,22 +175,21 @@ export function joinSorting(fixed: PTableSorting[], rest: PTableSorting[]): PTab
  * those the table shows through their label column, whose raw values are never
  * on screen. The label column of an axis a sheet fixes to a single value is not
  * shown either, for the same reason as the axis. Hidden are columns the block's
- * rules hide, linker columns, and the columns in the user's hidden list, or,
- * while the user has not touched it, the optional ones.
+ * rules hide, linker columns, and those {@link resolveHiddenColIds} names.
  */
 export function collectSearchColumns(params: {
   columns: PlDataTableSearchCandidate[];
   isAxisHidden: (axis: AxisSpec) => boolean;
   /** Axes a sheet fixes to one value */
   sheetAxes: AxisId[];
-  hiddenColIds: null | PTableColumnId[];
+  userVisibility: PlDataTableUserVisibility;
 }): PlDataTableSearchColumn[] {
-  const { columns, isAxisHidden, sheetAxes, hiddenColIds } = params;
+  const { columns, isAxisHidden, sheetAxes, userVisibility } = params;
   const sheetAxisKeys = new Set(sheetAxes.map(axisKey));
   const labeledAxes = columns
-    .filter((c) => isLabelColumn(c.spec))
-    .flatMap((c) => c.spec.axesSpec.map(getAxisId));
-  const shownAxes = uniqueAxes(columns.flatMap((c) => c.spec.axesSpec)).filter((axis) => {
+    .filter((column) => isLabelColumn(column.spec))
+    .flatMap((column) => column.spec.axesSpec.map(getAxisId));
+  const shownAxes = uniqueAxes(columns.flatMap((column) => column.spec.axesSpec)).filter((axis) => {
     const id = getAxisId(axis);
     return (
       !sheetAxisKeys.has(axisKey(id)) &&
@@ -161,22 +198,22 @@ export function collectSearchColumns(params: {
     );
   });
   const shownColumns = columns.filter(
-    (c) =>
-      c.visibility !== "hidden" &&
-      !isLinkerColumn(c.spec) &&
+    (column) =>
+      column.visibility !== "hidden" &&
+      !isLinkerColumn(column.spec) &&
       !(
-        isLabelColumn(c.spec) &&
-        c.spec.axesSpec.some((axis) => sheetAxisKeys.has(axisKey(getAxisId(axis))))
+        isLabelColumn(column.spec) &&
+        column.spec.axesSpec.some((axis) => sheetAxisKeys.has(axisKey(getAxisId(axis))))
       ),
   );
 
+  const optionalColIds = shownColumns
+    .filter((column) => column.visibility === "optional")
+    .map((column): PTableColumnId => ({ type: "column", id: column.id }));
   const hidden = new Set(
-    (
-      hiddenColIds ??
-      shownColumns
-        .filter((c) => c.visibility === "optional")
-        .map((c): PTableColumnId => ({ type: "column", id: c.id }))
-    ).map((id) => canonicalizeJson<PTableColumnId>(id)),
+    resolveHiddenColIds(optionalColIds, userVisibility).map((id) =>
+      canonicalizeJson<PTableColumnId>(id),
+    ),
   );
 
   return [
@@ -184,11 +221,11 @@ export function collectSearchColumns(params: {
       id: { type: "axis", id: getAxisId(axis) },
       valueType: axis.type,
     })),
-    ...shownColumns.map((c): PlDataTableSearchColumn => ({
-      id: { type: "column", id: c.id },
-      valueType: c.spec.valueType,
+    ...shownColumns.map((column): PlDataTableSearchColumn => ({
+      id: { type: "column", id: column.id },
+      valueType: column.spec.valueType,
     })),
-  ].filter((c) => !hidden.has(canonicalizeJson<PTableColumnId>(c.id)));
+  ].filter((column) => !hidden.has(canonicalizeJson<PTableColumnId>(column.id)));
 }
 
 /**

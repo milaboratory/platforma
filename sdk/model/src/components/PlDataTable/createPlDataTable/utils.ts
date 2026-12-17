@@ -1,3 +1,4 @@
+import type { Nil } from "@milaboratories/helpers";
 import { getField } from "@milaboratories/helpers";
 import type {
   AnnotationDataStatus,
@@ -6,21 +7,39 @@ import type {
   MatchQualifications,
   PColumnSpec,
   PObjectId,
+  PTableSorting,
 } from "@milaboratories/pl-model-common";
 import { Annotation, readAnnotation } from "@milaboratories/pl-model-common";
 import { isNil, uniqBy } from "es-toolkit";
 import type { ColumnRecipe } from "../../../columns";
 import { ColumnsCollection, getColumnDataState } from "../../../columns";
+import { collectFilterSpecColumns } from "../../../filters/traverse";
 import type { DeriveLabelsOptions } from "../../../labels/derive_distinct_labels";
 import { deriveDistinctLabels } from "../../../labels/derive_distinct_labels";
 import type { TooltipEntry } from "../../../labels/derive_distinct_tooltips";
 import { deriveDistinctTooltips } from "../../../labels/derive_distinct_tooltips";
 import type { GlobalCfgRenderCtx } from "../../../render/internal";
+import type { PlDataTableFilters } from "../typesV8";
 import type {
   ColumnOrderRule,
   ColumnVisibilityRule,
   ColumnsDisplayOptions,
 } from "./createPlDataTableV3";
+
+/** The ids of the columns that the sorting or the filters use; the table keeps them visible. */
+export function collectPreservedColumnIds(
+  sorting: Nil | PTableSorting[],
+  filters: Nil | PlDataTableFilters,
+): Set<ColumnUniversalId> {
+  return new Set(
+    [
+      ...(sorting ?? []).map(({ column }) => column),
+      ...(isNil(filters) ? [] : collectFilterSpecColumns(filters)),
+    ]
+      .map((column) => (column.type === "column" ? column.id : undefined))
+      .filter((id) => id !== undefined),
+  );
+}
 
 /** Adapt a {@link ColumnRecipe} to the plain {@link RuleColumn} shape. */
 export function toRuleColumn(col: ColumnRecipe): RuleColumn {
