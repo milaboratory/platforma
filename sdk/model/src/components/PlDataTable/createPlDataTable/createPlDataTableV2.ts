@@ -124,10 +124,18 @@ export function createPlDataTableV2<A, U>(
     "default filter",
   );
 
-  // -- Sorting: rewrite via resolver, throw if any reference is unresolved --
   const userSorting = params.sorting;
-  const rawSorting = (isNil(userSorting) ? options?.sorting : userSorting) ?? [];
-  const sorting = remapSortingThrowing(rawSorting, resolver);
+  const sorting = isNil(userSorting)
+    ? remapSortingThrowing(options?.sorting ?? [], resolver)
+    : userSorting
+        .map((entry) => {
+          const column = resolver(entry.column, "saved-sorting");
+          if (isNil(column)) {
+            return undefined;
+          }
+          return { ...entry, column };
+        })
+        .filter((entry) => entry !== undefined);
 
   const coreJoinType = options?.coreJoinType ?? "full";
   const fullDef = createPTableDefV2({
@@ -205,23 +213,25 @@ function remapFiltersThrowing(
   type Node = FilterSpecNode<PlDataTableFilterSpecLeaf>;
   return traverseFilterSpec(filters, {
     leaf: (leaf): Node => {
-      if (leaf.type === undefined) return leaf;
+      if (leaf.type === undefined) {
+        return leaf;
+      }
       const result = { ...leaf };
       if ("column" in result) {
-        const c = resolver(result.column);
-        if (isNil(c))
+        const column = resolver(result.column, "deprecated-v2");
+        if (isNil(column))
           throw new Error(
             `Invalid ${label} column ${JSON.stringify(result.column)}: column reference does not match the table columns`,
           );
-        result.column = c;
+        result.column = column;
       }
       if ("rhs" in result) {
-        const c = resolver(result.rhs);
-        if (isNil(c))
+        const rhs = resolver(result.rhs, "deprecated-v2");
+        if (isNil(rhs))
           throw new Error(
             `Invalid ${label} column ${JSON.stringify(result.rhs)}: column reference does not match the table columns`,
           );
-        result.rhs = c;
+        result.rhs = rhs;
       }
       return result;
     },
@@ -233,13 +243,13 @@ function remapFiltersThrowing(
 
 /** Rewrite sorting column refs through the resolver; throw on any unresolved ref. */
 function remapSortingThrowing(sorting: PTableSorting[], resolver: ColumnResolver): PTableSorting[] {
-  return sorting.map((s) => {
-    const c = resolver(s.column);
-    if (isNil(c))
+  return sorting.map((entry) => {
+    const column = resolver(entry.column, "deprecated-v2");
+    if (isNil(column))
       throw new Error(
-        `Invalid sorting column ${JSON.stringify(s.column)}: column reference does not match the table columns`,
+        `Invalid sorting column ${JSON.stringify(entry.column)}: column reference does not match the table columns`,
       );
-    return { ...s, column: c };
+    return { ...entry, column };
   });
 }
 

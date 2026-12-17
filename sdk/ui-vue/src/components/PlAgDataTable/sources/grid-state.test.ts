@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type {
   ColumnUniversalId,
   PTableColumnId,
+  PTableSorting,
   PlDataTableGridStateCore,
   PlTableColumnIdJson,
 } from "@platforma-sdk/model";
@@ -31,6 +32,11 @@ const order = (...ids: PlTableColumnIdJson[]): PlDataTableGridStateCore => ({
 });
 const hidden = (...ids: PlTableColumnIdJson[]): PlDataTableGridStateCore => ({
   columnVisibility: { hiddenColIds: ids },
+});
+const ascendingBy = (column: PTableColumnId): PTableSorting => ({
+  column,
+  ascending: true,
+  naAndAbsentAreLeastValues: true,
 });
 const sorted = (id: PlTableColumnIdJson): PlDataTableGridStateCore => ({
   sort: { sortModel: [{ colId: id, sort: "asc" }] },
@@ -120,8 +126,29 @@ describe("readGridReport", () => {
   });
 
   it("reads a missing sort as untouched until the user has sorted, and as cleared after", () => {
-    expect(readReport({}, UNTOUCHED_GRID_FIELDS).sorting).toBeNull();
-    expect(readReport({}, { ...UNTOUCHED_GRID_FIELDS, sorting: [] }).sorting).toEqual([]);
+    const sortingA = [ascendingBy(columnA)];
+    expect(readReport(order(colA, colB), UNTOUCHED_GRID_FIELDS).sorting).toBeNull();
+    expect(
+      readReport(order(colA, colB), { ...UNTOUCHED_GRID_FIELDS, sorting: [] }).sorting,
+    ).toEqual([]);
+    expect(
+      readReport(order(colA, colB), { ...UNTOUCHED_GRID_FIELDS, sorting: sortingA }).sorting,
+    ).toEqual([]);
+  });
+
+  it("keeps a sorting on columns the grid lacks, so it applies again when they come back", () => {
+    const sortingGone = [ascendingBy({ type: "column", id: "gone" as ColumnUniversalId })];
+    const previous = { ...UNTOUCHED_GRID_FIELDS, sorting: sortingGone };
+    expect(readReport(order(colA, colB), previous).sorting).toEqual(sortingGone);
+    expect(readReport({}, previous).sorting).toEqual(sortingGone);
+  });
+
+  it("keeps a sorting on a column the grid lacks at its priority next to the reported sort", () => {
+    const gone = ascendingBy({ type: "column", id: "gone" as ColumnUniversalId });
+    const previous = { ...UNTOUCHED_GRID_FIELDS, sorting: [gone, ascendingBy(columnA)] };
+    const reported = { ...order(colA, colB), ...sorted(colB) };
+    expect(readReport(reported, previous).sorting).toEqual([gone, ascendingBy(columnB)]);
+    expect(readReport(order(colA, colB), previous).sorting).toEqual([gone]);
   });
 
   it("reads a missing visibility as every column shown", () => {

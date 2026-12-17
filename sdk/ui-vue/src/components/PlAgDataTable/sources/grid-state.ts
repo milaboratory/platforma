@@ -28,9 +28,11 @@ export const UNTOUCHED_GRID_FIELDS: PlDataTableGridFields = {
  * Read what a grid state report means for the entry of the source the grid
  * shows: its sorting, and how its columns differ from the default layout.
  *
- * AG Grid leaves out what carries no information. No `sort` means "cleared" once
- * the user has sorted before, and "untouched" otherwise, which keeps the block's
- * default. No `columnVisibility` means that every column is shown. No
+ * AG Grid leaves out what carries no information. The grid reports the sorting of
+ * its own columns, and no `sort` means "cleared". A stored sorting entry of a column
+ * the grid lacks stays at its priority, so it applies again when the column comes
+ * back, and an untouched sorting keeps the block's default. No `columnVisibility`
+ * means that every column is shown. No
  * `columnOrder` means that the grid does not have its columns yet, so the report
  * says nothing about them.
  */
@@ -56,8 +58,20 @@ export function readGridReport(
   };
 
   function readSorting(): null | PTableSorting[] {
-    if (!isNil(reported.sort)) return convertAgSortingToPTableSorting(reported.sort);
-    return isNil(previous.sorting) ? null : [];
+    const reportedSorting = isNil(reported.sort)
+      ? null
+      : convertAgSortingToPTableSorting(reported.sort);
+    if (isNil(previous.sorting) || isNil(reported.columnOrder)) {
+      return reportedSorting ?? previous.sorting;
+    }
+    const gridColIds = new Set(reported.columnOrder.orderedColIds);
+    return previous.sorting
+      .map((entry, priority) => ({ entry, priority }))
+      .filter(({ entry }) => !gridColIds.has(convertPTableSortingToAgSortItem(entry).colId))
+      .reduce(
+        (sorting, { entry, priority }) => sorting.toSpliced(priority, 0, entry),
+        reportedSorting ?? [],
+      );
   }
 }
 
