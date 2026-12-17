@@ -29,6 +29,7 @@
     "@milaboratories/tengo-tester": "catalog:",
     "@milaboratories/ts-helpers": "workspace:*",
     "commander": "catalog:",
+    "esbuild": "catalog:",
     "winston": "catalog:"
   },
   "devDependencies": {

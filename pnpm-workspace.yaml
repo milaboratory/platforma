@@ -183,6 +183,8 @@ catalog:
   "tsconfig-paths": ^4.2.0
   "tsup": ~8.3.5
   "vite": ^8.3.5
+  # pinned: its output is part of every block that has a spec function
+  "esbuild": 0.28.2
   "@vitejs/plugin-vue": ^6.0.10
   "@rollup/plugin-node-resolve": ^16.0.1
   "@rollup/plugin-typescript": ^12.1.4
