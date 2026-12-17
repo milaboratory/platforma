@@ -422,17 +422,23 @@ function filterFilters(
   if (isNil(filters)) return filters;
 
   const rewriteLeaf = (leaf: PlDataTableFilterSpecLeaf): Nil | PlDataTableFilterSpecLeaf => {
-    if (leaf.type === undefined) return leaf;
+    if (leaf.type === undefined) {
+      return leaf;
+    }
     const result = { ...leaf };
     if ("column" in result) {
-      const c = resolver(result.column);
-      if (isNil(c)) return undefined;
-      result.column = c;
+      const column = resolver(result.column, "saved-filter");
+      if (isNil(column)) {
+        return undefined;
+      }
+      result.column = column;
     }
     if ("rhs" in result) {
-      const c = resolver(result.rhs);
-      if (isNil(c)) return undefined;
-      result.rhs = c;
+      const rhs = resolver(result.rhs, "saved-filter");
+      if (isNil(rhs)) {
+        return undefined;
+      }
+      result.rhs = rhs;
     }
     return result;
   };
@@ -440,14 +446,19 @@ function filterFilters(
   const prune = (node: PlDataTableFilterNode): Nil | PlDataTableFilterNode => {
     if (node.type === "and" || node.type === "or") {
       const kept = node.filters
-        .map((f) => prune(f))
-        .filter((f): f is PlDataTableFilterNode => !isNil(f));
-      if (kept.length === 0) return undefined;
+        .map((filter) => prune(filter))
+        .filter((filter) => filter !== null && filter !== undefined);
+      if (kept.length === 0) {
+        return undefined;
+      }
       return { type: node.type, filters: kept };
     }
     if (node.type === "not") {
       const inner = prune(node.filter);
-      return isNil(inner) ? undefined : { type: "not", filter: inner };
+      if (isNil(inner)) {
+        return undefined;
+      }
+      return { type: "not", filter: inner };
     }
     return rewriteLeaf(node);
   };
@@ -467,10 +478,15 @@ function resolveSorting(
 
 /** Rewrite sorting entries through the resolver; drop those that fail to resolve. */
 function filterSorting(sorting: PTableSorting[], resolver: ColumnResolver): PTableSorting[] {
-  return sorting.flatMap((s) => {
-    const col = resolver(s.column);
-    return isNil(col) ? [] : [{ ...s, column: col }];
-  });
+  return sorting
+    .map((entry) => {
+      const column = resolver(entry.column, "saved-sorting");
+      if (isNil(column)) {
+        return undefined;
+      }
+      return { ...entry, column };
+    })
+    .filter((entry) => entry !== undefined);
 }
 
 /** Determine which columns should be hidden based on state or optional-column defaults.
@@ -522,16 +538,18 @@ function remapSortingColumnIds(
   sorting: Nil | PTableSorting[],
   resolver: ColumnResolver,
 ): Nil | PTableSorting[] {
-  return sorting?.flatMap((s) => {
-    const col = resolver(s.column);
-    if (isNil(col)) {
-      console.warn(
-        `Sorting column ${JSON.stringify(s.column)} does not match any discovered column — dropped.`,
-      );
-      return [];
-    }
-    return [{ ...s, column: col }];
-  });
+  return sorting
+    ?.map((entry) => {
+      const column = resolver(entry.column, "block");
+      if (isNil(column)) {
+        console.warn(
+          `Sorting column ${JSON.stringify(entry.column)} does not match any discovered column — dropped.`,
+        );
+        return undefined;
+      }
+      return { ...entry, column };
+    })
+    .filter((entry) => entry !== undefined);
 }
 
 type PlDataTableFilterNode = FilterSpecNode<PlDataTableFilterSpecLeaf>;
@@ -545,27 +563,29 @@ function remapFilterColumnIds(
   if (isNil(filters)) return filters;
 
   const mapLeaf = (leaf: PlDataTableFilterSpecLeaf): Nil | PlDataTableFilterSpecLeaf => {
-    if (leaf.type === undefined) return leaf;
+    if (leaf.type === undefined) {
+      return leaf;
+    }
     const result = { ...leaf };
     if ("column" in result) {
-      const c = resolver(result.column);
-      if (isNil(c)) {
+      const column = resolver(result.column, "block");
+      if (isNil(column)) {
         console.warn(
           `Filter column ${JSON.stringify(result.column)} does not match any discovered column — dropped.`,
         );
         return undefined;
       }
-      result.column = c;
+      result.column = column;
     }
     if ("rhs" in result) {
-      const c = resolver(result.rhs);
-      if (isNil(c)) {
+      const rhs = resolver(result.rhs, "block");
+      if (isNil(rhs)) {
         console.warn(
           `Filter rhs ${JSON.stringify(result.rhs)} does not match any discovered column — dropped.`,
         );
         return undefined;
       }
-      result.rhs = c;
+      result.rhs = rhs;
     }
     return result;
   };
@@ -573,14 +593,19 @@ function remapFilterColumnIds(
   const prune = (node: PlDataTableFilterNode): Nil | PlDataTableFilterNode => {
     if (node.type === "and" || node.type === "or") {
       const kept = node.filters
-        .map((f) => prune(f))
-        .filter((f): f is PlDataTableFilterNode => !isNil(f));
-      if (kept.length === 0) return undefined;
+        .map((filter) => prune(filter))
+        .filter((filter) => filter !== null && filter !== undefined);
+      if (kept.length === 0) {
+        return undefined;
+      }
       return { type: node.type, filters: kept };
     }
     if (node.type === "not") {
       const inner = prune(node.filter);
-      return isNil(inner) ? undefined : { type: "not", filter: inner };
+      if (isNil(inner)) {
+        return undefined;
+      }
+      return { type: "not", filter: inner };
     }
     return mapLeaf(node);
   };

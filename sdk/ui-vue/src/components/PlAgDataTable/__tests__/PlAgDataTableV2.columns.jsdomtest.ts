@@ -92,6 +92,19 @@ describe("PlAgDataTableV2 column state", () => {
     reopened.unmount();
   });
 
+  it("clears a saved sorting on a column that the table lacks, with one write", async () => {
+    const table = await mountTable(createPlDataTableStateV2(), ["a"]);
+    table.writeEntryAsAnotherAuthor({ sorting: [ascendingBy("gone")] });
+    const stored = table.state();
+    table.unmount();
+
+    const reopened = await mountTable(stored, ["a"]);
+    expect(reopened.sortedBy()).toEqual([]);
+    expect(reopened.entry().sorting).toEqual([]);
+    expect(reopened.writes).toHaveLength(1);
+    reopened.unmount();
+  });
+
   it("shows the row count of a source with another sorting than the one before", async () => {
     const table = await mountTable(createPlDataTableStateV2(), ["a", "b"]);
     table.api().applyColumnState({ state: [{ colId: colId("a"), sort: "desc" }] });
