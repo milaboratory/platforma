@@ -31,7 +31,12 @@ import type { BlockVars, Module, RunContext } from "./api";
 import type { FileSystem } from "./fs/api";
 import { discoverModules, type WorkspacePackage, type PackageJsonLike } from "./discovery";
 import { createRunContext } from "./ctx";
-import { STRUCTURE_MIN_SUPPORTED, assertVersionAboveFloor, readStructureMeta } from "./version";
+import {
+  STRUCTURE_MIN_SUPPORTED,
+  assertVersionAboveFloor,
+  readStructureMeta,
+  type DockerRelayer,
+} from "./version";
 
 export class StructureCliError extends Error {
   constructor(msg: string) {
@@ -147,6 +152,41 @@ export function parseBlockVars(facadeName: string): BlockVars {
   };
 }
 
+const BUILD_WORKFLOW = ".github/workflows/build.yaml";
+const ENV_SETS_CHUNKAH = /"PL_DOCKER_RELAYER"\s*:\s*"chunkah"/;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** True when a job's `with.env` input sets `PL_DOCKER_RELAYER` to `chunkah`.
+ *  Matched as text: the input may hold `${{ }}` expressions, which are not
+ *  JSON until GitHub evaluates them. */
+function jobSetsChunkah(job: unknown): boolean {
+  if (!isRecord(job) || !isRecord(job.with)) return false;
+  const env = job.with.env;
+  return typeof env === "string" && ENV_SETS_CHUNKAH.test(env);
+}
+
+/** The relayer a block set by hand in its build workflow, for a `.structure`
+ *  without `dockerRelayer`. Refresh then writes it to `.structure`, so the
+ *  regenerated workflow keeps it. To turn re-layering off, remove both the
+ *  `.structure` key and the workflow's `env` input. */
+function handSetDockerRelayer(fs: FileSystem): DockerRelayer | undefined {
+  if (!fs.exists(BUILD_WORKFLOW)) return undefined;
+  let workflow: unknown;
+  try {
+    workflow = parseYamlText(fs.read(BUILD_WORKFLOW));
+  } catch (e) {
+    throw new StructureCliError(
+      `${BUILD_WORKFLOW} is not valid YAML (${e instanceof Error ? e.message : String(e)}). ` +
+        `Fix or delete the file, then re-run.`,
+    );
+  }
+  if (!isRecord(workflow) || !isRecord(workflow.jobs)) return undefined;
+  return Object.values(workflow.jobs).some(jobSetsChunkah) ? "chunkah" : undefined;
+}
+
 export type DiscoverInput = {
   /** Block-rooted filesystem (NodeFileSystem for the CLI, MemoryFileSystem
    *  for the Layer-2 round-trip). */
@@ -218,5 +258,6 @@ export function discoverRunContext(input: DiscoverInput): RunContext {
     version: meta.version,
     dryRun: input.dryRun ?? false,
     ownNpmRegistry: meta.ownNpmRegistry !== false,
+    dockerRelayer: meta.dockerRelayer ?? handSetDockerRelayer(fs),
   });
 }
