@@ -27,6 +27,7 @@ import type {
   PlDataTableStateV2CacheEntry,
   PlDataTableStateV2Normalized,
 } from "../typesV8";
+import type { ColumnVisibilityRule } from "./createPlDataTableV3";
 import { createPlDataTableV3 } from "./createPlDataTableV3";
 
 const SAMPLE: AxisSpec = { name: "sample", type: "String" };
@@ -83,7 +84,7 @@ function stateWith(saved: Partial<Saved>): PlDataTableStateV2Normalized {
 }
 
 /** A table of a key column and the reads split by sample, with the sample labels of this render. */
-function table(labels: readonly (string | undefined)[]) {
+function table(labels: readonly (string | undefined)[], visibility?: ColumnVisibilityRule[]) {
   const keyId = createGlobalPObjectId("block", "key");
   const keySpec: PColumnSpec = {
     kind: "PColumn",
@@ -115,6 +116,7 @@ function table(labels: readonly (string | undefined)[]) {
       primaryColumns: [key],
       columns: splits,
       tableState: stateWith(saved),
+      ...(visibility !== undefined && { displayOptions: { visibility } }),
     });
   /** The queries of every table the render built: the full one, then the visible one. */
   const render = (saved: Partial<Saved>) => {
@@ -158,6 +160,21 @@ describe("a split column", () => {
   test("has the same spec from the recipe and from its id", () => {
     const { readsSpec, splits } = table(["Sample A", "Sample B"]);
     expect(reconstructSpecFromId(readsSpec, splits[0].id)).toEqual(splits[0].getSpec());
+  });
+
+  test("takes a rule on its source to all its values, and a rule on one value to that value", () => {
+    const { splits, build } = table(
+      ["Sample A", "Sample B"],
+      [
+        { match: { name: "^reads$", domain: { sample: "^sample-0002$" } }, visibility: "hidden" },
+        { match: { name: "^reads$" }, visibility: "optional" },
+      ],
+    );
+    const columnsMeta = build({})?.columnsMeta;
+    expect(splits.map(({ id }) => columnsMeta?.columns[id]?.visibility)).toEqual([
+      "optional",
+      "hidden",
+    ]);
   });
 
   test("shows the sample label in the table header", () => {

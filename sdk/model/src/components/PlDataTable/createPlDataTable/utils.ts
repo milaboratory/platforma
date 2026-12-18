@@ -1,31 +1,30 @@
-import {
-  type AnnotationDataStatus,
-  type ColumnUniversalId,
-  type PColumn,
-  type PColumnSpec,
-  type PObjectId,
-  Annotation,
-  extractPObjectId,
-  readAnnotation,
-} from "@milaboratories/pl-model-common";
-import {
-  deriveDistinctLabels,
-  type DeriveLabelsOptions,
-} from "../../../labels/derive_distinct_labels";
-import {
-  deriveDistinctTooltips,
-  type TooltipEntry,
-} from "../../../labels/derive_distinct_tooltips";
-import type { ColumnOrderRule, ColumnVisibilityRule } from "./createPlDataTableV3";
-import type { ColumnSelector, MatchQualifications } from "@milaboratories/pl-model-common";
-import { ColumnsCollection, getColumnDataState, type ColumnRecipe } from "../../../columns";
-import type { GlobalCfgRenderCtx } from "../../../render/internal";
-import { isNil, uniqBy } from "es-toolkit";
 import { getField } from "@milaboratories/helpers";
+import type {
+  AnnotationDataStatus,
+  ColumnSelector,
+  ColumnUniversalId,
+  MatchQualifications,
+  PColumnSpec,
+  PObjectId,
+} from "@milaboratories/pl-model-common";
+import { Annotation, readAnnotation } from "@milaboratories/pl-model-common";
+import { isNil, uniqBy } from "es-toolkit";
+import type { ColumnRecipe } from "../../../columns";
+import { ColumnsCollection, getColumnDataState } from "../../../columns";
+import type { DeriveLabelsOptions } from "../../../labels/derive_distinct_labels";
+import { deriveDistinctLabels } from "../../../labels/derive_distinct_labels";
+import type { TooltipEntry } from "../../../labels/derive_distinct_tooltips";
+import { deriveDistinctTooltips } from "../../../labels/derive_distinct_tooltips";
+import type { GlobalCfgRenderCtx } from "../../../render/internal";
+import type {
+  ColumnOrderRule,
+  ColumnVisibilityRule,
+  ColumnsDisplayOptions,
+} from "./createPlDataTableV3";
 
 /** Adapt a {@link ColumnRecipe} to the plain {@link RuleColumn} shape. */
 export function toRuleColumn(col: ColumnRecipe): RuleColumn {
-  return { id: extractPObjectId(col.id), spec: col.getSpec() };
+  return { id: col.id, spec: col.getSpec() };
 }
 
 /** Check if column should be omitted from the table */
@@ -39,12 +38,12 @@ export function isColumnOptional(spec: { annotations?: Annotation }): boolean {
 }
 
 /** Column shape consumed by rule evaluation. */
-export type RuleColumn = Pick<PColumn<PObjectId>, "id" | "spec">;
+export type RuleColumn = { readonly id: ColumnUniversalId; readonly spec: PColumnSpec };
 
 /** Get effective visibility for a column. Rule map lookup first, then annotation fallback. */
 export function getEffectiveVisibility(
   col: RuleColumn,
-  visibilityByColId?: Map<PObjectId, ColumnVisibilityRule>,
+  visibilityByColId?: Map<ColumnUniversalId, ColumnVisibilityRule>,
 ): undefined | "default" | "optional" | "hidden" {
   const rule = visibilityByColId?.get(col.id);
   if (rule !== undefined) return rule.visibility;
@@ -56,7 +55,7 @@ export function getEffectiveVisibility(
 /** Get ordering priority for a column. Rule map lookup first, then annotation fallback. */
 export function getOrderPriority(
   col: RuleColumn,
-  orderByColId?: Map<PObjectId, ColumnOrderRule>,
+  orderByColId?: Map<ColumnUniversalId, ColumnOrderRule>,
 ): undefined | number {
   const rule = orderByColId?.get(col.id);
   if (rule !== undefined) return rule.priority;
@@ -65,44 +64,50 @@ export function getOrderPriority(
 }
 
 /**
- * Evaluate display rules against a set of columns and return a map of `colId → winning rule`
- * (first-match-wins, preserving original rule order).
+ * Evaluate the visibility and ordering rules against a set of columns and return, per rule kind,
+ * a map of `column id → winning rule` (first-match-wins, preserving original rule order). Each
+ * column is matched on its own spec, so a rule that selects one value of a split matches that
+ * column only.
  *
- * Predicate-based rules (`ColumnMatcher`) are evaluated directly on the spec.
  * Selector-based rules (`ColumnSelector`) are matched via the
  * `columnsCollection` service — the inline column ids must be resolvable in
  * the active render ctx for the host to read their specs.
  */
-export function evaluateRules<R extends { match: ColumnSelector }>(
-  rules: R[],
+export function evaluateRules(
   columns: ColumnRecipe[],
-): Map<PObjectId, R> {
-  const result = new Map<PObjectId, R>();
-  if (rules.length === 0 || columns.length === 0) return result;
-
-  const selectorRules = rules.filter((rule) => typeof rule.match !== "function");
-  const selectorHitsByRule = new Map<R, Set<PObjectId>>();
-
-  if (selectorRules.length > 0) {
-    const baseColumns = uniqBy(columns, (col) => col.id);
-    const baseCollection = ColumnsCollection([{ columns: baseColumns, isFinal: true }]);
-    for (const rule of selectorRules) {
-      const hitIds = baseCollection.filter({ include: rule.match }).getColumnIds();
-      // A rule matching nothing simply contributes no entries — it must not
-      // discard the rules evaluated alongside it. The lookup below is
-      // null-safe, so leaving this rule out of the map is enough.
-      if (hitIds.length === 0) continue;
-      selectorHitsByRule.set(rule, new Set(hitIds.map((id) => extractPObjectId(id))));
-    }
+  rules: ColumnsDisplayOptions,
+): {
+  visibility: Map<ColumnUniversalId, ColumnVisibilityRule>;
+  ordering: Map<ColumnUniversalId, ColumnOrderRule>;
+} {
+  const visibility = selectorRules(rules.visibility ?? []);
+  const ordering = selectorRules(rules.ordering ?? []);
+  if (columns.length === 0 || visibility.length + ordering.length === 0) {
+    return { visibility: new Map(), ordering: new Map() };
   }
 
-  for (const col of columns) {
-    const colKey = extractPObjectId(col.id);
-    for (const rule of rules) {
-      const matches = selectorHitsByRule.get(rule)?.has(colKey) ?? false;
-      if (matches) {
-        result.set(colKey, rule);
-        break;
+  const collection = ColumnsCollection([
+    { columns: uniqBy(columns, ({ id }) => id), isFinal: true },
+  ]);
+  return {
+    visibility: matchRules(collection, visibility),
+    ordering: matchRules(collection, ordering),
+  };
+}
+
+function selectorRules<R extends { match: ColumnSelector }>(rules: R[]): R[] {
+  return rules.filter((rule) => typeof rule.match !== "function");
+}
+
+function matchRules<R extends { match: ColumnSelector }>(
+  collection: ColumnsCollection,
+  rules: R[],
+): Map<ColumnUniversalId, R> {
+  const result = new Map<ColumnUniversalId, R>();
+  for (const rule of rules) {
+    for (const id of collection.filter({ include: rule.match }).getColumnIds()) {
+      if (!result.has(id)) {
+        result.set(id, rule);
       }
     }
   }

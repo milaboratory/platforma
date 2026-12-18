@@ -1,10 +1,6 @@
-import {
-  Annotation,
-  createGlobalPObjectId,
-  type PColumnSpec,
-  type PObjectId,
-} from "@milaboratories/pl-model-common";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import type { PColumnSpec, PObjectId } from "@milaboratories/pl-model-common";
+import { Annotation, createGlobalPObjectId } from "@milaboratories/pl-model-common";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { buildDataStatusMap, deriveAllLabels, evaluateRules, type LabelableColumn } from "./utils";
 import type { ColumnOrderRule, ColumnVisibilityRule } from "./createPlDataTableV3";
 import { DataColumn, type DataColumnRecipe } from "../../../columns";
@@ -16,6 +12,7 @@ import {
   installStubRegistry,
   type StubLeafConfig,
 } from "../../../columns/__test_helpers__/stub_registry";
+import { ColumnSplitRecipe } from "../../../columns/column_recipes/column_split_recipe";
 import { getCfgRenderCtx } from "../../../internal";
 
 // ---------------------------------------------------------------------------
@@ -169,14 +166,31 @@ function makeLazyColumn(name: string, spec: Partial<PColumnSpec> = {}): DataColu
 }
 
 describe("evaluateRules", () => {
-  test("returns empty map when rules or columns are empty", () => {
-    expect(evaluateRules([], [makeLazyColumn("c1")]).size).toBe(0);
+  test("returns empty maps without a collection when rules or columns are empty", () => {
+    const create = vi.spyOn(driverHandle.driver, "create");
+    const noRules = evaluateRules([makeLazyColumn("c1")], {});
+    expect(noRules.visibility.size + noRules.ordering.size).toBe(0);
     expect(
-      evaluateRules<ColumnVisibilityRule>(
-        [{ match: { name: "anything" }, visibility: "hidden" }],
-        [],
-      ).size,
+      evaluateRules([], { visibility: [{ match: { name: "anything" }, visibility: "hidden" }] })
+        .visibility.size,
     ).toBe(0);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  test("evaluates visibility and ordering rules on one collection", () => {
+    const columns = [makeLazyColumn("n", { name: "note" }), makeLazyColumn("s", { name: "score" })];
+    const create = vi.spyOn(driverHandle.driver, "create");
+
+    const result = evaluateRules(columns, {
+      visibility: [{ match: { name: "^note$" }, visibility: "hidden" }],
+      ordering: [{ match: { name: "^score$" }, priority: 7 }],
+    });
+
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(result.visibility.get(gid("n"))?.visibility).toBe("hidden");
+    expect(result.visibility.has(gid("s"))).toBe(false);
+    expect(result.ordering.get(gid("s"))?.priority).toBe(7);
+    expect(result.ordering.has(gid("n"))).toBe(false);
   });
 
   test("evaluates selector rules via the columnsCollection service", () => {
@@ -190,7 +204,7 @@ describe("evaluateRules", () => {
       makeLazyColumn("x", { name: "other" }),
     ];
 
-    const result = evaluateRules(rules, columns);
+    const result = evaluateRules(columns, { visibility: rules }).visibility;
 
     expect(result.get(gid("n"))?.visibility).toBe("hidden");
     expect(result.get(gid("s"))?.visibility).toBe("optional");
@@ -203,10 +217,10 @@ describe("evaluateRules", () => {
       { match: { name: "^alpha$" }, priority: 1 }, // shadowed by the earlier rule
       { match: { name: "^beta$" }, priority: 50 },
     ];
-    const result = evaluateRules(rules, [
-      makeLazyColumn("a", { name: "alpha" }),
-      makeLazyColumn("b", { name: "beta" }),
-    ]);
+    const result = evaluateRules(
+      [makeLazyColumn("a", { name: "alpha" }), makeLazyColumn("b", { name: "beta" })],
+      { ordering: rules },
+    ).ordering;
 
     expect(result.get(gid("a"))?.priority).toBe(100);
     expect(result.get(gid("b"))?.priority).toBe(50);
@@ -220,7 +234,7 @@ describe("evaluateRules", () => {
     ];
     const columns = [makeLazyColumn("a", { name: "alpha" }), makeLazyColumn("b", { name: "beta" })];
 
-    const result = evaluateRules(rules, columns);
+    const result = evaluateRules(columns, { ordering: rules }).ordering;
 
     expect(result.get(gid("a"))?.priority).toBe(100);
     expect(result.get(gid("b"))?.priority).toBe(50);
@@ -237,17 +251,66 @@ describe("evaluateRules", () => {
     ];
     const columns = [makeLazyColumn("n", { name: "note" }), makeLazyColumn("s", { name: "score" })];
 
-    const result = evaluateRules(rules, columns);
+    const result = evaluateRules(columns, { visibility: rules }).visibility;
 
     expect(result.get(gid("n"))?.visibility).toBe("hidden");
     expect(result.get(gid("s"))?.visibility).toBe("optional");
+  });
+
+  test("matches every column of a split on its own spec", () => {
+    const axesSpec: PColumnSpec["axesSpec"] = [
+      { name: "sample", type: "String" },
+      { name: "id", type: "String" },
+    ];
+    const fraction = makeLazyColumn("f", { name: "fraction", axesSpec });
+    const reads = makeLazyColumn("r", { name: "reads", axesSpec });
+    const splits = [fraction, reads].flatMap((column) =>
+      ["s1", "s2", "s3"].map((sample) =>
+        ColumnSplitRecipe.wrap(column, [{ idx: 0, value: sample }]),
+      ),
+    );
+
+    const result = evaluateRules(splits, {
+      visibility: [
+        { match: { name: "^reads$", domain: { sample: "^s2$" } }, visibility: "hidden" },
+        { match: { name: "^fraction$" }, visibility: "optional" },
+      ],
+    }).visibility;
+
+    expect(splits.map((split) => result.get(split.id)?.visibility)).toEqual([
+      "optional",
+      "optional",
+      "optional",
+      undefined,
+      "hidden",
+      undefined,
+    ]);
+  });
+
+  test("matches a split column under an override of the block", () => {
+    const axesSpec: PColumnSpec["axesSpec"] = [
+      { name: "sample", type: "String" },
+      { name: "id", type: "String" },
+    ];
+    const reads = makeLazyColumn("r", { name: "reads", axesSpec });
+    const splits = ["s1", "s2"].map((sample) =>
+      ColumnSplitRecipe.wrap(reads, [{ idx: 0, value: sample }]).withSpecs({
+        annotations: { "pl7.app/label": "Reads" },
+      }),
+    );
+
+    const result = evaluateRules(splits, {
+      visibility: [{ match: { domain: { sample: "^s2$" } }, visibility: "hidden" }],
+    }).visibility;
+
+    expect(splits.map((split) => result.get(split.id)?.visibility)).toEqual([undefined, "hidden"]);
   });
 
   test("dedupes columns by id before building spec frame (no duplicate-key crash)", () => {
     const rules: ColumnVisibilityRule[] = [{ match: { name: "^dup$" }, visibility: "hidden" }];
     const dup = makeLazyColumn("d", { name: "dup" });
 
-    const result = evaluateRules(rules, [dup, dup, dup]);
+    const result = evaluateRules([dup, dup, dup], { visibility: rules }).visibility;
 
     expect(result.get(gid("d"))?.visibility).toBe("hidden");
   });
