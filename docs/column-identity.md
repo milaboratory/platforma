@@ -33,7 +33,8 @@ Use it (and only it) at these boundaries:
 serialized as canonical JSON:
 
 - `LocalPObjectId` / `GlobalPObjectId` — bare physical id.
-- `ColumnFilteredId` — `{source, axisFilters}`.
+- `ColumnFilteredId` — `{source, axisFilters}`, plus `valuesInDomain: true` for
+  a column of `splitByAxes`, whose domain holds the pinned values.
 - `ColumnDiscoveredId` — `{column, path, qualifications}`.
 - `ColumnOverriddenId` — `{source, specOverrides}`.
 

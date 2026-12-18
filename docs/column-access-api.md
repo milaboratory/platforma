@@ -373,8 +373,9 @@ Layering rules, enforced by the wrappers themselves:
 - `ColumnOverriddenRecipe` is always **outermost**. `filtered.withSpecs(p)`
   yields `Overridden<Filtered<inner>>`; the reverse is unreachable through the
   public API.
-- At most one `Overridden` layer, at most one `Filtered` layer, at most one
-  `Discovered` layer in any chain.
+- At most one `Overridden` layer and at most one `Discovered` layer in any
+  chain. Filters merge into one `Filtered` layer, except on a column of
+  `splitByAxes`: a filter on it is a second `Filtered` layer.
 - A bare leaf is the only recipe built from a `TreeNodeAccessor` / `PColumn` /
   `PlRef`. Every other shape is produced by `discover` / `filter` / `withSpecs`
   and is passed around by `.id`.
@@ -642,10 +643,15 @@ splitByAxes(
 ```
 
 One recipe per Cartesian combination of unique partition values on the requested
-axes. Each split is `Overridden(Filtered(inner))`: `Filtered` pins the axes and
-drops them from `axesSpec` (the engine does the slicing via a `sliceAxes` query
-node), `Overridden` adds `domain[axisName]` plus a `split:<axisId>` entry on
-`pl7.app/trace` so `deriveDistinctLabels` can tell the splits apart.
+axes. Each split pins the axes and drops them from `axesSpec` (the engine does
+the slicing via a `sliceAxes` query node), adds `domain[axisName]`, and adds a
+`split:<axisId>` entry on `pl7.app/trace` so `deriveDistinctLabels` can tell the
+splits apart.
+
+The id of a split is a `ColumnFilteredId` with `valuesInDomain`: it names the
+source and the pinned values only. A renamed or added sample does not change it.
+The labels are not in the id, so `ColumnRecipe(id)` labels a split with the raw
+value.
 
 Inputs must be readable here — partition keys are inspected via `getData()`.
 Guard with `hasReachableData`, not `hasSingleDataColumn`.

@@ -35,20 +35,29 @@ export function createPTableDefV3(params: {
 }): PTableDefV2<ColumnUniversalId> {
   let query: SpecQuery = {
     type: params.primaryJoinType === "inner" ? "innerJoin" : "fullJoin",
-    entries: params.primary.map((c) => columnToJoinEntry(c, [])),
+    entries: params.primary.map((column) => columnToJoinEntry(column, [])),
   };
 
   if (params.secondary.length > 0) {
+    const primaryPositions = new Map<string, number>(
+      params.primary.map(({ id }, position) => [id, position]),
+    );
     query = {
       type: "outerJoin",
       primary: {
         entry: query,
-        qualifications: params.secondary.flatMap((s) => {
-          const quals = queriesQualifications(s);
-          return params.primary.flatMap((p) => quals[p.id as PObjectId] ?? []);
+        qualifications: params.secondary.flatMap((column) => {
+          const qualifications = queriesQualifications(column);
+          return Object.keys(qualifications)
+            .map((id) => primaryPositions.get(id))
+            .filter((position) => position !== undefined)
+            .sort((left, right) => left - right)
+            .flatMap((position) => qualifications[params.primary[position].id as PObjectId]);
         }),
       },
-      secondary: params.secondary.map((c) => columnToJoinEntry(c, hitQualifications(c))),
+      secondary: params.secondary.map((column) =>
+        columnToJoinEntry(column, hitQualifications(column)),
+      ),
     };
   }
 
@@ -74,10 +83,10 @@ export function createPTableDefV3(params: {
     query = {
       type: "sort",
       input: query,
-      sortBy: params.sorting.map((s) => ({
-        expression: columnIdToExpr(s.column),
-        ascending: s.ascending,
-        nullsFirst: s.naAndAbsentAreLeastValues,
+      sortBy: params.sorting.map((sort) => ({
+        expression: columnIdToExpr(sort.column),
+        ascending: sort.ascending,
+        nullsFirst: sort.naAndAbsentAreLeastValues,
       })),
     };
   }

@@ -46,6 +46,8 @@ import type { PlAgHeaderComponentParams, PlAgHeaderComponentType } from "../../P
 import { PlAgColumnHeader } from "../../PlAgColumnHeader";
 import { PlAgTextAndButtonCell } from "../../PlAgTextAndButtonCell";
 import type { PlAgDataTableV2Row, PlTableRowId } from "../types";
+import type { DefaultColumnLayout, StoredColumnFields } from "./column-changes";
+import { readColumnLayout } from "./column-changes";
 import { PTableHidden } from "./common";
 import { defaultMainMenuItems } from "./menu-items";
 import { makeRowNumberColDef, PlAgDataTableRowNumberColId } from "./row-number";
@@ -92,7 +94,7 @@ export async function calculateGridOptions({
   visibleTableHandle,
   columnsMeta,
   dataRenderedTracker,
-  hiddenColIds,
+  saveAndGetColumnFields,
   cellButtonAxisParams,
 }: {
   sheets: PlDataTableSheet[];
@@ -105,11 +107,13 @@ export async function calculateGridOptions({
   /** Sidecar display metadata (label/visibility/order/status/hidden axes) from the model. */
   columnsMeta?: PlDataTableColumnsMeta;
   dataRenderedTracker: DeferredCircular<GridApi<PlAgDataTableV2Row>>;
-  hiddenColIds?: PlTableColumnIdJson[];
+  /** Stores what the grid has yet to report, and returns how the user arranged the columns; called once the specs are there */
+  saveAndGetColumnFields: () => StoredColumnFields;
   cellButtonAxisParams?: PlAgCellButtonAxisParams;
 }): Promise<
   Pick<ManagedGridOptions<PlAgDataTableV2Row>, "columnDefs" | "serverSideDatasource"> & {
     axesSpec: AxesSpec;
+    defaultLayout: DefaultColumnLayout;
   }
 > {
   const stateGeneration = generation.value;
@@ -143,13 +147,20 @@ export async function calculateGridOptions({
     columnsMeta,
   );
 
-  // default hidden columns derived from Optional annotation when no saved state
-  const resolvedHiddenColIds =
-    hiddenColIds ?? computeDefaultHiddenColIds(fields, tableSpecs, columnsMeta);
+  const defaultLayout = computeDefaultLayout(
+    fields.map((field) => tableSpecs[field]),
+    columnsMeta,
+  );
+  const layout = readColumnLayout(defaultLayout, saveAndGetColumnFields());
+  const hidden = new Set(layout.hidden);
+  const fieldsByColId = new Map(fields.map((field) => [colIdOf(tableSpecs[field]), field]));
+  const orderedFields = layout.order
+    .map((colId) => fieldsByColId.get(colId))
+    .filter((field) => field !== undefined);
 
   const columnDefs: ColDef<PlAgDataTableV2Row, PTableValue | PTableHidden>[] = [
     makeRowNumberColDef(),
-    ...fields.map((field) => {
+    ...orderedFields.map((field) => {
       const spec = tableSpecs[field];
       // Only visible columns get a status (hidden columns → undefined → no
       // "computing/absent" placeholder rendering).
@@ -160,7 +171,7 @@ export async function calculateGridOptions({
         iCol: field,
         spec,
         dataStatus: status,
-        hiddenColIds: resolvedHiddenColIds,
+        hide: hidden.has(colIdOf(spec)),
         cellButtonAxisParams,
         columnsMeta,
       });
@@ -243,6 +254,7 @@ export async function calculateGridOptions({
 
   return {
     axesSpec: visibleAxes.map(([, { spec }]) => spec),
+    defaultLayout,
     columnDefs,
     serverSideDatasource,
   };
@@ -261,7 +273,7 @@ export function makeColDef({
   iCol,
   spec,
   dataStatus,
-  hiddenColIds,
+  hide,
   cellButtonAxisParams,
   columnsMeta,
 }: {
@@ -269,12 +281,12 @@ export function makeColDef({
   spec: PTableColumnSpec;
   /** Per-column rendering status from the model; `undefined` for hidden cols. */
   dataStatus: AnnotationDataStatus | undefined;
-  hiddenColIds: PlTableColumnIdJson[] | undefined;
+  hide: boolean;
   cellButtonAxisParams?: PlAgCellButtonAxisParams;
   /** Sidecar meta used to resolve the effective header label. */
   columnsMeta?: PlDataTableColumnsMeta;
 }): ColDef<PlAgDataTableV2Row, PTableValue | PTableHidden> {
-  const colId = canonicalizeJson<PTableColumnId>(getPTableColumnId(spec));
+  const colId = colIdOf(spec);
   const valueType = spec.type === "axis" ? spec.spec.type : spec.spec.valueType;
   const columnRenderingSpec = getColumnRenderingSpec(spec, dataStatus);
   const cellStyle: CellStyle = {};
@@ -294,9 +306,8 @@ export function makeColDef({
     context: spec,
     field: `${iCol}`,
     headerName,
-    lockPosition:
-      spec.type === "axis" || (isLabelColumnSpec(spec.spec) && spec.spec.axesSpec.length === 1),
-    hide: hiddenColIds !== undefined && hiddenColIds.includes(colId),
+    lockPosition: isPositionLocked(spec),
+    hide,
     valueFormatter: columnRenderingSpec.valueFormatter,
     headerComponent: PlAgColumnHeader,
     cellRendererSelector: cellButtonAxisParams?.showCellButtonForAxisId
@@ -396,7 +407,7 @@ export function effectiveLabel(
  * ids and render twice. The sidecar preserves identity; readers apply this at
  * use sites.
  */
-export function effectiveVisibility(
+function effectiveVisibility(
   spec: PTableColumnSpec,
   meta: PlDataTableColumnsMeta | undefined,
 ): "default" | "optional" | "hidden" {
@@ -542,19 +553,28 @@ function sortIndicesByTypeAndPriority(
   return peerLinkedLast(byPriority, (i) => effectiveLinkHint(tableSpecs[i], meta) !== undefined);
 }
 
-/** Default hidden col ids built from columns marked with the Optional annotation. */
-function computeDefaultHiddenColIds(
-  fields: number[],
-  tableSpecs: PTableColumnSpec[],
+function colIdOf(spec: PTableColumnSpec): PlTableColumnIdJson {
+  return canonicalizeJson<PTableColumnId>(getPTableColumnId(spec));
+}
+
+function isPositionLocked(spec: PTableColumnSpec): boolean {
+  return spec.type === "axis" || isLabelColumn(spec);
+}
+
+/** The order of `specs` with the locked columns first, as the grid puts them, and the optional columns hidden. */
+function computeDefaultLayout(
+  specs: PTableColumnSpec[],
   meta: PlDataTableColumnsMeta | undefined,
-): PlTableColumnIdJson[] {
-  return fields.reduce<PlTableColumnIdJson[]>((acc, field) => {
-    const spec = tableSpecs[field];
-    if (spec.type === "column" && effectiveVisibility(spec, meta) === "optional") {
-      acc.push(canonicalizeJson<PTableColumnId>(getPTableColumnId(spec)));
-    }
-    return acc;
-  }, []);
+): DefaultColumnLayout {
+  const locked = specs.filter(isPositionLocked);
+  const movable = specs.filter((spec) => !isPositionLocked(spec));
+  return {
+    order: [...locked, ...movable].map(colIdOf),
+    hidden: specs
+      .filter((spec) => spec.type === "column" && effectiveVisibility(spec, meta) === "optional")
+      .map(colIdOf),
+    locked: new Set(locked.map(colIdOf)),
+  };
 }
 
 /** Extract axis indices and specs from the visible table (always present as part of join). */

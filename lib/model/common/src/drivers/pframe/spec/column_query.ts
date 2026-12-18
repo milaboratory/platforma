@@ -2,7 +2,8 @@ import type { SpecQuery } from "../query";
 import { mapSpecQueryColumns } from "../query";
 import type { PObjectId } from "../../../pool";
 import { isColumnDiscoveredKey } from "./discovered_column";
-import { isColumnFilteredKey, type AxisFilterByIdx } from "./filtered_column";
+import type { AxisFilterByIdx } from "./filtered_column";
+import { isColumnFilteredKey, splitColumnDomain } from "./filtered_column";
 import {
   extractPObjectId,
   parseColumnIdSafely,
@@ -116,7 +117,8 @@ export type LeafSpecOf = (leaf: PObjectId) => PColumnSpec | undefined;
  * The query of the column `id` stands for, built from the id alone, with the specs of the exported
  * columns it reads from `specOf`:
  * - a leaf (local or global id) is the column itself;
- * - a filtered id slices the axes of its source ({@link filteredColumnQuery});
+ * - a filtered id slices the axes of its source ({@link filteredColumnQuery}), and with
+ *   `valuesInDomain` also adds the fixed values to its domain ({@link splitColumnDomain});
  * - an overridden id patches the spec of its source ({@link overriddenColumnQuery});
  * - a discovered id is its hit, joined through each linker of its `path`
  *   ({@link discoveredColumnQuery}).
@@ -125,14 +127,20 @@ export type LeafSpecOf = (leaf: PObjectId) => PColumnSpec | undefined;
  */
 export function columnIdQuery(id: ColumnUniversalId, specOf: LeafSpecOf): SpecQuery {
   const key = parseColumnIdSafely(id);
-  if (isColumnFilteredKey(key))
-    return filteredColumnQuery(
+  if (isColumnFilteredKey(key)) {
+    const sliced = filteredColumnQuery(
       columnIdQuery(key.source, specOf),
       key.source,
       id,
       () => specOfId(key.source, specOf),
       key.axisFilters,
     );
+    if (!key.valuesInDomain) {
+      return sliced;
+    }
+    const domain = splitColumnDomain(specOfId(key.source, specOf), key.axisFilters);
+    return overriddenColumnQuery(sliced, id, id, { domain });
+  }
   if (isColumnOverriddenKey(key))
     return overriddenColumnQuery(
       columnIdQuery(key.source, specOf),

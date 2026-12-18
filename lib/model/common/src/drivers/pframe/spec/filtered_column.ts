@@ -48,13 +48,19 @@ export function isFilteredPColumn(id: unknown): id is FilteredPColumn {
 
 /**
  * `source` is either a leaf {@link PObjectId} or a {@link ColumnDiscoveredId}.
- * Filtered never nests inside Filtered (flat-merge invariant), and Filtered is
+ * Filtered nests inside Filtered only when the inner one is a split column
+ * (`valuesInDomain`); plain filters merge (flat-merge invariant). Filtered is
  * never the outer wrapper around Overridden — Overridden is always outermost.
  */
 export interface ColumnFilteredKey {
   __isFiltered: true;
   source: ColumnUniversalId;
   axisFilters: AxisFilterByIdx[];
+  /**
+   * Marks one column of a split by axes: its domain holds each fixed value under
+   * the name of its axis, see {@link splitColumnSpec}. Absent on a plain filter.
+   */
+  valuesInDomain?: true;
 }
 
 export type ColumnFilteredId = Branded<CanonicalizedJson<ColumnFilteredKey>, "ColumnFilteredId">;
@@ -74,21 +80,23 @@ export function isColumnFilteredId(id: unknown): id is ColumnFilteredId {
   return isColumnFilteredKey(parseJsonSafely(id));
 }
 
-export function createColumnFilteredId(props: {
-  source: ColumnUniversalId;
-  axisFilters: AxisFilterByIdx[];
-}): ColumnFilteredId {
+/** The canonical id of a {@link ColumnFilteredKey}. */
+export function createColumnFilteredId(
+  props: Omit<ColumnFilteredKey, "__isFiltered">,
+): ColumnFilteredId {
   return stringifyColumnFilteredId(props);
 }
 
-export function createColumnFilteredKey(props: {
-  source: ColumnUniversalId;
-  axisFilters: AxisFilterByIdx[];
-}): ColumnFilteredKey {
-  // `axisFilters` must be ordered by axis index so logically
-  // identical filtered columns produce one canonical id.
-  const axisFilters = props.axisFilters.toSorted((a, b) => a[0] - b[0]);
-  return { __isFiltered: true, source: props.source, axisFilters };
+/** A {@link ColumnFilteredKey} with its filters in axis order, so equal columns get one id. */
+export function createColumnFilteredKey(
+  props: Omit<ColumnFilteredKey, "__isFiltered">,
+): ColumnFilteredKey {
+  return {
+    __isFiltered: true,
+    source: props.source,
+    axisFilters: props.axisFilters.toSorted(([left], [right]) => left - right),
+    ...(props.valuesInDomain !== undefined && { valuesInDomain: props.valuesInDomain }),
+  };
 }
 
 /**
@@ -104,4 +112,27 @@ export function applyAxisFilters(spec: PColumnSpec, axisFilters: AxisFilterByIdx
   if (axisFilters.length === 0) return spec;
   const fixed = new Set(axisFilters.map(([i]) => i));
   return { ...spec, axesSpec: spec.axesSpec.filter((_, i) => !fixed.has(i)) };
+}
+
+/** The domain entries of a split column: each value `axisFilters` fix, under the name of its axis. */
+export function splitColumnDomain(
+  spec: PColumnSpec,
+  axisFilters: readonly AxisFilterByIdx[],
+): Record<string, string> {
+  return Object.fromEntries(
+    axisFilters
+      .filter(([index]) => spec.axesSpec[index] !== undefined)
+      .map(([index, value]) => [spec.axesSpec[index].name, String(value)]),
+  );
+}
+
+/**
+ * The spec of one column of a split (`valuesInDomain`): `spec` without the fixed axes
+ * ({@link applyAxisFilters}), with their values in its domain ({@link splitColumnDomain}).
+ */
+export function splitColumnSpec(spec: PColumnSpec, axisFilters: AxisFilterByIdx[]): PColumnSpec {
+  return {
+    ...applyAxisFilters(spec, axisFilters),
+    domain: { ...spec.domain, ...splitColumnDomain(spec, axisFilters) },
+  };
 }

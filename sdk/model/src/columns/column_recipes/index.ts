@@ -10,7 +10,7 @@ import {
 import type { GlobalCfgRenderCtx } from "../../render/internal";
 import { DataColumn } from "../data_column";
 import { ColumnDiscoveredRecipe } from "./column_discovered_recipe";
-import { ColumnFilteredRecipe } from "./column_filtered_recipe";
+import { ColumnFilteredRecipe, ColumnSplitRecipe } from "./column_filtered_recipe";
 import { ColumnOverriddenRecipe } from "./column_overrided_recipe";
 import type {
   ColumnRecipe as ColumnRecipeBase,
@@ -42,7 +42,9 @@ export interface ColumnRecipe<
  *   - `ColumnOverriddenKey { source, specOverrides }` → recurse on `source`,
  *                                                       then {@link ColumnOverriddenRecipe.wrap}
  *   - `ColumnFilteredKey { source, axisFilters }`     → recurse on `source`,
- *                                                       then {@link ColumnFilteredRecipe.wrap}
+ *                                                       then {@link ColumnFilteredRecipe.wrap}, or
+ *                                                       {@link ColumnSplitRecipe.wrap} with
+ *                                                       `valuesInDomain`
  *
  * Returns `undefined` for unsupported variants (e.g. AnchoredPColumnId,
  * which needs an anchor map to resolve) or when a nested source itself
@@ -79,7 +81,8 @@ function ColumnRecipeBuild(
     }
     const inner = ColumnRecipe(parsed.source, opts);
     if (inner === undefined) return undefined;
-    return ColumnFilteredRecipe.wrap(inner, parsed.axisFilters);
+    const Recipe = parsed.valuesInDomain ? ColumnSplitRecipe : ColumnFilteredRecipe;
+    return Recipe.wrap(inner, parsed.axisFilters);
   }
 
   throw new Error(`Unsupported ColumnRecipe id variant: ${id}`);

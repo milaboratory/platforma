@@ -5,9 +5,11 @@ import type {
   RelaxedColumnSelector,
 } from "@milaboratories/pl-model-common";
 import { PColumnName } from "@milaboratories/pl-model-common";
+import { uniq } from "es-toolkit";
 import type { RenderCtxBase } from "../../../render";
 import type { ColumnRecipe, ColumnsSource } from "../../../columns";
 import { ColumnsCollection, hasSingleDataColumn } from "../../../columns";
+import { onePerSplit } from "../../../columns/column_recipes/column_filtered_recipe";
 import type { ColumnsSelectorConfig } from "./createPlDataTableV3";
 
 export type DiscoverTableColumnOptions = {
@@ -51,20 +53,23 @@ export function discoverTableColumns(
  * Primary columns are used as anchors for axis-aware label discovery.
  * `maxHops` is taken from the longest linker chain present in `columns`.
  */
-export function discoverLabelColumns<A, U>(
-  ctx: RenderCtxBase<A, U>,
+export function discoverLabelColumns(
+  ctx: Pick<RenderCtxBase, "ctx">,
   primary: ColumnRecipe[],
 ): ColumnRecipe[] {
-  if (primary.length === 0) return [];
+  if (primary.length === 0) {
+    return [];
+  }
 
-  const axes = primary.flatMap((col) => col.getSpec().axesSpec);
+  const anchorSpecs = onePerSplit(primary).map((column) => column.getSpec());
+  const axisNames = uniq(anchorSpecs.flatMap(({ axesSpec }) => axesSpec.map(({ name }) => name)));
   return ColumnsCollection(undefined, { ctx: ctx.ctx })
     .discover({
-      include: axes.map((a) => ({
+      include: axisNames.map((axisName) => ({
         name: { type: "exact", value: PColumnName.Label },
-        axes: [{ name: { type: "exact", value: a.name } }],
+        axes: [{ name: { type: "exact", value: axisName } }],
       })),
-      anchors: Object.fromEntries(primary.map((col, i) => [`anchor_${i}`, col.getSpec()])),
+      anchors: Object.fromEntries(anchorSpecs.map((spec, index) => [`anchor_${index}`, spec])),
       maxHops: 0,
     })
     .getColumns();

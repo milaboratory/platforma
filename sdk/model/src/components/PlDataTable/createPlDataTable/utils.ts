@@ -8,6 +8,7 @@ import {
   extractPObjectId,
   readAnnotation,
 } from "@milaboratories/pl-model-common";
+import { isNil } from "es-toolkit";
 import {
   deriveDistinctLabels,
   type DeriveLabelsOptions,
@@ -19,8 +20,8 @@ import {
 import type { ColumnOrderRule, ColumnVisibilityRule } from "./createPlDataTableV3";
 import type { ColumnSelector, MatchQualifications } from "@milaboratories/pl-model-common";
 import { ColumnsCollection, getColumnDataState, type ColumnRecipe } from "../../../columns";
+import { onePerSplit } from "../../../columns/column_recipes/column_filtered_recipe";
 import type { GlobalCfgRenderCtx } from "../../../render/internal";
-import { isNil, uniqBy } from "es-toolkit";
 import { getField } from "@milaboratories/helpers";
 
 /** Adapt a {@link ColumnRecipe} to the plain {@link RuleColumn} shape. */
@@ -72,20 +73,24 @@ export function getOrderPriority(
  * Selector-based rules (`ColumnSelector`) are matched via the
  * `columnsCollection` service — the inline column ids must be resolvable in
  * the active render ctx for the host to read their specs.
+ *
+ * A rule applies to a split column as a whole, so only the first column of a
+ * split is matched, whatever the number of values.
  */
 export function evaluateRules<R extends { match: ColumnSelector }>(
   rules: R[],
   columns: ColumnRecipe[],
 ): Map<PObjectId, R> {
   const result = new Map<PObjectId, R>();
-  if (rules.length === 0 || columns.length === 0) return result;
+  if (rules.length === 0 || columns.length === 0) {
+    return result;
+  }
 
   const selectorRules = rules.filter((rule) => typeof rule.match !== "function");
   const selectorHitsByRule = new Map<R, Set<PObjectId>>();
 
   if (selectorRules.length > 0) {
-    const baseColumns = uniqBy(columns, (col) => col.id);
-    const baseCollection = ColumnsCollection([{ columns: baseColumns, isFinal: true }]);
+    const baseCollection = ColumnsCollection([{ columns: onePerSplit(columns), isFinal: true }]);
     for (const rule of selectorRules) {
       const hitIds = baseCollection.filter({ include: rule.match }).getColumnIds();
       // A rule matching nothing simply contributes no entries — it must not
@@ -96,14 +101,11 @@ export function evaluateRules<R extends { match: ColumnSelector }>(
     }
   }
 
-  for (const col of columns) {
-    const colKey = extractPObjectId(col.id);
-    for (const rule of rules) {
-      const matches = selectorHitsByRule.get(rule)?.has(colKey) ?? false;
-      if (matches) {
-        result.set(colKey, rule);
-        break;
-      }
+  for (const column of columns) {
+    const colKey = extractPObjectId(column.id);
+    const winner = rules.find((rule) => selectorHitsByRule.get(rule)?.has(colKey));
+    if (winner !== undefined) {
+      result.set(colKey, winner);
     }
   }
   return result;

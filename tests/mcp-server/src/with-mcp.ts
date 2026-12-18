@@ -48,7 +48,6 @@ export async function withMcpServer(
     ml.addRuntimeCapability("requiresUIAPIVersion", 1);
     ml.addRuntimeCapability("requiresUIAPIVersion", 2);
     ml.addRuntimeCapability("requiresUIAPIVersion", 3);
-    ml.addRuntimeCapability("requiresCreatePTable", 2);
 
     const log: LoggedLine[] = [];
     const record = (level: LoggedLine["level"]) => (msg: unknown) => {

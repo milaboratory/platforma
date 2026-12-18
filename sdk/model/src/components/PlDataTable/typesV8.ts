@@ -91,15 +91,40 @@ export type PlDataTableFiltersWithMeta = RootFilterSpec<
   PlDataTableFilterMeta
 >;
 
+/**
+ * What the user changed about the columns, relative to what the table shows by
+ * default. Its size follows the user's actions, not the number of columns, and a
+ * column that appears later comes with its default place and visibility.
+ */
+export type PlDataTableColumnChanges = {
+  /** Columns the user showed although they were optional */
+  shown: PTableColumnId[];
+  /** Columns the user hid although they were shown by default */
+  hidden: PTableColumnId[];
+  /**
+   * Columns the user moved, each right after the named one, or first when it is `null`.
+   * Axes and label columns always stay before them, so they are never named.
+   */
+  moved: { column: PTableColumnId; after: null | PTableColumnId }[];
+};
+
 export type PlDataTableStateV2CacheEntry = {
   /** DataSource identifier for state management */
   sourceId: string;
-  /** The grid's own state, kept to restore the grid; opaque to everything but the grid */
+  /**
+   * Sorting, order and visibility of all columns, as earlier versions stored them.
+   * The UI reads them once, and stores `{}` from then on.
+   */
   gridState: PlDataTableGridStateCore;
   /** Sorting the user set; `null` while untouched, so the block's default applies, `[]` once cleared */
   sorting: null | PTableSorting[];
-  /** Columns the user hid; `null` while untouched, so optional columns stay hidden */
+  /**
+   * The exact set of hidden columns, for an entry written by a block or an earlier
+   * version; wins over `columnChanges`. The UI turns it into `columnChanges`.
+   */
   hiddenColIds: null | PTableColumnId[];
+  /** `null` or absent while the user changed nothing, so optional columns stay hidden */
+  columnChanges?: null | PlDataTableColumnChanges;
   /** Sheets state */
   sheetsState: PlDataTableSheetState[];
   /** User filters state (tree-based, compatible with PlAdvancedFilter) */
@@ -124,8 +149,8 @@ export type PTableParamsV2 = {
 };
 
 export type PlDataTableStateV2Normalized = {
-  /** Version for upgrades. v9 has the v8 shape; it marks column ids rewritten to the current form. */
-  version: 9;
+  /** Version for upgrades. v9 and v10 mark column ids rewritten to the current form. */
+  version: 10;
   /** Internal states, LRU cache for 5 sourceId-s */
   stateCache: PlDataTableStateV2CacheEntry[];
   /** Which source the UI shows */
