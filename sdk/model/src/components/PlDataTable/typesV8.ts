@@ -124,8 +124,8 @@ export type PTableParamsV2 = {
 };
 
 export type PlDataTableStateV2Normalized = {
-  /** Version for upgrades. v9 has the v8 shape; it marks column ids rewritten to the current form. */
-  version: 9;
+  /** Version for upgrades. v9 and v10 mark column ids rewritten to the current form. */
+  version: 10;
   /** Internal states, LRU cache for 5 sourceId-s */
   stateCache: PlDataTableStateV2CacheEntry[];
   /** Which source the UI shows */

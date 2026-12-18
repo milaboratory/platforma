@@ -14,8 +14,8 @@ import { isColumnProvider } from "./column_providers";
 import { TreeNodeAccessor } from "../render/accessor";
 import { getService } from "../services/get_services";
 import { getCfgRenderCtx } from "../internal";
+import { isColumn } from "./column";
 import { ColumnRecipe } from "./column_recipes";
-import { isNil } from "es-toolkit";
 
 export interface ColumnsCollectionDeps {
   /** Render ctx used both for service resolution and for default ctx sources. */
@@ -50,9 +50,13 @@ export function ColumnsCollection(
 ): ColumnsCollection {
   const driver = deps?.driver ?? getService("columnsCollection", { ctx: deps?.ctx });
   const serialized: SerializedColumnsSource[] = sources
-    ? sources.flatMap((s) => toSerializedSources(s, deps?.ctx))
+    ? sources.flatMap((source) => toSerializedSources(source, deps?.ctx))
     : defaultCtxSources(deps?.ctx);
-  return new ColumnsCollectionImpl(driver.create(serialized), driver);
+  return new ColumnsCollectionImpl(
+    driver.create(serialized),
+    driver,
+    new Map((sources ?? []).flatMap(knownRecipesOf)),
+  );
 }
 
 export function isColumnsCollection(value: unknown): value is ColumnsCollection {
@@ -92,7 +96,14 @@ export class ColumnsCollectionImpl {
   constructor(
     public readonly handle: CollectionHandle,
     private readonly driver: ColumnsCollectionDriverModel,
+    /** The recipes its sources were given, used as they are for their ids. */
+    private readonly known: ReadonlyMap<ColumnUniversalId, ColumnRecipe> = new Map(),
   ) {}
+
+  /** The recipes `collection` uses as they are, for a collection built on top of it. */
+  static knownOf(collection: ColumnsCollectionImpl): [ColumnUniversalId, ColumnRecipe][] {
+    return [...collection.known];
+  }
 
   isEmpty(): boolean {
     return this.driver.isEmpty(this.handle);
@@ -108,23 +119,32 @@ export class ColumnsCollectionImpl {
 
   getColumns(): ColumnRecipe[] {
     return this.getColumnIds()
-      .map((id) => ColumnRecipe(id))
-      .filter((c): c is ColumnRecipe => !isNil(c));
+      .map((id) => ColumnRecipe(id, { known: this.known }))
+      .filter((recipe) => recipe !== undefined);
   }
 
   addSource(source: ColumnsSource | ColumnsCollection): ColumnsCollection {
     return new ColumnsCollectionImpl(
       this.driver.addSource(this.handle, toSerializedSources(source)),
       this.driver,
+      new Map([...this.known, ...knownRecipesOf(source)]),
     );
   }
 
   discover(options: ColumnsDiscoverOptions): ColumnsCollection {
-    return new ColumnsCollectionImpl(this.driver.discover(this.handle, options), this.driver);
+    return new ColumnsCollectionImpl(
+      this.driver.discover(this.handle, options),
+      this.driver,
+      this.known,
+    );
   }
 
   filter(options: ColumnsFilterOptions): ColumnsCollection {
-    return new ColumnsCollectionImpl(this.driver.filter(this.handle, options), this.driver);
+    return new ColumnsCollectionImpl(
+      this.driver.filter(this.handle, options),
+      this.driver,
+      this.known,
+    );
   }
 
   /**
@@ -133,13 +153,16 @@ export class ColumnsCollectionImpl {
    * and linker path; entries whose columns are not yet resolvable are skipped.
    */
   discoverRoots(options: DiscoverRootsOptions): DiscoveredRoot[] {
+    const opts = { known: this.known };
     return this.driver.discoverRoots(this.handle, options).flatMap((ids) => {
-      const root = ColumnRecipe(ids.root);
-      const leaf = ColumnRecipe(ids.leaf);
+      const root = ColumnRecipe(ids.root, opts);
+      const leaf = ColumnRecipe(ids.leaf, opts);
       const path = ids.path
-        .map((id) => ColumnRecipe(id))
-        .filter((c): c is ColumnRecipe => !isNil(c));
-      if (isNil(root) || isNil(leaf) || path.length !== ids.path.length) return [];
+        .map((id) => ColumnRecipe(id, opts))
+        .filter((recipe) => recipe !== undefined);
+      if (root === undefined || leaf === undefined || path.length !== ids.path.length) {
+        return [];
+      }
       return [{ root, leaf, path }];
     });
   }
@@ -147,6 +170,22 @@ export class ColumnsCollectionImpl {
 
 /** Public type alias — value of the same name is the factory function above. */
 export type ColumnsCollection = ColumnsCollectionImpl;
+
+/** The recipes that `source` holds as recipes, by id: those a collection must not rebuild. */
+function knownRecipesOf(
+  source: ColumnsCollection | ColumnsSource | ColumnsSourceShorthand,
+): [ColumnUniversalId, ColumnRecipe][] {
+  if (source instanceof ColumnsCollectionImpl) {
+    return ColumnsCollectionImpl.knownOf(source);
+  }
+  if (!isColumnArray(source)) {
+    return [];
+  }
+  return source.columns
+    .map((column) => (isColumn(column) ? column : undefined))
+    .filter((recipe) => recipe !== undefined)
+    .map((recipe) => [recipe.id, recipe]);
+}
 
 function toSerializedSources(
   source: ColumnsCollection | ColumnsSource | ColumnsSourceShorthand,

@@ -5,8 +5,20 @@ import type {
   SpecOverrides,
   SpecQuery,
 } from "@milaboratories/pl-model-common";
+import type { GlobalCfgRenderCtx } from "../../render/internal";
 
 export type { SpecQuery };
+
+/** How a recipe is built from its id. */
+export interface ColumnRecipeOptions {
+  /** Render ctx that resolves leaf ids; the ambient one when absent. */
+  readonly ctx?: GlobalCfgRenderCtx;
+  /**
+   * Recipes to use as they are for their ids, at any layer of the id, instead of rebuilding them.
+   * A split rebuilt from its id has no labels; a known one keeps them.
+   */
+  readonly known?: ReadonlyMap<ColumnUniversalId, ColumnRecipe>;
+}
 
 /**
  * Stable identifier of a recipe: either the canonical {@link PObjectId} of a

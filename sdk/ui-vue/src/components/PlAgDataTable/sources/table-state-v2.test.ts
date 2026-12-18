@@ -212,7 +212,7 @@ function state(
 }
 
 function normalized(value: PlDataTableStateV2): PlDataTableStateV2Normalized {
-  if (!("version" in value) || value.version !== 9) throw new Error("expected a v9 state");
+  if (!("version" in value) || value.version !== 10) throw new Error("expected a v10 state");
   return upgradePlDataTableStateV2(value);
 }
 

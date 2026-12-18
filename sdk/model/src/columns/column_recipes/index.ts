@@ -1,27 +1,36 @@
+import type { ColumnUniversalId, PObjectId } from "@milaboratories/pl-model-common";
 import {
   isColumnDiscoveredKey,
-  isColumnOverriddenKey,
-  parseColumnIdSafely,
-  type ColumnUniversalId,
-  type PObjectId,
-  isPObjectKey,
   isColumnFilteredKey,
+  isColumnOverriddenKey,
+  isColumnSplitKey,
+  isPObjectKey,
+  parseColumnIdSafely,
 } from "@milaboratories/pl-model-common";
 import type { GlobalCfgRenderCtx } from "../../render/internal";
 import { DataColumn } from "../data_column";
 import { ColumnDiscoveredRecipe } from "./column_discovered_recipe";
 import { ColumnFilteredRecipe } from "./column_filtered_recipe";
 import { ColumnOverriddenRecipe } from "./column_overrided_recipe";
+import { ColumnSplitRecipe } from "./column_split_recipe";
 import type {
   ColumnRecipe as ColumnRecipeBase,
   ColumnRecipeId,
+  ColumnRecipeOptions,
   ColumnResolutionStatus,
 } from "./types";
 
-export type { ColumnFieldStatus, ColumnRecipeId, ColumnResolutionStatus, SpecQuery } from "./types";
+export type {
+  ColumnFieldStatus,
+  ColumnRecipeId,
+  ColumnRecipeOptions,
+  ColumnResolutionStatus,
+  SpecQuery,
+} from "./types";
 export { ColumnDiscoveredRecipe } from "./column_discovered_recipe";
 export { ColumnFilteredRecipe } from "./column_filtered_recipe";
 export { ColumnOverriddenRecipe } from "./column_overrided_recipe";
+export { ColumnSplitRecipe, splitTraceLabels } from "./column_split_recipe";
 
 // Re-declare the interface locally so the name can merge with the dispatcher
 // value declared below: a single name `ColumnRecipe` resolves to the
@@ -43,6 +52,11 @@ export interface ColumnRecipe<
  *                                                       then {@link ColumnOverriddenRecipe.wrap}
  *   - `ColumnFilteredKey { source, axisFilters }`     → recurse on `source`,
  *                                                       then {@link ColumnFilteredRecipe.wrap}
+ *   - `ColumnSplitKey { source, axes }`               → recurse on `source`,
+ *                                                       then {@link ColumnSplitRecipe.wrap}, with
+ *                                                       no labels
+ *
+ * An id in `opts.known`, at any layer, gives that recipe as it is.
  *
  * Returns `undefined` for unsupported variants (e.g. AnchoredPColumnId,
  * which needs an anchor map to resolve) or when a nested source itself
@@ -50,8 +64,12 @@ export interface ColumnRecipe<
  */
 function ColumnRecipeBuild(
   id: ColumnUniversalId,
-  opts: { ctx?: GlobalCfgRenderCtx } = {},
+  opts: ColumnRecipeOptions = {},
 ): undefined | ColumnRecipe {
+  const known = opts.known?.get(id);
+  if (known !== undefined) {
+    return known;
+  }
   const parsed = parseColumnIdSafely(id);
 
   if (isPObjectKey(parsed)) {
@@ -64,7 +82,9 @@ function ColumnRecipeBuild(
 
   if (isColumnOverriddenKey(parsed)) {
     const inner = ColumnRecipe(parsed.source, opts);
-    if (inner === undefined) return undefined;
+    if (inner === undefined) {
+      return undefined;
+    }
     return ColumnOverriddenRecipe.wrap(inner, parsed.specOverrides);
   }
 
@@ -78,8 +98,18 @@ function ColumnRecipeBuild(
       );
     }
     const inner = ColumnRecipe(parsed.source, opts);
-    if (inner === undefined) return undefined;
+    if (inner === undefined) {
+      return undefined;
+    }
     return ColumnFilteredRecipe.wrap(inner, parsed.axisFilters);
+  }
+
+  if (isColumnSplitKey(parsed)) {
+    const inner = ColumnRecipe(parsed.source, opts);
+    if (inner === undefined) {
+      return undefined;
+    }
+    return ColumnSplitRecipe.wrap(inner, parsed.axes);
   }
 
   throw new Error(`Unsupported ColumnRecipe id variant: ${id}`);
@@ -101,6 +131,7 @@ function ColumnRecipeGetStatus(
   if (isColumnDiscoveredKey(parsed)) return ColumnDiscoveredRecipe.getStatusByKey(parsed, opts);
   if (isColumnOverriddenKey(parsed)) return ColumnOverriddenRecipe.getStatusByKey(parsed, opts);
   if (isColumnFilteredKey(parsed)) return ColumnFilteredRecipe.getStatusByKey(parsed, opts);
+  if (isColumnSplitKey(parsed)) return ColumnRecipeGetStatus(parsed.source, opts);
   throw new Error(`Unsupported ColumnRecipe id variant: ${id}`);
 }
 

@@ -49,6 +49,9 @@ export type Entry =
       spec: PObjectSpec;
       /** Extra trace entries merged with the base trace from annotations. */
       extraTrace?: ExtendedTraceEntry[];
+      /** Labels that replace those of the trace entries of these types, such as the label of a
+       *  value that the trace names raw. */
+      traceLabels?: ReadonlyMap<string, string>;
       /** Linker steps (`[0]` source-most) traversed to reach this column; rendered as a "via …"
        *  postfix only when needed for uniqueness — see {@link derivePostfixes}. */
       linkerPath?: LinkerStep[];
@@ -212,6 +215,7 @@ type EnrichedRecord = {
 function extractEntryParts(entry: Entry): {
   spec: PObjectSpec;
   extraTrace: ExtendedTraceEntry[] | undefined;
+  traceLabels?: ReadonlyMap<string, string>;
   linkerPath: LinkerStep[] | undefined;
   qualifications: MatchQualifications | undefined;
   marker: string | undefined;
@@ -229,6 +233,7 @@ function extractEntryParts(entry: Entry): {
   return {
     spec: entry.spec,
     extraTrace: entry.extraTrace,
+    ...(entry.traceLabels !== undefined && { traceLabels: entry.traceLabels }),
     linkerPath: entry.linkerPath,
     qualifications: entry.qualifications,
     marker: entry.marker,
@@ -267,16 +272,23 @@ function buildFullTrace(trace: ExtendedTraceEntry[]): FullTraceEntry[] {
 }
 
 function enrichRecord(value: Entry, index: number, options: DeriveLabelsOptions): EnrichedRecord {
-  const { spec, extraTrace, qualifications } = extractEntryParts(value);
+  const { spec, extraTrace, traceLabels, qualifications } = extractEntryParts(value);
   const formatters = options.formatters;
 
   const rawLabel = readAnnotation(spec, Annotation.Label);
   const traceStr = readAnnotation(spec, Annotation.Trace);
-  const baseTrace = traceStr
+  const storedTrace = traceStr
     ? (parseJson(traceStr as StringifiedJson<ExtendedTraceEntry[]>) ?? [])
     : [];
-  const prefixExtra = extraTrace?.filter((e) => e.position === "prefix") ?? [];
-  const suffixExtra = extraTrace?.filter((e) => e.position !== "prefix") ?? [];
+  const baseTrace =
+    traceLabels === undefined
+      ? storedTrace
+      : storedTrace.map((entry) => {
+          const label = traceLabels.get(entry.type);
+          return label === undefined ? entry : { ...entry, label };
+        });
+  const prefixExtra = extraTrace?.filter((entry) => entry.position === "prefix") ?? [];
+  const suffixExtra = extraTrace?.filter((entry) => entry.position !== "prefix") ?? [];
   const trace: ExtendedTraceEntry[] = [...prefixExtra, ...baseTrace, ...suffixExtra];
 
   if (!isNil(rawLabel)) {

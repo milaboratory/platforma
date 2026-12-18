@@ -156,6 +156,8 @@ function deriveDataStatus(
 export type LabelableColumn = {
   readonly id: ColumnUniversalId;
   readonly spec: PColumnSpec;
+  /** Labels of the values that the trace names raw, by trace entry type. */
+  readonly traceLabels?: ReadonlyMap<string, string>;
   readonly linkerPath?: ReadonlyArray<{ readonly linker: { readonly spec: PColumnSpec } }>;
   readonly qualifications?: MatchQualifications;
   /** Columns with different markers are told apart without a "via" postfix. */
@@ -168,11 +170,12 @@ export function deriveAllLabels(options: {
   deriveLabelsOptions?: DeriveLabelsOptions;
 }): Record<string, string> {
   const { columns, deriveLabelsOptions } = options;
-  const entries = columns.map((c) => ({
-    spec: c.spec,
-    linkerPath: c.linkerPath?.map((step) => ({ spec: step.linker.spec })),
-    qualifications: c.qualifications,
-    marker: c.marker,
+  const entries = columns.map((column) => ({
+    spec: column.spec,
+    traceLabels: column.traceLabels,
+    linkerPath: column.linkerPath?.map((step) => ({ spec: step.linker.spec })),
+    qualifications: column.qualifications,
+    marker: column.marker,
   }));
   const columnLabels = deriveDistinctLabels(entries, deriveLabelsOptions).reduce(
     (acc, label, index) => ((acc[columns[index].id] = label), acc),

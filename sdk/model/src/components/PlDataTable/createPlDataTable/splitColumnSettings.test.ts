@@ -1,0 +1,206 @@
+import type {
+  AxisId,
+  AxisSpec,
+  ColumnUniversalId,
+  PColumnSpec,
+  PTableColumnId,
+  PTableSorting,
+} from "@milaboratories/pl-model-common";
+import {
+  Annotation,
+  canonicalizeJson,
+  createColumnFilteredId,
+  createColumnOverriddenId,
+  createGlobalPObjectId,
+  reconstructSpecFromId,
+  stringifyColumnSplitId,
+} from "@milaboratories/pl-model-common";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { TestCollectionDriverHandle } from "../../../columns/__test_helpers__/collection_driver";
+import { createTestCollectionDriver } from "../../../columns/__test_helpers__/collection_driver";
+import { ColumnSplitRecipe } from "../../../columns/column_recipes/column_split_recipe";
+import { DataColumn } from "../../../columns/data_column";
+import { RenderCtxBase } from "../../../render";
+import { upgradeSplitColumnId } from "../state-migration";
+import type {
+  PlDataTableFiltersWithMeta,
+  PlDataTableStateV2CacheEntry,
+  PlDataTableStateV2Normalized,
+} from "../typesV8";
+import { createPlDataTableV3 } from "./createPlDataTableV3";
+
+const SAMPLE: AxisSpec = { name: "sample", type: "String" };
+const KEY: AxisSpec = { name: "key", type: "String" };
+const SAMPLES = ["sample-0001", "sample-0002"];
+
+let driverHandle: TestCollectionDriverHandle;
+beforeEach(() => {
+  driverHandle = createTestCollectionDriver();
+  driverHandle.installAmbientCtx();
+});
+afterEach(async () => {
+  driverHandle.uninstallAmbientCtx();
+  await driverHandle.dispose();
+});
+
+class TestRenderCtx extends RenderCtxBase {}
+
+type Saved = Pick<PlDataTableStateV2CacheEntry, "sorting" | "filtersState" | "hiddenColIds">;
+
+const sortingBy = (id: ColumnUniversalId): PTableSorting[] => [
+  { column: { type: "column", id }, ascending: true, naAndAbsentAreLeastValues: true },
+];
+const filterBy = (id: ColumnUniversalId): PlDataTableFiltersWithMeta => ({
+  id: 1,
+  type: "and",
+  filters: [{ id: 2, type: "greaterThan", column: { type: "column", id }, x: 10 }],
+});
+const hiding = (id: ColumnUniversalId): PTableColumnId[] => [{ type: "column", id }];
+
+function stateWith(saved: Partial<Saved>): PlDataTableStateV2Normalized {
+  return {
+    version: 10,
+    stateCache: [
+      {
+        sourceId: "source",
+        gridState: {},
+        sorting: null,
+        hiddenColIds: null,
+        sheetsState: [],
+        filtersState: null,
+        defaultFiltersState: null,
+        ...saved,
+      },
+    ],
+    pTableParams: {
+      sourceId: "source",
+      hiddenColIds: null,
+      sorting: null,
+      filters: null,
+      defaultFilters: null,
+    },
+  };
+}
+
+/** A table of a key column and the reads split by sample, with the sample labels of this render. */
+function table(labels: readonly (string | undefined)[]) {
+  const keyId = createGlobalPObjectId("block", "key");
+  const keySpec: PColumnSpec = {
+    kind: "PColumn",
+    name: "key",
+    valueType: "String",
+    axesSpec: [KEY],
+  };
+  const readsId = createGlobalPObjectId("block", "reads");
+  const readsSpec: PColumnSpec = {
+    kind: "PColumn",
+    name: "reads",
+    valueType: "Int",
+    axesSpec: [SAMPLE, KEY],
+  };
+  driverHandle.register([
+    { id: keyId, spec: keySpec },
+    { id: readsId, spec: readsSpec },
+  ]);
+  const key = DataColumn.fromColumn({ id: keyId, spec: keySpec, data: undefined });
+  const reads = DataColumn.fromColumn({ id: readsId, spec: readsSpec, data: undefined });
+  const splits = SAMPLES.map((sample, index) =>
+    ColumnSplitRecipe.wrap(reads, [{ idx: 0, value: sample }], [labels[index]]),
+  );
+  const ctx = new TestRenderCtx();
+  vi.spyOn(ctx, "createPFrame").mockReturnValue(undefined);
+  const createPTable = vi.spyOn(ctx, "createPTableV2").mockReturnValue(undefined);
+  const build = (saved: Partial<Saved>) =>
+    createPlDataTableV3(ctx, {
+      primaryColumns: [key],
+      columns: splits,
+      tableState: stateWith(saved),
+    });
+  /** The queries of every table the render built: the full one, then the visible one. */
+  const render = (saved: Partial<Saved>) => {
+    createPTable.mockClear();
+    build(saved);
+    return createPTable.mock.calls.map(([def]) => def.query);
+  };
+  return { readsId, readsSpec, splits, build, render };
+}
+
+/**
+ * Whether a setting saved on one render still acts on the next one, whose labels differ: `false`
+ * when the next render is the same as without the setting.
+ */
+function followsTheColumn(
+  before: readonly (string | undefined)[],
+  after: readonly (string | undefined)[],
+  setting: (id: ColumnUniversalId) => Partial<Saved>,
+) {
+  const savedOn = table(before).splits[0].id;
+  const { render } = table(after);
+  return JSON.stringify(render(setting(savedOn))) !== JSON.stringify(render({}));
+}
+
+const SETTINGS: [string, (id: ColumnUniversalId) => Partial<Saved>][] = [
+  ["sorting", (id) => ({ sorting: sortingBy(id) })],
+  ["filter", (id) => ({ filtersState: filterBy(id) })],
+  ["hidden column", (id) => ({ hiddenColIds: hiding(id) })],
+];
+
+describe("a split column", () => {
+  test("has an id of its source and fixed value only", () => {
+    const { readsId, splits } = table(["Sample A", "Sample B"]);
+    expect(splits.map(({ id }) => id)).toEqual(
+      SAMPLES.map((value) =>
+        stringifyColumnSplitId({ source: readsId, axes: [{ idx: 0, value }] }),
+      ),
+    );
+  });
+
+  test("has the same spec from the recipe and from its id", () => {
+    const { readsSpec, splits } = table(["Sample A", "Sample B"]);
+    expect(reconstructSpecFromId(readsSpec, splits[0].id)).toEqual(splits[0].getSpec());
+  });
+
+  test("shows the sample label in the table header", () => {
+    const { splits, build } = table(["Sample A", "Sample B"]);
+    const columnsMeta = build({})?.columnsMeta;
+    expect(splits.map(({ id }) => columnsMeta?.columns[id]?.label)).toEqual([
+      "Sample A",
+      "Sample B",
+    ]);
+  });
+
+  test.each(SETTINGS)("keeps a saved %s when the labels stay the same", (_, setting) => {
+    expect(followsTheColumn(["Sample A", "Sample B"], ["Sample A", "Sample B"], setting)).toBe(
+      true,
+    );
+  });
+
+  test.each(SETTINGS)("keeps a saved %s after its sample is renamed", (_, setting) => {
+    expect(followsTheColumn(["Sample A", "Sample B"], ["Renamed A", "Sample B"], setting)).toBe(
+      true,
+    );
+  });
+
+  test.each(SETTINGS)("keeps a saved %s after the labels arrive late", (_, setting) => {
+    expect(followsTheColumn([undefined, undefined], ["Sample A", "Sample B"], setting)).toBe(true);
+  });
+
+  test("saved in a v9 state takes the id of its source and fixed value", () => {
+    const axis: AxisId = { name: "sample", type: "String" };
+    const reads = createGlobalPObjectId("block", "reads");
+    const old = createColumnOverriddenId({
+      source: createColumnFilteredId({ source: reads, axisFilters: [[0, "sample-0001"]] }),
+      specOverrides: {
+        domain: { sample: "sample-0001" },
+        annotations: {
+          [Annotation.Trace]: JSON.stringify([
+            { type: `split:${canonicalizeJson<AxisId>(axis)}`, label: "Old label", importance: 1 },
+          ]),
+        },
+      },
+    });
+    expect(upgradeSplitColumnId(old)).toBe(
+      stringifyColumnSplitId({ source: reads, axes: [{ idx: 0, value: "sample-0001" }] }),
+    );
+  });
+});

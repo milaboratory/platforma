@@ -134,3 +134,40 @@ tplTest.concurrent(
     ).toStrictEqual(["a", "b"]);
   },
 );
+
+tplTest.concurrent(
+  "a V1 bundle reads the spec of a split column whose source is a serialized value id",
+  async ({ helper, expect, testCancel }) => {
+    const producer = await helper.renderWorkflow(
+      "workflow.exports.wf1",
+      false,
+      { a: "a", b: "b" },
+      { blockId: "split-producer" },
+    );
+    const ctx = await awaitStableState(producer.context(), testCancel);
+    // As the SDK writes a split id: canonical JSON, `source` a column id string.
+    const id = JSON.stringify({
+      __isSplit: true,
+      axes: [{ idx: 0, value: "sample-0001" }],
+      source: JSON.stringify({ __isRef: true, blockId: "split-producer", name: "e4" }),
+    });
+    const consumer = await helper.renderWorkflow(
+      "workflow.bundle-serialized",
+      false,
+      { id, read: "spec" },
+      { parent: ctx, blockId: "split-consumer" },
+    );
+    expect(
+      await awaitStableState(
+        consumer.output("kind", (accessor) => accessor?.getDataAsJson()),
+        testCancel,
+      ),
+    ).eq("PColumn");
+    expect(
+      await awaitStableState(
+        consumer.output("axes", (accessor) => accessor?.getDataAsJson()),
+        testCancel,
+      ),
+    ).eq(1);
+  },
+);

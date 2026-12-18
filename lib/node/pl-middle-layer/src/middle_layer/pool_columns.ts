@@ -8,6 +8,7 @@ import {
   isColumnDiscoveredKey,
   isColumnFilteredKey,
   isColumnOverriddenKey,
+  isColumnSplitKey,
   isPColumnSpec,
   isPObjectKey,
   parseColumnIdSafely,
@@ -197,6 +198,12 @@ function isWellFormedColumnId(id: unknown): boolean {
       key.axisFilters.every(isAxisFilterByIdx) &&
       isWellFormedColumnId(key.source)
     );
+  if (isColumnSplitKey(key))
+    return (
+      Array.isArray(key.axes) &&
+      key.axes.every((axis) => isPlainObject(axis) && isAxisFilterByIdx([axis.idx, axis.value])) &&
+      isWellFormedColumnId(key.source)
+    );
   if (isColumnOverriddenKey(key))
     return isWellFormedSpecOverrides(key.specOverrides) && isWellFormedColumnId(key.source);
   if (isColumnDiscoveredKey(key))
@@ -282,7 +289,7 @@ function poolColumnOf(
  */
 function linkerPath(id: ColumnUniversalId): ColumnUniversalId[] | undefined {
   let key = parseColumnIdSafely(id);
-  while (isColumnFilteredKey(key) || isColumnOverriddenKey(key))
+  while (isColumnFilteredKey(key) || isColumnSplitKey(key) || isColumnOverriddenKey(key))
     key = parseColumnIdSafely(key.source);
   if (!isColumnDiscoveredKey(key) || key.path === undefined || key.path.length === 0)
     return undefined;

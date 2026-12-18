@@ -1,28 +1,33 @@
-import type { PlTreeNodeAccessor } from "@milaboratories/pl-tree";
+import type {
+  ColumnEntriesProvider,
+  ColumnUniversalId,
+  ColumnUniversalKey,
+  PColumn,
+  PColumnSpec,
+  PObjectId,
+  PObjectSpec,
+  UpstreamBlockCtx,
+} from "@milaboratories/pl-model-common";
 import {
   AccessorEntriesProvider,
-  applySpecOverrides,
+  Annotation,
   ColumnRegistry,
+  PColumnValues,
+  ResultPoolEntriesProvider,
+  SpecOverrides,
+  applySpecOverrides,
   extractPObjectId,
+  hasColumnSplitLayer,
   isColumnDiscoveredKey,
   isColumnFilteredKey,
   isColumnOverriddenKey,
+  isColumnSplitKey,
   isPObjectId,
   parseColumnIdSafely,
-  PColumnValues,
   readLeafData,
   reconstructSpecFromId,
-  ResultPoolEntriesProvider,
-  SpecOverrides,
-  type ColumnEntriesProvider,
-  type ColumnUniversalId,
-  type ColumnUniversalKey,
-  type PColumn,
-  type PColumnSpec,
-  type PObjectId,
-  type PObjectSpec,
-  type UpstreamBlockCtx,
 } from "@milaboratories/pl-model-common";
+import type { PlTreeNodeAccessor } from "@milaboratories/pl-tree";
 
 export interface ColumnRegistryRoots {
   /** Main `outputs` accessor (if available) — usually `MainAccessorName`. */
@@ -82,7 +87,8 @@ export function resolveColumnSpec(
  * bare leaf spec (via {@link extractPObjectId}): filters / overrides encoded in
  * a rich id are NOT reconstructed here — they are applied by the query nodes
  * (`sliceAxes` / `specOverride`) that wrap this leaf in the def, so reconstructing
- * would double-apply them. Only the explicit `overrides` argument is folded in.
+ * would double-apply them. The trace of an id with a split layer is the
+ * exception ({@link withSplitTrace}). Only the explicit `overrides` argument is folded in.
  * The column keeps `id` as given, a rich id included: the PFrame driver takes it as the column's id.
  *
  * Throws when the id is not in the registry or the column has no resolved spec.
@@ -116,7 +122,7 @@ export function resolvePColumnById(
 
   return {
     id: id as PObjectId,
-    spec: applySpecOverrides(spec, overrides),
+    spec: applySpecOverrides(withSplitTrace(spec, id), overrides),
     data: data.type === "resource" ? data.resource : [],
   };
 }
@@ -149,11 +155,27 @@ export function pFrameColumnSpec(leafSpec: PColumnSpec, id: ColumnUniversalId): 
   return hasAxisFilters(id) ? leafSpec : reconstructSpecFromId(leafSpec, id);
 }
 
+/**
+ * `leafSpec` with the trace that `id` gives its column, when a layer of `id` is a split. The query
+ * of a split column carries no trace (`splitColumnQuery`), so the column gets its `split:`
+ * entries here. The trace is column-level, so the slices above the leaf keep it.
+ */
+function withSplitTrace(leafSpec: PColumnSpec, id: ColumnUniversalId): PColumnSpec {
+  if (!hasColumnSplitLayer(id)) {
+    return leafSpec;
+  }
+  const trace = reconstructSpecFromId(leafSpec, id).annotations?.[Annotation.Trace];
+  if (trace === undefined) {
+    return leafSpec;
+  }
+  return { ...leafSpec, annotations: { ...leafSpec.annotations, [Annotation.Trace]: trace } };
+}
+
 /** Whether a layer of the id filters an axis of the column under it. */
 export function hasAxisFilters(id: ColumnUniversalId | ColumnUniversalKey): boolean {
   const key = typeof id !== "string" ? id : isPObjectId(id) ? undefined : parseColumnIdSafely(id);
   if (key === undefined) return false;
-  if (isColumnFilteredKey(key)) return true;
+  if (isColumnFilteredKey(key) || isColumnSplitKey(key)) return true;
   if (isColumnOverriddenKey(key)) return hasAxisFilters(key.source);
   if (isColumnDiscoveredKey(key)) return hasAxisFilters(key.column);
   return false;

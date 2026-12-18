@@ -8,6 +8,7 @@ import {
   deriveSpecDelta,
   isColumnDiscoveredId,
   stringifyColumnDiscoveredId,
+  stringifyColumnSplitId,
   type ColumnUniversalId,
   type PColumnSpec,
 } from "@milaboratories/pl-model-common";
@@ -257,12 +258,18 @@ describe("poolColumnsById", () => {
       ],
     });
 
-    const ids = [overridden, filtered, qualified];
+    const split = stringifyColumnSplitId({
+      source: createGlobalPObjectId("one", "byRound"),
+      axes: [{ idx: 1, value: 7 }],
+    });
+
+    const ids = [overridden, filtered, qualified, split];
     const found = await poolColumnsById(prj.tree().entry(), ids, undefined).getValue();
-    expect(found.map((c) => c?.columnId)).toEqual(ids);
+    expect(found.map((column) => column?.columnId)).toEqual(ids);
     expect(found[0]).toMatchObject({ exportName: "value", spec: patched });
     expect(found[1]).toMatchObject({ exportName: "byRound", producedBy: "one" });
     expect(found[2]).toMatchObject({ exportName: "description", path: [link], spec: DESCRIPTION });
+    expect(found[3]).toMatchObject({ exportName: "byRound", producedBy: "one" });
   });
 
   test("an id with a layer of no known form is no column of the pool", async () => {
@@ -300,6 +307,10 @@ describe("poolColumnsById", () => {
       raw({ __isOverridden: true, source: leaf, specOverrides: { axesSpec: { 0: "x" } } }),
       raw({ __isFiltered: true, source: leaf, axisFilters: [["a", "G1"]] }),
       raw({ __isFiltered: true, source: leaf, axisFilters: [[0]] }),
+      raw({ __isSplit: true, source: leaf, axes: "x" }),
+      raw({ __isSplit: true, source: leaf, axes: [[0, "G1"]] }),
+      raw({ __isSplit: true, source: leaf, axes: [{ idx: -1, value: "G1" }] }),
+      raw({ __isSplit: true, source: leaf, axes: [{ idx: 0, value: null }] }),
     ];
     const found = await poolColumnsById(prj.tree().entry(), ids, undefined).getValue();
     expect(found).toEqual(ids.map(() => undefined));

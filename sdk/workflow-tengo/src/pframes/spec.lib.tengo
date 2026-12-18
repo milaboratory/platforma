@@ -599,6 +599,84 @@ getAxisId := func(axisSpec) {
 	return canonical.encode(id)
 }
 
+/**
+ * The type of the trace entry that names the value a split fixes on the axis: `split:` and the
+ * canonical axis id, with empty domains left out, as the SDK writes it.
+ */
+splitTraceType := func(axisSpec) {
+	id := { name: axisSpec.name, type: axisSpec.type }
+	if is_map(axisSpec.domain) && len(axisSpec.domain) > 0 {
+		id.domain = axisSpec.domain
+	}
+	if is_map(axisSpec.contextDomain) && len(axisSpec.contextDomain) > 0 {
+		id.contextDomain = axisSpec.contextDomain
+	}
+	return "split:" + canonical.encode(id)
+}
+
+/**
+ * The axis filters (`[[idx, value]]`) of the axes of a split id (`[{idx, value}]`).
+ */
+splitAxisFilters := func(axes) {
+	return slices.map(axes, func(axis) { return [axis.idx, axis.value] })
+}
+
+/**
+ * The slice a decoded column id stands for: its `source` and `axisFilters`, and for one column of a
+ * split by axes (`{__isSplit, source, axes}`) also `splitAxes`. `undefined` for an id that slices
+ * nothing.
+ */
+sliceOfColumnId := func(decodedId) {
+	if !is_map(decodedId) || is_undefined(decodedId.source) {
+		return undefined
+	}
+	if decodedId.__isSplit == true {
+		return {
+			source: decodedId.source,
+			axisFilters: splitAxisFilters(decodedId.axes),
+			splitAxes: decodedId.axes
+		}
+	}
+	if !is_undefined(decodedId.axisFilters) {
+		return { source: decodedId.source, axisFilters: decodedId.axisFilters }
+	}
+	return undefined
+}
+
+/**
+ * The spec of one column of a split by axes, from the source spec and the axes of the split id
+ * (`[{idx, value}]`): the fixed axes dropped, their values in the domain, and one `split:` trace
+ * entry per fixed axis that names the raw value. The SDK builds the same spec.
+ */
+splitColumnSpec := func(spec, axes) {
+	prepared := prepareAxisFiltersAndAxesSpec(
+		splitAxisFilters(axes),
+		spec.axesSpec
+	)
+	annotations := is_map(spec.annotations) ? maps.clone(spec.annotations) : {}
+	stored := is_string(annotations[A_TRACE]) ? json.decode(annotations[A_TRACE]) : undefined
+	trace := is_array(stored) ? stored : []
+	domain := is_map(spec.domain) ? maps.clone(spec.domain) : {}
+	for axis in axes {
+		axisSpec := spec.axesSpec[axis.idx]
+		if is_undefined(axisSpec) {
+			continue
+		}
+		domain[axisSpec.name] = string(axis.value)
+		trace = append(trace, {
+			type: splitTraceType(axisSpec),
+			label: string(axis.value),
+			importance: 1000000
+		})
+	}
+	annotations[A_TRACE] = string(json.encode(trace))
+	result := maps.clone(spec)
+	result.axesSpec = prepared.axesSpec
+	result.domain = domain
+	result.annotations = annotations
+	return result
+}
+
 export ll.toStrict({
 	P_UNTYPED_SPEC_SCHEMA: P_UNTYPED_SPEC_SCHEMA,
 	P_AXIS_SPEC_SCHEMA: P_AXIS_SPEC_SCHEMA,
@@ -628,6 +706,9 @@ export ll.toStrict({
 	prepareAxisFiltersAndAxesSpec: prepareAxisFiltersAndAxesSpec,
 	axisSpecToMatcher: axisSpecToMatcher,
 
-	getAxisId: getAxisId
+	getAxisId: getAxisId,
+
+	sliceOfColumnId: sliceOfColumnId,
+	splitColumnSpec: splitColumnSpec
 })
 

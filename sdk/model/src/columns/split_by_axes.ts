@@ -1,23 +1,11 @@
-import type {
-  AxisFilterByIdx,
-  AxisFilterValue,
-  AxisId,
-  TraceEntry,
-} from "@milaboratories/pl-model-common";
-import {
-  Annotation,
-  canonicalizeAxisId,
-  getAxisId,
-  isDataInfoEntries,
-  readAnnotation,
-} from "@milaboratories/pl-model-common";
+import type { AxisId } from "@milaboratories/pl-model-common";
+import { getAxisId, isDataInfoEntries } from "@milaboratories/pl-model-common";
 import { TreeNodeAccessor } from "../render/accessor";
 import { getUniquePartitionKeys } from "../render/util/pcolumn_data";
-import { deriveAxisValuesLabels } from "./derive_axis_values_labels";
+import type { Column } from "./column";
 import type { ColumnRecipe } from "./column_recipes";
-import { ColumnFilteredRecipe } from "./column_recipes/column_filtered_recipe";
-import { ColumnOverriddenRecipe } from "./column_recipes/column_overrided_recipe";
-import { Column } from "./column";
+import { ColumnSplitRecipe } from "./column_recipes/column_split_recipe";
+import { deriveAxisValuesLabels } from "./derive_axis_values_labels";
 import { hasReachableData } from "./utils";
 
 // --- Types ---
@@ -50,18 +38,15 @@ const MAX_KEY_COMBINATIONS = 10_000;
  * The split axes must be partition-key axes of the input's data — the distinct
  * values are read off the partition keys.
  *
- * Each split is produced as `ColumnOverriddenRecipe.wrap(ColumnFilteredRecipe.wrap(inner, axisFilters), { domain, annotations })`:
- *   - `ColumnFilteredRecipe` pins all split axes at once (one wrap call with
- *     every `[idx, value]` pair) and removes them from `axesSpec`. The
- *     engine performs the data slicing via the `sliceAxes` query node.
- *   - `ColumnOverriddenRecipe` overlays a `domain[axisName] = String(value)`
- *     entry per split axis and appends a `split:<canonicalAxisId>` trace
- *     entry per split axis to the existing `pl7.app/trace` annotation.
+ * Each split is a {@link ColumnSplitRecipe}. Its spec is the input's without the
+ * split axes, and with, per split axis, a `domain[axisName] = String(value)` entry
+ * and a `split:<canonicalAxisId>` entry with the raw value at the end of the
+ * `pl7.app/trace` annotation. The engine slices the data via the `sliceAxes`
+ * query node.
  *
- * The recipe id is a canonical
- * `ColumnOverriddenId(source: ColumnFilteredId(source: inner.id, axisFilters), specOverrides)`
- * — distinct per split combination, parseable by `extractPObjectId`, and
- * traversable by recipe walkers.
+ * The id names the input and the fixed values, so a column built from it has the
+ * same spec, and it stays the same when a sample is renamed or added. The labels of
+ * the values are kept apart from the spec: the table shows them in its headers.
  *
  * Returns `undefined` when the partitions of any input cannot be read: its
  * data is not there yet, or it failed. A failed input stays that way, and
@@ -78,7 +63,7 @@ export function splitByAxes(
 
   const axisValuesLabels = opts?.axisValuesLabels ?? deriveAxisValuesLabels();
 
-  const splitAxisIdxs = splitAxes.map((a) => a.idx).sort((a, b) => a - b);
+  const splitAxisIdxs = splitAxes.map(({ idx }) => idx).sort((left, right) => left - right);
   const maxSplitIdx = splitAxisIdxs[splitAxisIdxs.length - 1];
 
   const result: ColumnRecipe[] = [];
@@ -102,51 +87,16 @@ export function splitByAxes(
     }
 
     const spec = inner.getSpec();
-    const axesSpec = spec.axesSpec;
-    const splitAxisSpecs = splitAxisIdxs.map((idx) => axesSpec[idx]);
-    const splitAxisIds = splitAxisSpecs.map((axisSpec) => getAxisId(axisSpec));
-    const axesLabels = splitAxisIds.map((axisId) => axisValuesLabels(axisId));
+    const axesLabels = splitAxisIdxs.map((idx) => axisValuesLabels(getAxisId(spec.axesSpec[idx])));
 
-    const existingTraceRaw = readAnnotation(spec, Annotation.Trace);
-    const baseTrace: TraceEntry[] = existingTraceRaw
-      ? ((JSON.parse(existingTraceRaw) as TraceEntry[]) ?? [])
-      : [];
-
-    const keyCombinations = generateKeyCombinations(uniqueKeys, splitAxisIdxs);
-    if (keyCombinations.length === 0) continue;
-
-    for (const keyCombo of keyCombinations) {
-      const axisFilters: AxisFilterByIdx[] = keyCombo.map((value, sAxisIdx): AxisFilterByIdx => [
-        splitAxisIdxs[sAxisIdx],
-        value as AxisFilterValue,
-      ]);
-
-      const domain: Record<string, string> = {};
-      const traceEntries: TraceEntry[] = [];
-      for (let sAxisIdx = 0; sAxisIdx < keyCombo.length; sAxisIdx++) {
-        const value = keyCombo[sAxisIdx];
-        const axisSpec = splitAxisSpecs[sAxisIdx];
-        const axisId = splitAxisIds[sAxisIdx];
-        const labelMap = axesLabels[sAxisIdx];
-        const label = labelMap?.[value] ?? String(value);
-        domain[axisSpec.name] = String(value);
-        traceEntries.push({
-          type: `split:${canonicalizeAxisId(axisId)}`,
-          label,
-          importance: 1_000_000,
-        });
-      }
-
-      const filtered = ColumnFilteredRecipe.wrap(inner, axisFilters);
-      const overrided = ColumnOverriddenRecipe.wrap(filtered, {
-        domain,
-        annotations: {
-          [Annotation.Trace]: JSON.stringify([...baseTrace, ...traceEntries]),
-        },
-      });
-
-      result.push(overrided);
-    }
+    const splits = generateKeyCombinations(uniqueKeys, splitAxisIdxs).map((values) =>
+      ColumnSplitRecipe.wrap(
+        inner,
+        values.map((value, position) => ({ idx: splitAxisIdxs[position], value })),
+        values.map((value, position) => axesLabels[position]?.[value]),
+      ),
+    );
+    result.push(...splits);
   }
 
   return result;

@@ -6,6 +6,8 @@ import {
   type ColumnFilteredKey,
   type FilteredPColumnId,
 } from "./filtered_column";
+import type { ColumnSplitId, ColumnSplitKey } from "./split_column";
+import { isColumnSplitKey, splitColumnSpec } from "./split_column";
 import {
   createPObjectId,
   isGlobalPObjectKey,
@@ -63,6 +65,7 @@ export type ColumnUniversalKey =
   | LocalPObjectKey
   | GlobalPObjectKey
   | ColumnFilteredKey
+  | ColumnSplitKey
   | ColumnDiscoveredKey
   | ColumnOverriddenKey;
 
@@ -70,6 +73,7 @@ export type ColumnUniversalId =
   | LocalPObjectId
   | GlobalPObjectId
   | ColumnFilteredId
+  | ColumnSplitId
   | ColumnDiscoveredId
   | ColumnOverriddenId;
 
@@ -105,6 +109,7 @@ export function isColumnUniversalKey(value: unknown): value is ColumnUniversalKe
   return (
     isPObjectKey(value) ||
     isColumnFilteredKey(value) ||
+    isColumnSplitKey(value) ||
     isColumnDiscoveredKey(value) ||
     isColumnOverriddenKey(value)
   );
@@ -262,7 +267,7 @@ function remapKey(
   // A local leaf names its column by a path inside its own block — no block id.
   if (isLocalPObjectKey(key)) return undefined;
 
-  if (isColumnFilteredKey(key)) {
+  if (isColumnFilteredKey(key) || isColumnSplitKey(key)) {
     const source = remapColumnIdString(key.source, remapBlockId);
     return source === undefined ? undefined : { ...key, source };
   }
@@ -336,11 +341,32 @@ export function extractPObjectId(id: ColumnUniversalId | ColumnUniversalKey): PO
   }
 
   if (isPObjectKey(id)) return createPObjectId(id);
-  if (isColumnFilteredKey(id)) return extractPObjectId(id.source);
+  if (isColumnFilteredKey(id) || isColumnSplitKey(id)) return extractPObjectId(id.source);
   if (isColumnOverriddenKey(id)) return extractPObjectId(id.source);
   if (isColumnDiscoveredKey(id)) return extractPObjectId(id.column);
 
   throw new Error(`extractPObjectId: unrecognized column id structure: ${JSON.stringify(id)}`);
+}
+
+/** Whether a layer of the id is one column of a split by axes ({@link ColumnSplitKey}). */
+export function hasColumnSplitLayer(id: ColumnUniversalId | ColumnUniversalKey): boolean {
+  if (isString(id) && isPObjectId(id)) {
+    return false;
+  }
+  const key = isString(id) ? parseColumnIdSafely(id) : id;
+  if (key === undefined) {
+    return false;
+  }
+  if (isColumnSplitKey(key)) {
+    return true;
+  }
+  if (isColumnFilteredKey(key) || isColumnOverriddenKey(key)) {
+    return hasColumnSplitLayer(key.source);
+  }
+  if (isColumnDiscoveredKey(key)) {
+    return hasColumnSplitLayer(key.column);
+  }
+  return false;
 }
 
 /**
@@ -354,6 +380,8 @@ export function extractPObjectId(id: ColumnUniversalId | ColumnUniversalKey): PO
  * - {@link ColumnFilteredKey}: drops the axes whose positional index appears in
  *   `axisFilters[i][0]` from the inner spec's `axesSpec` — mirrors
  *   `ColumnFilteredRecipe.getSpec()`.
+ * - {@link ColumnSplitKey}: drops the fixed axes, adds their values to the domain and one
+ *   `split:` trace entry per fixed axis ({@link splitColumnSpec}).
  * - {@link ColumnOverriddenKey}: applies `specOverrides` via
  *   {@link applySpecOverrides} on top of the inner spec.
  */
@@ -374,6 +402,9 @@ export function reconstructSpecFromId(
   if (isColumnDiscoveredKey(id)) return reconstructSpecFromId(baseSpec, id.column);
   if (isColumnFilteredKey(id)) {
     return applyAxisFilters(reconstructSpecFromId(baseSpec, id.source), id.axisFilters);
+  }
+  if (isColumnSplitKey(id)) {
+    return splitColumnSpec(reconstructSpecFromId(baseSpec, id.source), id.axes);
   }
   if (isColumnOverriddenKey(id)) {
     const inner = reconstructSpecFromId(baseSpec, id.source);

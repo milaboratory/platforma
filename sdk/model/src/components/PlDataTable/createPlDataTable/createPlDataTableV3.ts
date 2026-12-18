@@ -45,6 +45,7 @@ import {
   queriesQualifications,
   type ColumnRecipe,
 } from "../../../columns";
+import { splitTraceLabels } from "../../../columns/column_recipes/column_split_recipe";
 import type { DeriveLabelsOptions } from "../../../labels/derive_distinct_labels";
 import {
   deriveAllLabels,
@@ -349,6 +350,7 @@ function toLabelableColumn(col: ColumnRecipe): LabelableColumn {
   return {
     id: col.id,
     spec: col.getSpec(),
+    traceLabels: splitTraceLabels(col),
     linkerPath: collectLinkerColumns(col).map((linker) => ({
       linker: { spec: linker.getSpec() },
     })),

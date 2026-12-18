@@ -18,6 +18,7 @@ import {
   ColumnOverriddenRecipe,
   DataColumnOverriddenRecipe,
 } from "./column_recipes/column_overrided_recipe";
+import { ColumnSplitRecipe, splitTraceLabels } from "./column_recipes/column_split_recipe";
 import type { ColumnRecipe } from "./column_recipes/types";
 import { ColumnsCollection, isColumnsCollection } from "./columns_collection";
 import type { ColumnsSource } from "./column_providers/types";
@@ -177,7 +178,11 @@ function findDiscovered(recipe: ColumnRecipe): undefined | ColumnDiscoveredRecip
   let current: ColumnRecipe = recipe;
   while (true) {
     if (current instanceof ColumnDiscoveredRecipe) return current;
-    if (current instanceof ColumnOverriddenRecipe || current instanceof ColumnFilteredRecipe) {
+    if (
+      current instanceof ColumnOverriddenRecipe ||
+      current instanceof ColumnFilteredRecipe ||
+      current instanceof ColumnSplitRecipe
+    ) {
       current = current.getInner();
       continue;
     }
@@ -270,18 +275,18 @@ export function deriveRecipeOptions<R extends ColumnRecipe>(
   labelOptions: DeriveLabelsOptions = {},
 ): (ColumnOption & { readonly recipe: R })[] {
   const labels = deriveDistinctLabels(
-    recipes.map((r) => r.getSpec()),
+    recipes.map((recipe) => ({ spec: recipe.getSpec(), traceLabels: splitTraceLabels(recipe) })),
     labelOptions,
   );
   const findPeerLinks = createPeerLinkFinder();
-  const options = recipes.map((recipe, i) => {
+  const options = recipes.map((recipe, index) => {
     const links = findPeerLinks(recipe);
     return {
       id: recipe.id,
-      label: labels[i],
+      label: labels[index],
       linkHint: links.length > 0 ? describePeerLinks(links) : undefined,
       recipe,
     };
   });
-  return peerLinkedLast(options, (o) => o.linkHint !== undefined);
+  return peerLinkedLast(options, (option) => option.linkHint !== undefined);
 }
