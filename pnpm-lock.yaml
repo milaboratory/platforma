@@ -2710,6 +2710,9 @@ importers:
       '@milaboratories/build-configs':
         specifier: workspace:*
         version: link:../../../tools/build-configs
+      '@milaboratories/pf-spec-driver':
+        specifier: workspace:*
+        version: link:../pf-spec-driver
       '@milaboratories/ts-builder':
         specifier: workspace:*
         version: link:../../../tools/ts-builder
