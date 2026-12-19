@@ -182,15 +182,22 @@ function areAxes(axes: readonly Json[]): boolean {
     if (domain === undefined || context === undefined) return false;
     const parents = axis["parents"] === undefined ? [] : axis["parents"];
     if (!Array.isArray(parents)) return false;
-    const parentIds: string[] = [];
+    const parentIndexes: number[] = [];
     for (const parent of parents) {
       if (typeof parent !== "number" || !Number.isInteger(parent) || parent < 0 || parent >= index)
         return false;
-      const id = identities[parent];
-      if (id === undefined || parentIds.includes(id)) return false;
-      parentIds.push(id);
+      if (parentIndexes.includes(parent)) return false;
+      parentIndexes.push(parent);
     }
-    const identity = JSON.stringify([name, type, domain, context, parentIds.sort()]);
+    // The earlier axes are all different, so an axis's parents are told apart by their places in the list, which
+    // keeps the text short however deep the parents go.
+    const identity = JSON.stringify([
+      name,
+      type,
+      domain,
+      context,
+      parentIndexes.sort((a, b) => a - b),
+    ]);
     if (identities.includes(identity)) return false;
     identities.push(identity);
   }

@@ -438,6 +438,38 @@ tplTest.concurrent(
 );
 
 tplTest.concurrent(
+  "exports null and empty data as given, and a column whose 22 axes form a chain of parents",
+  async ({ helper, pl, expect, skip, testCancel }) => {
+    if (!hasValuesTree(pl) || !pl.hasCapability(WASM)) skip("the backend lacks a capability");
+    const chained = {
+      ...labels,
+      axes: Array.from({ length: 22 }, (_, index) => ({
+        name: `test/a${index}`,
+        type: "Int",
+        parents: index === 0 ? [] : [index - 1],
+      })),
+    };
+    const note = { kind: "Json", name: "test/note" };
+    const render = await renderSpecs(helper, {
+      tree: { a: { x: note }, b: { x: labels }, c: { x: chained } },
+      announcedData: {
+        a: { x: null },
+        b: { x: [] },
+        c: { x: [{ key: Array<number>(22).fill(1), value: "deep" }] },
+      },
+      data: {},
+    });
+    expect(await dataType(render, ["a", "x"], testCancel)).toBe("json/object/1");
+    expect(await data(render, ["a", "x"], testCancel)).toBeNull();
+    expect(await data(render, ["b", "x"], testCancel)).toStrictEqual({ keyLength: 1, data: {} });
+    expect(await data(render, ["c", "x"], testCancel)).toStrictEqual({
+      keyLength: 22,
+      data: { [JSON.stringify(Array<number>(22).fill(1))]: "deep" },
+    });
+  },
+);
+
+tplTest.concurrent(
   "exports a column of 70,000 short rows, just under 3 MiB as announced",
   async ({ helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl) || !pl.hasCapability(WASM)) skip("the backend lacks a capability");
@@ -545,6 +577,21 @@ tplTest.concurrent.for([
       announcedData: { samples: { labels: [{ key: ["s1"], value: "9007199254740992" }] } },
     },
     message: /is not a Long/,
+  },
+  {
+    kind: "a Float beyond binary32's range",
+    args: {
+      tree: { samples: { labels: { ...labels, type: "Float" } } },
+      announcedData: { samples: { labels: [{ key: ["s1"], value: 3.5e38 }] } },
+    },
+    message: /is not a Float/,
+  },
+  {
+    kind: "a row with a field besides key and value",
+    args: {
+      announcedData: { samples: { labels: [{ key: ["s1"], value: "x", extra: 0 }] } },
+    },
+    message: /a row is not exactly a key and a value/,
   },
   {
     kind: "a folder the body gives as null",
