@@ -183,6 +183,8 @@ catalog:
   "tsconfig-paths": ^4.2.0
   "tsup": ~8.3.5
   "vite": ^8.3.5
+  # pinned: its output is part of every block that has a spec function
+  "esbuild": 0.28.2
   "@vitejs/plugin-vue": ^6.0.10
   "@rollup/plugin-node-resolve": ^16.0.1
   "@rollup/plugin-typescript": ^12.1.4
@@ -277,6 +279,9 @@ catalog:
   # before SDK starts requiring a newer version of desktop.
   "@milaboratories/pframes-rs-node": 1.3.1
   "@milaboratories/pframes-rs-wasip2": 1.3.1
+  # the QuickJS component of the JavaScript sandbox (sandbox-js-1), and the library that code in the sandbox registers its functions with
+  "@milaboratories/sandbox-js-1-guest": 0.4.2
+  "@milaboratories/sandbox-runtimes": 0.4.3
   "@bytecodealliance/jco-transpile": ^0.20.0
   "@bytecodealliance/preview2-shim": ^0.30.0
 

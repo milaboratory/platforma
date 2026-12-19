@@ -1,0 +1,8 @@
+{
+  "extends": "@milaboratories/sandbox-js-1-guest/tsconfig.guest.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "noUncheckedIndexedAccess": true
+  },
+  "include": ["src/**/*.ts"]
+}
