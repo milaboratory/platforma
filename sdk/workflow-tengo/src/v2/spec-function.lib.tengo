@@ -20,6 +20,9 @@
  *         return { outputs: {}, exports: announced.exports({ clusters: { abundance: abundance } }) }
  *     })
  *
+ * An item whose data the spec function's `data` gives, such as a column of values a person typed, needs no data from
+ * the body: the workflow exports that data, a column as one `PColumnData/Json` resource, a `Json` item as a JSON one.
+ *
  * Assign the import to a name, as in `spec := import(":spec")`: the builder does not see an import inside a
  * call, such as `load(import(":spec"))`. The spec function gets the args as the project saved them, the specs of the references its `refs` gives as the
  * runs above exported them, and the block's id. It fails the render when it throws, and so does a reference
@@ -41,10 +44,13 @@ text := import("text")
 wf := import(":v2.workflow")
 bquery := import(":v2.bquery")
 valuesTree := import(":v2.exports")
+pConstants := import(":pframes.constants")
 prepareStep := import(":v2.prepare")
 tplutil := import(":tpl.util")
 // the JavaScript that renames the fields of column specs, for the sandbox (`spec-names.ts`)
 specNames := import(":v2.spec-names")
+// the JavaScript that makes what `data` gives into what the run exports, for the sandbox (`spec-data.ts`)
+specData := import(":v2.spec-data")
 
 self := import(":tpl")
 
@@ -55,9 +61,10 @@ _loaded := false
 
 // A new sandbox with this JavaScript loaded. The QuickJS component calls the functions the code registers,
 // with their arguments as the JSON text of a list and the answer as JSON text; an error a function
-// throws fails the render with its message.
+// throws fails the render with its message. It may use the most memory the backend gives a sandbox, 64 MiB:
+// an item's data of up to 3 MiB takes several times that as values, texts and their copies.
 _sandbox := func(code) {
-	sandbox := assets.importWasm("@milaboratories/sandbox-runtimes:sandbox-js-1")["milaboratories:sandbox/runtime"]
+	sandbox := assets.importWasm("@milaboratories/sandbox-runtimes:sandbox-js-1", { memoryLimit: "64MiB" })["milaboratories:sandbox/runtime"]
 	sandbox.load(code)
 	return sandbox
 }
@@ -81,9 +88,10 @@ _prepare := func(code) {
 	return prepared
 }
 
-// The announced tree; each item is [the text of the spec the backend stores, a text of the spec that
-// Tengo's decoder reads without change]. No spec passes through Tengo's decoder on the way, which
-// turns every integer of 2^63 or more into the largest one it holds.
+// The announced tree and its data. In the tree each item is [the text of the spec the backend stores, a text of
+// the spec that Tengo's decoder reads without change]; in the data, at the same paths, each item that `data`
+// gives data for is ["column" or "json", the text of what the run exports]. No spec and no data passes through
+// Tengo's decoder on the way, which turns every integer of 2^63 or more into the largest one it holds.
 _announced := func(code) {
 	inputs := self.inputs()
 	if !maps.containsKey(inputs, _PREFIX + "refs") {
@@ -100,9 +108,22 @@ _announced := func(code) {
 
 	names := _sandbox(specNames)
 	resolved := names.call("resolved", _list(string(json.encode(refs)), string(json.encode(stored))))
-	announcement := _sandbox(code).call("specs",
+	specFunction := _sandbox(code)
+	announcement := specFunction.call("specs",
 		_list(argsText, resolved, string(json.encode(wf.getBlockId()))))
-	return json.decode(names.call("stored", _list(announcement)))
+	data := specFunction.call("data", _list(argsText))
+	return {
+		tree: json.decode(names.call("stored", _list(announcement))),
+		data: json.decode(_sandbox(specData).call("exported", _list(announcement, data)))
+	}
+}
+
+// The resource of an item's data that the spec function gives: ["column" or "json", its text].
+_dataResource := func(exported) {
+	if exported[0] == "column" {
+		return smart.createValueResource(pConstants.RTYPE_P_COLUMN_DATA_JSON, bytes(exported[1]))
+	}
+	return smart.createValueResource(constants.RTYPE_JSON, bytes(exported[1]))
 }
 
 // The specs of an announced tree, decoded anew, so that a change to them never reaches the exports.
@@ -117,11 +138,15 @@ _specs := func(announced) {
 	return specs
 }
 
-// The exports node of a folder or collection of the announced tree, with the data at the same paths.
+// The exports node of a folder or collection of the announced tree, with the data the spec function gives
+// and the data the body gives at the same paths; the body may leave out a folder or a collection.
 // Messages join the names of a path with ".", which no name contains.
-_node := func(announced, data, path) {
+_node := func(announced, promised, data, path) {
 	where := len(path) == 0 ? "the exports" : text.join(path, ".")
 	names := maps.getKeys(announced)
+	if is_undefined(data) {
+		data = {}
+	}
 	if !ll.isMap(data) || smart.isReference(data) {
 		ll.panic("%s: expected a map with the data of %v, got %v", where, names, data)
 	}
@@ -135,15 +160,25 @@ _node := func(announced, data, path) {
 	folders := {}
 	for name in names {
 		child := append(path, name)
-		if !maps.containsKey(data, name) || is_undefined(data[name]) {
+		spec := announced[name]
+		given := maps.containsKey(data, name) ? data[name] : undefined
+		fromSpecFunction := maps.containsKey(promised, name) ? promised[name] : undefined
+		if !is_array(spec) {
+			folders[name] = _node(spec, is_undefined(fromSpecFunction) ? {} : fromSpecFunction, given, child)
+			continue
+		}
+		specResource := smart.createValueResource(constants.RTYPE_BOBJECT_SPEC, bytes(spec[0]))
+		if !is_undefined(fromSpecFunction) {
+			if maps.containsKey(data, name) {
+				ll.panic("%s: the spec function gives its data, so the body gives none", text.join(child, "."))
+			}
+			items[name] = { spec: specResource, data: _dataResource(fromSpecFunction) }
+			continue
+		}
+		if is_undefined(given) {
 			ll.panic("%s has no data: give the data of everything the spec function gives", text.join(child, "."))
 		}
-		spec := announced[name]
-		if is_array(spec) {
-			items[name] = { spec: smart.createValueResource(constants.RTYPE_BOBJECT_SPEC, bytes(spec[0])), data: data[name] }
-		} else {
-			folders[name] = _node(spec, data[name], child)
-		}
+		items[name] = { spec: specResource, data: given }
 	}
 	// a tree with no names is an empty collection
 	return len(folders) > 0 ? valuesTree.folder(folders) : valuesTree.collection(items)
@@ -160,8 +195,11 @@ _node := func(announced, data, path) {
  *    change the exported specs.
  *  - `exports(data)` gives the node the body returns as `exports`. `data` has the shape of the tree the spec
  *    function gives: a map for each folder and collection, and the data of each item, a reference or a JSON
- *    value. Every item needs its data. Data under a name the spec function does not give, or anything but a map
- *    where it gives a folder or a collection, fails the render. Data passed on from an upstream item is linked as
+ *    value. Every item needs its data, except one whose data the spec function's `data` gives: the workflow
+ *    exports that data, and data the body gives for it, `null` included, fails the render. A folder or a
+ *    collection whose items all have their data from the spec function may be left out. Data under a name the
+ *    spec function does not give, or anything but a map where it gives a folder or a collection, fails the
+ *    render, and so does data from `data` that breaks the block ABI's rules or takes more than 3 MiB. Data passed on from an upstream item is linked as
  *    it is: if the item is already known to have no data, the export leaves it out; if that is known only later,
  *    the export still holds a field for it.
  *
@@ -183,8 +221,8 @@ load := func(spec) {
 		return announced
 	}
 	return ll.toStrict({
-		specs: func() { return _specs(tree()) },
-		exports: func(data) { return _node(tree(), data, []) }
+		specs: func() { return _specs(tree().tree) },
+		exports: func(data) { return _node(tree().tree, tree().data, data, []) }
 	})
 }
 

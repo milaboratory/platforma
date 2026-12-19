@@ -3,7 +3,9 @@
  * gives `args.tree` with its placeholders filled from what it gets: `"$args"` and `"$resolved"` become the JSON text
  * of its args and of its resolved specs, `"$blockId"` the block's id, and `{$spec: n, ...fields}` the spec of the
  * reference n with those fields over it. With `args.throws`, `specs` throws an error with that message. With
- * `args.big`, both functions throw unless it equals the number written in `args.expectBig`, a string.
+ * `args.big`, both functions throw unless it equals the number written in `args.expectBig`, a string. `data` gives
+ * `args.announcedData`, `{}` without it; with `args.longLabels` or `args.shortLabels`, it gives a column
+ * `samples.labels` of that many rows, each label 100 characters long or `Sample <n>`.
  */
 import { register } from "@milaboratories/sandbox-js-1-guest";
 
@@ -24,6 +26,12 @@ type Args = {
   readonly big?: number;
   /** The number `big` must be, written as a string. */
   readonly expectBig?: string;
+  /** What `data` gives. */
+  readonly announcedData?: Json;
+  /** The number of rows of 100-character labels `data` gives for `samples.labels`. */
+  readonly longLabels?: number;
+  /** The number of rows of short labels, `Sample <n>`, `data` gives for `samples.labels`. */
+  readonly shortLabels?: number;
 };
 
 /** Throws when the args do not carry the number they say they carry. */
@@ -65,4 +73,14 @@ register("specs", (args: Args, resolved: readonly Resolved[], blockId: string) =
     return { ...Object(resolved[$spec]?.spec), ...fields };
   };
   return filled(args.tree);
+});
+
+register("data", (args: Args) => {
+  const rows = args.longLabels ?? args.shortLabels;
+  if (rows === undefined) return args.announcedData ?? {};
+  const labels = Array.from({ length: rows }, (_, index) => ({
+    key: [`s${index}`],
+    value: args.longLabels === undefined ? `Sample ${index}` : "x".repeat(100),
+  }));
+  return { samples: { labels } };
 });

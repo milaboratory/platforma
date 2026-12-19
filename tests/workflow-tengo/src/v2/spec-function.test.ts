@@ -367,6 +367,143 @@ tplTest.concurrent.for([
   },
 );
 
+/** The type of an exported item's data resource, at the names from the root to the item. */
+const dataType = (render: V2Render, path: readonly string[], testCancel: AbortSignal) =>
+  exportsAt(
+    render,
+    path.slice(0, -1),
+    (node) => {
+      const type = node?.traverse({
+        field: `${path.at(-1)}.data`,
+        assertFieldType: "Input",
+      })?.resourceType;
+      return type === undefined ? undefined : `${type.name}/${type.version}`;
+    },
+    testCancel,
+  );
+
+const sampleAxis = { name: "test/sample", type: "String" };
+const labels = { kind: "PColumn", name: "test/labels", type: "String", axes: [sampleAxis] };
+
+tplTest.concurrent(
+  "exports the data the spec function gives, a column as one PColumnData/Json resource, with none from the body",
+  async ({ helper, pl, expect, skip, testCancel }) => {
+    if (!hasValuesTree(pl) || !pl.hasCapability(WASM)) skip("the backend lacks a capability");
+    const lanes = {
+      kind: "PColumn",
+      name: "test/lanes",
+      type: "Long",
+      axes: [sampleAxis, { name: "test/lane", type: "Long" }],
+    };
+    const note = { kind: "Json", name: "test/note" };
+    const size = { kind: "PColumn", name: "test/size", type: "Long", axes: [sampleAxis] };
+    const render = await renderSpecs(helper, {
+      tree: { samples: { labels, lanes, note }, clusters: { size } },
+      announcedData: {
+        samples: {
+          labels: [
+            { key: ["s1"], value: "Day 0" },
+            { key: ["s2"], value: null },
+          ],
+          lanes: [
+            { key: ["s1", "9007199254740991"], value: "17" },
+            { key: ["s2", -3], value: 4 },
+          ],
+          note: { text: "a" },
+        },
+      },
+      // The body gives the data of the one item whose data the spec function does not give.
+      data: { clusters: { size: [3, 4] } },
+    });
+
+    expect(await dataType(render, ["samples", "labels"], testCancel)).toBe("PColumnData/Json/1");
+    expect(await data(render, ["samples", "labels"], testCancel)).toStrictEqual({
+      keyLength: 1,
+      data: { '["s1"]': "Day 0", '["s2"]': null },
+    });
+    // A Long, given as a number or as the string of its digits, is a JSON integer.
+    expect(await data(render, ["samples", "lanes"], testCancel)).toStrictEqual({
+      keyLength: 2,
+      data: { '["s1",9007199254740991]': 17, '["s2",-3]': 4 },
+    });
+    expect(await dataType(render, ["samples", "note"], testCancel)).toBe("json/object/1");
+    expect(await data(render, ["samples", "note"], testCancel)).toStrictEqual({ text: "a" });
+    expect(await data(render, ["clusters", "size"], testCancel)).toStrictEqual([3, 4]);
+  },
+);
+
+tplTest.concurrent(
+  "exports a column of 100,000 short rows, just under 3 MiB as JsonColumnData",
+  async ({ helper, pl, expect, skip, testCancel }) => {
+    if (!hasValuesTree(pl) || !pl.hasCapability(WASM)) skip("the backend lacks a capability");
+    const rows = 100_000;
+    const render = await renderSpecs(helper, {
+      tree: { samples: { labels } },
+      data: {},
+      shortLabels: rows,
+    });
+    const stored = await data(render, ["samples", "labels"], testCancel);
+    expect(stored.keyLength).toBe(1);
+    expect(Object.keys(stored.data)).toHaveLength(rows);
+    expect(stored.data[`["s${rows - 1}"]`]).toBe(`Sample ${rows - 1}`);
+  },
+);
+
+tplTest.concurrent.for([
+  {
+    kind: "data from the body for an item whose data the spec function gives",
+    args: {
+      announcedData: { samples: { labels: [{ key: ["s1"], value: "Day 0" }] } },
+      data: { samples: { labels: [] } },
+    },
+    message: /samples\.labels: the spec function gives its data, so the body gives none/,
+  },
+  {
+    kind: "null from the body for an item whose data the spec function gives",
+    args: {
+      announcedData: { samples: { labels: [{ key: ["s1"], value: "Day 0" }] } },
+      data: { samples: { labels: null } },
+    },
+    message: /samples\.labels: the spec function gives its data, so the body gives none/,
+  },
+  {
+    kind: "a key that does not fit the column's axes",
+    args: { announcedData: { samples: { labels: [{ key: ["s1", "s2"], value: "Day 0" }] } } },
+    message: /does not have one part for each axis/,
+  },
+  {
+    kind: "a key given twice",
+    args: {
+      announcedData: {
+        samples: {
+          labels: [
+            { key: ["s1"], value: "Day 0" },
+            { key: ["s1"], value: "Day 7" },
+          ],
+        },
+      },
+    },
+    message: /is given twice/,
+  },
+  {
+    kind: "a name the specs do not have",
+    args: { announcedData: { samples: { counts: [] } } },
+    message: /names counts, which the specs do not have there/,
+  },
+  {
+    kind: "a column whose data takes more than 3 MiB",
+    args: { longLabels: 30_000 },
+    message: /over the backend's limit of 3145728/,
+  },
+])(
+  "the spec function's data with $kind fails the render",
+  async ({ args, message }, { helper, pl, expect, skip, testCancel }) => {
+    if (!hasValuesTree(pl) || !pl.hasCapability(WASM)) skip("the backend lacks a capability");
+    const render = await renderSpecs(helper, { tree: { samples: { labels } }, data: {}, ...args });
+    await expect(exportsAt(render, [], describeNode, testCancel)).rejects.toThrow(message);
+  },
+);
+
 tplTest.concurrent(
   "an error the spec function throws, and a reference nothing upstream exports, fail the render",
   async ({ helper, pl, expect, skip, testCancel }) => {

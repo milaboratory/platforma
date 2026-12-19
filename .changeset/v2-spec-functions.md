@@ -5,6 +5,8 @@
 
 A v2 workflow can export what its block's spec function gives. `:v2.spec-function` runs the spec function in the QuickJS component of `@milaboratories/sandbox-runtimes`. It finds the specs of the references the function asks for, and builds the exports from the data the body gives, each item under the spec the function gave. For the same args, upstream specs and block id, that is what the block's model announces. A template that imports `:v2.spec-function` grows by about 400 KB compressed and needs a backend with the capability `wasm:v1`.
 
+When the spec function also gives `data`, the workflow exports that data: each item it names gets it, a column's rows as one `PColumnData/Json` resource and a `Json` item's value as a JSON resource, and the body gives no data for those items. The render fails when the body gives data for such an item, `null` included, when the data breaks the block ABI's rules on announced data, or when one item's exported data is over the backend's 3 MiB. The sandboxes `:v2.spec-function` starts may use 64 MiB. A spec function built with a `@milaboratory/spec-function-core` that registers no `data` fails the render.
+
 v2 refs take the block ABI's form, `{workflow: {block, workflow}, path: [name, ...]}`; a ref in the old form `{block, workflow, name}` fails the render. A v2 workflow may call `wf.prepare` more than once.
 
 The builder compiles a block's spec function, `src/spec.ts`, into the library `:spec`, and adds the call that registers it, from `@milaboratory/spec-function-core`. It compiles other code for the sandbox, `src/<name>.sandbox.ts`, into the library `:<name>`. It no longer fails with "Can't resolve package.json" on a dependency that pnpm links from its store and whose exports have only an `import` entry.
