@@ -203,7 +203,10 @@ _node := func(loaded, announced, promised, data, path) {
  *    exports that data, and data the body gives for it, `null` included, fails the render. A folder or a
  *    collection whose items all have their data from the spec function may be left out. Data under a name the
  *    spec function does not give, or anything but a map where it gives a folder or a collection, fails the
- *    render, and so does data from `data` that breaks the block ABI's rules or takes more than 3 MiB. Data passed on from an upstream item is linked as
+ *    render, and so does data from `data` that breaks the block ABI's rules or takes more than 3 MiB. The data of
+ *    all items passes at once through a sandbox of 64 MiB, so data well within the limits can still fail the
+ *    render when the sandbox runs out of memory: many short rows, or several items near 3 MiB of text in letters
+ *    beyond Latin-1, such as Chinese, which the sandbox keeps with two bytes for each letter. Data passed on from an upstream item is linked as
  *    it is: if the item is already known to have no data, the export leaves it out; if that is known only later,
  *    the export still holds a field for it.
  *
