@@ -5,13 +5,24 @@
  * JSON text.
  *
  * `:v2.spec-function` runs it in the sandbox of the SDK's own helpers, on the JSON text of both trees, so no value
- * passes through Tengo's JSON decoder. {@link prepareData} checks all the data and keeps each item's text;
- * {@link dataText} then gives one text per call, so no answer holds them all.
+ * passes through Tengo's JSON decoder. {@link prepareData} checks all the data and keeps each item until it is
+ * exported; {@link dataText} then makes the text of one item per call, so neither an answer nor the sandbox holds
+ * all the texts at once.
  */
 import type { Json, JsonObject } from "./spec-names";
 
-/** An item's data as the run exports it: a column's `JsonColumnData` or a `Json` item's value, and the id of its text. */
+/** An item's data as the run exports it: a column's `JsonColumnData` or a `Json` item's value, and the item's id. */
 export type ExportedData = readonly [kind: "column" | "json", id: string];
+
+/** An item whose data is checked and not yet exported. */
+type Kept = {
+  /** The item's spec. */
+  readonly spec: JsonObject;
+  /** Its data, as `data` gave it. */
+  readonly value: Json;
+  /** Whose data it is, for messages. */
+  readonly where: string;
+};
 
 /** The data of a tree of announced items, at the same paths; an item with no data, and a folder with none, is left out. */
 export type DataTree = { readonly [name: string]: DataTree | ExportedData };
@@ -40,32 +51,32 @@ const COLUMN_TYPES: ReadonlySet<string> = new Set(["Int", "Long", "Float", "Doub
 /** The axis types a key part may have. */
 const AXIS_TYPES: ReadonlySet<string> = new Set(["Int", "Long", "String"]);
 
-/** The text of each item's exported data that {@link dataText} has not given yet, by id. */
-const texts = new Map<string, string>();
+/** The items whose text {@link dataText} has not given yet, by id. */
+const kept = new Map<string, Kept>();
 
 /**
- * The data `data` gave, joined with the announcement `specs` gave and checked, as a tree of what the run exports; the
- * text of each item is kept for {@link dataText}. Throws, which fails the render, when the data does not fit the
- * announcement, breaks the block ABI's rules on announced data, or holds an item over 3 MiB as announced or as
- * exported.
+ * The data `data` gave, joined with the announcement `specs` gave and checked, as a tree of what the run exports; each
+ * item is kept for {@link dataText}. Throws, which fails the render, when the data does not fit the announcement,
+ * breaks the block ABI's rules on announced data, or holds an item over 3 MiB as announced or as exported.
  * @param announcement What `specs` gave, each spec with the fields the spec function gives (`type`, `axes`).
  * @param data What `data` gave: `{}` when the spec function gives no data.
  */
 export function prepareData(announcement: JsonObject, data: Json): DataTree {
-  texts.clear();
+  kept.clear();
   if (!isObject(data)) throw new Error("the data is not an object of folders and collections");
   return node(announcement, data, []);
 }
 
 /**
- * The text of one item's exported data, which {@link prepareData} kept, given once.
+ * The text of one item's exported data, made again from the item {@link prepareData} kept, which is then let go: each
+ * item is given once.
  * @param id The id the tree holds for the item.
  */
 export function dataText(id: string): string {
-  const text = texts.get(id);
-  if (text === undefined) throw new Error(`no data is kept under ${id}`);
-  texts.delete(id);
-  return text;
+  const item = kept.get(id);
+  if (item === undefined) throw new Error(`no data is kept under ${id}`);
+  kept.delete(id);
+  return exportedText(item.spec, item.value, item.where);
 }
 
 /**
@@ -97,7 +108,8 @@ function node(announcement: JsonObject, data: Json | undefined, path: readonly s
 }
 
 /**
- * One item's data as the run exports it, its text kept under the id the answer holds.
+ * One item's data as the run exports it, checked, and the item kept under the id the answer holds. Its text is made
+ * here only to be measured and is let go; {@link dataText} makes it again, so the sandbox holds one text at a time.
  * @param spec The item's spec.
  * @param value Its data.
  * @param path The names from the root to it.
@@ -107,21 +119,29 @@ function item(spec: JsonObject, value: Json, path: readonly string[]): ExportedD
   const kind = spec["kind"];
   if (kind !== "PColumn" && kind !== "Json")
     throw new Error(`${where}: an item of kind ${shown(kind)} carries no announced data`);
-  const announced = JSON.stringify(value);
-  const announcedBytes = utf8Length(announced);
+  const announcedBytes = utf8Length(JSON.stringify(value));
   if (announcedBytes > LIMIT_BYTES)
     throw new Error(
       `${where} takes ${announcedBytes} bytes as announced, over the limit of ${LIMIT_BYTES}`,
     );
-  const text = kind === "PColumn" ? JSON.stringify(columnData(spec, value, where)) : announced;
-  const bytes = utf8Length(text);
+  const bytes = utf8Length(exportedText(spec, value, where));
   if (bytes > LIMIT_BYTES)
     throw new Error(
       `${where} takes ${bytes} bytes as exported, over the backend's limit of ${LIMIT_BYTES}`,
     );
-  const id = String(texts.size);
-  texts.set(id, text);
+  const id = String(kept.size);
+  kept.set(id, { spec, value, where });
   return [kind === "PColumn" ? "column" : "json", id];
+}
+
+/**
+ * The text of an item's data as the run exports it: a column's `JsonColumnData`, a `Json` item's value.
+ * @param spec The item's spec, of kind `PColumn` or `Json`.
+ * @param value Its data.
+ * @param where Whose data it is, for messages.
+ */
+function exportedText(spec: JsonObject, value: Json, where: string): string {
+  return JSON.stringify(spec["kind"] === "PColumn" ? columnData(spec, value, where) : value);
 }
 
 /**
@@ -160,7 +180,8 @@ function columnData(spec: JsonObject, value: Json, where: string): JsonColumnDat
     const text = JSON.stringify(parts);
     if (Object.hasOwn(data, text))
       throw new Error(`${where}: the key ${shown(key)} is given twice`);
-    setOwn(data, text, cell(row["value"], type, where));
+    // the text of a list starts with "[", so it is never a name such as `__proto__`
+    data[text] = cell(row["value"], type, where);
   }
   return { keyLength: axisTypes.length, data };
 }

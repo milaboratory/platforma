@@ -1,5 +1,6 @@
 // Calls of the spec-function library where args.mode says: "twice", a second load; "late", a load in the body;
-// "outside", specs() outside the body; "prepared", the author's own wf.prepare beside the load.
+// "outside", specs() outside the body; "prepared", the author's own wf.prepare beside the load; "again", exports()
+// called twice, the second call's node returned.
 wf := import("@platforma-sdk/workflow-tengo:v2.workflow")
 specFunction := import("@platforma-sdk/workflow-tengo:v2.spec-function")
 echoSpec := import(":v2.echo-spec")
@@ -29,6 +30,9 @@ wf.body(func(args, effect) {
 	outputs := { specs: announced.specs() }
 	if mode == "prepared" {
 		outputs.upstream = { ref: args.upstream.ref, name: args.upstream.spec.name, data: args.upstream.data, args: args.args }
+	}
+	if mode == "again" {
+		announced.exports(args.data)
 	}
 	return { outputs: outputs, exports: announced.exports(args.data) }
 })

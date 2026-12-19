@@ -87,11 +87,11 @@ _prepare := func(code) {
 	return prepared
 }
 
-// The announced tree, its data and the sandbox of the SDK's helpers that keeps the data's texts. In the tree each
-// item is [the text of the spec the backend stores, a text of the spec that Tengo's decoder reads without change];
-// in the data, at the same paths, each item that `data` gives data for is ["column" or "json", the id of its text
-// in the helpers' sandbox]. No spec and no data passes through Tengo's decoder on the way, which turns every
-// integer of 2^63 or more into the largest one it holds.
+// The announced tree, its data and the sandbox of the SDK's helpers that keeps the data until it is exported. In
+// the tree each item is [the text of the spec the backend stores, a text of the spec that Tengo's decoder reads
+// without change]; in the data, at the same paths, each item that `data` gives data for is ["column" or "json",
+// its id in the helpers' sandbox]. No spec and no data passes through Tengo's decoder on the way, which turns
+// every integer of 2^63 or more into the largest one it holds.
 _announced := func(code) {
 	inputs := self.inputs()
 	if !maps.containsKey(inputs, _PREFIX + "refs") {
@@ -120,8 +120,8 @@ _announced := func(code) {
 	}
 }
 
-// The resource of an item's data that the spec function gives, made once: ["column" or "json", the id of its
-// text], whose text the helpers' sandbox gives one at a time, so no answer holds them all.
+// The resource of an item's data that the spec function gives, made once: ["column" or "json", its id in the
+// helpers' sandbox], which makes the text of one item per call, so no answer holds them all.
 _dataResource := func(announced, exported) {
 	id := exported[1]
 	if !maps.containsKey(announced.resources, id) {

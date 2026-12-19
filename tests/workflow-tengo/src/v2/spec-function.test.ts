@@ -470,6 +470,47 @@ tplTest.concurrent(
 );
 
 tplTest.concurrent(
+  "exports the data of items named __proto__ and constructor",
+  async ({ helper, pl, expect, skip, testCancel }) => {
+    if (!hasValuesTree(pl) || !pl.hasCapability(WASM)) skip("the backend lacks a capability");
+    const note = { kind: "Json", name: "test/note" };
+    const render = await renderSpecs(helper, {
+      tree: { ["__proto__"]: { constructor: note }, constructor: { ["__proto__"]: labels } },
+      announcedData: {
+        ["__proto__"]: { constructor: { day: 3 } },
+        constructor: { ["__proto__"]: [{ key: ["s1"], value: "Day 0" }] },
+      },
+      data: {},
+    });
+    expect(await data(render, ["__proto__", "constructor"], testCancel)).toStrictEqual({ day: 3 });
+    expect(await data(render, ["constructor", "__proto__"], testCancel)).toStrictEqual({
+      keyLength: 1,
+      data: { '["s1"]': "Day 0" },
+    });
+  },
+);
+
+tplTest.concurrent(
+  "a second exports call exports the same data",
+  async ({ helper, pl, expect, skip, testCancel }) => {
+    if (!hasValuesTree(pl) || !pl.hasCapability(WASM)) skip("the backend lacks a capability");
+    const render = await renderWorkflowV2(helper, "v2.spec-calls", {
+      blockId: "calls-again",
+      args: {
+        mode: "again",
+        tree: { samples: { labels } },
+        announcedData: { samples: { labels: [{ key: ["s1"], value: "Day 0" }] } },
+        data: {},
+      },
+    });
+    expect(await data(render, ["samples", "labels"], testCancel)).toStrictEqual({
+      keyLength: 1,
+      data: { '["s1"]': "Day 0" },
+    });
+  },
+);
+
+tplTest.concurrent(
   "exports a column of 70,000 short rows, just under 3 MiB as announced",
   async ({ helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl) || !pl.hasCapability(WASM)) skip("the backend lacks a capability");
@@ -592,6 +633,14 @@ tplTest.concurrent.for([
       announcedData: { samples: { labels: [{ key: ["s1"], value: "x", extra: 0 }] } },
     },
     message: /a row is not exactly a key and a value/,
+  },
+  {
+    kind: "a collection left out whose items do not all have data from the spec function",
+    args: {
+      tree: { samples: { labels, note: { kind: "Json", name: "test/note" } } },
+      announcedData: { samples: { labels: [] } },
+    },
+    message: /samples\.note has no data/,
   },
   {
     kind: "a folder the body gives as null",
