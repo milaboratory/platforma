@@ -205,8 +205,9 @@ _node := func(loaded, announced, promised, data, path) {
  *    spec function does not give, or anything but a map where it gives a folder or a collection, fails the
  *    render, and so does data from `data` that breaks the block ABI's rules or takes more than 3 MiB. The data of
  *    all items passes at once through a sandbox of 64 MiB, so data well within the limits can still fail the
- *    render when the sandbox runs out of memory: many short rows, or several items near 3 MiB of text in letters
- *    beyond Latin-1, such as Chinese, which the sandbox keeps with two bytes for each letter. Data passed on from an upstream item is linked as
+ *    render when the sandbox runs out of memory: many short rows, or several items near 3 MiB of text in which
+ *    each string holds a character beyond Latin-1, such as a Chinese one: the sandbox then keeps every character
+ *    of that string in two bytes. Data passed on from an upstream item is linked as
  *    it is: if the item is already known to have no data, the export leaves it out; if that is known only later,
  *    the export still holds a field for it.
  *
