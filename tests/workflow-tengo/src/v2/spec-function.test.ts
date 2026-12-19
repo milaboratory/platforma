@@ -408,6 +408,7 @@ tplTest.concurrent(
           lanes: [
             { key: ["s1", "9007199254740991"], value: "17" },
             { key: ["s2", -3], value: 4 },
+            { key: ["s3", -9_007_199_254_740_991], value: "-9007199254740991" },
           ],
           note: { text: "a" },
         },
@@ -424,7 +425,11 @@ tplTest.concurrent(
     // A Long, given as a number or as the string of its digits, is a JSON integer.
     expect(await data(render, ["samples", "lanes"], testCancel)).toStrictEqual({
       keyLength: 2,
-      data: { '["s1",9007199254740991]': 17, '["s2",-3]': 4 },
+      data: {
+        '["s1",9007199254740991]': 17,
+        '["s2",-3]': 4,
+        '["s3",-9007199254740991]': -9_007_199_254_740_991,
+      },
     });
     expect(await dataType(render, ["samples", "note"], testCancel)).toBe("json/object/1");
     expect(await data(render, ["samples", "note"], testCancel)).toStrictEqual({ text: "a" });
@@ -433,10 +438,10 @@ tplTest.concurrent(
 );
 
 tplTest.concurrent(
-  "exports a column of 100,000 short rows, just under 3 MiB as JsonColumnData",
+  "exports a column of 70,000 short rows, just under 3 MiB as announced",
   async ({ helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl) || !pl.hasCapability(WASM)) skip("the backend lacks a capability");
-    const rows = 100_000;
+    const rows = 70_000;
     const render = await renderSpecs(helper, {
       tree: { samples: { labels } },
       data: {},
@@ -491,15 +496,83 @@ tplTest.concurrent.for([
     message: /names counts, which the specs do not have there/,
   },
   {
-    kind: "a column whose data takes more than 3 MiB",
-    args: { longLabels: 30_000 },
-    message: /over the backend's limit of 3145728/,
+    kind: "a column over 3 MiB as announced, though under it as exported",
+    args: { shortLabels: 100_000 },
+    message: /bytes as announced, over the limit of 3145728/,
+  },
+  {
+    kind: "a column over 3 MiB as exported, though under it as announced",
+    args: { escapedKey: 800_000 },
+    message: /bytes as exported, over the backend's limit of 3145728/,
+  },
+  {
+    kind: "a column whose axes are not a list of axes",
+    args: {
+      tree: { samples: { labels: { ...labels, axes: [{ type: "String" }] } } },
+      announcedData: { samples: { labels: [] } },
+    },
+    message: /the column's axes are not a list of axes as spec identity reads it/,
+  },
+  {
+    kind: "a column with the same axis twice",
+    args: {
+      tree: { samples: { labels: { ...labels, axes: [sampleAxis, sampleAxis] } } },
+      announcedData: { samples: { labels: [] } },
+    },
+    message: /the column's axes are not a list of axes as spec identity reads it/,
+  },
+  {
+    kind: "both forms of one Long as two keys",
+    args: {
+      tree: {
+        samples: { labels: { ...labels, axes: [{ name: "test/lane", type: "Long" }] } },
+      },
+      announcedData: {
+        samples: {
+          labels: [
+            { key: [17], value: "a" },
+            { key: ["17"], value: "b" },
+          ],
+        },
+      },
+    },
+    message: /is given twice/,
+  },
+  {
+    kind: "a Long beyond 2^53 - 1",
+    args: {
+      tree: { samples: { labels: { ...labels, type: "Long" } } },
+      announcedData: { samples: { labels: [{ key: ["s1"], value: "9007199254740992" }] } },
+    },
+    message: /is not a Long/,
+  },
+  {
+    kind: "a folder the body gives as null",
+    args: {
+      announcedData: { samples: { labels: [{ key: ["s1"], value: "Day 0" }] } },
+      data: { samples: null },
+    },
+    message: /samples: expected a map with the data of/,
+  },
+  {
+    kind: "a throw in data",
+    args: { dataThrows: "data failed" },
+    message: /data failed/,
+  },
+  {
+    kind: "null as the whole data",
+    args: { announcedData: null },
+    message: /the data is not an object of folders and collections/,
   },
 ])(
   "the spec function's data with $kind fails the render",
   async ({ args, message }, { helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl) || !pl.hasCapability(WASM)) skip("the backend lacks a capability");
-    const render = await renderSpecs(helper, { tree: { samples: { labels } }, data: {}, ...args });
+    const render = await renderSpecs(helper, {
+      tree: { samples: { labels } },
+      data: {},
+      ...args,
+    });
     await expect(exportsAt(render, [], describeNode, testCancel)).rejects.toThrow(message);
   },
 );

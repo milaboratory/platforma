@@ -4,13 +4,14 @@
  * announcement that `specs` gave, a column's rows as the text of one `JsonColumnData` and a `Json` item's data as its
  * JSON text.
  *
- * `:v2.spec-function` runs it in a QuickJS sandbox of its own, on the JSON text of both trees, so no value passes
- * through Tengo's JSON decoder.
+ * `:v2.spec-function` runs it in the sandbox of the SDK's own helpers, on the JSON text of both trees, so no value
+ * passes through Tengo's JSON decoder. {@link prepareData} checks all the data and keeps each item's text;
+ * {@link dataText} then gives one text per call, so no answer holds them all.
  */
 import type { Json, JsonObject } from "./spec-names";
 
-/** An item's data as the run exports it: a column's `JsonColumnData` or a `Json` item's value, as JSON text. */
-export type ExportedData = readonly [kind: "column" | "json", text: string];
+/** An item's data as the run exports it: a column's `JsonColumnData` or a `Json` item's value, and the id of its text. */
+export type ExportedData = readonly [kind: "column" | "json", id: string];
 
 /** The data of a tree of announced items, at the same paths; an item with no data, and a folder with none, is left out. */
 export type DataTree = { readonly [name: string]: DataTree | ExportedData };
@@ -23,8 +24,11 @@ type JsonColumnData = {
   readonly data: { readonly [key: string]: string | number | null };
 };
 
-/** The most data one exported resource may hold: the backend's 3 MiB, as UTF-8 bytes. */
-const RESOURCE_LIMIT_BYTES = 3 * 1024 * 1024;
+/**
+ * The most data one item may hold, both as announced, the text `JSON.stringify` makes of it, and as the resource the
+ * run exports: 3 MiB, as UTF-8 bytes.
+ */
+const LIMIT_BYTES = 3 * 1024 * 1024;
 /** The largest magnitude of a `Long` that JavaScript holds exactly, 2^53 - 1. */
 const LONG_LIMIT = Number.MAX_SAFE_INTEGER;
 /** The largest magnitude of a finite binary32 value, the range of a `Float`. */
@@ -36,15 +40,32 @@ const COLUMN_TYPES: ReadonlySet<string> = new Set(["Int", "Long", "Float", "Doub
 /** The axis types a key part may have. */
 const AXIS_TYPES: ReadonlySet<string> = new Set(["Int", "Long", "String"]);
 
+/** The text of each item's exported data that {@link dataText} has not given yet, by id. */
+const texts = new Map<string, string>();
+
 /**
- * The data `data` gave, joined with the announcement `specs` gave, as the run exports it. Throws, which fails the
- * render, when the data does not fit the announcement or breaks the block ABI's rules on announced data, and when one
- * item's exported data takes more than the backend's 3 MiB.
+ * The data `data` gave, joined with the announcement `specs` gave and checked, as a tree of what the run exports; the
+ * text of each item is kept for {@link dataText}. Throws, which fails the render, when the data does not fit the
+ * announcement, breaks the block ABI's rules on announced data, or holds an item over 3 MiB as announced or as
+ * exported.
  * @param announcement What `specs` gave, each spec with the fields the spec function gives (`type`, `axes`).
  * @param data What `data` gave: `{}` when the spec function gives no data.
  */
-export function exported(announcement: JsonObject, data: JsonObject): DataTree {
+export function prepareData(announcement: JsonObject, data: Json): DataTree {
+  texts.clear();
+  if (!isObject(data)) throw new Error("the data is not an object of folders and collections");
   return node(announcement, data, []);
+}
+
+/**
+ * The text of one item's exported data, which {@link prepareData} kept, given once.
+ * @param id The id the tree holds for the item.
+ */
+export function dataText(id: string): string {
+  const text = texts.get(id);
+  if (text === undefined) throw new Error(`no data is kept under ${id}`);
+  texts.delete(id);
+  return text;
 }
 
 /**
@@ -76,7 +97,7 @@ function node(announcement: JsonObject, data: Json | undefined, path: readonly s
 }
 
 /**
- * One item's data as the run exports it.
+ * One item's data as the run exports it, its text kept under the id the answer holds.
  * @param spec The item's spec.
  * @param value Its data.
  * @param path The names from the root to it.
@@ -84,16 +105,23 @@ function node(announcement: JsonObject, data: Json | undefined, path: readonly s
 function item(spec: JsonObject, value: Json, path: readonly string[]): ExportedData {
   const where = `the data of ${path.join(".")}`;
   const kind = spec["kind"];
-  let exportedData: ExportedData;
-  if (kind === "PColumn") exportedData = ["column", JSON.stringify(columnData(spec, value, where))];
-  else if (kind === "Json") exportedData = ["json", JSON.stringify(value)];
-  else throw new Error(`${where}: an item of kind ${shown(kind)} carries no announced data`);
-  const bytes = utf8Length(exportedData[1]);
-  if (bytes > RESOURCE_LIMIT_BYTES)
+  if (kind !== "PColumn" && kind !== "Json")
+    throw new Error(`${where}: an item of kind ${shown(kind)} carries no announced data`);
+  const announced = JSON.stringify(value);
+  const announcedBytes = utf8Length(announced);
+  if (announcedBytes > LIMIT_BYTES)
     throw new Error(
-      `${where} takes ${bytes} bytes, over the backend's limit of ${RESOURCE_LIMIT_BYTES}`,
+      `${where} takes ${announcedBytes} bytes as announced, over the limit of ${LIMIT_BYTES}`,
     );
-  return exportedData;
+  const text = kind === "PColumn" ? JSON.stringify(columnData(spec, value, where)) : announced;
+  const bytes = utf8Length(text);
+  if (bytes > LIMIT_BYTES)
+    throw new Error(
+      `${where} takes ${bytes} bytes as exported, over the backend's limit of ${LIMIT_BYTES}`,
+    );
+  const id = String(texts.size);
+  texts.set(id, text);
+  return [kind === "PColumn" ? "column" : "json", id];
 }
 
 /**
@@ -107,7 +135,8 @@ function columnData(spec: JsonObject, value: Json, where: string): JsonColumnDat
   if (typeof type !== "string" || !COLUMN_TYPES.has(type))
     throw new Error(`${where}: announced data is not for a column of type ${shown(type)}`);
   const axes = spec["axes"];
-  if (!Array.isArray(axes)) throw new Error(`${where}: the column's axes are not a list`);
+  if (!Array.isArray(axes) || !areAxes(axes))
+    throw new Error(`${where}: the column's axes are not a list of axes as spec identity reads it`);
   const axisTypes = axes.map((axis: Json): string => {
     const axisType = isObject(axis) ? axis["type"] : undefined;
     if (typeof axisType !== "string" || !AXIS_TYPES.has(axisType))
@@ -134,6 +163,50 @@ function columnData(spec: JsonObject, value: Json, where: string): JsonColumnDat
     setOwn(data, text, cell(row["value"], type, where));
   }
   return { keyLength: axisTypes.length, data };
+}
+
+/**
+ * Whether a column's `axes` are a list of axes as the block ABI's spec identity reads it: each an object with a string
+ * `name` and `type`, a `domain` and a `contextDomain` that are absent or maps of strings, and `parents` absent or a list
+ * naming earlier axes, each once; no two axes the same.
+ * @param axes The axes.
+ */
+function areAxes(axes: readonly Json[]): boolean {
+  const identities: string[] = [];
+  for (const [index, axis] of axes.entries()) {
+    if (!isObject(axis)) return false;
+    const { name, type } = axis;
+    const domain = entriesOf(axis["domain"]);
+    const context = entriesOf(axis["contextDomain"]);
+    if (typeof name !== "string" || typeof type !== "string") return false;
+    if (domain === undefined || context === undefined) return false;
+    const parents = axis["parents"] === undefined ? [] : axis["parents"];
+    if (!Array.isArray(parents)) return false;
+    const parentIds: string[] = [];
+    for (const parent of parents) {
+      if (typeof parent !== "number" || !Number.isInteger(parent) || parent < 0 || parent >= index)
+        return false;
+      const id = identities[parent];
+      if (id === undefined || parentIds.includes(id)) return false;
+      parentIds.push(id);
+    }
+    const identity = JSON.stringify([name, type, domain, context, parentIds.sort()]);
+    if (identities.includes(identity)) return false;
+    identities.push(identity);
+  }
+  return true;
+}
+
+/** The entries of a map of strings, sorted by key; none for an absent map; undefined for a value of another shape. */
+function entriesOf(value: Json | undefined): readonly [string, string][] | undefined {
+  if (value === undefined) return [];
+  if (!isObject(value)) return undefined;
+  const entries: [string, string][] = [];
+  for (const [key, entry] of Object.entries(value)) {
+    if (typeof entry !== "string") return undefined;
+    entries.push([key, entry]);
+  }
+  return entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 /**

@@ -4,8 +4,10 @@
  * of its args and of its resolved specs, `"$blockId"` the block's id, and `{$spec: n, ...fields}` the spec of the
  * reference n with those fields over it. With `args.throws`, `specs` throws an error with that message. With
  * `args.big`, both functions throw unless it equals the number written in `args.expectBig`, a string. `data` gives
- * `args.announcedData`, `{}` without it; with `args.longLabels` or `args.shortLabels`, it gives a column
- * `samples.labels` of that many rows, each label 100 characters long or `Sample <n>`.
+ * `args.announcedData`, `{}` when the args have no such key; with `args.longLabels` or `args.shortLabels`, a column
+ * `samples.labels` of that many rows, each label 100 characters long or `Sample <n>`; with `args.escapedKey`, that
+ * column with one row whose key is that many backslashes; with `args.dataThrows`, it throws an error with that
+ * message.
  */
 import { register } from "@milaboratories/sandbox-js-1-guest";
 
@@ -32,6 +34,10 @@ type Args = {
   readonly longLabels?: number;
   /** The number of rows of short labels, `Sample <n>`, `data` gives for `samples.labels`. */
   readonly shortLabels?: number;
+  /** The number of backslashes in the key of the one row `data` gives for `samples.labels`. */
+  readonly escapedKey?: number;
+  /** The message of the error `data` throws, if any. */
+  readonly dataThrows?: string;
 };
 
 /** Throws when the args do not carry the number they say they carry. */
@@ -76,8 +82,11 @@ register("specs", (args: Args, resolved: readonly Resolved[], blockId: string) =
 });
 
 register("data", (args: Args) => {
+  if (args.dataThrows !== undefined) throw new Error(args.dataThrows);
+  if (args.escapedKey !== undefined)
+    return { samples: { labels: [{ key: ["\\".repeat(args.escapedKey)], value: "x" }] } };
   const rows = args.longLabels ?? args.shortLabels;
-  if (rows === undefined) return args.announcedData ?? {};
+  if (rows === undefined) return Object.hasOwn(args, "announcedData") ? args.announcedData : {};
   const labels = Array.from({ length: rows }, (_, index) => ({
     key: [`s${index}`],
     value: args.longLabels === undefined ? `Sample ${index}` : "x".repeat(100),
