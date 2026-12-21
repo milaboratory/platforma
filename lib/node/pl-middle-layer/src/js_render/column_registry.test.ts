@@ -12,17 +12,25 @@ import {
 } from "@milaboratories/pl-client";
 import type { PColumnSpec, PObjectId } from "@milaboratories/pl-model-common";
 import {
+  Annotation,
+  ResourceTypeName,
+  applyAxisFilters,
+  columnIdQuery,
   createColumnDiscoveredId,
   createColumnFilteredId,
   createColumnOverriddenId,
   createGlobalPObjectId,
   createLocalPObjectId,
-  ResourceTypeName,
+  mapPTableDefV2,
+  reconstructSpecFromId,
+  splitAxisFilters,
+  stringifyColumnSplitId,
 } from "@milaboratories/pl-model-common";
 import type { ExtendedResourceData, PlTreeEntry } from "@milaboratories/pl-tree";
 import { isPlTreeNodeAccessor, PlTreeState } from "@milaboratories/pl-tree";
 import { describe, expect, it, test } from "vitest";
 import { buildColumnRegistry, pFrameColumnSpec, resolvePColumnById } from "./column_registry";
+import { collapseSpecOverrideNode } from "./spec_override_collapse";
 
 describe("resolvePColumnById", () => {
   it("returns the data resource of a column whose data is there", async () => {
@@ -52,8 +60,7 @@ describe("resolvePColumnById", () => {
   it("returns no values for a data field without a value yet, and is not stable", async () => {
     const result = await resolveData(
       frameTree([inputField("col.data", NullSignedResourceId)], {
-        resourceReady: false,
-        final: false,
+        frameState: { resourceReady: false, final: false },
       }),
       column,
     );
@@ -63,13 +70,54 @@ describe("resolvePColumnById", () => {
   });
 
   it("throws the error of a spec field that holds an error and no value", async () => {
-    const entry = frameTree(
-      [inputField("col.data", DataId)],
-      {},
-      inputField("col.spec", NullSignedResourceId, ErrorId),
-    );
+    const entry = frameTree([inputField("col.data", DataId)], {
+      specField: inputField("col.spec", NullSignedResourceId, ErrorId),
+    });
 
     await expect(resolveData(entry, column)).rejects.toThrow(/ptabler ran out of memory/);
+  });
+
+  it("gives a split column of a table query the spec its id describes, trace included", async () => {
+    const sourceSpec: PColumnSpec = {
+      kind: "PColumn",
+      name: "col",
+      valueType: "Int",
+      domain: { "pl7.app/chain": "IGH" },
+      axesSpec: [
+        { name: "pl7.app/sampleId", type: "String" },
+        { name: "id", type: "String" },
+      ],
+      annotations: {
+        [Annotation.Label]: "Reads",
+        [Annotation.Trace]: JSON.stringify([{ type: "import", label: "Import" }]),
+      },
+    };
+    const axes = [{ idx: 0, value: "sample-0001" }];
+    const splitId = stringifyColumnSplitId({ source: column, axes });
+    const entry = frameTree([inputField("col.data", DataId)], { columnSpec: sourceSpec });
+
+    const { value: query } = await Computable.make((ctx) => {
+      const registry = buildColumnRegistry({
+        outputs: ctx.accessor(entry).node(),
+        upstreamBlockCtxes: [],
+      });
+      return mapPTableDefV2(
+        { query: columnIdQuery(splitId, () => sourceSpec) },
+        {
+          // The data resource stays behind: the result leaves the computable.
+          column: (id) => ({ ...resolvePColumnById(registry, id), data: [] }),
+          node: collapseSpecOverrideNode,
+        },
+      ).query;
+    }).getFullValue();
+
+    if (query.type !== "sliceAxes" || query.input.type !== "column") {
+      throw new Error(`expected a slice right above the column, got ${JSON.stringify(query)}`);
+    }
+    expect(query.axisFilters).toMatchObject([{ constant: "sample-0001" }]);
+    expect(applyAxisFilters(query.input.column.spec, splitAxisFilters(axes))).toEqual(
+      reconstructSpecFromId(sourceSpec, splitId),
+    );
   });
 });
 
@@ -206,8 +254,11 @@ function resource(
 /** The outputs of a block: a map with one result list `frame` holding the column `col`. */
 function frameTree(
   dataFields: FieldData[],
-  frameState: ResourceState = {},
-  specField: FieldData = inputField("col.spec", SpecId),
+  {
+    frameState = {},
+    specField = inputField("col.spec", SpecId),
+    columnSpec = spec,
+  }: { frameState?: ResourceState; specField?: FieldData; columnSpec?: PColumnSpec } = {},
 ): PlTreeEntry {
   const tree = new PlTreeState(RootId, DefaultFinalResourceDataPredicate);
   tree.updateFromResourceData([
@@ -221,7 +272,7 @@ function frameTree(
       undefined,
       frameState,
     ),
-    resource(SpecId, { name: "json/object", version: "1" }, [], spec),
+    resource(SpecId, { name: "json/object", version: "1" }, [], columnSpec),
     resource(DataId, { name: "PColumnData/Json", version: "1" }, [], { keyLength: 1, data: {} }),
     resource(ErrorId, { name: "json/resourceError", version: "1" }, [], {
       message: "ptabler ran out of memory",

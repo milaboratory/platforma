@@ -541,6 +541,41 @@ tplTest.concurrent(
 );
 
 tplTest.concurrent(
+  "a split column id in a PColumn bundle reads the spec of its source, an anchored id",
+  async ({ helper, pl, expect, skip, testCancel }) => {
+    if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
+
+    const pool = await renderPool(helper, "bundle-split-pool", [18, 19]);
+    const consumer = await renderWorkflowV2(helper, "v2.bundle", {
+      blockId: "bundle-split-consumer",
+      args: {
+        anchor: ref("bundle-split-pool", "numbers"),
+        splits: {
+          // As the SDK writes a split id: canonical JSON, `source` a column id string.
+          byAnchor: JSON.stringify({
+            __isSplit: true,
+            axes: [{ idx: 0, value: 18 }],
+            source: JSON.stringify({
+              domain: { "pl7.app/test/set": { anchor: "main" } },
+              name: "pl7.app/test/numbers",
+            }),
+          }),
+        },
+      },
+      upstream: [{ block: "bundle-split-pool", render: pool }],
+    });
+
+    expect(await json(consumer, "decoded", testCancel)).toMatchObject({
+      byAnchor: {
+        specName: "pl7.app/test/numbers",
+        axes: 0,
+        domain: { "pl7.app/test/set": "bundle-split-pool", "pl7.app/test/index": "18" },
+      },
+    });
+  },
+);
+
+tplTest.concurrent(
   "family 1 resolve leaves the caller's options map unchanged",
   async ({ helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");

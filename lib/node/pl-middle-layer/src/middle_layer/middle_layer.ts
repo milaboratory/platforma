@@ -2062,13 +2062,13 @@ export class MiddleLayer {
         fieldName: string,
         type: { name: string; version: string },
       ): Promise<Singleton> => {
-        const f = field(tx.clientRoot, fieldName);
-        tx.createField(f, "Dynamic");
-        const fData = await tx.getField(f);
+        const rootField = field(tx.clientRoot, fieldName);
+        tx.createField(rootField, "Dynamic");
+        const fData = await tx.getField(rootField);
         if (isNullSignedResourceId(fData.value)) {
           const ref = tx.createEphemeral(type);
           tx.lock(ref);
-          tx.setField(f, ref);
+          tx.setField(rootField, ref);
           return { ref };
         }
         return { existing: fData.value };
@@ -2089,7 +2089,8 @@ export class MiddleLayer {
 
       await tx.commit();
 
-      const idOf = async (r: Singleton) => ("existing" in r ? r.existing : await r.ref.globalId);
+      const idOf = async (singleton: Singleton) =>
+        "existing" in singleton ? singleton.existing : await singleton.ref.globalId;
       const [projects, templates, sharingState, sharingOutbox, folders] = await Promise.all([
         idOf(projectsR),
         idOf(templatesR),
@@ -2130,6 +2131,7 @@ export class MiddleLayer {
     runtimeCapabilities.addSupportedRequirement("requiresModelAPIVersion", 1);
     runtimeCapabilities.addSupportedRequirement("requiresModelAPIVersion", 2);
     runtimeCapabilities.addSupportedRequirement("requiresCreatePTable", 2);
+    runtimeCapabilities.addSupportedRequirement("requiresCreatePTable", 3);
     runtimeCapabilities.addSupportedRequirement("requiresPFramesVersion", REQUIRES_PFRAMES_VERSION);
     // The project overview and production rendering refuse to run args argsIssues found errors in
     runtimeCapabilities.addSupportedRequirement("requiresArgsIssues");

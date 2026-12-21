@@ -1,10 +1,9 @@
+import { throwError } from "@milaboratories/helpers";
 import {
   Annotation,
   canonicalizeAxisId,
   getAxisId,
-  isColumnFilteredKey,
-  isColumnOverriddenKey,
-  parseColumnIdSafely,
+  parseColumnId,
   parseColumnOverriddenId,
   type AxisSpec,
   type JsonPartitionedDataInfoEntries,
@@ -12,12 +11,14 @@ import {
   type PObjectId,
 } from "@milaboratories/pl-model-common";
 import { describe, expect, test } from "vitest";
+import { deriveDistinctLabels } from "../labels/derive_distinct_labels";
 import type { PColumnDataUniversal } from "../render/internal";
+import { stubLeafEntry } from "./__test_helpers__/stub_registry";
+import { ColumnSplitRecipe } from "./column_recipes/column_split_recipe";
 import type { DataColumnRecipe } from "./data_column";
 import { DataColumnImpl } from "./data_column";
-import { stubLeafEntry } from "./__test_helpers__/stub_registry";
-import type { SplitByAxesOpts } from "./split_by_axes";
 import { splitByAxes } from "./split_by_axes";
+import { createSplitTraceLabelsFinder } from "./split_trace_labels";
 
 // --- Helpers ---
 
@@ -76,13 +77,6 @@ function extractTrace(recipe: { getSpec(): PColumnSpec }): Trace[] {
   return raw ? (JSON.parse(raw) as Trace[]) : [];
 }
 
-/**
- * `axisValuesLabels` defaults to `deriveAxisValuesLabels()`, which needs the
- * ambient render ctx these unit tests deliberately run without. Every case
- * below is about the split itself, so opt out of label resolution explicitly.
- */
-const NO_LABELS: SplitByAxesOpts = { axisValuesLabels: () => undefined };
-
 // --- Tests ---
 
 describe("splitByAxes", () => {
@@ -108,7 +102,7 @@ describe("splitByAxes", () => {
       ],
     );
 
-    const result = splitByAxes([s], [{ idx: 0 }], NO_LABELS);
+    const result = splitByAxes([s], [{ idx: 0 }]);
     expect(result).toBeDefined();
     // unique values on axis 0: s1, s2 → 2 recipes
     expect(result).toHaveLength(2);
@@ -133,7 +127,7 @@ describe("splitByAxes", () => {
       ],
     );
 
-    const result = splitByAxes([s], [{ idx: 0 }, { idx: 1 }], NO_LABELS);
+    const result = splitByAxes([s], [{ idx: 0 }, { idx: 1 }]);
     expect(result).toBeDefined();
     // a: a1, a2 (2) × b: b1, b2 (2) = 4
     expect(result).toHaveLength(4);
@@ -144,6 +138,28 @@ describe("splitByAxes", () => {
       expect(spec.axesSpec).toHaveLength(1);
       expect(spec.axesSpec[0].name).toBe("value");
     }
+  });
+
+  test("a split wrapped with axes out of order equals the split with sorted axes", () => {
+    const source = createReadyLazy(
+      "col1",
+      createSpec("c", [createAxis("a"), createAxis("b"), createAxis("value")]),
+      2,
+      [{ key: ["a1", "b1"], value: {} }],
+    );
+    const split = ColumnSplitRecipe.wrap(source, [
+      { idx: 1, value: "b1" },
+      { idx: 0, value: "a1" },
+    ]);
+
+    const sorted = ColumnSplitRecipe.wrap(source, [
+      { idx: 0, value: "a1" },
+      { idx: 1, value: "b1" },
+    ]);
+
+    expect(split.id).toBe(sorted.id);
+    expect(split.getSpec()).toEqual(sorted.getSpec());
+    expect(split.getAxes()).toEqual(sorted.getAxes());
   });
 
   test("trace annotations include split info appended to base trace", () => {
@@ -157,7 +173,7 @@ describe("splitByAxes", () => {
       ],
     );
 
-    const result = splitByAxes([s], [{ idx: 0 }], NO_LABELS);
+    const result = splitByAxes([s], [{ idx: 0 }]);
     expect(result).toBeDefined();
     expect(result).toHaveLength(2);
 
@@ -183,49 +199,59 @@ describe("splitByAxes", () => {
   });
 
   test("existing trace is preserved and split entry is appended", () => {
-    const baseTrace = [{ type: "ingest", label: "Input" }];
+    const baseTrace = [{ type: "ingest", label: "Input" }, { type: "no-label" }];
     const spec: PColumnSpec = {
       ...createSpec("c", [createAxis("sample"), createAxis("gene")]),
       annotations: {
         [Annotation.Trace]: JSON.stringify(baseTrace),
       },
     };
-    const s = createReadyLazy("col1", spec, 1, [{ key: ["s1"], value: {} }]);
+    const column = createReadyLazy("col1", spec, 1, [{ key: ["s1"], value: {} }]);
 
-    const result = splitByAxes([s], [{ idx: 0 }], NO_LABELS);
+    const result = splitByAxes([column], [{ idx: 0 }]);
     expect(result).toBeDefined();
     expect(result).toHaveLength(1);
 
     const trace0 = extractTrace(result![0]);
-    expect(trace0[0]).toEqual({ type: "ingest", label: "Input" });
-    expect(trace0[1].type).toBe(`split:${canonicalizeAxisId(getAxisId(createAxis("sample")))}`);
-    expect(trace0[1].label).toBe("s1");
+    expect(trace0.slice(0, 2)).toEqual(baseTrace);
+    expect(trace0[2].type).toBe(`split:${canonicalizeAxisId(getAxisId(createAxis("sample")))}`);
+    expect(trace0[2].label).toBe("s1");
   });
 
-  test("axisValuesLabels option resolves labels in trace entries", () => {
+  test("the trace names the raw value, and the label found for it reaches the derived label", () => {
     const sampleAxis = createAxis("sample");
-    const s = createReadyLazy("col1", createSpec("c", [sampleAxis, createAxis("gene")]), 1, [
-      { key: ["s1"], value: {} },
-      { key: ["s2"], value: {} },
+    const column = createReadyLazy("col1", createSpec("c", [sampleAxis, createAxis("gene")]), 1, [
+      { key: ["sample-0001"], value: {} },
+      { key: ["sample-0002"], value: {} },
     ]);
 
     const labels: Record<string | number, string> = {
-      s1: "Sample One",
-      s2: "Sample Two",
+      "sample-0001": "Sample A",
+      "sample-0002": "Sample B",
     };
 
-    const result = splitByAxes([s], [{ idx: 0 }], {
-      axisValuesLabels: () => labels,
-    });
+    const result = splitByAxes([column], [{ idx: 0 }]) ?? throwError("no split");
+    const splitTraceLabels = createSplitTraceLabelsFinder(() => labels);
 
-    expect(result).toBeDefined();
-    expect(extractTrace(result![0])[0].label).toBe("Sample One");
-    expect(extractTrace(result![1])[0].label).toBe("Sample Two");
+    const splitType = `split:${canonicalizeAxisId(getAxisId(sampleAxis))}`;
+    expect(result.map(extractTrace)).toEqual([
+      [{ type: splitType, label: "sample-0001", importance: 1_000_000 }],
+      [{ type: splitType, label: "sample-0002", importance: 1_000_000 }],
+    ]);
+    expect(result.map(splitTraceLabels)).toEqual([
+      new Map([[splitType, "Sample A"]]),
+      new Map([[splitType, "Sample B"]]),
+    ]);
+    expect(
+      deriveDistinctLabels(
+        result.map((recipe) => ({ spec: recipe.getSpec(), traceLabels: splitTraceLabels(recipe) })),
+      ),
+    ).toEqual(["Sample A", "Sample B"]);
   });
 
   test("computing input (data undefined) returns undefined", () => {
     const s = createComputingLazy("col1", createSpec("c", [createAxis("a")]));
-    const result = splitByAxes([s], [{ idx: 0 }], NO_LABELS);
+    const result = splitByAxes([s], [{ idx: 0 }]);
     expect(result).toBeUndefined();
   });
 
@@ -237,61 +263,84 @@ describe("splitByAxes", () => {
       [], // no parts → no unique keys
     );
 
-    const result = splitByAxes([s], [{ idx: 0 }], NO_LABELS);
+    const result = splitByAxes([s], [{ idx: 0 }]);
     expect(result).toBeDefined();
     expect(result).toHaveLength(0);
   });
 
-  test("recipe ids are canonical Overridden<Filtered<inner>>", () => {
-    const s = createReadyLazy(
+  const splitSamples = (samples: string[], { trace = [] }: { trace?: Trace[] } = {}) => {
+    const spec: PColumnSpec = {
+      ...createSpec("c", [createAxis("sample"), createAxis("gene")]),
+      domain: { chain: "A" },
+      annotations: { [Annotation.Trace]: JSON.stringify(trace) },
+    };
+    const column = createReadyLazy(
       "col1",
-      createSpec("c", [createAxis("sample"), createAxis("gene")]),
+      spec,
       1,
-      [
-        { key: ["s1"], value: {} },
-        { key: ["s2"], value: {} },
-      ],
+      samples.map((sample) => ({ key: [sample], value: {} })),
     );
+    return splitByAxes([column], [{ idx: 0 }]) ?? throwError("no split");
+  };
 
-    const result = splitByAxes([s], [{ idx: 0 }], NO_LABELS);
-    expect(result).toBeDefined();
-    expect(result).toHaveLength(2);
+  test("recipe ids name the source and the fixed value only", () => {
+    const trace = [{ type: "ingest", label: "Input" }];
+    const ids = splitSamples(["s1", "s2"], { trace }).map(({ id }) => id);
 
-    for (const recipe of result!) {
-      // Outer wrap is Overridden
-      const overridedKey = parseColumnOverriddenId(recipe.id);
-      expect(isColumnOverriddenKey(overridedKey)).toBe(true);
-      // Inner is a stringified Filtered id
-      expect(typeof overridedKey.source).toBe("string");
-      const innerParsed = parseColumnIdSafely(overridedKey.source);
-      expect(isColumnFilteredKey(innerParsed)).toBe(true);
-    }
-
-    // Each recipe's id is distinct
-    const ids = new Set(result!.map((r) => r.id));
-    expect(ids.size).toBe(2);
+    expect(ids.map(parseColumnId)).toEqual([
+      { __isSplit: true, source: "col1", axes: [{ idx: 0, value: "s1" }] },
+      { __isSplit: true, source: "col1", axes: [{ idx: 0, value: "s2" }] },
+    ]);
   });
 
-  test("domain override carries axis name → value", () => {
-    const s = createReadyLazy(
-      "col1",
-      createSpec("c", [createAxis("sample"), createAxis("gene")]),
-      1,
-      [
-        { key: ["s1"], value: {} },
-        { key: ["s2"], value: {} },
-      ],
+  test("ids stay the same when samples are added", () => {
+    const before = splitSamples(["s1", "s2"]);
+    const extended = splitSamples(["s0", "s1", "s2", "s3"]);
+
+    const ids = before.map(({ id }) => id);
+    expect(extended.slice(1, 3).map(({ id }) => id)).toEqual(ids);
+    expect(new Set(extended.map(({ id }) => id)).size).toBe(4);
+  });
+
+  test("the domain holds the fixed value under the name of its axis", () => {
+    const domains = splitSamples(["s1", "s2"]).map((recipe) => recipe.getSpec().domain);
+    expect(domains).toEqual([
+      { chain: "A", sample: "s1" },
+      { chain: "A", sample: "s2" },
+    ]);
+  });
+
+  test("overrides on a split column keep its domain, trace and trace labels", () => {
+    const [split] = splitSamples(["s1"]);
+    const splitTraceLabels = createSplitTraceLabelsFinder(() => ({ s1: "One" }));
+    const renamed = split.withSpecs({ annotations: { [Annotation.Label]: "Renamed" } });
+    const splitType = `split:${canonicalizeAxisId(getAxisId(createAxis("sample")))}`;
+
+    expect(parseColumnOverriddenId(renamed.id)).toMatchObject({
+      source: split.id,
+      specOverrides: { annotations: { [Annotation.Label]: "Renamed" } },
+    });
+    expect(renamed.getSpec().domain).toEqual({ chain: "A", sample: "s1" });
+    expect(extractTrace(renamed)).toEqual([
+      { type: splitType, label: "s1", importance: 1_000_000 },
+    ]);
+    expect(splitTraceLabels(renamed)).toEqual(new Map([[splitType, "One"]]));
+  });
+
+  test("the label of a split value reaches the derived label through an override", () => {
+    const renamed = splitSamples(["s1", "s2"]).map((split) =>
+      split.withSpecs({ annotations: { [Annotation.Label]: "Renamed" } }),
     );
+    const splitTraceLabels = createSplitTraceLabelsFinder(() => ({ s1: "One", s2: "Two" }));
 
-    const result = splitByAxes([s], [{ idx: 0 }], NO_LABELS);
-    expect(result).toBeDefined();
-    expect(result).toHaveLength(2);
-
-    const overrided0 = parseColumnOverriddenId(result![0].id);
-    expect(overrided0.specOverrides.domain).toEqual({ sample: "s1" });
-
-    const overrided1 = parseColumnOverriddenId(result![1].id);
-    expect(overrided1.specOverrides.domain).toEqual({ sample: "s2" });
+    expect(
+      deriveDistinctLabels(
+        renamed.map((recipe) => ({
+          spec: recipe.getSpec(),
+          traceLabels: splitTraceLabels(recipe),
+        })),
+      ),
+    ).toEqual(["One", "Two"]);
   });
 
   test("multiple input columns are all expanded", () => {
@@ -315,7 +364,7 @@ describe("splitByAxes", () => {
       ],
     );
 
-    const result = splitByAxes([s1, s2], [{ idx: 0 }], NO_LABELS);
+    const result = splitByAxes([s1, s2], [{ idx: 0 }]);
     expect(result).toBeDefined();
     // s1: 2 unique + s2: 3 unique = 5 total
     expect(result).toHaveLength(5);
@@ -329,7 +378,7 @@ describe("splitByAxes", () => {
       [{ key: ["x"], value: {} }],
     );
 
-    expect(() => splitByAxes([s], [{ idx: 1 }], NO_LABELS)).toThrow(/Not enough partition keys/);
+    expect(() => splitByAxes([s], [{ idx: 1 }])).toThrow(/Not enough partition keys/);
   });
 
   test("gives no split when the data of an input failed, and that input tells why", () => {
@@ -340,7 +389,7 @@ describe("splitByAxes", () => {
     );
     if (failed === undefined) throw new Error("no leaf for the failed column");
 
-    expect(splitByAxes([ready, failed], [{ idx: 0 }], NO_LABELS)).toBeUndefined();
+    expect(splitByAxes([ready, failed], [{ idx: 0 }])).toBeUndefined();
     expect(ready.hasDataError()).toBe(false);
     expect(failed.hasDataError()).toBe(true);
   });

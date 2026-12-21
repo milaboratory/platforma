@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type {
   ColumnUniversalId,
+  PTableColumnId,
+  PTableSorting,
   PlDataTableGridStateCore,
   PlTableColumnIdJson,
 } from "@platforma-sdk/model";
+import type { DefaultColumnLayout } from "./column-changes";
+import type { PlDataTableGridFields } from "./grid-state";
 import {
+  UNTOUCHED_GRID_FIELDS,
   convertAgSortingToPTableSorting,
   createGridRestoreState,
   isStoredStateApplied,
@@ -18,11 +23,20 @@ const dropped = '{"id":"gone","type":"column"}' as PlTableColumnIdJson;
 const grid = new Set<PlTableColumnIdJson>([colA, colB]);
 const noColumns = new Set<PlTableColumnIdJson>();
 
+const columnA: PTableColumnId = { type: "column", id: "a" as ColumnUniversalId };
+const columnB: PTableColumnId = { type: "column", id: "b" as ColumnUniversalId };
+const defaults: DefaultColumnLayout = { order: [colA, colB], hidden: [colB], locked: noColumns };
+
 const order = (...ids: PlTableColumnIdJson[]): PlDataTableGridStateCore => ({
   columnOrder: { orderedColIds: ids },
 });
 const hidden = (...ids: PlTableColumnIdJson[]): PlDataTableGridStateCore => ({
   columnVisibility: { hiddenColIds: ids },
+});
+const ascendingBy = (column: PTableColumnId): PTableSorting => ({
+  column,
+  ascending: true,
+  naAndAbsentAreLeastValues: true,
 });
 const sorted = (id: PlTableColumnIdJson): PlDataTableGridStateCore => ({
   sort: { sortModel: [{ colId: id, sort: "asc" }] },
@@ -103,70 +117,100 @@ describe("isStoredStateApplied", () => {
 });
 
 describe("readGridReport", () => {
-  const a = { type: "column", id: "a" as ColumnUniversalId } as const;
-  const untouched = { sorting: null, hiddenColIds: null };
-  const noDefaults = () => [];
+  const readReport = (reported: PlDataTableGridStateCore, previous: PlDataTableGridFields) =>
+    readGridReport(reported, { previous, defaults });
 
-  it("keeps the report as it came, to restore the grid from", () => {
-    const reported = order(colB, colA);
-    expect(readGridReport(reported, untouched, noDefaults).gridState).toBe(reported);
+  it("stores nothing for a report of the default layout", () => {
+    const reported = { ...order(colA, colB), ...hidden(colB) };
+    expect(readReport(reported, UNTOUCHED_GRID_FIELDS)).toEqual(UNTOUCHED_GRID_FIELDS);
   });
 
   it("reads a missing sort as untouched until the user has sorted, and as cleared after", () => {
-    expect(readGridReport({}, untouched, noDefaults).sorting).toBeNull();
-    expect(readGridReport({}, { ...untouched, sorting: [] }, noDefaults).sorting).toEqual([]);
-  });
-
-  it("reads a missing visibility as every column shown once the user has hidden some", () => {
+    const sortingA = [ascendingBy(columnA)];
+    expect(readReport(order(colA, colB), UNTOUCHED_GRID_FIELDS).sorting).toBeNull();
     expect(
-      readGridReport({}, { ...untouched, hiddenColIds: [a] }, noDefaults).hiddenColIds,
+      readReport(order(colA, colB), { ...UNTOUCHED_GRID_FIELDS, sorting: [] }).sorting,
+    ).toEqual([]);
+    expect(
+      readReport(order(colA, colB), { ...UNTOUCHED_GRID_FIELDS, sorting: sortingA }).sorting,
     ).toEqual([]);
   });
 
-  it("reads a missing visibility of an untouched table as the default hidden columns", () => {
-    expect(readGridReport({}, untouched, () => [colA]).hiddenColIds).toEqual([a]);
-    expect(readGridReport({}, untouched, noDefaults).hiddenColIds).toBeNull();
+  it("keeps a sorting on columns the grid lacks, so it applies again when they come back", () => {
+    const sortingGone = [ascendingBy({ type: "column", id: "gone" as ColumnUniversalId })];
+    const previous = { ...UNTOUCHED_GRID_FIELDS, sorting: sortingGone };
+    expect(readReport(order(colA, colB), previous).sorting).toEqual(sortingGone);
+    expect(readReport({}, previous).sorting).toEqual(sortingGone);
   });
 
-  it("takes reported sorting and visibility as they are", () => {
+  it("keeps a sorting on a column the grid lacks at its priority next to the reported sort", () => {
+    const gone = ascendingBy({ type: "column", id: "gone" as ColumnUniversalId });
+    const previous = { ...UNTOUCHED_GRID_FIELDS, sorting: [gone, ascendingBy(columnA)] };
+    const reported = { ...order(colA, colB), ...sorted(colB) };
+    expect(readReport(reported, previous).sorting).toEqual([gone, ascendingBy(columnB)]);
+    expect(readReport(order(colA, colB), previous).sorting).toEqual([gone]);
+  });
+
+  it("reads a missing visibility as every column shown", () => {
+    expect(readReport(order(colA, colB), UNTOUCHED_GRID_FIELDS).columnChanges).toEqual({
+      shown: [columnB],
+      hidden: [],
+      moved: [],
+    });
+  });
+
+  it("keeps the stored changes when the report comes from a grid without columns", () => {
+    const columnChanges = { shown: [columnB], hidden: [], moved: [] };
+    expect(readReport({}, { ...UNTOUCHED_GRID_FIELDS, columnChanges }).columnChanges).toEqual(
+      columnChanges,
+    );
+  });
+
+  it("turns the full lists of an earlier version into changes", () => {
+    const stored = {
+      ...UNTOUCHED_GRID_FIELDS,
+      gridState: { ...order(colA, colB), ...hidden(colA, colB) },
+      hiddenColIds: [columnA, columnB],
+    };
+    const reported = { ...order(colA, colB), ...hidden(colA, colB) };
+    expect(readReport(reported, stored)).toEqual({
+      ...UNTOUCHED_GRID_FIELDS,
+      columnChanges: { shown: [], hidden: [columnA], moved: [] },
+    });
+  });
+
+  it("takes the reported sorting as it is", () => {
     const reported: PlDataTableGridStateCore = {
       sort: { sortModel: [{ colId: colA, sort: "desc" }] },
-      columnVisibility: { hiddenColIds: [colA] },
     };
-    expect(readGridReport(reported, untouched, noDefaults)).toEqual({
-      gridState: reported,
-      sorting: [{ column: a, ascending: false, naAndAbsentAreLeastValues: false }],
-      hiddenColIds: [a],
-    });
+    expect(readReport(reported, UNTOUCHED_GRID_FIELDS).sorting).toEqual([
+      { column: columnA, ascending: false, naAndAbsentAreLeastValues: false },
+    ]);
   });
 });
 
 describe("createGridRestoreState", () => {
-  const a = { type: "column", id: "a" as ColumnUniversalId } as const;
-
-  it("spells out the sorting and hidden columns the report leaves out", () => {
+  it("spells out the whole layout and a cleared sorting", () => {
+    const columnChanges = {
+      shown: [columnB],
+      hidden: [],
+      moved: [{ column: columnB, after: null }],
+    };
     expect(
-      createGridRestoreState({ gridState: order(colA), sorting: [], hiddenColIds: [] }),
-    ).toEqual({ ...order(colA), sort: { sortModel: [] }, columnVisibility: { hiddenColIds: [] } });
-    expect(
-      createGridRestoreState({
-        gridState: {},
-        sorting: [{ column: a, ascending: false, naAndAbsentAreLeastValues: false }],
-        hiddenColIds: [a],
-      }),
-    ).toEqual({ ...hidden(colA), sort: { sortModel: [{ colId: colA, sort: "desc" }] } });
+      createGridRestoreState({ ...UNTOUCHED_GRID_FIELDS, sorting: [], columnChanges }, defaults),
+    ).toEqual({ ...order(colB, colA), ...hidden(), sort: { sortModel: [] } });
   });
 
-  it("keeps the report's own parts and adds nothing for untouched settings", () => {
-    const reported = { ...order(colA), ...sorted(colB) };
-    const sorting = [{ column: a, ascending: true, naAndAbsentAreLeastValues: true }];
-    expect(createGridRestoreState({ gridState: reported, sorting, hiddenColIds: null })).toEqual(
-      reported,
-    );
+  it("restores only the sorting while the grid has no columns", () => {
+    const sorting = [{ column: columnA, ascending: false, naAndAbsentAreLeastValues: false }];
+    expect(createGridRestoreState({ ...UNTOUCHED_GRID_FIELDS, sorting }, null)).toEqual({
+      sort: { sortModel: [{ colId: colA, sort: "desc" }] },
+    });
+    expect(createGridRestoreState(UNTOUCHED_GRID_FIELDS, null)).toEqual({});
   });
 
   it("makes a grid still sorted elsewhere drop the sorting the user cleared", () => {
-    const restore = createGridRestoreState({ gridState: {}, sorting: [], hiddenColIds: null });
+    const restore = createGridRestoreState({ ...UNTOUCHED_GRID_FIELDS, sorting: [] }, defaults);
     expect(isStoredStateApplied(restore, sorted(colA), grid)).toBe(false);
   });
 });

@@ -15,6 +15,7 @@ import {
   joinFilters,
   joinSorting,
   readPlDataTableUserParams,
+  resolveHiddenColIds,
   type PlDataTableFilterNode,
   type PlDataTableSearchCandidate,
 } from "./tableParams";
@@ -43,6 +44,7 @@ describe("readPlDataTableUserParams", () => {
       searchString: null,
       sorting: null,
       hiddenColIds: null,
+      columnChanges: null,
     });
   });
 
@@ -200,8 +202,8 @@ describe("collectSearchColumns", () => {
       columns,
       isAxisHidden: () => false,
       sheetAxes: [getAxisId(sample)],
-      hiddenColIds: null,
-    }).map((c) => c.id);
+      userVisibility: { hiddenColIds: null },
+    }).map((column) => column.id);
     expect(found).toEqual([
       { type: "column", id: col("label") },
       { type: "column", id: col("count") },
@@ -213,8 +215,8 @@ describe("collectSearchColumns", () => {
       columns,
       isAxisHidden: () => false,
       sheetAxes: [],
-      hiddenColIds: null,
-    }).map((c) => c.id);
+      userVisibility: { hiddenColIds: null },
+    }).map((column) => column.id);
     expect(found).toContainEqual({ type: "axis", id: getAxisId(sample) });
     expect(found).toContainEqual({ type: "column", id: col("label") });
     expect(found).not.toContainEqual({ type: "axis", id: getAxisId(clone) });
@@ -225,8 +227,8 @@ describe("collectSearchColumns", () => {
       columns,
       isAxisHidden: () => false,
       sheetAxes: [getAxisId(clone)],
-      hiddenColIds: null,
-    }).map((c) => c.id);
+      userVisibility: { hiddenColIds: null },
+    }).map((column) => column.id);
     expect(found).toEqual([
       { type: "axis", id: getAxisId(sample) },
       { type: "column", id: col("count") },
@@ -238,12 +240,42 @@ describe("collectSearchColumns", () => {
       columns,
       isAxisHidden: () => false,
       sheetAxes: [],
-      hiddenColIds: [{ type: "column", id: col("count") }],
-    }).map((c) => c.id);
+      userVisibility: { hiddenColIds: [{ type: "column", id: col("count") }] },
+    }).map((column) => column.id);
     expect(found).toEqual([
       { type: "axis", id: getAxisId(sample) },
       { type: "column", id: col("label") },
       { type: "column", id: col("extra") },
+    ]);
+  });
+});
+
+describe("resolveHiddenColIds", () => {
+  const ref = (id: string): PTableColumnId => ({ type: "column", id: col(id) });
+  const optional = [ref("s1"), ref("s2")];
+
+  test("hides the optional columns while the user changed nothing", () => {
+    expect(resolveHiddenColIds(optional, { hiddenColIds: null })).toEqual(optional);
+    expect(resolveHiddenColIds(optional, { hiddenColIds: null, columnChanges: null })).toEqual(
+      optional,
+    );
+  });
+
+  test("applies the user's changes to the optional columns of now, not of when they were made", () => {
+    const columnChanges = { shown: [ref("s1")], hidden: [ref("count")], moved: [] };
+    expect(
+      resolveHiddenColIds([...optional, ref("s3")], { hiddenColIds: null, columnChanges }),
+    ).toEqual([ref("s2"), ref("s3"), ref("count")]);
+  });
+
+  test("reads an entry written without the field as untouched", () => {
+    expect(resolveHiddenColIds(optional, JSON.parse("{}"))).toEqual(optional);
+  });
+
+  test("takes an exact list as it is", () => {
+    const columnChanges = { shown: [], hidden: [ref("count")], moved: [] };
+    expect(resolveHiddenColIds(optional, { hiddenColIds: [ref("s1")], columnChanges })).toEqual([
+      ref("s1"),
     ]);
   });
 });
@@ -342,6 +374,7 @@ function entry(
     gridState: {},
     sorting: null,
     hiddenColIds: null,
+    columnChanges: null,
     sheetsState: [],
     filtersState: null,
     defaultFiltersState: null,
@@ -353,7 +386,7 @@ function state(
   sourceId: null | string,
   stateCache: PlDataTableStateV2CacheEntry[],
 ): PlDataTableStateV2Normalized {
-  return { version: 9, stateCache, pTableParams: nullParams(sourceId) };
+  return { version: 10, stateCache, pTableParams: nullParams(sourceId) };
 }
 
 /** A state as it comes out of storage, in a shape the current types may no longer describe. */

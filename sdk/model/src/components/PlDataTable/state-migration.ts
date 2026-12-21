@@ -2,20 +2,34 @@ import type {
   AxisId,
   AxisQualification,
   CanonicalizedJson,
+  ColumnOverriddenKey,
   ColumnUniversalId,
+  Metadata,
   PObjectId,
   PTableColumnId,
   PTableColumnSpec,
   PTableRecordFilter,
   PTableSorting,
+  SpecOverrides,
 } from "@milaboratories/pl-model-common";
 import {
+  Annotation,
+  SPLIT_TRACE_TYPE_PREFIX,
   canonicalizeJson,
+  createColumnOverriddenId,
   getPTableColumnId,
+  isColumnDiscoveredKey,
+  isColumnFilteredKey,
+  isColumnOverriddenKey,
   isColumnUniversalKey,
+  isEmptySpecDelta,
+  parseColumnIdSafely,
   parseJsonSafely,
   stringifyColumnDiscoveredId,
+  stringifyColumnFilteredId,
+  stringifyColumnSplitId,
 } from "@milaboratories/pl-model-common";
+import { isNil, omit } from "es-toolkit";
 import { distillFilterSpec } from "../../filters";
 import type { PlDataTableFilterState, PlTableFilter } from "./typesV4";
 import type {
@@ -48,7 +62,6 @@ import type {
   PlDataTableV5ColIdJson,
   PlDataTableV5ColIdWrapper,
 } from "./typesV5";
-import { isNil } from "es-toolkit";
 
 /**
  * PlDataTableV2 persisted state
@@ -164,8 +177,9 @@ export type PlDataTableStateV2 =
   // v8 may still hold column ids written before the column-access rework (see
   // `upgradeLegacyColumnId`).
   | PlDataTableStateV2V8
-  // v9 as stored before the model read the source's entry itself, with that
-  // entry's settings also translated into pTableParams.
+  // v9 may still name split columns with their label and trace in the id (see
+  // `upgradeSplitColumnId`), and, as stored before the model read the source's
+  // entry itself, hold that entry's settings also translated into pTableParams.
   | PlDataTableStateV2V9
   // Normalized state
   | PlDataTableStateV2Normalized;
@@ -173,7 +187,7 @@ export type PlDataTableStateV2 =
 /** v8 state: column ids not yet checked for the pre-rework form. */
 export type PlDataTableStateV2V8 = StoredStateV8<8>;
 
-/** v9 state as stored before the model read the source's entry itself. */
+/** v9 state: ids of split columns not yet checked for the form with a label and trace. */
 export type PlDataTableStateV2V9 = StoredStateV8<9>;
 
 /**
@@ -254,7 +268,12 @@ export function upgradePlDataTableStateV2(
   if (state.version === 8) {
     state = migrateV8toV9(state);
   }
-  return adoptLegacyTableParams(state);
+  // v9 -> v10: shorten the ids of split columns; move the settings kept in
+  // pTableParams into the entry of their source.
+  if (state.version === 9) {
+    state = adoptLegacyTableParams(upgradeStateColumnIds(state, upgradeSplitColumnId));
+  }
+  return state;
 }
 
 /**
@@ -264,13 +283,12 @@ export function upgradePlDataTableStateV2(
  * keeps only the pointer.
  */
 function adoptLegacyTableParams(
-  state: PlDataTableStateV2V9 | PlDataTableStateV2Normalized,
+  state: Pick<PlDataTableStateV2V9, "stateCache" | "pTableParams">,
 ): PlDataTableStateV2Normalized {
-  const legacy: StoredPTableParams = state.pTableParams;
-  const stateCache: StoredCacheEntry[] = state.stateCache;
+  const legacy = state.pTableParams;
   return {
-    version: 9,
-    stateCache: stateCache.map((entry) => {
+    version: 10,
+    stateCache: state.stateCache.map((entry) => {
       const isShown = entry.sourceId === legacy.sourceId;
       return {
         ...entry,
@@ -281,14 +299,18 @@ function adoptLegacyTableParams(
             : isShown
               ? legacy.hiddenColIds
               : null,
+        columnChanges: null,
       };
     }),
     pTableParams: { ...createDefaultPTableParams(), sourceId: legacy.sourceId },
   };
 }
 
-/** A cache entry as stored, possibly by an SDK version without the sorting fields. */
-type StoredCacheEntry = Omit<PlDataTableStateV2CacheEntry, "sorting" | "hiddenColIds"> &
+/** A cache entry as stored before v10, possibly by an SDK version without the sorting fields. */
+type StoredCacheEntry = Omit<
+  PlDataTableStateV2CacheEntry,
+  "sorting" | "hiddenColIds" | "columnChanges"
+> &
   Partial<Pick<PlDataTableStateV2CacheEntry, "sorting" | "hiddenColIds">>;
 
 /** Migrate v5 to v6: unwrap `{source, labeled}` colIds in gridState. */
@@ -524,7 +546,7 @@ export function createDefaultPTableParams(): PTableParamsV2 {
 
 export function createPlDataTableStateV2(): PlDataTableStateV2Normalized {
   return {
-    version: 9,
+    version: 10,
     stateCache: [],
     pTableParams: createDefaultPTableParams(),
   };
@@ -641,16 +663,7 @@ function parseLegacyLeafColumn(s: unknown): PTableColumnId | undefined {
 // using them are dropped.
 
 function migrateV8toV9(state: PlDataTableStateV2V8): PlDataTableStateV2V9 {
-  return {
-    version: 9,
-    stateCache: state.stateCache.map((entry): StoredCacheEntry => ({
-      ...entry,
-      gridState: upgradeGridStateColumnIds(entry.gridState),
-      filtersState: upgradeFilterColumnIds(entry.filtersState),
-      defaultFiltersState: upgradeFilterColumnIds(entry.defaultFiltersState),
-    })),
-    pTableParams: upgradeParamsColumnIds(state.pTableParams),
-  };
+  return { version: 9, ...upgradeStateColumnIds(state, upgradeLegacyColumnId) };
 }
 
 /** Keys a pre-rework discovered column id could carry; it had no marker. */
@@ -718,68 +731,212 @@ export function upgradeLegacyColumnId(id: string): ColumnUniversalId | undefined
   });
 }
 
-function upgradeColumnRef(ref: PTableColumnId): PTableColumnId | undefined {
-  if (ref.type !== "column") return ref;
-  const id = upgradeLegacyColumnId(ref.id);
-  return id === undefined ? undefined : { type: "column", id };
+// --- v9 -> v10 migration ---------------------------------------------------
+// Before v10, the id of a split column was an override over a filter; the override
+// held the domain and the whole trace, label included.
+
+/** A stored column id with every split column in it in its current form. */
+export function upgradeSplitColumnId(id: ColumnUniversalId): ColumnUniversalId {
+  const key = parseColumnIdSafely(id);
+  if (isColumnOverriddenKey(key)) {
+    const split = upgradeOverriddenSplitKey(key);
+    if (split !== undefined) {
+      return split;
+    }
+    const source = upgradeSplitColumnId(key.source);
+    return source === key.source ? id : createColumnOverriddenId({ ...key, source });
+  }
+  if (isColumnFilteredKey(key)) {
+    const source = upgradeSplitColumnId(key.source);
+    return source === key.source ? id : stringifyColumnFilteredId({ ...key, source });
+  }
+  if (isColumnDiscoveredKey(key)) {
+    const column = upgradeSplitColumnId(key.column);
+    return column === key.column ? id : stringifyColumnDiscoveredId({ ...key, column });
+  }
+  return id;
 }
 
-function upgradeParamsColumnIds(params: StoredPTableParams): StoredPTableParams {
-  if (params.sourceId === null) return params;
+/** `undefined` when `key` is not a split column in the old form. Overrides a block added on top stay. */
+function upgradeOverriddenSplitKey(key: ColumnOverriddenKey): ColumnUniversalId | undefined {
+  const filtered = parseColumnIdSafely(key.source);
+  if (!isColumnFilteredKey(filtered) || filtered.axisFilters.length === 0) {
+    return undefined;
+  }
+  const splitAxes = readStoredTrace(key.specOverrides)
+    .slice(-filtered.axisFilters.length)
+    .map((entry) => parseSplitTraceType(entry?.type))
+    .filter((axis) => axis !== undefined);
+  if (splitAxes.length !== filtered.axisFilters.length) {
+    return undefined;
+  }
 
-  const hiddenColIds =
-    params.hiddenColIds === null
-      ? null
-      : params.hiddenColIds.flatMap((ref) => upgradeColumnRef(ref) ?? []);
+  const split = stringifyColumnSplitId({
+    source: filtered.source,
+    axes: filtered.axisFilters.map(([idx, value]) => ({ idx, value })),
+  });
+  const splitDomain = Object.fromEntries(
+    splitAxes.map(({ name }, position) => [name, String(filtered.axisFilters[position][1])]),
+  );
+  const domain = Object.fromEntries(
+    Object.entries(key.specOverrides.domain ?? {}).filter(
+      ([name, value]) => splitDomain[name] !== value,
+    ),
+  );
+  const annotations = omit(key.specOverrides.annotations ?? {}, [Annotation.Trace]);
+  const overrides: SpecOverrides = {
+    ...omit(key.specOverrides, ["domain", "annotations"]),
+    ...(Object.keys(domain).length > 0 && { domain }),
+    ...(Object.keys(annotations).length > 0 && { annotations }),
+  };
+  return isEmptySpecDelta(overrides)
+    ? split
+    : createColumnOverriddenId({ source: split, specOverrides: overrides });
+}
 
+/** The trace entries as they are stored, also those that lack a required field. */
+function readStoredTrace({
+  annotations,
+}: {
+  annotations?: Metadata;
+}): (null | { type?: unknown })[] {
+  const entries = parseJsonSafely<unknown>(annotations?.[Annotation.Trace] ?? "");
+  return Array.isArray(entries) ? entries : [];
+}
+
+function parseSplitTraceType(type: unknown): AxisId | undefined {
+  if (typeof type !== "string" || !type.startsWith(SPLIT_TRACE_TYPE_PREFIX)) {
+    return undefined;
+  }
+  return parseJsonSafely(type.slice(SPLIT_TRACE_TYPE_PREFIX.length) as CanonicalizedJson<AxisId>);
+}
+
+/** The current form of a stored column id, `undefined` when it cannot be carried over. */
+type UpgradeColumnId = (id: ColumnUniversalId) => ColumnUniversalId | undefined;
+
+function upgradeStateColumnIds(
+  state: PlDataTableStateV2V8 | PlDataTableStateV2V9,
+  upgradeId: UpgradeColumnId,
+): Pick<PlDataTableStateV2V9, "stateCache" | "pTableParams"> {
+  return {
+    stateCache: state.stateCache.map((entry) => ({
+      ...entry,
+      gridState: upgradeGridStateColumnIds(entry.gridState, upgradeId),
+      ...(entry.sorting !== undefined && { sorting: upgradeSorting(entry.sorting, upgradeId) }),
+      ...(entry.hiddenColIds !== undefined && {
+        hiddenColIds: upgradeHiddenColIds(entry.hiddenColIds, upgradeId),
+      }),
+      filtersState: upgradeFilterColumnIds(entry.filtersState, upgradeId),
+      defaultFiltersState: upgradeFilterColumnIds(entry.defaultFiltersState, upgradeId),
+    })),
+    pTableParams: upgradeParamsColumnIds(state.pTableParams, upgradeId),
+  };
+}
+
+function upgradeColumnRef(
+  ref: PTableColumnId,
+  upgradeId: UpgradeColumnId,
+): PTableColumnId | undefined {
+  if (ref.type !== "column") {
+    return ref;
+  }
+  const id = upgradeId(ref.id);
+  if (id === undefined) {
+    return undefined;
+  }
+  return { type: "column", id };
+}
+
+function upgradeParamsColumnIds(
+  params: StoredPTableParams,
+  upgradeId: UpgradeColumnId,
+): StoredPTableParams {
+  if (params.sourceId === null) {
+    return params;
+  }
   return {
     ...params,
-    hiddenColIds,
-    sorting: params.sorting === null ? null : upgradeSorting(params.sorting),
-    filters: upgradeFilterColumnIds(params.filters),
-    defaultFilters: upgradeFilterColumnIds(params.defaultFilters),
+    hiddenColIds: upgradeHiddenColIds(params.hiddenColIds, upgradeId),
+    sorting: upgradeSorting(params.sorting, upgradeId),
+    filters: upgradeFilterColumnIds(params.filters, upgradeId),
+    defaultFilters: upgradeFilterColumnIds(params.defaultFilters, upgradeId),
   };
+}
+
+function upgradeHiddenColIds(
+  hiddenColIds: null | PTableColumnId[],
+  upgradeId: UpgradeColumnId,
+): null | PTableColumnId[] {
+  if (hiddenColIds === null) {
+    return null;
+  }
+  return hiddenColIds
+    .map((ref) => upgradeColumnRef(ref, upgradeId))
+    .filter((ref) => ref !== undefined);
 }
 
 /** `[]` is the user's cleared sorting and stays. A sorting emptied by dropped
  *  entries falls back to the default (`null`) instead of reading as cleared. */
-function upgradeSorting(sorting: PTableSorting[]): null | PTableSorting[] {
-  if (sorting.length === 0) return sorting;
-  const kept = sorting.flatMap((entry): PTableSorting[] => {
-    const column = upgradeColumnRef(entry.column);
-    return column === undefined ? [] : [{ ...entry, column }];
-  });
+function upgradeSorting(
+  sorting: null | PTableSorting[],
+  upgradeId: UpgradeColumnId,
+): null | PTableSorting[] {
+  if (sorting === null || sorting.length === 0) {
+    return sorting;
+  }
+  const kept = sorting
+    .map((entry) => {
+      const column = upgradeColumnRef(entry.column, upgradeId);
+      if (column === undefined) {
+        return undefined;
+      }
+      return { ...entry, column };
+    })
+    .filter((entry) => entry !== undefined);
   return kept.length === 0 ? null : kept;
 }
 
-function upgradeGridColId(colId: PlTableColumnIdJsonV8): PlTableColumnIdJsonV8 | undefined {
+function upgradeGridColId(
+  colId: PlTableColumnIdJsonV8,
+  upgradeId: UpgradeColumnId,
+): PlTableColumnIdJsonV8 | undefined {
   const parsed: unknown = parseJsonSafely(colId);
   // Not a column id: the row-number sentinel passes through unchanged.
   if (typeof parsed !== "object" || parsed === null || !("type" in parsed) || !("id" in parsed)) {
     return colId;
   }
-  const ref = upgradeColumnRef(parsed as PTableColumnId);
+  const ref = upgradeColumnRef(parsed as PTableColumnId, upgradeId);
   if (ref === undefined) return undefined;
   return ref === parsed ? colId : canonicalizeJson<PTableColumnId>(ref);
 }
 
-function upgradeGridStateColumnIds(gridState: PlDataTableGridStateCore): PlDataTableGridStateCore {
+function upgradeGridStateColumnIds(
+  gridState: PlDataTableGridStateCore,
+  upgradeId: UpgradeColumnId,
+): PlDataTableGridStateCore {
   const upgradeAll = (colIds: PlTableColumnIdJsonV8[]) =>
-    colIds.flatMap((colId) => upgradeGridColId(colId) ?? []);
+    colIds
+      .map((colId) => upgradeGridColId(colId, upgradeId))
+      .filter((colId) => colId !== undefined);
   return {
     ...gridState,
-    ...(gridState.columnOrder && {
+    ...(!isNil(gridState.columnOrder) && {
       columnOrder: { orderedColIds: upgradeAll(gridState.columnOrder.orderedColIds) },
     }),
-    ...(gridState.sort && {
+    ...(!isNil(gridState.sort) && {
       sort: {
-        sortModel: gridState.sort.sortModel.flatMap((s) => {
-          const colId = upgradeGridColId(s.colId);
-          return colId === undefined ? [] : [{ ...s, colId }];
-        }),
+        sortModel: gridState.sort.sortModel
+          .map((sort) => {
+            const colId = upgradeGridColId(sort.colId, upgradeId);
+            if (colId === undefined) {
+              return undefined;
+            }
+            return { ...sort, colId };
+          })
+          .filter((sort) => sort !== undefined),
       },
     }),
-    ...(gridState.columnVisibility && {
+    ...(!isNil(gridState.columnVisibility) && {
       columnVisibility: { hiddenColIds: upgradeAll(gridState.columnVisibility.hiddenColIds) },
     }),
   };
@@ -787,31 +944,41 @@ function upgradeGridStateColumnIds(gridState: PlDataTableGridStateCore): PlDataT
 
 function upgradeFilterColumnIds<T extends PlDataTableFilters | PlDataTableFiltersWithMeta>(
   node: null | T,
+  upgradeId: UpgradeColumnId,
 ): null | T {
   if (node === null) return null;
-  const result = upgradeFilterNode(node);
+  const result = upgradeFilterNode(node, upgradeId);
   return result === undefined ? null : (result as T);
 }
 
 /** Rewrites the column ids in a filter tree. A leaf whose id cannot be carried
  *  over is dropped, and a group left empty with it. */
-function upgradeFilterNode(node: unknown): unknown | undefined {
-  if (!node || typeof node !== "object") return undefined;
-  const n = node as { type?: unknown };
-  if (n.type === "and" || n.type === "or") {
-    const filters = (n as { filters?: unknown[] }).filters ?? [];
-    const kept = filters.map(upgradeFilterNode).filter((f): f is object => f !== undefined);
-    if (kept.length === 0) return undefined;
-    return { ...n, filters: kept };
+function upgradeFilterNode(stored: unknown, upgradeId: UpgradeColumnId): unknown | undefined {
+  if (!stored || typeof stored !== "object") {
+    return undefined;
   }
-  if (n.type === "not") {
-    const inner = upgradeFilterNode((n as { filter?: unknown }).filter);
-    return inner === undefined ? undefined : { ...n, filter: inner };
+  const node = stored as { type?: unknown; filters?: unknown[]; filter?: unknown };
+  if (node.type === "and" || node.type === "or") {
+    const storedFilters = node.filters ?? [];
+    const filters = storedFilters
+      .map((filter) => upgradeFilterNode(filter, upgradeId))
+      .filter((filter) => filter !== undefined);
+    if (filters.length === 0 && storedFilters.length > 0) {
+      return undefined;
+    }
+    return { ...node, filters };
   }
-  const leaf: Record<string, unknown> = { ...n };
+  if (node.type === "not") {
+    const filter = upgradeFilterNode(node.filter, upgradeId);
+    if (filter === undefined) {
+      return undefined;
+    }
+    return { ...node, filter };
+  }
+  const leaf: Record<string, unknown> = { ...node };
   for (const field of ["column", "rhs"]) {
     if (!(field in leaf)) continue;
-    const ref = upgradeColumnRef(leaf[field] as PTableColumnId);
+    const ref = upgradeColumnRef(leaf[field] as PTableColumnId, upgradeId);
     if (ref === undefined) return undefined;
     leaf[field] = ref;
   }

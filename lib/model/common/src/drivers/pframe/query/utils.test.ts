@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { PObjectId } from "../../../pool";
+import type { DataQuery } from "./query_data";
 import type { SpecQuery, SpecQueryJoinEntry } from "./query_spec";
 import {
-  traverseQuerySpec,
-  mapSpecQueryColumns,
   collectSpecQueryColumns,
-  sortSpecQuery,
   isBooleanExpression,
+  mapSpecQueryColumns,
+  sortSpecQuery,
+  traverseQueryData,
+  traverseQuerySpec,
 } from "./utils";
 
 type Q = SpecQuery<string>;
@@ -170,6 +172,65 @@ describe("traverseQuerySpec", () => {
       },
     });
     expect(visited).toEqual(["a", "b"]);
+  });
+});
+
+describe("traverseQueryData", () => {
+  const column = (id: string): DataQuery => ({ type: "column", column: pid(id) });
+  const entry = (query: DataQuery) => ({ entry: query, axesMapping: [0] });
+  const slice = (input: DataQuery): DataQuery => ({
+    type: "sliceAxes",
+    input,
+    axisFilters: [{ axisSelector: 0, constant: "s1" }],
+  });
+
+  const visitedPaths = (query: DataQuery): string[] => {
+    const visited: string[] = [];
+    traverseQueryData(query, {
+      context: "",
+      visit: (node, parentPath) => {
+        const path = `${parentPath}/${node.type === "column" ? node.column : node.type}`;
+        visited.push(path);
+        return path;
+      },
+    });
+    return visited;
+  };
+
+  it("passes the context of each node down to its children only", () => {
+    const query: DataQuery = {
+      type: "innerJoin",
+      entries: [entry(slice(column("a"))), entry(column("b"))],
+    };
+    expect(visitedPaths(query)).toEqual([
+      "/innerJoin",
+      "/innerJoin/sliceAxes",
+      "/innerJoin/sliceAxes/a",
+      "/innerJoin/b",
+    ]);
+  });
+
+  it("visits the primary and the secondary entries of an outer join", () => {
+    const query: DataQuery = {
+      type: "outerJoin",
+      primary: entry(column("a")),
+      secondary: [entry(column("b")), entry(column("c"))],
+    };
+    expect(visitedPaths(query)).toEqual([
+      "/outerJoin",
+      "/outerJoin/a",
+      "/outerJoin/b",
+      "/outerJoin/c",
+    ]);
+  });
+
+  it("visits the secondary entries of a linker join", () => {
+    const query: DataQuery = {
+      type: "linkerJoin",
+      linker: { column: pid("linker"), axesMapping: [0], oneSideAxesIndices: [0] },
+      secondary: [entry(column("a"))],
+    };
+    expect(visitedPaths(query)).toEqual(["/linkerJoin", "/linkerJoin/a"]);
   });
 });
 

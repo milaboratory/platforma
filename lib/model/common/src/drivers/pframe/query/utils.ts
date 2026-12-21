@@ -1,5 +1,6 @@
 import { canonicalizeJson } from "../../../json";
 import { assertNever } from "../../../util";
+import type { DataQuery } from "./query_data";
 import type {
   SpecQueryBooleanExpression,
   SpecQueryExpression,
@@ -105,6 +106,54 @@ export function traverseQuerySpec<C1, C2>(
   }
 
   return visitor.node ? visitor.node(result) : result;
+}
+
+/**
+ * Recursively traverses a DataQuery tree top-down. `visit` gets each node with the context its
+ * parent passed down, and returns the context for the node's children.
+ *
+ * The linker of a `linkerJoin` is a column reference, not a node: it is read on the join itself.
+ */
+export function traverseQueryData<Context>(
+  query: DataQuery,
+  {
+    context,
+    visit,
+  }: {
+    /** Context of the root node. */
+    context: Context;
+    /** Visit a node before its children. */
+    visit: (node: DataQuery, context: Context) => Context;
+  },
+): void {
+  const childContext = visit(query, context);
+  const traverseChild = (child: DataQuery) =>
+    traverseQueryData(child, { context: childContext, visit });
+
+  switch (query.type) {
+    case "column":
+    case "sparseToDenseColumn":
+    case "inlineColumn":
+      return;
+    case "innerJoin":
+    case "fullJoin":
+      for (const { entry } of query.entries) traverseChild(entry);
+      return;
+    case "outerJoin":
+      for (const { entry } of [query.primary, ...query.secondary]) traverseChild(entry);
+      return;
+    case "linkerJoin":
+      for (const { entry } of query.secondary) traverseChild(entry);
+      return;
+    case "sliceAxes":
+    case "sort":
+    case "filter":
+    case "transformColumns":
+      traverseChild(query.input);
+      return;
+    default:
+      assertNever(query);
+  }
 }
 
 /** Recursively maps all column references in a SpecQuery tree. */

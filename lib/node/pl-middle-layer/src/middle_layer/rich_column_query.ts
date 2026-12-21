@@ -3,6 +3,7 @@ import {
   isColumnDiscoveredKey,
   isColumnFilteredKey,
   isColumnOverriddenKey,
+  isColumnSplitKey,
   parseColumnIdSafely,
   type AxisQualification,
   type ColumnDiscoveredKey,
@@ -25,7 +26,7 @@ export { columnIdQuery as richColumnQuery, type LeafSpecOf } from "@milaboratori
  */
 export function richColumnReferences(id: ColumnUniversalId): ColumnUniversalId[] {
   const key = parseColumnIdSafely(id);
-  if (isColumnFilteredKey(key) || isColumnOverriddenKey(key))
+  if (isColumnFilteredKey(key) || isColumnSplitKey(key) || isColumnOverriddenKey(key))
     return [id, ...richColumnReferences(key.source).slice(1)];
   if (isColumnDiscoveredKey(key))
     return [
@@ -127,6 +128,7 @@ function topColumns(node: SpecQuery): ColumnUniversalId[] {
 function discoveredKey(id: ColumnUniversalId): ColumnDiscoveredKey | undefined {
   const key = parseColumnIdSafely(id);
   if (isColumnDiscoveredKey(key)) return key;
-  if (isColumnFilteredKey(key) || isColumnOverriddenKey(key)) return discoveredKey(key.source);
+  if (isColumnFilteredKey(key) || isColumnSplitKey(key) || isColumnOverriddenKey(key))
+    return discoveredKey(key.source);
   return undefined;
 }

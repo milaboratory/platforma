@@ -15,6 +15,7 @@ import {
   ColumnRecipe,
   ColumnRecipeId,
 } from "./column_recipes";
+import { ColumnSplitRecipe } from "./column_recipes/column_split_recipe";
 
 export type ColumnSource =
   | PObjectId
@@ -52,6 +53,7 @@ export function isColumn(value: unknown): value is Column {
     value instanceof DataColumnImpl ||
     value instanceof ColumnFilteredRecipe ||
     value instanceof ColumnDiscoveredRecipe ||
-    value instanceof ColumnOverriddenRecipe
+    value instanceof ColumnOverriddenRecipe ||
+    value instanceof ColumnSplitRecipe
   );
 }

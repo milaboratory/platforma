@@ -1,12 +1,10 @@
 import type {
+  ColumnSelector,
   ColumnUniversalId,
   FilterSpecNode,
-  PObjectId,
-  PTableColumnId,
-  PTableColumnIdColumn,
-  PTableSorting,
+  MatchingMode,
   MultiColumnSelector,
-  ColumnSelector,
+  PTableSorting,
 } from "@milaboratories/pl-model-common";
 import {
   canonicalizeAxisId,
@@ -14,17 +12,18 @@ import {
   extractPObjectId,
   uniqueBy,
 } from "@milaboratories/pl-model-common";
-import { collectFilterSpecColumns } from "../../../filters/traverse";
 import { createColumnResolver, type ColumnResolver } from "../columnResolver";
 import type { RenderCtxBase } from "../../../render";
 import type {
   PlDataTableColumnsMeta,
   PlDataTableFilters,
   PlDataTableFilterSpecLeaf,
+  PlDataTableLabel,
   PlDataTableModel,
 } from "../typesV8";
 import { upgradePlDataTableStateV2 } from "../state-migration";
 import type { PlDataTableStateV2 } from "../state-migration";
+import type { PlDataTableUserVisibility } from "../tableParams";
 import {
   collectSearchColumns,
   createSearchFilter,
@@ -33,8 +32,8 @@ import {
   joinFilters,
   joinSorting,
   readPlDataTableUserParams,
+  resolveHiddenColumns,
 } from "../tableParams";
-import type { MatchingMode } from "@milaboratories/pl-model-common";
 import {
   hasSingleDataColumn,
   hitQualifications,
@@ -47,6 +46,7 @@ import {
 } from "../../../columns";
 import type { DeriveLabelsOptions } from "../../../labels/derive_distinct_labels";
 import {
+  collectPreservedColumnIds,
   deriveAllLabels,
   evaluateRules,
   getEffectiveVisibility,
@@ -57,6 +57,7 @@ import {
   type LabelableColumn,
 } from "./utils";
 import { createPTableDefV3 } from "./createPTableDefV3";
+import { createSplitValueLabels } from "./splitValueLabels";
 import {
   discoverLabelColumns,
   discoverTableColumns,
@@ -145,47 +146,57 @@ export function createPlDataTableV3<A, U>(
     // table, so they shouldn't influence label disambiguation (#1623).
     // The link icon and its hover text tell same-named columns apart, so they get no "via" text.
     columns: labelable
-      .filter((c) => !isColumnHidden(c.spec))
-      .map((c) => ({ ...c, marker: linkHints.get(c.id) })),
+      .filter((column) => !isColumnHidden(column.spec))
+      .map((column) => ({ ...column, marker: linkHints.get(column.id) })),
     deriveLabelsOptions: {
       includeNativeLabel: true,
       ...options.labelsOptions,
     },
   });
 
-  // Rule-based visibility/order maps (keyed by bare PObjectId). Computed once
+  // Rule-based visibility/order maps (keyed by column id). Computed once
   // here: `computeHiddenColumns` needs visibility to decide the visible set,
   // and `buildColumnsMeta` (below, once the visible set is known) reuses both.
   const allColumnsForRules = [...primary, ...direct, ...linked, ...collectLinkerSnapshots(linked)];
-  const visibilityByColId = evaluateRules(
-    options.displayOptions?.visibility ?? [],
+  const { visibility: visibilityByColId, ordering: orderByColId } = evaluateRules(
     allColumnsForRules,
+    options.displayOptions ?? {},
   );
-  const orderByColId = evaluateRules(options.displayOptions?.ordering ?? [], allColumnsForRules);
 
   const resolver = createColumnResolver([
     ...primary,
     ...direct,
-    ...linked.flatMap((lc) => [...collectLinkerColumns(lc), lc]),
+    ...linked.flatMap((column) => [...collectLinkerColumns(column), column]),
   ]);
 
   const tableColumns = [...primary, ...direct, ...linked];
+  // The model reads no labels of split values: in the label of a column it names the value and
+  // its label column, and the UI reads the labels.
+  const splitValueLabels = createSplitValueLabels();
+  const columnLabels = new Map(
+    tableColumns.flatMap((column) => {
+      const derived = derivedLabels[column.id];
+      return derived === undefined
+        ? []
+        : [[column.id, splitValueLabels.toLabel(column, derived)] as const];
+    }),
+  );
   // The table shows only the axes of its primary columns.
   const primaryAxisKeys = new Set(
-    primary.flatMap((c) => c.getSpec().axesSpec.map((a) => canonicalizeAxisId(a))),
+    primary.flatMap((column) => column.getSpec().axesSpec.map((axis) => canonicalizeAxisId(axis))),
   );
   const searchFilter = createSearchFilter(
     params.searchString,
     collectSearchColumns({
-      columns: tableColumns.map((c) => ({
-        id: c.id,
-        spec: c.getSpec(),
-        visibility: getEffectiveVisibility(toRuleColumn(c), visibilityByColId) ?? "default",
+      columns: tableColumns.map((column) => ({
+        id: column.id,
+        spec: column.getSpec(),
+        visibility: getEffectiveVisibility(toRuleColumn(column), visibilityByColId) ?? "default",
       })),
       isAxisHidden: (axis) =>
         !primaryAxisKeys.has(canonicalizeAxisId(axis)) || isColumnHidden(axis),
       sheetAxes: params.sheetsState.filter(isSheetFixedToOneValue).map((sheet) => sheet.axisId),
-      hiddenColIds: params.hiddenColIds,
+      userVisibility: params,
     }),
   );
 
@@ -223,11 +234,12 @@ export function createPlDataTableV3<A, U>(
   // PFrame is the physical column registry — one entry per bare PObjectId,
   // so strip the rich recipe ids down to their physical leaf id and dedupe:
   // multiple discovered variants of the same hit collapse to the same bare id.
+  // The label columns of split axes are in no join of the table: the UI reads the labels of
+  // the split values from them.
   const pframeHandle = ctx.createPFrame(
     uniq([
-      ...primary.map((v) => extractPObjectId(v.id)),
-      ...direct.map((v) => extractPObjectId(v.id)),
-      ...linked.map((v) => extractPObjectId(v.id)),
+      ...tableColumns.map((column) => extractPObjectId(column.id)),
+      ...splitValueLabels.labelColumns(),
     ]),
   );
 
@@ -236,13 +248,13 @@ export function createPlDataTableV3<A, U>(
     visibilityByColId,
     sorting,
     filters,
-    hiddenSpecs: params.hiddenColIds,
+    userVisibility: params,
   });
 
   const visible = {
     primary,
-    direct: direct.filter((c) => !hiddenColumnIds.has(c.id)),
-    linked: linked.filter((c) => !hiddenColumnIds.has(c.id)),
+    direct: direct.filter((column) => !hiddenColumnIds.has(column.id)),
+    linked: linked.filter((column) => !hiddenColumnIds.has(column.id)),
   };
   const visibleDef = createPTableDefV3({
     primaryJoinType,
@@ -260,7 +272,7 @@ export function createPlDataTableV3<A, U>(
     fullColumns: [...primary, ...direct, ...linked],
     visibleColumns: [...visible.primary, ...visible.direct, ...visible.linked],
     primaryColumns: primary,
-    derivedLabels,
+    columnLabels,
     linkHints,
     visibilityByColId,
     orderByColId,
@@ -374,25 +386,26 @@ function buildColumnsMeta(params: {
   visibleColumns: ColumnRecipe[];
   /** The primary join columns — their axes are the visible index; all other axes are hidden. */
   primaryColumns: ColumnRecipe[];
-  derivedLabels: Record<string, string>;
+  /** The label of each column that has one: text, or parts where the UI reads a label. */
+  columnLabels: ReadonlyMap<ColumnUniversalId, PlDataTableLabel>;
   linkHints: Map<ColumnUniversalId, string>;
-  visibilityByColId: Map<PObjectId, ColumnVisibilityRule>;
-  orderByColId: Map<PObjectId, ColumnOrderRule>;
+  visibilityByColId: Map<ColumnUniversalId, ColumnVisibilityRule>;
+  orderByColId: Map<ColumnUniversalId, ColumnOrderRule>;
 }): PlDataTableColumnsMeta {
-  const { fullColumns, visibleColumns, primaryColumns, derivedLabels, linkHints } = params;
+  const { fullColumns, visibleColumns, primaryColumns, columnLabels, linkHints } = params;
   const { visibilityByColId, orderByColId } = params;
   // Status only for visible columns — the probe is meaningful only for what the
   // user actually sees; non-visible columns get no `status`.
   const visibleStatus = buildDataStatusMap(visibleColumns);
 
-  const columns = fullColumns.reduce<PlDataTableColumnsMeta["columns"]>((acc, c) => {
-    const rc = toRuleColumn(c);
-    acc[c.id] = {
-      label: derivedLabels[c.id],
+  const columns = fullColumns.reduce<PlDataTableColumnsMeta["columns"]>((acc, column) => {
+    const rc = toRuleColumn(column);
+    acc[column.id] = {
+      label: columnLabels.get(column.id),
       visibility: getEffectiveVisibility(rc, visibilityByColId),
       order: getOrderPriority(rc, orderByColId),
-      status: visibleStatus[c.id],
-      linkHint: linkHints.get(c.id),
+      status: visibleStatus[column.id],
+      linkHint: linkHints.get(column.id),
     };
     return acc;
   }, {});
@@ -401,11 +414,13 @@ function buildColumnsMeta(params: {
   // solely by a secondary column (a linker-bridge axis, or a distinct-domain
   // copy) is flagged hidden — otherwise it renders as a second index axis.
   const primaryAxisKeys = new Set(
-    primaryColumns.flatMap((c) => c.getSpec().axesSpec.map((a) => canonicalizeAxisId(a))),
+    primaryColumns.flatMap((column) =>
+      column.getSpec().axesSpec.map((axis) => canonicalizeAxisId(axis)),
+    ),
   );
   const axes = fullColumns.reduce<PlDataTableColumnsMeta["axes"]>(
-    (acc, c) =>
-      c.getSpec().axesSpec.reduce((inner, ax) => {
+    (acc, column) =>
+      column.getSpec().axesSpec.reduce((inner, ax) => {
         const key = canonicalizeAxisId(ax);
         if (inner[key] === undefined) inner[key] = { hidden: !primaryAxisKeys.has(key) };
         return inner;
@@ -425,17 +440,23 @@ function filterFilters(
   if (isNil(filters)) return filters;
 
   const rewriteLeaf = (leaf: PlDataTableFilterSpecLeaf): Nil | PlDataTableFilterSpecLeaf => {
-    if (leaf.type === undefined) return leaf;
+    if (leaf.type === undefined) {
+      return leaf;
+    }
     const result = { ...leaf };
     if ("column" in result) {
-      const c = resolver(result.column);
-      if (isNil(c)) return undefined;
-      result.column = c;
+      const column = resolver(result.column, "saved-filter");
+      if (isNil(column)) {
+        return undefined;
+      }
+      result.column = column;
     }
     if ("rhs" in result) {
-      const c = resolver(result.rhs);
-      if (isNil(c)) return undefined;
-      result.rhs = c;
+      const rhs = resolver(result.rhs, "saved-filter");
+      if (isNil(rhs)) {
+        return undefined;
+      }
+      result.rhs = rhs;
     }
     return result;
   };
@@ -443,14 +464,19 @@ function filterFilters(
   const prune = (node: PlDataTableFilterNode): Nil | PlDataTableFilterNode => {
     if (node.type === "and" || node.type === "or") {
       const kept = node.filters
-        .map((f) => prune(f))
-        .filter((f): f is PlDataTableFilterNode => !isNil(f));
-      if (kept.length === 0) return undefined;
+        .map((filter) => prune(filter))
+        .filter((filter) => filter !== null && filter !== undefined);
+      if (kept.length === 0) {
+        return undefined;
+      }
       return { type: node.type, filters: kept };
     }
     if (node.type === "not") {
       const inner = prune(node.filter);
-      return isNil(inner) ? undefined : { type: "not", filter: inner };
+      if (isNil(inner)) {
+        return undefined;
+      }
+      return { type: "not", filter: inner };
     }
     return rewriteLeaf(node);
   };
@@ -470,10 +496,15 @@ function resolveSorting(
 
 /** Rewrite sorting entries through the resolver; drop those that fail to resolve. */
 function filterSorting(sorting: PTableSorting[], resolver: ColumnResolver): PTableSorting[] {
-  return sorting.flatMap((s) => {
-    const col = resolver(s.column);
-    return isNil(col) ? [] : [{ ...s, column: col }];
-  });
+  return sorting
+    .map((entry) => {
+      const column = resolver(entry.column, "saved-sorting");
+      if (isNil(column)) {
+        return undefined;
+      }
+      return { ...entry, column };
+    })
+    .filter((entry) => entry !== undefined);
 }
 
 /** Determine which columns should be hidden based on state or optional-column defaults.
@@ -481,39 +512,25 @@ function filterSorting(sorting: PTableSorting[], resolver: ColumnResolver): PTab
  *  the same physical column are independently visible/hidden. */
 function computeHiddenColumns(params: {
   columns: ColumnRecipe[];
-  visibilityByColId: Map<PObjectId, ColumnVisibilityRule>;
+  visibilityByColId: Map<ColumnUniversalId, ColumnVisibilityRule>;
   sorting: Nil | PTableSorting[];
   filters: Nil | PlDataTableFilters;
-  hiddenSpecs: Nil | PTableColumnId[];
+  userVisibility: PlDataTableUserVisibility;
 }): Set<ColumnUniversalId> {
-  const { columns, visibilityByColId, sorting, filters, hiddenSpecs } = params;
-  const visibilityOf = (c: ColumnRecipe) =>
-    getEffectiveVisibility(toRuleColumn(c), visibilityByColId);
-  const alwaysHidden = columns.filter((c) => visibilityOf(c) === "hidden").map((c) => c.id);
-  const optionalHidden = !isNil(hiddenSpecs)
-    ? hiddenSpecs.filter((s): s is PTableColumnIdColumn => s.type === "column").map((s) => s.id)
-    : columns.filter((c) => visibilityOf(c) === "optional").map((c) => c.id);
-  const initial = [...alwaysHidden, ...optionalHidden];
+  const { columns, visibilityByColId, sorting, filters, userVisibility } = params;
+  const visibilities = columns.map((column) => ({
+    id: column.id,
+    visibility: getEffectiveVisibility(toRuleColumn(column), visibilityByColId),
+  }));
+  const idsWith = (visibility: "hidden" | "optional"): ColumnUniversalId[] =>
+    visibilities.filter((entry) => entry.visibility === visibility).map(({ id }) => id);
+  const initial = [
+    ...idsWith("hidden"),
+    ...resolveHiddenColumns(idsWith("optional"), userVisibility),
+  ];
   const preserved = collectPreservedColumnIds(sorting, filters);
 
   return new Set(initial.filter((id) => !preserved.has(id)));
-}
-
-/** Collect IDs of columns that must remain visible (sorted, filtered). */
-function collectPreservedColumnIds(
-  sorting: Nil | PTableSorting[],
-  filters: Nil | PlDataTableFilters,
-): Set<ColumnUniversalId> {
-  const sortedIds = (sorting ?? [])
-    .map((s) => s.column)
-    .filter((c): c is PTableColumnIdColumn => c.type === "column")
-    .map((c) => c.id);
-
-  const filterIds = !isNil(filters)
-    ? collectFilterSpecColumns(filters).flatMap((c) => (c.type === "column" ? [c.id] : []))
-    : [];
-
-  return new Set<ColumnUniversalId>([...sortedIds, ...filterIds]);
 }
 
 /** Remap column references in sorting entries through the resolver.
@@ -522,16 +539,18 @@ function remapSortingColumnIds(
   sorting: Nil | PTableSorting[],
   resolver: ColumnResolver,
 ): Nil | PTableSorting[] {
-  return sorting?.flatMap((s) => {
-    const col = resolver(s.column);
-    if (isNil(col)) {
-      console.warn(
-        `Sorting column ${JSON.stringify(s.column)} does not match any discovered column — dropped.`,
-      );
-      return [];
-    }
-    return [{ ...s, column: col }];
-  });
+  return sorting
+    ?.map((entry) => {
+      const column = resolver(entry.column, "block");
+      if (isNil(column)) {
+        console.warn(
+          `Sorting column ${JSON.stringify(entry.column)} does not match any discovered column — dropped.`,
+        );
+        return undefined;
+      }
+      return { ...entry, column };
+    })
+    .filter((entry) => entry !== undefined);
 }
 
 type PlDataTableFilterNode = FilterSpecNode<PlDataTableFilterSpecLeaf>;
@@ -545,27 +564,29 @@ function remapFilterColumnIds(
   if (isNil(filters)) return filters;
 
   const mapLeaf = (leaf: PlDataTableFilterSpecLeaf): Nil | PlDataTableFilterSpecLeaf => {
-    if (leaf.type === undefined) return leaf;
+    if (leaf.type === undefined) {
+      return leaf;
+    }
     const result = { ...leaf };
     if ("column" in result) {
-      const c = resolver(result.column);
-      if (isNil(c)) {
+      const column = resolver(result.column, "block");
+      if (isNil(column)) {
         console.warn(
           `Filter column ${JSON.stringify(result.column)} does not match any discovered column — dropped.`,
         );
         return undefined;
       }
-      result.column = c;
+      result.column = column;
     }
     if ("rhs" in result) {
-      const c = resolver(result.rhs);
-      if (isNil(c)) {
+      const rhs = resolver(result.rhs, "block");
+      if (isNil(rhs)) {
         console.warn(
           `Filter rhs ${JSON.stringify(result.rhs)} does not match any discovered column — dropped.`,
         );
         return undefined;
       }
-      result.rhs = c;
+      result.rhs = rhs;
     }
     return result;
   };
@@ -573,14 +594,19 @@ function remapFilterColumnIds(
   const prune = (node: PlDataTableFilterNode): Nil | PlDataTableFilterNode => {
     if (node.type === "and" || node.type === "or") {
       const kept = node.filters
-        .map((f) => prune(f))
-        .filter((f): f is PlDataTableFilterNode => !isNil(f));
-      if (kept.length === 0) return undefined;
+        .map((filter) => prune(filter))
+        .filter((filter) => filter !== null && filter !== undefined);
+      if (kept.length === 0) {
+        return undefined;
+      }
       return { type: node.type, filters: kept };
     }
     if (node.type === "not") {
       const inner = prune(node.filter);
-      return isNil(inner) ? undefined : { type: "not", filter: inner };
+      if (isNil(inner)) {
+        return undefined;
+      }
+      return { type: "not", filter: inner };
     }
     return mapLeaf(node);
   };
