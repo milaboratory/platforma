@@ -161,7 +161,7 @@ export async function createProjectList(
     const node = ctx.accessor(tree.entry()).node();
     const oProjects = openedProjects.getValue(ctx);
     if (node === undefined) return undefined;
-    return projectListEntries(node, oProjects, tracksBlocksStatuses);
+    return projectListEntries(node, oProjects, { tracksBlocksStatuses });
   }).withStableType();
 
   return { computable: c, tree, tracksBlocksStatuses };
@@ -209,13 +209,13 @@ interface ProjectsListNode {
  * The resource type is matched by name only: the point is to exclude foreign resources, not to
  * hide a project stored under an earlier resource-type version.
  *
- * @param tracksBlocksStatuses - Whether the tree holds the blocks' production results, so each entry
- *   carries its {@link ProjectListEntry.blocksStatuses}; see {@link canTrackBlocksStatuses}
+ * @param options.tracksBlocksStatuses - Whether the tree holds the blocks' production results, so
+ *   each entry carries its {@link ProjectListEntry.blocksStatuses}; see {@link canTrackBlocksStatuses}
  */
 export function projectListEntries(
   node: ProjectsListNode,
   openedProjects: readonly ProjectId[],
-  tracksBlocksStatuses: boolean = false,
+  { tracksBlocksStatuses = false }: { tracksBlocksStatuses?: boolean } = {},
 ): ProjectListEntry[] {
   const result: ProjectListEntry[] = [];
 

@@ -275,7 +275,7 @@ describe("blocks statuses", () => {
         }),
       ),
       NoneOpened,
-      true,
+      { tracksBlocksStatuses: true },
     );
 
     expect(entry.blocksStatuses).toStrictEqual({ running: 3, failed: 0 });
@@ -292,7 +292,7 @@ describe("blocks statuses", () => {
         }),
       ),
       NoneOpened,
-      true,
+      { tracksBlocksStatuses: true },
     );
 
     expect(entry.blocksStatuses).toStrictEqual({ running: 0, failed: 3 });
@@ -306,7 +306,7 @@ describe("blocks statuses", () => {
         }),
       ),
       NoneOpened,
-      true,
+      { tracksBlocksStatuses: true },
     );
 
     expect(entry.blocksStatuses).toStrictEqual({ running: 1, failed: 0 });
@@ -325,7 +325,7 @@ describe("blocks statuses", () => {
         ),
       ),
       NoneOpened,
-      true,
+      { tracksBlocksStatuses: true },
     );
 
     expect(entry.blocksStatuses).toStrictEqual({ running: 0, failed: 0 });

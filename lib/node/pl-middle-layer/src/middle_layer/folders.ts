@@ -184,11 +184,9 @@ export async function createFolderList(
       return undefined;
     }
 
-    const entries = projectListEntries(
-      projectsNode,
-      openedProjects.getValue(ctx),
+    const entries = projectListEntries(projectsNode, openedProjects.getValue(ctx), {
       tracksBlocksStatuses,
-    );
+    });
     const templates = templateListEntries(templatesNode);
     const result = foldersListing(foldersNode, entries, templates);
     if (result.status === "not-synced") {
