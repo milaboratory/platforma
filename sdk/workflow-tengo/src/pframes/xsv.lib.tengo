@@ -88,10 +88,12 @@ getColumnSpec := func(axesSpec, col) {
  *                                 per GiB of input, e.g. 0.03. At least 0; three decimals,
  *                                 rounded up.
  *                 memIntercept: int - (optional) intercept of the auto-sized RAM request, in bytes.
- *                                     At least 4 GiB.
+ *                                     At least 2 GiB.
  *                                     A value outside these bounds fails the import.
- *                                     The three auto-sizing options apply to "Parquet" storage
- *                                     only. `mem` wins over them. See pt.workflow().mem().
+ *                                     `mem` wins over them. See pt.workflow().mem(). For
+ *                                     "Binary" and "Json" storage they size the import the
+ *                                     same way, from the input file size, and only when at
+ *                                     least one of them is set; else the queue default applies.
  *                 queue: string - (optional) the name of the queue. Defaults to the light queue.
  *                 inputCache: duration - (optional) cache duration for execution inputs.
  *               }
@@ -153,7 +155,7 @@ importFile := func(xsvFile, xsvType, spec, ...ops) {
  *                 memFloor, memSlope, memIntercept: int - (optional) floor, slope and intercept of
  *                                    the auto-sized RAM request. `mem` wins. See pt.workflow().mem().
  *                                    Floor: bytes, greater than 0. Slope: at least 0. Intercept:
- *                                    bytes, at least 4 GiB. Other values fail the run.
+ *                                    bytes, at least 2 GiB. Other values fail the run.
  *                 queue: string - (optional) the name of the queue. Defaults to the light queue.
  *                 inputCache: duration - (optional) cache duration for execution inputs.
  *               }
@@ -255,7 +257,7 @@ importFileMap := func(xsvMap, xsvType, spec, ...ops) {
  *                 memFloor, memSlope, memIntercept: int - (optional) floor, slope and intercept of
  *                                    the auto-sized RAM request. `mem` wins. See pt.workflow().mem().
  *                                    Floor: bytes, greater than 0. Slope: at least 0. Intercept:
- *                                    bytes, at least 4 GiB. Other values fail the run.
+ *                                    bytes, at least 2 GiB. Other values fail the run.
  *                 queue: string - (optional) the name of the queue. Defaults to the light queue.
  *				   inputCache: duration - (optional) cache duration for execution inputs.
  *				 }

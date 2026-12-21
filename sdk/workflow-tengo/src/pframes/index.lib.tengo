@@ -465,11 +465,9 @@ __primitiveValueTypes := { "Int": true, "Long": true, "Float": true, "Double": t
  *                        settings: object,     // Xsv conversion specification
  *                        cpu: number,          // Override CPU for this output
  *                        mem: number | string, // Override MEM for this output
- *                        memFloor, memSlope, memIntercept: int, // Floor, slope and intercept of
- *                                              // the RAM formula for this output's import:
- *                                              // max(intercept + slope * input size, floor).
- *                                              // They replace the values set in the options
- *                                              // for all outputs. `mem` wins. Same bounds
+ *                        memFloor, memSlope, memIntercept: number,
+ *                                              // Override the auto-sized RAM request of this
+ *                                              // output's import; as in xsv.importFile
  *                        queue: string         // Override queue for this output
  *                      }
  *                    | {
@@ -581,14 +579,9 @@ __primitiveValueTypes := { "Int": true, "Long": true, "Float": true, "Double": t
  *                                              // as pure resource
  *                      cpu: number,            // Global CPU setting for XSV imports
  *                      mem: number | string,   // Global MEM setting for XSV imports
- *                      memFloor, memSlope, memIntercept: int, // Floor, slope and intercept of
- *                                              // the RAM formula, for every Xsv output of
- *                                              // this call: max(intercept + slope * input
- *                                              // size, floor). Defaults 4 GiB, 10, 4 GiB.
- *                                              // A fixed `mem` wins. Floor: bytes, greater
- *                                              // than 0. Slope: GiB of RAM per GiB of input,
- *                                              // at least 0. Intercept: bytes, at least
- *                                              // 4 GiB. Other values fail the import
+ *                      memFloor, memSlope, memIntercept: number,
+ *                                              // Global auto-sized RAM request for XSV imports;
+ *                                              // as in xsv.importFile. Not in batch mode
  *                      queue: string           // Global queue setting for XSV imports
  *                    }
  *
@@ -666,14 +659,10 @@ processColumn := func(input, bodyTpl, outputs, ...opts) {
 	if !is_undefined(opts.mem) {
 		processTemplateParams.mem = opts.mem
 	}
-	if !is_undefined(opts.memFloor) {
-		processTemplateParams.memFloor = opts.memFloor
-	}
-	if !is_undefined(opts.memSlope) {
-		processTemplateParams.memSlope = opts.memSlope
-	}
-	if !is_undefined(opts.memIntercept) {
-		processTemplateParams.memIntercept = opts.memIntercept
+	for key in ["memFloor", "memSlope", "memIntercept"] {
+		if !is_undefined(opts[key]) {
+			processTemplateParams[key] = opts[key]
+		}
 	}
 	if !is_undefined(opts.queue) {
 		processTemplateParams.queue = opts.queue

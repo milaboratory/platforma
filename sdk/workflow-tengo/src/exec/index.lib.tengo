@@ -1340,7 +1340,9 @@ _makeBuilder := func(st) {
 					ok := k == "cpu" || k == "ram" || k == "scratchFreeSpace" || (allowVram && k == "vram")
 					ll.assert(ok, "exec.builder.resources.%s: unknown key %q (allowed: %s)", name, k, allowVram ? "cpu, ram, vram, scratchFreeSpace" : "cpu, ram, scratchFreeSpace")
 				}
-				ll.assert(!is_undefined(block.cpu) && !is_undefined(block.ram),
+				// After _queueDefaultRequests(), onCPU may leave cpu to the queue's default.
+				cpuOptional := !allowVram && st.queueDefaultRequests
+				ll.assert((cpuOptional || !is_undefined(block.cpu)) && !is_undefined(block.ram),
 					"exec.builder.resources.%s: cpu and ram are required", name)
 				if allowVram {
 					ll.assert(!is_undefined(block.vram),
@@ -1384,7 +1386,9 @@ _makeBuilder := func(st) {
 				setScratchFrom(g, "resources.onGPU")
 			} else {
 				c := spec.onCPU
-				setCpu(c.cpu, "resources.onCPU")
+				if !is_undefined(c.cpu) {
+					setCpu(c.cpu, "resources.onCPU")
+				}
 				setRam(c.ram, "resources.onCPU")
 				setScratchFrom(c, "resources.onCPU")
 				// CPU-only mode: clear any GPU/VRAM state left from a prior .gpuMemory()
@@ -2415,8 +2419,9 @@ _makeBuilder := func(st) {
 
 		/**
 		 * SDK-internal: lets this exec run without cpu / ram requests, on the defaults of its
-		 * queue, as every exec could before the requests became mandatory. For the SDK's own
-		 * commands whose caller gave no requests; not for blocks.
+		 * queue, as every exec could before the requests became mandatory. A later
+		 * .resources({ onCPU }) may then leave out cpu. For the SDK's own commands whose caller
+		 * gave no requests; not for blocks.
 		 */
 		_queueDefaultRequests: func() {
 			st.queueDefaultRequests = true
