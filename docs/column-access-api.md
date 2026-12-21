@@ -675,6 +675,10 @@ the label column, and the side that reads column data reads the labels.
   a `pl7.app/label` column in scope. A part is text or
   `{ type: "valueLabel", value, labelColumn }`: the value and the id of the
   column that holds its label. The table's PFrame holds that label column.
+  The table gets the place of the value from `deriveDistinctLabelParts`, which
+  gives each label as its parts; a part of the kind `trace` names the type of
+  its trace entry. `deriveDistinctLabels` gives the same labels as text, and
+  `derivedLabelText` gives the text of one label's parts.
 - `PlAgDataTableV2` reads the label columns from the PFrame when it builds its
   columns and shows the labels in the headers, the Columns panel, the Filters
   panel and the CSV export. A value with no label is shown itself. This works

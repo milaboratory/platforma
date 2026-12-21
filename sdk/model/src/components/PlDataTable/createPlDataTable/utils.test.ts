@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { buildDataStatusMap, deriveAllLabels, evaluateRules, type LabelableColumn } from "./utils";
 import type { ColumnOrderRule, ColumnVisibilityRule } from "./createPlDataTableV3";
 import { DataColumn, type DataColumnRecipe } from "../../../columns";
+import { derivedLabelText } from "../../../labels/derive_distinct_labels";
 import {
   createTestCollectionDriver,
   type TestCollectionDriverHandle,
@@ -64,8 +65,8 @@ describe("deriveAllLabels", () => {
       deriveLabelsOptions: { includeNativeLabel: true },
     });
 
-    expect(result["c1"]).toBe("Alpha");
-    expect(result["c2"]).toBe("Beta");
+    expect(derivedLabelText(result["c1"])).toBe("Alpha");
+    expect(derivedLabelText(result["c2"])).toBe("Beta");
   });
 
   test("does not produce axis labels", () => {
@@ -84,7 +85,7 @@ describe("deriveAllLabels", () => {
     });
 
     expect(Object.keys(result)).toEqual(["c1"]);
-    expect(result["c1"]).toBe("Score");
+    expect(derivedLabelText(result["c1"])).toBe("Score");
   });
 
   test("distinct labels for columns sharing an axis", () => {
@@ -107,8 +108,8 @@ describe("deriveAllLabels", () => {
       deriveLabelsOptions: { includeNativeLabel: true },
     });
 
-    expect(result["c1"]).toBe("Score 1");
-    expect(result["c2"]).toBe("Score 2");
+    expect(derivedLabelText(result["c1"])).toBe("Score 1");
+    expect(derivedLabelText(result["c2"])).toBe("Score 2");
   });
 
   test("linkerPath flows into deriveDistinctLabels and produces the 'via' suffix", () => {
@@ -133,8 +134,8 @@ describe("deriveAllLabels", () => {
       deriveLabelsOptions: { includeNativeLabel: true },
     });
 
-    expect(result["c1"]).toContain("via ClusterA");
-    expect(result["c2"]).not.toContain("via ");
+    expect(derivedLabelText(result["c1"])).toContain("via ClusterA");
+    expect(derivedLabelText(result["c2"])).not.toContain("via ");
   });
 });
 

@@ -15,7 +15,10 @@ import type { ColumnRecipe } from "../../../columns";
 import { ColumnsCollection, getColumnDataState } from "../../../columns";
 import { collectFilterSpecColumns } from "../../../filters/traverse";
 import type { DeriveLabelsOptions } from "../../../labels/derive_distinct_labels";
-import { deriveDistinctLabels } from "../../../labels/derive_distinct_labels";
+import {
+  deriveDistinctLabelParts,
+  type DerivedLabelPart,
+} from "../../../labels/derive_distinct_labels";
 import type { TooltipEntry } from "../../../labels/derive_distinct_tooltips";
 import { deriveDistinctTooltips } from "../../../labels/derive_distinct_tooltips";
 import type { GlobalCfgRenderCtx } from "../../../render/internal";
@@ -180,30 +183,30 @@ function deriveDataStatus(
 export type LabelableColumn = {
   readonly id: ColumnUniversalId;
   readonly spec: PColumnSpec;
-  /** Labels of the values that the trace names raw, by trace entry type. */
-  readonly traceLabels?: ReadonlyMap<string, string>;
   readonly linkerPath?: ReadonlyArray<{ readonly linker: { readonly spec: PColumnSpec } }>;
   readonly qualifications?: MatchQualifications;
   /** Columns with different markers are told apart without a "via" postfix. */
   readonly marker?: string;
 };
 
-/** Derive labels for all table elements: columns via deriveDistinctLabels, axes from label columns. */
+/**
+ * Derive labels for all table columns via deriveDistinctLabelParts: each label comes as its parts,
+ * so the table can show the label of a value that a trace entry names raw.
+ */
 export function deriveAllLabels(options: {
   columns: LabelableColumn[];
   deriveLabelsOptions?: DeriveLabelsOptions;
-}): Record<string, string> {
+}): Record<string, DerivedLabelPart[]> {
   const { columns, deriveLabelsOptions } = options;
   const entries = columns.map((column) => ({
     spec: column.spec,
-    traceLabels: column.traceLabels,
     linkerPath: column.linkerPath?.map((step) => ({ spec: step.linker.spec })),
     qualifications: column.qualifications,
     marker: column.marker,
   }));
-  const columnLabels = deriveDistinctLabels(entries, deriveLabelsOptions).reduce(
+  const columnLabels = deriveDistinctLabelParts(entries, deriveLabelsOptions).reduce(
     (acc, label, index) => ((acc[columns[index].id] = label), acc),
-    {} as Record<string, string>,
+    {} as Record<string, DerivedLabelPart[]>,
   );
   return columnLabels;
 }

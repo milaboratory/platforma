@@ -138,12 +138,7 @@ export function createPlDataTableV3<A, U>(
   const { direct, linked } = splitByTopology(secondary);
 
   const allColumns = [...primary, ...secondary];
-  // The model reads no labels of split values: it marks their places in the derived labels and
-  // names the label column of each, and the UI reads the labels.
-  const splitValueLabels = createSplitValueLabels();
-  const labelable = allColumns.map((column) =>
-    toLabelableColumn(column, splitValueLabels.traceLabels),
-  );
+  const labelable = allColumns.map(toLabelableColumn);
   // From all columns: a hidden one still shows when sorted, filtered or made visible by a rule.
   const linkHints = collectLinkHints(labelable);
   const derivedLabels = deriveAllLabels({
@@ -175,6 +170,17 @@ export function createPlDataTableV3<A, U>(
   ]);
 
   const tableColumns = [...primary, ...direct, ...linked];
+  // The model reads no labels of split values: in the label of a column it names the value and
+  // its label column, and the UI reads the labels.
+  const splitValueLabels = createSplitValueLabels();
+  const columnLabels = new Map(
+    tableColumns.flatMap((column) => {
+      const derived = derivedLabels[column.id];
+      return derived === undefined
+        ? []
+        : [[column.id, splitValueLabels.toLabel(column, derived)] as const];
+    }),
+  );
   // The table shows only the axes of its primary columns.
   const primaryAxisKeys = new Set(
     primary.flatMap((column) => column.getSpec().axesSpec.map((axis) => canonicalizeAxisId(axis))),
@@ -266,8 +272,7 @@ export function createPlDataTableV3<A, U>(
     fullColumns: [...primary, ...direct, ...linked],
     visibleColumns: [...visible.primary, ...visible.direct, ...visible.linked],
     primaryColumns: primary,
-    derivedLabels,
-    toLabel: splitValueLabels.toLabel,
+    columnLabels,
     linkHints,
     visibilityByColId,
     orderByColId,
@@ -352,14 +357,10 @@ function collectLinkHints(columns: LabelableColumn[]): Map<ColumnUniversalId, st
   );
 }
 
-function toLabelableColumn(
-  col: ColumnRecipe,
-  traceLabels: (recipe: ColumnRecipe) => ReadonlyMap<string, string> | undefined,
-): LabelableColumn {
+function toLabelableColumn(col: ColumnRecipe): LabelableColumn {
   return {
     id: col.id,
     spec: col.getSpec(),
-    traceLabels: traceLabels(col),
     linkerPath: collectLinkerColumns(col).map((linker) => ({
       linker: { spec: linker.getSpec() },
     })),
@@ -385,16 +386,13 @@ function buildColumnsMeta(params: {
   visibleColumns: ColumnRecipe[];
   /** The primary join columns — their axes are the visible index; all other axes are hidden. */
   primaryColumns: ColumnRecipe[];
-  /** Labels as derived: a mark stands for each split value whose label the UI reads. */
-  derivedLabels: Record<string, string>;
-  /** Turns a derived label into the table's: text, or parts where marks stand. */
-  toLabel: (label: string) => PlDataTableLabel;
+  /** The label of each column that has one: text, or parts where the UI reads a label. */
+  columnLabels: ReadonlyMap<ColumnUniversalId, PlDataTableLabel>;
   linkHints: Map<ColumnUniversalId, string>;
   visibilityByColId: Map<ColumnUniversalId, ColumnVisibilityRule>;
   orderByColId: Map<ColumnUniversalId, ColumnOrderRule>;
 }): PlDataTableColumnsMeta {
-  const { fullColumns, visibleColumns, primaryColumns, derivedLabels, linkHints } = params;
-  const { toLabel } = params;
+  const { fullColumns, visibleColumns, primaryColumns, columnLabels, linkHints } = params;
   const { visibilityByColId, orderByColId } = params;
   // Status only for visible columns — the probe is meaningful only for what the
   // user actually sees; non-visible columns get no `status`.
@@ -402,9 +400,8 @@ function buildColumnsMeta(params: {
 
   const columns = fullColumns.reduce<PlDataTableColumnsMeta["columns"]>((acc, column) => {
     const rc = toRuleColumn(column);
-    const derived = derivedLabels[column.id];
     acc[column.id] = {
-      label: derived === undefined ? undefined : toLabel(derived),
+      label: columnLabels.get(column.id),
       visibility: getEffectiveVisibility(rc, visibilityByColId),
       order: getOrderPriority(rc, orderByColId),
       status: visibleStatus[column.id],
