@@ -5,6 +5,7 @@ import type {
   PTableColumnId,
   PTableColumnSpecAxis,
   PTableColumnSpecColumn,
+  PFrameHandle,
   PTableHandle,
   PTableValue,
 } from "@platforma-sdk/model";
@@ -52,6 +53,7 @@ import { PTableHidden } from "./common";
 import { defaultMainMenuItems } from "./menu-items";
 import { makeRowNumberColDef, PlAgDataTableRowNumberColId } from "./row-number";
 import { getColumnRenderingSpec } from "./value-rendering";
+import { withSplitValueLabels } from "./split-value-labels";
 import type { Ref } from "vue";
 import { isJsonEqual } from "@milaboratories/helpers";
 import type { DeferredCircular } from "./focus-row";
@@ -92,7 +94,8 @@ export async function calculateGridOptions({
   sheetsState,
   fullTableHandle,
   visibleTableHandle,
-  columnsMeta,
+  fullPframeHandle,
+  columnsMeta: modelColumnsMeta,
   dataRenderedTracker,
   saveAndGetColumnFields,
   cellButtonAxisParams,
@@ -104,6 +107,8 @@ export async function calculateGridOptions({
   generation: Ref<number>;
   fullTableHandle: PTableHandle;
   visibleTableHandle: PTableHandle;
+  /** The frame of the table; the labels of split values are read from its label columns. */
+  fullPframeHandle?: PFrameHandle;
   /** Sidecar display metadata (label/visibility/order/status/hidden axes) from the model. */
   columnsMeta?: PlDataTableColumnsMeta;
   dataRenderedTracker: DeferredCircular<GridApi<PlAgDataTableV2Row>>;
@@ -114,14 +119,17 @@ export async function calculateGridOptions({
   Pick<ManagedGridOptions<PlAgDataTableV2Row>, "columnDefs" | "serverSideDatasource"> & {
     axesSpec: AxesSpec;
     defaultLayout: DefaultColumnLayout;
+    /** The metadata the columns were built from: the model's, with the labels of split values read. */
+    columnsMeta: PlDataTableColumnsMeta | undefined;
   }
 > {
   const stateGeneration = generation.value;
 
-  // get specs of the full table
-  const [rawTableSpecs, rawVisibleTableSpecs] = await Promise.all([
+  // get specs of the full table, and the labels of split values named in the column labels
+  const [rawTableSpecs, rawVisibleTableSpecs, columnsMeta] = await Promise.all([
     pfDriver.getSpec(fullTableHandle),
     pfDriver.getSpec(visibleTableHandle),
+    withSplitValueLabels(fullPframeHandle, modelColumnsMeta),
   ]);
 
   if (stateGeneration !== generation.value) throw new Error("table state generation changed");
@@ -255,6 +263,7 @@ export async function calculateGridOptions({
   return {
     axesSpec: visibleAxes.map(([, { spec }]) => spec),
     defaultLayout,
+    columnsMeta,
     columnDefs,
     serverSideDatasource,
   };

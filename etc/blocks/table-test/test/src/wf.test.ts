@@ -1,9 +1,17 @@
-import type { PTableHandle } from "@platforma-sdk/model";
+import type { PlDataTableColumnsMeta, PTableHandle } from "@platforma-sdk/model";
 import { blockTest } from "@platforma-sdk/test";
 import { TestBlockTableBlockPointer } from "this-block";
 
 type TableOutput =
-  | { ok: true; value: { visibleTableHandle: string; fullTableHandle: string }; stable: boolean }
+  | {
+      ok: true;
+      value: {
+        visibleTableHandle: string;
+        fullTableHandle: string;
+        columnsMeta?: PlDataTableColumnsMeta;
+      };
+      stable: boolean;
+    }
   | { ok: false; errors: { message?: string }[]; moreErrors: boolean };
 
 blockTest(
@@ -115,5 +123,18 @@ blockTest(
 
     expect(findInt([100, 200, 10, 25, 5])).toBeDefined();
     expect(findInt([50, 150, 300, 75, 1000])).toBeDefined();
+
+    // The model reads no label of a group: for each split it names the value and the label
+    // column of the `group` axis, and the table UI reads the label from the frame. The label
+    // column here is imported from a TSV file, so the model could not read it.
+    const splitLabels = Object.values(splitOutput.value.columnsMeta?.columns ?? {}).flatMap(
+      ({ label, labelParts }) => (labelParts === undefined ? [] : [{ label, labelParts }]),
+    );
+    expect(splitLabels).toEqual(
+      ["G1", "G2"].map((value) => ({
+        label: `Count / ${value}`,
+        labelParts: ["Count / ", { value, labelColumn: expect.stringContaining("groupLabel") }],
+      })),
+    );
   },
 );

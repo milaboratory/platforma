@@ -269,10 +269,11 @@ function makePartialState(state: GridState): PlDataTableGridStateCore {
   };
 }
 
-/** Sidecar display meta is only on the `model` branch of the settings union. */
-function getColumnsMeta(): PlDataTableColumnsMeta | undefined {
-  return "model" in props.settings ? props.settings.model?.columnsMeta : undefined;
-}
+/**
+ * The display meta the grid columns were built from: the model's, with the labels of split values
+ * read. The filters and the export take it, so they name a column as its header does.
+ */
+const shownColumnsMeta = shallowRef<PlDataTableColumnsMeta>();
 
 // Reload AgGrid when new state arrives from server, or when the grid takes the
 // columns of a source whose stored state it does not show yet
@@ -382,6 +383,7 @@ watch(
       if (settings.sourceId === null) {
         ++generation.value;
         boundSource.value = null;
+        shownColumnsMeta.value = undefined;
         gridApi.updateGridOptions({
           loading: true,
           loadingOverlayComponentParams: {
@@ -469,6 +471,7 @@ watch(
         pfDriver: getRawPlatformaInstance().pFrameDriver,
         fullTableHandle: settings.model?.fullTableHandle,
         visibleTableHandle: settings.model?.visibleTableHandle,
+        fullPframeHandle: settings.model?.fullPframeHandle,
         columnsMeta: settings.model?.columnsMeta,
         sheets: settings.sheets ?? [],
         sheetsState: sheetsState.value,
@@ -490,7 +493,8 @@ watch(
       })
         .then((result) => {
           if (gridApi.isDestroyed() || stateGeneration !== generation.value) return;
-          const { axesSpec, defaultLayout, ...options } = result;
+          const { axesSpec, defaultLayout, columnsMeta, ...options } = result;
+          shownColumnsMeta.value = columnsMeta;
           // In the update that brings the columns: binding the source may replace this grid.
           gridApi.updateGridOptions({ ...options, loading: false });
           boundSource.value = { sourceId: stateSourceId, defaultLayout };
@@ -614,7 +618,7 @@ watchEffect(() => {
       :default-filters="defaultFiltersState"
       :pframe-handle="'model' in settings ? settings?.model?.fullPframeHandle : undefined"
       :columns="filterableColumns"
-      :columns-meta="getColumnsMeta()"
+      :columns-meta="shownColumnsMeta"
       @updateFilters="(v) => (filtersState = v)"
       @resetDefaultFilters="resetDefaultFilters"
       @updateDefaultFilters="(v) => (defaultFiltersState = v)"
@@ -624,7 +628,7 @@ watchEffect(() => {
       v-if="gridApi && showExportButton"
       :api="gridApi"
       :table-handle="'model' in settings ? settings?.model?.visibleTableHandle : undefined"
-      :columns-meta="getColumnsMeta()"
+      :columns-meta="shownColumnsMeta"
     />
     <PlAgDataTableSheets
       :sheets="sheets"

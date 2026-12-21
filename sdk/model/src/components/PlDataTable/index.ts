@@ -11,6 +11,7 @@ export type {
   PlDataTableStateV2Normalized,
   PlDataTableModel,
   PlDataTableColumnMeta,
+  PlDataTableLabelPart,
   PlDataTableAxisMeta,
   PlDataTableColumnsMeta,
   PlDataTableFilterSpecLeaf,

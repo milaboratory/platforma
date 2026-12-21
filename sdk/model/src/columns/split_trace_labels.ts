@@ -9,11 +9,62 @@ import { deriveAxisValuesLabels } from "./derive_axis_values_labels";
 /** The labels of the values of an axis, by value; `undefined` when the axis has none. */
 export type AxisValuesLabels = (axisId: AxisId) => undefined | Record<string | number, string>;
 
-/** What one split axis of one source column needs to label its values. */
-interface SplitAxisLabels {
+/** An axis of a source column that a split fixes. One object for all the splits of the source. */
+export interface SplitValueAxis {
+  readonly axisId: AxisId;
   /** The type of the trace entry that names the value raw. */
   readonly traceType: string;
-  readonly labels: undefined | Record<string | number, string>;
+}
+
+/** A value that one split layer of a recipe fixes an axis to. */
+export interface SplitAxisValue {
+  readonly axis: SplitValueAxis;
+  readonly value: string | number;
+}
+
+/**
+ * Gives a function that lists the values that the split layers of a recipe fix, inner layer first;
+ * empty for a recipe with no split layer.
+ *
+ * A split column holds no labels: its `split:` trace entries name the raw values, such as sample
+ * ids. Whoever shows the column looks the labels up from what this lists, so a recipe is labelled
+ * the same however it was built, from `splitByAxes` or from its id.
+ *
+ * Make one finder for all the columns that are labelled together: the splits of one source share
+ * their {@link SplitValueAxis} objects, so a caller keeps what it found for an axis by that object.
+ */
+export function createSplitAxisValuesFinder(): (recipe: ColumnRecipe) => SplitAxisValue[] {
+  // The splits of one source share their inner recipe, so the axis is resolved once per source.
+  const bySource = new Map<ColumnRecipe, Map<number, SplitValueAxis>>();
+
+  const splitAxis = (source: ColumnRecipe, idx: number): SplitValueAxis => {
+    const ofSource = bySource.get(source) ?? new Map<number, SplitValueAxis>();
+    bySource.set(source, ofSource);
+    const known = ofSource.get(idx);
+    if (known !== undefined) {
+      return known;
+    }
+    const axisId = getAxisId(source.getSpec().axesSpec[idx]);
+    const found = { axisId, traceType: splitTraceType(axisId) };
+    ofSource.set(idx, found);
+    return found;
+  };
+
+  const collect = (recipe: ColumnRecipe): SplitAxisValue[] => {
+    if (recipe instanceof ColumnOverriddenRecipe || recipe instanceof ColumnFilteredRecipe) {
+      return collect(recipe.getInner());
+    }
+    if (!(recipe instanceof ColumnSplitRecipe)) {
+      return [];
+    }
+    const source = recipe.getInner();
+    return [
+      ...collect(source),
+      ...recipe.getAxes().map(({ idx, value }) => ({ axis: splitAxis(source, idx), value })),
+    ];
+  };
+
+  return collect;
 }
 
 /**
@@ -21,9 +72,9 @@ interface SplitAxisLabels {
  * the type of the trace entry that names each value raw; `undefined` for a recipe with no such
  * label. Label derivation takes the result as the entry's `traceLabels`.
  *
- * A split column holds no labels: its `split:` trace entries name the raw values, such as sample
- * ids. The labels are looked up here, from the axis each split layer fixes, so a recipe gets the
- * same labels however it was built, from `splitByAxes` or from its id.
+ * The labels are read in the model, so they are found only in label columns stored as inline JSON
+ * (see {@link deriveAxisValuesLabels}). A table does not use this: it names the label column of
+ * each split value and its UI reads the label.
  *
  * Make one finder for all the columns that are labelled together: it reads the labels of an axis
  * once.
@@ -36,41 +87,24 @@ export function createSplitTraceLabelsFinder(
   axisValuesLabels?: AxisValuesLabels,
 ): (recipe: ColumnRecipe) => ReadonlyMap<string, string> | undefined {
   let labelsOfAxis = axisValuesLabels;
-  // The splits of one source share their inner recipe, so the axis is resolved once per source.
-  const bySource = new Map<ColumnRecipe, Map<number, SplitAxisLabels>>();
+  const splitValues = createSplitAxisValuesFinder();
+  const byAxis = new Map<SplitValueAxis, undefined | Record<string | number, string>>();
 
-  const splitAxisLabels = (source: ColumnRecipe, idx: number): SplitAxisLabels => {
-    const ofSource = bySource.get(source) ?? new Map<number, SplitAxisLabels>();
-    bySource.set(source, ofSource);
-    const known = ofSource.get(idx);
-    if (known !== undefined) {
-      return known;
+  const labelsOf = (axis: SplitValueAxis): undefined | Record<string | number, string> => {
+    if (byAxis.has(axis)) {
+      return byAxis.get(axis);
     }
-    const axisId = getAxisId(source.getSpec().axesSpec[idx]);
     labelsOfAxis ??= deriveAxisValuesLabels();
-    const found = { traceType: splitTraceType(axisId), labels: labelsOfAxis(axisId) };
-    ofSource.set(idx, found);
-    return found;
-  };
-
-  const collect = (recipe: ColumnRecipe): (readonly [string, string])[] => {
-    if (recipe instanceof ColumnOverriddenRecipe || recipe instanceof ColumnFilteredRecipe) {
-      return collect(recipe.getInner());
-    }
-    if (!(recipe instanceof ColumnSplitRecipe)) {
-      return [];
-    }
-    const source = recipe.getInner();
-    const own = recipe.getAxes().flatMap(({ idx, value }) => {
-      const { traceType, labels } = splitAxisLabels(source, idx);
-      const label = labels?.[value];
-      return label === undefined ? [] : [[traceType, label] as const];
-    });
-    return [...collect(source), ...own];
+    const labels = labelsOfAxis(axis.axisId);
+    byAxis.set(axis, labels);
+    return labels;
   };
 
   return (recipe) => {
-    const labels = collect(recipe);
+    const labels = splitValues(recipe).flatMap(({ axis, value }) => {
+      const label = labelsOf(axis)?.[value];
+      return label === undefined ? [] : [[axis.traceType, label] as const];
+    });
     return labels.length === 0 ? undefined : new Map(labels);
   };
 }

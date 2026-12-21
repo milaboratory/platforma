@@ -11,6 +11,7 @@ import type {
   RootFilterSpec,
   PTableColumnId,
   PFrameHandle,
+  PObjectId,
 } from "@milaboratories/pl-model-common";
 import type { FilterSpecLeaf } from "../../filters";
 import { Nil } from "@milaboratories/helpers";
@@ -180,10 +181,31 @@ export type PlDataTableModel = {
   columnsMeta?: PlDataTableColumnsMeta;
 };
 
+/**
+ * A part of a column label: text shown as it is, or a value that a split fixes an axis to, shown
+ * as the label that the label column of the axis holds for it.
+ */
+export type PlDataTableLabelPart =
+  | string
+  | {
+      /** The value of the split axis; shown raw while the label column holds no label for it. */
+      value: string | number;
+      /** The `pl7.app/label` column of the split axis, a column of the table's `fullPframeHandle`. */
+      labelColumn: PObjectId;
+    };
+
 /** Display metadata for one column, applied by the UI over the emitted spec. */
 export type PlDataTableColumnMeta = {
-  /** Disambiguated label (overrides the spec's intrinsic `pl7.app/label`). */
+  /**
+   * Disambiguated label (overrides the spec's intrinsic `pl7.app/label`). It names the values of
+   * split axes raw; see `labelParts`.
+   */
   label?: string;
+  /**
+   * `label` in parts, set when it names a value of a split axis that has a label column. The model
+   * reads no labels: the UI reads them from the label columns and shows the parts joined.
+   */
+  labelParts?: PlDataTableLabelPart[];
   /** Effective visibility from rules + intrinsic annotations. */
   visibility?: "default" | "optional" | "hidden";
   /** Effective order priority (higher = further left). */

@@ -18,6 +18,7 @@ import type {
   PlDataTableColumnsMeta,
   PlDataTableFilters,
   PlDataTableFilterSpecLeaf,
+  PlDataTableLabelPart,
   PlDataTableModel,
 } from "../typesV8";
 import { upgradePlDataTableStateV2 } from "../state-migration";
@@ -43,7 +44,6 @@ import {
   queriesQualifications,
   type ColumnRecipe,
 } from "../../../columns";
-import { createSplitTraceLabelsFinder } from "../../../columns/split_trace_labels";
 import type { DeriveLabelsOptions } from "../../../labels/derive_distinct_labels";
 import {
   collectPreservedColumnIds,
@@ -57,6 +57,7 @@ import {
   type LabelableColumn,
 } from "./utils";
 import { createPTableDefV3 } from "./createPTableDefV3";
+import { createSplitValueLabels, rawLabelOf } from "./splitValueLabels";
 import {
   discoverLabelColumns,
   discoverTableColumns,
@@ -137,8 +138,12 @@ export function createPlDataTableV3<A, U>(
   const { direct, linked } = splitByTopology(secondary);
 
   const allColumns = [...primary, ...secondary];
-  const splitTraceLabels = createSplitTraceLabelsFinder();
-  const labelable = allColumns.map((column) => toLabelableColumn(column, splitTraceLabels));
+  // The model reads no labels of split values: it marks their places in the derived labels and
+  // names the label column of each, and the UI reads the labels.
+  const splitValueLabels = createSplitValueLabels();
+  const labelable = allColumns.map((column) =>
+    toLabelableColumn(column, splitValueLabels.traceLabels),
+  );
   // From all columns: a hidden one still shows when sorted, filtered or made visible by a rule.
   const linkHints = collectLinkHints(labelable);
   const derivedLabels = deriveAllLabels({
@@ -223,8 +228,13 @@ export function createPlDataTableV3<A, U>(
   // PFrame is the physical column registry — one entry per bare PObjectId,
   // so strip the rich recipe ids down to their physical leaf id and dedupe:
   // multiple discovered variants of the same hit collapse to the same bare id.
+  // The label columns of split axes are in no join of the table: the UI reads the labels of
+  // the split values from them.
   const pframeHandle = ctx.createPFrame(
-    uniq(tableColumns.map((column) => extractPObjectId(column.id))),
+    uniq([
+      ...tableColumns.map((column) => extractPObjectId(column.id)),
+      ...splitValueLabels.labelColumns(),
+    ]),
   );
 
   const hiddenColumnIds = computeHiddenColumns({
@@ -257,6 +267,7 @@ export function createPlDataTableV3<A, U>(
     visibleColumns: [...visible.primary, ...visible.direct, ...visible.linked],
     primaryColumns: primary,
     derivedLabels,
+    toLabelParts: splitValueLabels.toParts,
     linkHints,
     visibilityByColId,
     orderByColId,
@@ -343,12 +354,12 @@ function collectLinkHints(columns: LabelableColumn[]): Map<ColumnUniversalId, st
 
 function toLabelableColumn(
   col: ColumnRecipe,
-  splitTraceLabels: (recipe: ColumnRecipe) => ReadonlyMap<string, string> | undefined,
+  traceLabels: (recipe: ColumnRecipe) => ReadonlyMap<string, string> | undefined,
 ): LabelableColumn {
   return {
     id: col.id,
     spec: col.getSpec(),
-    traceLabels: splitTraceLabels(col),
+    traceLabels: traceLabels(col),
     linkerPath: collectLinkerColumns(col).map((linker) => ({
       linker: { spec: linker.getSpec() },
     })),
@@ -374,12 +385,16 @@ function buildColumnsMeta(params: {
   visibleColumns: ColumnRecipe[];
   /** The primary join columns — their axes are the visible index; all other axes are hidden. */
   primaryColumns: ColumnRecipe[];
+  /** Labels as derived: a mark stands for each split value whose label the UI reads. */
   derivedLabels: Record<string, string>;
+  /** Splits a derived label at its marks; `undefined` for a label with none. */
+  toLabelParts: (label: string) => PlDataTableLabelPart[] | undefined;
   linkHints: Map<ColumnUniversalId, string>;
   visibilityByColId: Map<ColumnUniversalId, ColumnVisibilityRule>;
   orderByColId: Map<ColumnUniversalId, ColumnOrderRule>;
 }): PlDataTableColumnsMeta {
   const { fullColumns, visibleColumns, primaryColumns, derivedLabels, linkHints } = params;
+  const { toLabelParts } = params;
   const { visibilityByColId, orderByColId } = params;
   // Status only for visible columns — the probe is meaningful only for what the
   // user actually sees; non-visible columns get no `status`.
@@ -387,8 +402,11 @@ function buildColumnsMeta(params: {
 
   const columns = fullColumns.reduce<PlDataTableColumnsMeta["columns"]>((acc, column) => {
     const rc = toRuleColumn(column);
+    const derived = derivedLabels[column.id];
+    const labelParts = derived === undefined ? undefined : toLabelParts(derived);
     acc[column.id] = {
-      label: derivedLabels[column.id],
+      label: labelParts === undefined ? derived : rawLabelOf(labelParts),
+      ...(labelParts !== undefined && { labelParts }),
       visibility: getEffectiveVisibility(rc, visibilityByColId),
       order: getOrderPriority(rc, orderByColId),
       status: visibleStatus[column.id],
