@@ -1,6 +1,6 @@
 {
   "name": "@milaboratories/uikit",
-  "version": "2.18.9",
+  "version": "2.18.10",
   "type": "module",
   "main": "dist/index.js",
   "exports": {

@@ -1,6 +1,6 @@
 {
   "name": "@milaboratories/pl-tree",
-  "version": "1.18.21",
+  "version": "1.18.22",
   "description": "Reactive pl tree state",
   "files": [
     "./dist/**/*",

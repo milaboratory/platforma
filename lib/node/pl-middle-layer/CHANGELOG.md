@@ -1,5 +1,60 @@
 # @milaboratories/pl-middle-layer
 
+## 2.15.5
+
+### Patch Changes
+
+- 469b532: Updating a block no longer runs out of memory when its storage is large, such as a table state saved with a few hundred samples. The model returned the storage inside an object that went through JSON, which made a second, escaped copy of the storage in the model's sandbox. The middle layer now reads each field of such a result on its own, so the storage is not copied.
+- 91c209e: A table that splits a partitioned column, for example by sample, loads only the partitions each split reads. Tables over many samples build much faster.
+
+  The PFrame driver takes an optional `resolveDataKey`, so the data behind several columns is resolved once. `traverseQueryData` is new: a top-down traversal of a `DataQuery` that passes a context from each node to its children.
+
+- 5b20b58: Blocks built with this SDK need a desktop app whose tables load only the data each split column reads. An older app does not add such a block or update to it, because a table split by hundreds of samples could take minutes and many gigabytes of memory in that app. The middle layer accepts blocks with this requirement.
+
+  Update `@platforma-sdk/test` together with `@platforma-sdk/model`. An older `@platforma-sdk/test` refuses the block for the same reason, so the block's own tests fail.
+
+- 6f19e97: A `splitByAxes` column has its own id kind, `ColumnSplitId`: the source and the fixed values, nothing else. Renaming a sample or adding its label later keeps the user's sorting, filters and column settings for its columns, and tables with thousands of split columns need less memory. Saved table state is converted.
+
+  The spec of a split column follows from its id alone, the same in `splitByAxes`, `ColumnRecipe(id)`, `reconstructSpecFromId`, the table and the workflow's column bundle: the fixed values in the domain, and a `split:` trace entry with the raw value for each fixed axis. The sample labels are display data and no part of a split column: neither its id nor its recipe holds them. They are looked up where columns are labelled, from the `pl7.app/label` column of the axis that the split fixes, so a split column gets the same labels however it was built, also from its id.
+
+  In a table the labels are read as the cells of a labelled axis are. `createPlDataTableV3` reads no label. The `label` of a column's `columnsMeta` entry is now text or a list of parts (`PlDataTableLabel`): a label that names a split value holds the value and the id of its label column as a part, `{ type: "valueLabel", value, labelColumn }`, and the table's PFrame holds that column. `PlAgDataTableV2` reads the labels from the PFrame and shows them in the headers, the Columns panel, the Filters panel and the CSV export, however the label column stores its data. Update `@platforma-sdk/ui-vue` together with `@platforma-sdk/model`. `findAxisLabelColumns` gives the label column of an axis from the specs alone.
+
+  Code that read `columnsMeta.columns[id].label` as a string no longer type-checks. Call `resolveColumnLabels(fullPframeHandle, columnsMeta)` from `@platforma-sdk/ui-vue`: it reads the labels and gives the metadata with every label as text, `PlDataTableColumnsMeta<string>`. The `columnsMeta` prop of `PlTableFiltersV2` and `PlAgCsvExporter` takes that type.
+
+  `deriveDistinctLabelParts` gives the labels of `deriveDistinctLabels` as the parts each is made of: the column's own label, the trace entries with their types, qualification tags, the linker postfix and the separators. `derivedLabelText` gives the text of one label's parts. `deriveDistinctLabels` gives the same text as before.
+
+  `deriveColumnOptions` and `deriveRecipeOptions` read the labels in the model, so they show them only for label columns stored as inline JSON. `deriveDistinctLabels` takes such labels as an entry's `traceLabels`, which a `createSplitTraceLabelsFinder()` finder gives for a recipe; over the specs alone it shows the raw values. `hasColumnSplitLayer` tells whether a column id is one column of a split.
+
+  `splitByAxes` no longer takes the `axisValuesLabels` option, and `SplitByAxesOpts` is gone. To take the labels from another source, pass it to `createSplitTraceLabelsFinder`.
+
+  Update `@platforma-sdk/workflow-tengo` together with `@platforma-sdk/model`: an older workflow does not find a split column in its column bundle.
+
+  A filter group that the user emptied stays empty when an older saved state is converted. Before, the default filters came back.
+
+- Updated dependencies [1b694d3]
+- Updated dependencies [28dc191]
+- Updated dependencies [45663d2]
+- Updated dependencies [91c209e]
+- Updated dependencies [5b20b58]
+- Updated dependencies [6f19e97]
+- Updated dependencies [148b6ca]
+- Updated dependencies [5b4e4d9]
+- Updated dependencies [98cbee1]
+  - @milaboratories/columns-collection-driver@0.3.9
+  - @milaboratories/pl-model-common@1.63.0
+  - @platforma-sdk/model@1.99.0
+  - @milaboratories/pf-driver@1.11.0
+  - @platforma-sdk/workflow-tengo@7.8.0
+  - @milaboratories/pl-model-middle-layer@1.41.10
+  - @milaboratories/pf-spec-driver@1.6.12
+  - @milaboratories/pl-client@3.29.1
+  - @milaboratories/pl-crash-recorder@0.3.21
+  - @milaboratories/pl-drivers@2.3.2
+  - @platforma-sdk/block-tools@2.25.1
+  - @milaboratories/pl-model-backend@1.4.67
+  - @milaboratories/pl-errors@1.5.9
+  - @milaboratories/pl-tree@1.18.22
+
 ## 2.15.4
 
 ### Patch Changes
