@@ -128,13 +128,13 @@ blockTest(
     // column of the `group` axis, and the table UI reads the label from the frame. The label
     // column here is imported from a TSV file, so the model could not read it.
     const splitLabels = Object.values(splitOutput.value.columnsMeta?.columns ?? {}).flatMap(
-      ({ label, labelParts }) => (labelParts === undefined ? [] : [{ label, labelParts }]),
+      ({ label }) => (Array.isArray(label) ? [label] : []),
     );
     expect(splitLabels).toEqual(
-      ["G1", "G2"].map((value) => ({
-        label: `Count / ${value}`,
-        labelParts: ["Count / ", { value, labelColumn: expect.stringContaining("groupLabel") }],
-      })),
+      ["G1", "G2"].map((value) => [
+        "Count / ",
+        { type: "valueLabel", value, labelColumn: expect.stringContaining("groupLabel") },
+      ]),
     );
   },
 );

@@ -195,29 +195,25 @@ describe("a split column", () => {
   test("names in the table header the sample and the label column that holds its label", () => {
     const { sampleLabelId, splits, build } = table("labelled");
     const columnsMeta = build({})?.columnsMeta;
-    expect(splits.map(({ id }) => columnsMeta?.columns[id]?.labelParts)).toEqual(
-      SAMPLES.map((value) => ["Reads / ", { value, labelColumn: sampleLabelId }]),
-    );
-  });
-
-  test("names the sample by its id in the label that is shown before the labels are read", () => {
-    const { splits, build } = table("labelled");
-    const columnsMeta = build({})?.columnsMeta;
     expect(splits.map(({ id }) => columnsMeta?.columns[id]?.label)).toEqual(
-      SAMPLES.map((value) => `Reads / ${value}`),
+      SAMPLES.map((value) => [
+        "Reads / ",
+        { type: "valueLabel", value, labelColumn: sampleLabelId },
+      ]),
     );
   });
 
   test("shows the sample id in the table header while the sample axis has no label column", () => {
     const { splits, build } = table("unlabelled");
     const columnsMeta = build({})?.columnsMeta;
-    expect(splits.map(({ id }) => columnsMeta?.columns[id])).toEqual(
-      SAMPLES.map((value) => expect.objectContaining({ label: `Reads / ${value}` })),
+    expect(splits.map(({ id }) => columnsMeta?.columns[id]?.label)).toEqual(
+      SAMPLES.map((value) => `Reads / ${value}`),
     );
-    expect(splits.map(({ id }) => columnsMeta?.columns[id]?.labelParts)).toEqual([
-      undefined,
-      undefined,
-    ]);
+  });
+
+  test("gives a column that is no split a label that is text", () => {
+    const { keyId, build } = table("labelled");
+    expect(build({})?.columnsMeta?.columns[keyId]?.label).toBeTypeOf("string");
   });
 
   test("puts the label column of the sample axis into the frame of the table", () => {

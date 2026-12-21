@@ -8,7 +8,7 @@ import { zip } from "es-toolkit";
  */
 export function filterColumnLabels(
   columns: PTableColumnSpec[],
-  meta?: PlDataTableColumnsMeta,
+  meta?: PlDataTableColumnsMeta<string>,
 ): string[] {
   const modelLabels = columns.map((column) => {
     if (column.type !== "column") {

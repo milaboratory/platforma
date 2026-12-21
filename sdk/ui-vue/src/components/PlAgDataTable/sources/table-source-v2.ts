@@ -53,7 +53,7 @@ import { PTableHidden } from "./common";
 import { defaultMainMenuItems } from "./menu-items";
 import { makeRowNumberColDef, PlAgDataTableRowNumberColId } from "./row-number";
 import { getColumnRenderingSpec } from "./value-rendering";
-import { withSplitValueLabels } from "./split-value-labels";
+import { resolveColumnLabels } from "./column-labels";
 import type { Ref } from "vue";
 import { isJsonEqual } from "@milaboratories/helpers";
 import type { DeferredCircular } from "./focus-row";
@@ -107,7 +107,7 @@ export async function calculateGridOptions({
   generation: Ref<number>;
   fullTableHandle: PTableHandle;
   visibleTableHandle: PTableHandle;
-  /** The frame of the table; the labels of split values are read from its label columns. */
+  /** The frame of the table; the labels of values named in column labels are read from it. */
   fullPframeHandle?: PFrameHandle;
   /** Sidecar display metadata (label/visibility/order/status/hidden axes) from the model. */
   columnsMeta?: PlDataTableColumnsMeta;
@@ -119,17 +119,17 @@ export async function calculateGridOptions({
   Pick<ManagedGridOptions<PlAgDataTableV2Row>, "columnDefs" | "serverSideDatasource"> & {
     axesSpec: AxesSpec;
     defaultLayout: DefaultColumnLayout;
-    /** The metadata the columns were built from: the model's, with the labels of split values read. */
-    columnsMeta: PlDataTableColumnsMeta | undefined;
+    /** The metadata the columns were built from: the model's, with its column labels as text. */
+    columnsMeta: PlDataTableColumnsMeta<string> | undefined;
   }
 > {
   const stateGeneration = generation.value;
 
-  // get specs of the full table, and the labels of split values named in the column labels
+  // get specs of the full table, and the labels of the values named in the column labels
   const [rawTableSpecs, rawVisibleTableSpecs, columnsMeta] = await Promise.all([
     pfDriver.getSpec(fullTableHandle),
     pfDriver.getSpec(visibleTableHandle),
-    withSplitValueLabels(fullPframeHandle, modelColumnsMeta),
+    resolveColumnLabels(fullPframeHandle, modelColumnsMeta),
   ]);
 
   if (stateGeneration !== generation.value) throw new Error("table state generation changed");
@@ -293,7 +293,7 @@ export function makeColDef({
   hide: boolean;
   cellButtonAxisParams?: PlAgCellButtonAxisParams;
   /** Sidecar meta used to resolve the effective header label. */
-  columnsMeta?: PlDataTableColumnsMeta;
+  columnsMeta?: PlDataTableColumnsMeta<string>;
 }): ColDef<PlAgDataTableV2Row, PTableValue | PTableHidden> {
   const colId = colIdOf(spec);
   const valueType = spec.type === "axis" ? spec.spec.type : spec.spec.valueType;
@@ -384,7 +384,7 @@ export function isLabelColumn(column: PTableColumnSpec): column is PTableColumnS
 /** Link icon hover text for a column reached through a peer link; axes have none. */
 export function effectiveLinkHint(
   spec: PTableColumnSpec,
-  meta: PlDataTableColumnsMeta | undefined,
+  meta: PlDataTableColumnsMeta<string> | undefined,
 ): string | undefined {
   return spec.type === "column" ? meta?.columns[spec.id]?.linkHint : undefined;
 }
@@ -396,7 +396,7 @@ export function effectiveLinkHint(
  */
 export function effectiveLabel(
   spec: PTableColumnSpec,
-  meta: PlDataTableColumnsMeta | undefined,
+  meta: PlDataTableColumnsMeta<string> | undefined,
 ): string | undefined {
   if (spec.type === "column") {
     const override = meta?.columns[spec.id]?.label;
@@ -418,7 +418,7 @@ export function effectiveLabel(
  */
 function effectiveVisibility(
   spec: PTableColumnSpec,
-  meta: PlDataTableColumnsMeta | undefined,
+  meta: PlDataTableColumnsMeta<string> | undefined,
 ): "default" | "optional" | "hidden" {
   if (spec.type === "axis") {
     if (meta?.axes[canonicalizeJson<AxisId>(getAxisId(spec.id))]?.hidden === true) return "hidden";
@@ -439,7 +439,7 @@ function effectiveVisibility(
  */
 export function effectiveOrder(
   spec: PTableColumnSpec,
-  meta: PlDataTableColumnsMeta | undefined,
+  meta: PlDataTableColumnsMeta<string> | undefined,
 ): number | undefined {
   if (spec.type === "column") {
     const override = meta?.columns[spec.id]?.order;
@@ -518,7 +518,7 @@ function selectDisplayableIndices(
   tableSpecs: PTableColumnSpec[],
   isPartitionedAxis: (axisId: AxisId) => boolean,
   getLabelColumnIndex: (axisId: AxisId) => number,
-  meta: PlDataTableColumnsMeta | undefined,
+  meta: PlDataTableColumnsMeta<string> | undefined,
 ): number[] {
   return tableSpecs
     .entries()
@@ -550,7 +550,7 @@ function selectDisplayableIndices(
 function sortIndicesByTypeAndPriority(
   indices: number[],
   tableSpecs: PTableColumnSpec[],
-  meta: PlDataTableColumnsMeta | undefined,
+  meta: PlDataTableColumnsMeta<string> | undefined,
 ): number[] {
   const priorityOf = (i: number): number => {
     const spec = tableSpecs[i];
@@ -573,7 +573,7 @@ function isPositionLocked(spec: PTableColumnSpec): boolean {
 /** The order of `specs` with the locked columns first, as the grid puts them, and the optional columns hidden. */
 function computeDefaultLayout(
   specs: PTableColumnSpec[],
-  meta: PlDataTableColumnsMeta | undefined,
+  meta: PlDataTableColumnsMeta<string> | undefined,
 ): DefaultColumnLayout {
   const locked = specs.filter(isPositionLocked);
   const movable = specs.filter((spec) => !isPositionLocked(spec));

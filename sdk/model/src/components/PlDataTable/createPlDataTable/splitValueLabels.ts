@@ -4,7 +4,7 @@ import type { ColumnRecipe } from "../../../columns";
 import { findAxisLabelColumns } from "../../../columns/derive_axis_values_labels";
 import type { SplitValueAxis } from "../../../columns/split_trace_labels";
 import { createSplitAxisValuesFinder } from "../../../columns/split_trace_labels";
-import type { PlDataTableLabelPart } from "../typesV8";
+import type { PlDataTableLabel, PlDataTableLabelPart, PlDataTableValueLabel } from "../typesV8";
 
 /**
  * A mark stands in a derived label for one value of a split axis: a private-use character, the
@@ -15,34 +15,27 @@ const MARK_START = "\uE000";
 const MARK_END = "\uE001";
 const MARK_PATTERN = new RegExp(`${MARK_START}(\\d+)${MARK_END}`);
 
-type SplitValuePart = Exclude<PlDataTableLabelPart, string>;
-
-/** The label a column shows while the labels of its split values are not read. */
-export function rawLabelOf(parts: readonly PlDataTableLabelPart[]): string {
-  return parts.map((part) => (typeof part === "string" ? part : String(part.value))).join("");
-}
-
 /**
  * Lets a table label the values of split axes without reading a label: the model names the label
  * column of each value, and the UI reads the labels, as it does for the cells of an axis.
  *
  * - `traceLabels` goes to label derivation: for each split value whose axis has a label column it
  *   puts a mark in place of the value.
- * - `toParts` turns a derived label into parts: the text around the marks, and for each mark the
- *   value and its label column. `undefined` for a label with no mark.
+ * - `toLabel` turns a derived label into the label the table gives its UI: the text around the
+ *   marks, and for each mark the value and its label column. A label with no mark stays text.
  * - `labelColumns` lists the label columns the marks refer to; the table's PFrame must hold them.
  *
  * The label columns are looked up in the ambient render ctx when the first split layer is met.
  */
 export function createSplitValueLabels(): {
   traceLabels: (recipe: ColumnRecipe) => ReadonlyMap<string, string> | undefined;
-  toParts: (label: string) => PlDataTableLabelPart[] | undefined;
+  toLabel: (label: string) => PlDataTableLabel;
   labelColumns: () => PObjectId[];
 } {
   const splitValues = createSplitAxisValuesFinder();
   let findLabelColumn: undefined | ReturnType<typeof findAxisLabelColumns>;
   const labelColumnByAxis = new Map<SplitValueAxis, PObjectId | undefined>();
-  const marked: SplitValuePart[] = [];
+  const marked: PlDataTableValueLabel[] = [];
   const marksByColumn = new Map<PObjectId, Map<string | number, string>>();
 
   const labelColumnOf = (axis: SplitValueAxis): PObjectId | undefined => {
@@ -64,7 +57,7 @@ export function createSplitValueLabels(): {
       return known;
     }
     const mark = `${MARK_START}${marked.length}${MARK_END}`;
-    marked.push({ value, labelColumn });
+    marked.push({ type: "valueLabel", value, labelColumn });
     marks.set(value, mark);
     return mark;
   };
@@ -79,11 +72,11 @@ export function createSplitValueLabels(): {
       });
       return marks.length === 0 ? undefined : new Map(marks);
     },
-    toParts: (label) => {
+    toLabel: (label) => {
       // The pattern has one group, so the pieces alternate: text, mark number, text, ...
       const pieces = label.split(MARK_PATTERN);
       if (pieces.length === 1) {
-        return undefined;
+        return label;
       }
       return pieces.flatMap((piece, index): PlDataTableLabelPart[] => {
         if (index % 2 === 1) {

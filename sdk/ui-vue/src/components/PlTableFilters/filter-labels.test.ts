@@ -65,7 +65,7 @@ function column(id: string, { label, trace }: { label: string; trace?: string })
   };
 }
 
-function metaOf(labels: Record<string, string>): PlDataTableColumnsMeta {
+function metaOf(labels: Record<string, string>): PlDataTableColumnsMeta<string> {
   return {
     columns: Object.fromEntries(Object.entries(labels).map(([id, label]) => [id, { label }])),
     axes: {},

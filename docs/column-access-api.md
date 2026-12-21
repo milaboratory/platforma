@@ -670,14 +670,20 @@ labels however it was built: by `splitByAxes`, from its id, or by a
 A table labels split values as it labels the cells of an axis: the model finds
 the label column, and the side that reads column data reads the labels.
 
-- `createPlDataTableV3` reads no label. For each split value whose axis has a
-  `pl7.app/label` column in scope it puts the value and the id of that column
-  into the column's `columnsMeta` entry, as `labelParts`, and adds the label
-  column to the table's PFrame. `label` in the same entry names the value raw.
+- `createPlDataTableV3` reads no label. The `label` of a column's `columnsMeta`
+  entry is text, or a list of parts when it names a split value whose axis has
+  a `pl7.app/label` column in scope. A part is text or
+  `{ type: "valueLabel", value, labelColumn }`: the value and the id of the
+  column that holds its label. The table's PFrame holds that label column.
 - `PlAgDataTableV2` reads the label columns from the PFrame when it builds its
   columns and shows the labels in the headers, the Columns panel, the Filters
-  panel and the CSV export. A value with no label stays raw. This works however
-  the label column stores its data.
+  panel and the CSV export. A value with no label is shown itself. This works
+  however the label column stores its data.
+- Code that shows the labels of `columnsMeta` on its own calls
+  `resolveColumnLabels(fullPframeHandle, columnsMeta)` from
+  `@platforma-sdk/ui-vue`. It gives the same metadata with every label as text,
+  the type `PlDataTableColumnsMeta<string>`, which `PlTableFiltersV2` and
+  `PlAgCsvExporter` take.
 
 Outside a table the labels are read in the model:
 

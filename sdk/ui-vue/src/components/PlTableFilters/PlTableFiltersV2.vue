@@ -33,7 +33,7 @@ import { effectiveLinkHint } from "../PlAgDataTable/sources/table-source-v2";
 const props = defineProps<{
   columns: PTableColumnSpec[];
   pframeHandle: Nil | PFrameHandle;
-  columnsMeta?: PlDataTableColumnsMeta;
+  columnsMeta?: PlDataTableColumnsMeta<string>;
   filters: PlDataTableFiltersWithMeta;
   defaultFilters: Nil | PlDataTableFiltersWithMeta;
   onUpdateFilters: (value: PlDataTableFiltersWithMeta) => void;

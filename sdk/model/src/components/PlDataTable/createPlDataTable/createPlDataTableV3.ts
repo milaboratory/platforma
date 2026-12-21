@@ -18,7 +18,7 @@ import type {
   PlDataTableColumnsMeta,
   PlDataTableFilters,
   PlDataTableFilterSpecLeaf,
-  PlDataTableLabelPart,
+  PlDataTableLabel,
   PlDataTableModel,
 } from "../typesV8";
 import { upgradePlDataTableStateV2 } from "../state-migration";
@@ -57,7 +57,7 @@ import {
   type LabelableColumn,
 } from "./utils";
 import { createPTableDefV3 } from "./createPTableDefV3";
-import { createSplitValueLabels, rawLabelOf } from "./splitValueLabels";
+import { createSplitValueLabels } from "./splitValueLabels";
 import {
   discoverLabelColumns,
   discoverTableColumns,
@@ -267,7 +267,7 @@ export function createPlDataTableV3<A, U>(
     visibleColumns: [...visible.primary, ...visible.direct, ...visible.linked],
     primaryColumns: primary,
     derivedLabels,
-    toLabelParts: splitValueLabels.toParts,
+    toLabel: splitValueLabels.toLabel,
     linkHints,
     visibilityByColId,
     orderByColId,
@@ -387,14 +387,14 @@ function buildColumnsMeta(params: {
   primaryColumns: ColumnRecipe[];
   /** Labels as derived: a mark stands for each split value whose label the UI reads. */
   derivedLabels: Record<string, string>;
-  /** Splits a derived label at its marks; `undefined` for a label with none. */
-  toLabelParts: (label: string) => PlDataTableLabelPart[] | undefined;
+  /** Turns a derived label into the table's: text, or parts where marks stand. */
+  toLabel: (label: string) => PlDataTableLabel;
   linkHints: Map<ColumnUniversalId, string>;
   visibilityByColId: Map<ColumnUniversalId, ColumnVisibilityRule>;
   orderByColId: Map<ColumnUniversalId, ColumnOrderRule>;
 }): PlDataTableColumnsMeta {
   const { fullColumns, visibleColumns, primaryColumns, derivedLabels, linkHints } = params;
-  const { toLabelParts } = params;
+  const { toLabel } = params;
   const { visibilityByColId, orderByColId } = params;
   // Status only for visible columns — the probe is meaningful only for what the
   // user actually sees; non-visible columns get no `status`.
@@ -403,10 +403,8 @@ function buildColumnsMeta(params: {
   const columns = fullColumns.reduce<PlDataTableColumnsMeta["columns"]>((acc, column) => {
     const rc = toRuleColumn(column);
     const derived = derivedLabels[column.id];
-    const labelParts = derived === undefined ? undefined : toLabelParts(derived);
     acc[column.id] = {
-      label: labelParts === undefined ? derived : rawLabelOf(labelParts),
-      ...(labelParts !== undefined && { labelParts }),
+      label: derived === undefined ? undefined : toLabel(derived),
       visibility: getEffectiveVisibility(rc, visibilityByColId),
       order: getOrderPriority(rc, orderByColId),
       status: visibleStatus[column.id],

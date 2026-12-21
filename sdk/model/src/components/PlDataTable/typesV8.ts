@@ -182,30 +182,37 @@ export type PlDataTableModel = {
 };
 
 /**
- * A part of a column label: text shown as it is, or a value that a split fixes an axis to, shown
- * as the label that the label column of the axis holds for it.
+ * The label of a value, as a part of a column label. The model reads no label: it names the value
+ * and the column that holds its label, and the UI reads the label and shows it in place of the part.
  */
-export type PlDataTableLabelPart =
-  | string
-  | {
-      /** The value of the split axis; shown raw while the label column holds no label for it. */
-      value: string | number;
-      /** The `pl7.app/label` column of the split axis, a column of the table's `fullPframeHandle`. */
-      labelColumn: PObjectId;
-    };
+export type PlDataTableValueLabel = {
+  type: "valueLabel";
+  /** The value of the axis; shown itself while the label column holds no label for it. */
+  value: string | number;
+  /** The `pl7.app/label` column of the axis, a column of the table's `fullPframeHandle`. */
+  labelColumn: PObjectId;
+};
 
-/** Display metadata for one column, applied by the UI over the emitted spec. */
-export type PlDataTableColumnMeta = {
-  /**
-   * Disambiguated label (overrides the spec's intrinsic `pl7.app/label`). It names the values of
-   * split axes raw; see `labelParts`.
-   */
-  label?: string;
-  /**
-   * `label` in parts, set when it names a value of a split axis that has a label column. The model
-   * reads no labels: the UI reads them from the label columns and shows the parts joined.
-   */
-  labelParts?: PlDataTableLabelPart[];
+/** A part of a column label: text shown as it is, or the label of a value. */
+export type PlDataTableLabelPart = string | PlDataTableValueLabel;
+
+/**
+ * A column label as the model gives it: text, or parts shown joined in order.
+ *
+ * A label has parts when it names values whose labels the model does not read, such as the values
+ * that a split fixes its axes to.
+ */
+export type PlDataTableLabel = string | PlDataTableLabelPart[];
+
+/**
+ * Display metadata for one column, applied by the UI over the emitted spec.
+ *
+ * @typeParam Label the form of the label: {@link PlDataTableLabel} from the model, `string` once
+ * the UI has read the labels of the values.
+ */
+export type PlDataTableColumnMeta<Label = PlDataTableLabel> = {
+  /** Disambiguated label (overrides the spec's intrinsic `pl7.app/label`). */
+  label?: Label;
   /** Effective visibility from rules + intrinsic annotations. */
   visibility?: "default" | "optional" | "hidden";
   /** Effective order priority (higher = further left). */
@@ -222,10 +229,14 @@ export type PlDataTableAxisMeta = {
   hidden: boolean;
 };
 
-/** Sidecar display metadata for a table, keyed by emitted column/axis identity. */
-export type PlDataTableColumnsMeta = {
+/**
+ * Sidecar display metadata for a table, keyed by emitted column/axis identity.
+ *
+ * @typeParam Label the form of the column labels, see {@link PlDataTableColumnMeta}.
+ */
+export type PlDataTableColumnsMeta<Label = PlDataTableLabel> = {
   /** Per-column metadata keyed by the emitted `ColumnUniversalId`. */
-  columns: Record<ColumnUniversalId, PlDataTableColumnMeta>;
+  columns: Record<ColumnUniversalId, PlDataTableColumnMeta<Label>>;
   /** Per-axis metadata keyed by the canonicalized `AxisId`. */
   axes: Record<CanonicalizedJson<AxisId>, PlDataTableAxisMeta>;
 };

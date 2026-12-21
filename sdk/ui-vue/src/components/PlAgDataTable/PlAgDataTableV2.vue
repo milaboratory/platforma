@@ -273,7 +273,7 @@ function makePartialState(state: GridState): PlDataTableGridStateCore {
  * The display meta the grid columns were built from: the model's, with the labels of split values
  * read. The filters and the export take it, so they name a column as its header does.
  */
-const shownColumnsMeta = shallowRef<PlDataTableColumnsMeta>();
+const shownColumnsMeta = shallowRef<PlDataTableColumnsMeta<string>>();
 
 // Reload AgGrid when new state arrives from server, or when the grid takes the
 // columns of a source whose stored state it does not show yet
