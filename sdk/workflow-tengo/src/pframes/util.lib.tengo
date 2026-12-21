@@ -853,6 +853,44 @@ validateXsvType := func(xsvType) {
 		"xsvType must be one of [csv, tsv, parquet], found: %v", xsvType)
 }
 
+// The pt.workflow() setters of the auto-sized RAM request, by option name.
+PT_RAM_SIZING_KEYS := ["memFloor", "memSlope", "memIntercept"]
+
+/**
+ * Copies the auto-sized RAM options that are set in src to dst.
+ *
+ * @param dst: map
+ * @param src: map | undefined
+ * @return map - dst
+ */
+copyPtRamSizing := func(dst, src) {
+	if is_undefined(src) {
+		return dst
+	}
+	for key in PT_RAM_SIZING_KEYS {
+		if !is_undefined(src[key]) {
+			dst[key] = src[key]
+		}
+	}
+	return dst
+}
+
+/**
+ * Calls the pt.workflow() setter of each auto-sized RAM option that is set in src.
+ *
+ * @param wf: pt.workflow() builder
+ * @param src: map
+ * @return wf
+ */
+applyPtRamSizing := func(wf, src) {
+	for key in PT_RAM_SIZING_KEYS {
+		if !is_undefined(src[key]) {
+			wf[key](src[key])
+		}
+	}
+	return wf
+}
+
 export ll.toStrict({
 	PFCONV_IMPORT_CFG_SCHEMA: PFCONV_IMPORT_CFG_SCHEMA,
 	PFCONV_EXPORT_CFG_SCHEMA: PFCONV_EXPORT_CFG_SCHEMA,
@@ -867,5 +905,7 @@ export ll.toStrict({
 	addColumnToWd: addColumnToWd,
 	isFlatPfMap: isFlatPfMap,
 	isStructuredPfMap: isStructuredPfMap,
-	validateXsvType: validateXsvType
+	validateXsvType: validateXsvType,
+	copyPtRamSizing: copyPtRamSizing,
+	applyPtRamSizing: applyPtRamSizing
 })

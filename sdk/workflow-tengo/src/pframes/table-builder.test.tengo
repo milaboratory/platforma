@@ -51,6 +51,14 @@ TestChainingWorks := func() {
 	test.isTrue(!is_undefined(result.build), "chaining should return builder")
 }
 
+TestRamSizingSettersChain := func() {
+	b := tb.tableBuilder("tsv").
+		memFloor(8 * 1024 * 1024 * 1024).
+		memSlope(0.5).
+		memIntercept(2 * 1024 * 1024 * 1024)
+	test.isTrue(!is_undefined(b.build), "the RAM sizing setters return the builder")
+}
+
 TestDetectsUnresolvedPlRef := func() {
 	b := tb.tableBuilder("tsv")
 	b.addPrimary("main", sampleRef)
