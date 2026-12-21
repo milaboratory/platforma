@@ -405,9 +405,26 @@ export class LLPlTransaction {
       );
     } finally {
       this.abortSignalLink?.[Symbol.dispose]();
+      // A response the loop stopped in the middle of is off the queue, so close() would not reach
+      // it, and a streamed one would leave its reader waiting for the rest for good.
+      if (currentHandler !== undefined) this.failHandler(currentHandler);
       await this.close();
     }
     return null;
+  }
+
+  /** Fails a response that will never come. Harmless on one already settled. */
+  private failHandler(handler: AnyResponseHandler): void {
+    const noReplyError = this.errorFactory
+      ? new RethrowError(this.errorFactory)
+      : new Error("no reply");
+    if (handler.mode === "single" || handler.mode === "multiBuffered") {
+      handler.reject(noReplyError);
+    } else {
+      // A stream's reader is handed the error itself: unlike send(), nothing on the reading side
+      // unwraps a RethrowError, and a reader classifying the failure would see none of its cause.
+      handler.stream.fail(this.errorFactory ? errorThrownBy(this.errorFactory) : noReplyError);
+    }
   }
 
   /** Executed after termination of incoming message processor */
@@ -421,16 +438,7 @@ export class LLPlTransaction {
     while (true) {
       const handler = this.responseHandlerQueue.shift();
       if (!handler) break;
-      const noReplyError = this.errorFactory
-        ? new RethrowError(this.errorFactory)
-        : new Error("no reply");
-      if (handler.mode === "single" || handler.mode === "multiBuffered") {
-        handler.reject(noReplyError);
-      } else {
-        // A stream's reader is handed the error itself: unlike send(), nothing on the reading side
-        // unwraps a RethrowError, and a reader classifying the failure would see none of its cause.
-        handler.stream.fail(this.errorFactory ? errorThrownBy(this.errorFactory) : noReplyError);
-      }
+      this.failHandler(handler);
     }
 
     // closing outgoing stream

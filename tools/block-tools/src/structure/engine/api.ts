@@ -9,6 +9,7 @@
 // Calling a builder outside `defineStructure` throws at runtime.
 
 import type { ContentForm, ManagedBody, RunMode, Structure, TriggerFn } from "./ir";
+import type { DockerRelayer } from "./version";
 
 export type Scope = "root" | "block" | "model" | "ui" | "workflow" | "test" | "software" | "kind";
 
@@ -62,6 +63,13 @@ export type RunContext = {
   version: number;
   /** True for `check` mode and the post-run recheck. */
   dryRun: boolean;
+  /** `ownNpmRegistry` from `.structure`: the block publishes `@platforma-open`
+   *  to npm.platforma.bio (shared CI `npm-own-registry-scopes`). True when
+   *  absent; false only for a block that opted out. */
+  ownNpmRegistry: boolean;
+  /** `dockerRelayer` from `.structure`: the CI build re-layers docker images
+   *  with this tool (`PL_DOCKER_RELAYER`). Undefined = no re-layering. */
+  dockerRelayer: DockerRelayer | undefined;
 };
 
 export type { ContentForm, ManagedBody, RunMode, Structure, TriggerFn };

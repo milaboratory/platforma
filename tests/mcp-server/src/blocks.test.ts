@@ -1,12 +1,7 @@
 import { test, expect } from "vitest";
 import { withMcpServer } from "./with-mcp";
+import { parseResult } from "./tool-call";
 import path from "node:path";
-
-function parseResult(result: unknown): unknown {
-  const r = result as { content?: { type: string; text: string }[] };
-  if (!r.content?.[0]) throw new Error("No content in result");
-  return JSON.parse(r.content[0].text);
-}
 
 const enterNumbersBlockFolder = path.resolve(
   import.meta.dirname,
@@ -26,11 +21,10 @@ const devBlockSpec = {
 
 test("add and remove block", { timeout: 30_000 }, async () => {
   await withMcpServer(async ({ client }) => {
-    // Create and open a project
+    // Create a project
     const { projectId } = parseResult(
       await client.callTool({ name: "create_project", arguments: { label: "Block Test" } }),
     ) as { projectId: string };
-    await client.callTool({ name: "open_project", arguments: { projectId } });
 
     // Add a block
     const { blockId } = parseResult(
@@ -55,7 +49,6 @@ test("add and remove block", { timeout: 30_000 }, async () => {
     expect(removeResult.ok).toBe(true);
 
     // Cleanup
-    await client.callTool({ name: "close_project", arguments: { projectId } });
     await client.callTool({ name: "delete_project", arguments: { projectId } });
   });
 });

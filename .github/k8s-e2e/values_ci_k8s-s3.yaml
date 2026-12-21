@@ -93,6 +93,10 @@ storage:
 kueue:
   mode: shared
 
+  # The e2e runner service account cannot read or create cluster-scoped RBAC,
+  # thus the chart must not create the kueue-capacity ClusterRole here.
+  instanceStats: false
+
   # 3, not 4: Kueue admits on requests, and job request == limit. Measured 7d
   # (2026-10-30): one whole run peaks at ~4.5 CPU used, the e2e namespace at 18,
   # while requests reached 44, so the 20-CPU e2e queue filled at ~20% real use.

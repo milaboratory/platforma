@@ -2,7 +2,7 @@ import { BlockPointer as enterNumbersSpec } from "@milaboratories/milaboratories
 import { BlockPointer as sumNumbersSpec } from "@milaboratories/milaboratories.test-sum-numbers";
 import type { ProjectTemplateV1 } from "@milaboratories/pl-model-common";
 import { createPlRef, relocateBlockIds } from "@milaboratories/pl-model-common";
-import type { BlockPackProvider, Project } from "@milaboratories/pl-middle-layer";
+import type { BlockPackProvider } from "@milaboratories/pl-middle-layer";
 import {
   parseProjectTemplateV1Yaml,
   templateBlockPackProvider,
@@ -30,24 +30,9 @@ import { withMl } from "./with-ml";
  * part of the claim that export and apply are inverses.
  */
 
-/** How much slack a block gets to compute, cold, on a freshly created project. */
-const RUN_TIMEOUT_MS = 60_000;
-
-/**
- * How long a block's state may take to settle.
- *
- * Well above the helper's own default, which is short enough to abort on a cold render
- * of a block that was just created — a flake, not a finding.
- */
-const STATE_TIMEOUT_MS = 60_000;
-
-/** A block's settled state, with a budget that survives a cold machine. */
-async function settled(project: Project, blockId: string) {
-  return await awaitBlockStateStable(project, blockId, STATE_TIMEOUT_MS);
-}
-
 test("v3: a project exported as a template applies back as an equivalent project", async ({
   expect,
+  signal: testCancel,
 }) => {
   await withMl(async (ml) => {
     // --- A configured, running source project ------------------------------
@@ -71,10 +56,10 @@ test("v3: a project exported as a template applies back as an equivalent project
     });
 
     await source.runBlock(sumId);
-    await awaitBlockDone(source, sumId, RUN_TIMEOUT_MS);
+    await awaitBlockDone(source, sumId, testCancel);
 
-    const sourceNumbersData = blockData(await settled(source, numbersId));
-    const sourceSumState = await settled(source, sumId);
+    const sourceNumbersData = blockData(await awaitBlockStateStable(source, numbersId, testCancel));
+    const sourceSumState = await awaitBlockStateStable(source, sumId, testCancel);
     const sourceSumData = blockData(sourceSumState);
     expect(sourceSumState.outputs!["sum"]).toMatchObject({ ok: true, value: 6 });
 
@@ -140,7 +125,9 @@ test("v3: a project exported as a template applies back as an equivalent project
     // therefore its own choice of what to project into params — silent for anything left
     // out, which is why this asserts the loss rather than looking away from it.
     expect(sourceNumbersData).toMatchObject({ description: "outside the params contract" });
-    expect(blockData(await settled(target, appliedId.get(numbersId)!))).toStrictEqual({
+    expect(
+      blockData(await awaitBlockStateStable(target, appliedId.get(numbersId)!, testCancel)),
+    ).toStrictEqual({
       numbers: [1, 2, 3],
       labels: [],
       description: "",
@@ -148,16 +135,18 @@ test("v3: a project exported as a template applies back as an equivalent project
 
     // The one field that must differ: the reference now names the block the apply
     // created, not the one it was exported from.
-    expect(blockData(await settled(target, appliedId.get(sumId)!))).toStrictEqual(
-      renameInLiveParams(sourceSumData, appliedId),
-    );
+    expect(
+      blockData(await awaitBlockStateStable(target, appliedId.get(sumId)!, testCancel)),
+    ).toStrictEqual(renameInLiveParams(sourceSumData, appliedId));
 
     // --- 3. And the applied project computes what the source computed ------
 
     const appliedSumId = appliedId.get(sumId)!;
     await target.runBlock(appliedSumId);
-    await awaitBlockDone(target, appliedSumId, RUN_TIMEOUT_MS);
-    expect((await settled(target, appliedSumId)).outputs!["sum"]).toMatchObject({
+    await awaitBlockDone(target, appliedSumId, testCancel);
+    expect(
+      (await awaitBlockStateStable(target, appliedSumId, testCancel)).outputs!["sum"],
+    ).toMatchObject({
       ok: true,
       value: 6,
     });
@@ -179,7 +168,10 @@ test("v3: a project exported as a template applies back as an equivalent project
  * What a subsequent apply makes of such a file is not asserted here. Only the redirect is
  * certain: an id with no entry to redirect to is left as it is.
  */
-test("v3: a reference to a deleted block survives the export unexamined", async ({ expect }) => {
+test("v3: a reference to a deleted block survives the export unexamined", async ({
+  expect,
+  signal: testCancel,
+}) => {
   await withMl(async (ml) => {
     const projectId = await ml.createProject({ label: "With a dangling reference" });
     await ml.openProject(projectId);
@@ -191,10 +183,10 @@ test("v3: a reference to a deleted block survives the export unexamined", async 
       operation: "update-block-data",
       value: { sources: [createPlRef(numbersId, "numbers")] },
     });
-    await settled(project, sumId);
+    await awaitBlockStateStable(project, sumId, testCancel);
 
     await project.deleteBlock(numbersId);
-    await settled(project, sumId);
+    await awaitBlockStateStable(project, sumId, testCancel);
 
     const exported = await ml.exportProjectAsTemplate(projectId);
     if (!exported.ok) throw new Error(`export failed: ${JSON.stringify(exported.problems)}`);
@@ -221,6 +213,7 @@ test("v3: a reference to a deleted block survives the export unexamined", async 
  */
 test("v3: a project saved as a template applies back as an equivalent project", async ({
   expect,
+  signal: testCancel,
 }) => {
   await withMl(async (ml) => {
     const sourceId = await ml.createProject({ label: "Source" });
@@ -241,7 +234,7 @@ test("v3: a project saved as a template applies back as an equivalent project", 
       operation: "update-block-data",
       value: { sources: [createPlRef(numbersId, "numbers")] },
     });
-    await settled(source, sumId);
+    await awaitBlockStateStable(source, sumId, testCancel);
 
     // --- Save ---------------------------------------------------------------
 
@@ -292,12 +285,16 @@ test("v3: a project saved as a template applies back as an equivalent project", 
     const target = ml.getOpenedProject(applied.projectId);
     const appliedId = new Map(applied.added.map((entry) => [entry.templateLocalId, entry.blockId]));
 
-    expect(blockData(await settled(target, appliedId.get(numbersId)!))).toStrictEqual({
+    expect(
+      blockData(await awaitBlockStateStable(target, appliedId.get(numbersId)!, testCancel)),
+    ).toStrictEqual({
       numbers: [1, 2, 3],
       labels: [],
       description: "",
     });
-    expect(blockData(await settled(target, appliedId.get(sumId)!))).toStrictEqual({
+    expect(
+      blockData(await awaitBlockStateStable(target, appliedId.get(sumId)!, testCancel)),
+    ).toStrictEqual({
       sources: [createPlRef(appliedId.get(numbersId)!, "numbers")],
     });
   });

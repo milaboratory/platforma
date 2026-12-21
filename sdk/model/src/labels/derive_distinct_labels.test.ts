@@ -5,7 +5,25 @@ import {
   type PObjectId,
 } from "@milaboratories/pl-model-common";
 import { describe, expect, test } from "vitest";
-import { deriveDistinctLabels, type Entry, type Trace } from "./derive_distinct_labels";
+import {
+  deriveDistinctLabelParts,
+  deriveDistinctLabels as deriveLabelTexts,
+  derivedLabelText,
+  type DeriveLabelsOptions,
+  type Entry,
+  type Trace,
+} from "./derive_distinct_labels";
+
+/**
+ * Derives the labels as text with `deriveDistinctLabels`, and checks on the way that
+ * `deriveDistinctLabelParts` gives parts that make up the same text. Every test of this file
+ * derives its labels through it.
+ */
+function deriveDistinctLabels(values: Entry[], options?: DeriveLabelsOptions): string[] {
+  const labels = deriveLabelTexts(values, options);
+  expect(deriveDistinctLabelParts(values, options).map(derivedLabelText)).toEqual(labels);
+  return labels;
+}
 
 function tracesToSpecs(traces: Trace[]) {
   return traces.map(
@@ -378,6 +396,21 @@ test.each<{ name: string; traces: Trace[]; labels: string[]; forceTraceElements:
     }
   },
 );
+
+test("a column with a malformed trace gets its native label, and the others keep theirs", () => {
+  const broken = (trace: string) =>
+    createSpec({ annotations: { [Annotation.Label]: "Broken", [Annotation.Trace]: trace } });
+  const traced = (label: string) =>
+    createSpec({
+      annotations: {
+        [Annotation.Label]: "Count",
+        [Annotation.Trace]: JSON.stringify([{ type: "t1", label }]),
+      },
+    });
+  expect(
+    deriveDistinctLabels([broken("{not json"), broken('"text"'), traced("A"), traced("B")]),
+  ).toEqual(["Broken", "Broken", "Count / A", "Count / B"]);
+});
 
 test("Entry with extraTrace (suffix, default) appends to labels", () => {
   const spec = createSpec({
@@ -1231,5 +1264,129 @@ describe("shared distinctions over presence-only ones", () => {
       "Cluster Size / ESM2 cluster",
       "UMAP1",
     ]);
+  });
+});
+
+describe("the parts of a derived label", () => {
+  const spec = (label: string | undefined, trace: Trace) =>
+    createSpec({
+      annotations: {
+        ...(label !== undefined && { [Annotation.Label]: label }),
+        [Annotation.Trace]: JSON.stringify(trace),
+      },
+    });
+
+  test("name the column's own label, the separator and the trace entry with its type", () => {
+    const labels = deriveDistinctLabelParts(
+      [
+        spec("Reads", [{ type: "split:sample", label: "s-001" }]),
+        spec("Reads", [{ type: "split:sample", label: "s-002" }]),
+      ],
+      { includeNativeLabel: true },
+    );
+    expect(labels).toEqual(
+      ["s-001", "s-002"].map((value) => [
+        { kind: "native", text: "Reads" },
+        { kind: "separator", text: " / " },
+        { kind: "trace", text: value, traceType: "split:sample" },
+      ]),
+    );
+    expect(labels.map(derivedLabelText)).toEqual(["Reads / s-001", "Reads / s-002"]);
+  });
+
+  test("hold only the trace entries that the label shows", () => {
+    const labels = deriveDistinctLabelParts([
+      spec("Reads", [
+        { type: "block", label: "Import" },
+        { type: "split:sample", label: "s-001" },
+      ]),
+      spec("Reads", [
+        { type: "block", label: "Import" },
+        { type: "split:sample", label: "s-002" },
+      ]),
+    ]);
+    expect(labels).toEqual([
+      [{ kind: "trace", text: "s-001", traceType: "split:sample" }],
+      [{ kind: "trace", text: "s-002", traceType: "split:sample" }],
+    ]);
+  });
+
+  test("use the separator of the options", () => {
+    const [label] = deriveDistinctLabelParts(
+      [
+        spec("Reads", [{ type: "step", label: "Filtered" }]),
+        spec("Reads", [{ type: "step", label: "Raw" }]),
+      ],
+      { includeNativeLabel: true, separator: " - " },
+    );
+    expect(label).toContainEqual({ kind: "separator", text: " - " });
+    expect(derivedLabelText(label)).toBe("Reads - Filtered");
+  });
+
+  test("name a qualification tag, after a space", () => {
+    const qualification = (sample: string): AxisQualification => ({
+      axis: { name: "sample" },
+      contextDomain: { sample },
+    });
+    const labels = deriveDistinctLabelParts(
+      ["s-001", "s-002"].map((sample) => ({
+        spec: spec("Reads", []),
+        qualifications: { forQueries: {}, forHit: [qualification(sample)] },
+      })),
+    );
+    expect(labels[0]).toEqual([
+      { kind: "native", text: "Reads" },
+      { kind: "separator", text: " " },
+      { kind: "qualification", text: "[sample=s-001]" },
+    ]);
+  });
+
+  test("name the linker postfix, after a space", () => {
+    const linker = (label: string): PColumnSpec =>
+      createSpec({
+        name: "linker",
+        annotations: { [Annotation.LinkLabel]: label },
+        axesSpec: [
+          { name: "a", type: "String" },
+          { name: "b", type: "String" },
+        ],
+      });
+    const hit = createSpec({
+      annotations: { [Annotation.Label]: "Reads" },
+      axesSpec: [{ name: "b", type: "String" }],
+    });
+    const labels = deriveDistinctLabelParts([
+      { spec: hit, linkerPath: [{ spec: linker("Heavy") }] },
+      { spec: hit, linkerPath: [{ spec: linker("Light") }] },
+    ]);
+    expect(labels.map((parts) => parts.slice(-2))).toEqual(
+      ["Heavy", "Light"].map((name) => [
+        { kind: "separator", text: " " },
+        { kind: "linker", text: `via ${name}` },
+      ]),
+    );
+  });
+
+  test("are one placeholder for a column that has nothing to show", () => {
+    expect(deriveDistinctLabelParts([createSpec()])).toEqual([
+      [{ kind: "placeholder", text: "Unlabeled" }],
+    ]);
+  });
+
+  test("show the text that `traceLabels` gives for a trace entry", () => {
+    const [label] = deriveDistinctLabelParts(
+      [
+        {
+          spec: spec("Reads", [{ type: "split:sample", label: "s-001" }]),
+          traceLabels: new Map([["split:sample", "Donor A"]]),
+        },
+      ],
+      { forceTraceElements: ["split:sample"] },
+    );
+    expect(label).toContainEqual({
+      kind: "trace",
+      text: "Donor A",
+      traceType: "split:sample",
+    });
   });
 });

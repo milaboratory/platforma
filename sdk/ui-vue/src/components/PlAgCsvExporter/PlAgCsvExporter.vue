@@ -10,7 +10,7 @@ import type { ExportOptions } from "./export-csv";
 const props = defineProps<{
   api: GridApi;
   tableHandle?: PTableHandle;
-  columnsMeta?: PlDataTableColumnsMeta;
+  columnsMeta?: PlDataTableColumnsMeta<string>;
 }>();
 const { api: gridApi } = toRefs(props);
 const csvExportAvailable = isCsvExportAvailable();

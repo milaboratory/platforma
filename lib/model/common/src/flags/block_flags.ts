@@ -22,6 +22,12 @@ export type BlockCodeKnownFeatureFlags = {
   readonly supportsColumnLinks?: boolean;
   readonly requiresModelAPIVersion?: number;
   readonly requiresUIAPIVersion?: number;
+  /**
+   * Version of the host's `createPTable` the block needs:
+   * - `2`: the host offers `createPTableV2`.
+   * - `3`: `createPTableV2` loads only the partitions that the slices of a split column read,
+   *   except for slices above a join.
+   */
   readonly requiresCreatePTable?: number;
   readonly requiresPFramesVersion?: number;
   /**
@@ -30,6 +36,12 @@ export type BlockCodeKnownFeatureFlags = {
    * would run such incomplete args, so it must refuse the block.
    */
   readonly requiresArgsIssues?: boolean;
+  /**
+   * The block model reads a field of a resource together with its error. A runtime that does
+   * not offer this read refuses the block. The SDK no longer sets it: a model checks the
+   * runtime's `fieldErrorsSupport` and falls back to the old read. Blocks built with model 1.98.0 to 1.98.5 still carry it.
+   */
+  readonly requiresFieldErrors?: boolean;
 } & ServiceRequireFlags;
 
 /**
@@ -51,6 +63,7 @@ export const AllRequiresFeatureFlags = [
   "requiresPFramesVersion",
   "requiresModelAPIVersion",
   "requiresArgsIssues",
+  "requiresFieldErrors",
 ] as const;
 
 //

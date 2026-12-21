@@ -56,6 +56,10 @@ export type SerializedColumnsSource =
  * UI-side direct callers that only build collections out of `"ids"` /
  * `"collection"` sources may omit the bindings entirely.
  *
+ * One bindings object must resolve each id to one spec: a final collection
+ * keeps the specs it read through it for every later call with the same object.
+ * Pass a new object when the specs may have changed.
+ *
  * Parameterised on the concrete accessor flavour so host implementations
  * keep their static types (e.g. `PlTreeNodeAccessor`) without leaking that
  * dependency into `@milaboratories/pl-model-common`.

@@ -1,5 +1,18 @@
 export * from "./block_pack_spec";
+export type {
+  BlockReadiness,
+  DerivedPrerunArgsSummary,
+  MissingBlockReference,
+} from "./args_derivation";
 export { type ProjectId, type ProjectListEntry, type ProjectField } from "./project_model";
+export type {
+  BlockParamsRefusal,
+  BlockParamsRefusalCode,
+  NewBlockParams,
+  SetBlockParamsResult,
+} from "./set_block_params";
+// The paths the params write names, in the one form the tools that report changed paths use too.
+export { childPath, elementPath, forEachDifference, namedPath, ownValue } from "./value_paths";
 
 export {
   ProjectMetaKey,

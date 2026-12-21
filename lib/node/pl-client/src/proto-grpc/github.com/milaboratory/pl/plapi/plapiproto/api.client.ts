@@ -10,6 +10,14 @@ import type { MaintenanceAPI_Ping_Response } from "./api";
 import type { MaintenanceAPI_Ping_Request } from "./api";
 import type { MiscAPI_ListResourceTypes_Response } from "./api";
 import type { MiscAPI_ListResourceTypes_Request } from "./api";
+import type { SnapshotAPI_DeleteSnapshot_Response } from "./api";
+import type { SnapshotAPI_DeleteSnapshot_Request } from "./api";
+import type { SnapshotAPI_ListSnapshots_Response } from "./api";
+import type { SnapshotAPI_ListSnapshots_Request } from "./api";
+import type { SnapshotAPI_WatchSnapshotCreate_Response } from "./api";
+import type { SnapshotAPI_WatchSnapshotCreate_Request } from "./api";
+import type { SnapshotAPI_CreateSnapshot_Response } from "./api";
+import type { SnapshotAPI_CreateSnapshot_Request } from "./api";
 import type { AuthAPI_DeleteUser_Response } from "./api";
 import type { AuthAPI_DeleteUser_Request } from "./api";
 import type { AuthAPI_ListUsers_Response } from "./api";
@@ -305,6 +313,43 @@ export interface IPlatformClient {
      * @generated from protobuf rpc: DeleteUser
      */
     deleteUser(input: AuthAPI_DeleteUser_Request, options?: RpcOptions): UnaryCall<AuthAPI_DeleteUser_Request, AuthAPI_DeleteUser_Response>;
+    // 
+    // Snapshots
+    // 
+
+    /**
+     * CreateSnapshot starts a manual snapshot create and returns its snapshot ID after the tree commit, before the
+     * dump. Admin and controller only. A create while another create runs fails with FAILED_PRECONDITION and the
+     * message "a snapshot create already runs". A backend that does not advertise snapshotCreate:v1 in Ping answers
+     * UNIMPLEMENTED.
+     *
+     * @generated from protobuf rpc: CreateSnapshot
+     */
+    createSnapshot(input: SnapshotAPI_CreateSnapshot_Request, options?: RpcOptions): UnaryCall<SnapshotAPI_CreateSnapshot_Request, SnapshotAPI_CreateSnapshot_Response>;
+    /**
+     * WatchSnapshotCreate streams the create frames of one snapshot create until the last frame has finished set.
+     * Admin and controller only. A create that is no longer in progress gets one terminal frame from its snapshot
+     * record; an unknown snapshot ID gets NOT_FOUND and no frame.
+     *
+     * @generated from protobuf rpc: WatchSnapshotCreate
+     */
+    watchSnapshotCreate(input: SnapshotAPI_WatchSnapshotCreate_Request, options?: RpcOptions): ServerStreamingCall<SnapshotAPI_WatchSnapshotCreate_Request, SnapshotAPI_WatchSnapshotCreate_Response>;
+    /**
+     * ListSnapshots returns every snapshot record of the bucket in time order, with its availability. Admin and
+     * controller only. A record that does not read is an entry with its read error. A failed read of an instance record
+     * fails the whole list with INTERNAL.
+     *
+     * @generated from protobuf rpc: ListSnapshots
+     */
+    listSnapshots(input: SnapshotAPI_ListSnapshots_Request, options?: RpcOptions): UnaryCall<SnapshotAPI_ListSnapshots_Request, SnapshotAPI_ListSnapshots_Response>;
+    /**
+     * DeleteSnapshot marks a snapshot record Deleted and clears currentSnapshot when it names the snapshot. Admin and
+     * controller only. It removes no data. A delete of a Deleted snapshot succeeds again. A snapshot that a restore
+     * uses gives FAILED_PRECONDITION with SNAPSHOT_IN_USE and changes nothing; an unknown snapshot gives NOT_FOUND.
+     *
+     * @generated from protobuf rpc: DeleteSnapshot
+     */
+    deleteSnapshot(input: SnapshotAPI_DeleteSnapshot_Request, options?: RpcOptions): UnaryCall<SnapshotAPI_DeleteSnapshot_Request, SnapshotAPI_DeleteSnapshot_Response>;
     /**
      *
      * Other stuff
@@ -657,6 +702,55 @@ export class PlatformClient implements IPlatformClient, ServiceInfo {
         const method = this.methods[35], opt = this._transport.mergeOptions(options);
         return stackIntercept<AuthAPI_DeleteUser_Request, AuthAPI_DeleteUser_Response>("unary", this._transport, method, opt, input);
     }
+    // 
+    // Snapshots
+    // 
+
+    /**
+     * CreateSnapshot starts a manual snapshot create and returns its snapshot ID after the tree commit, before the
+     * dump. Admin and controller only. A create while another create runs fails with FAILED_PRECONDITION and the
+     * message "a snapshot create already runs". A backend that does not advertise snapshotCreate:v1 in Ping answers
+     * UNIMPLEMENTED.
+     *
+     * @generated from protobuf rpc: CreateSnapshot
+     */
+    createSnapshot(input: SnapshotAPI_CreateSnapshot_Request, options?: RpcOptions): UnaryCall<SnapshotAPI_CreateSnapshot_Request, SnapshotAPI_CreateSnapshot_Response> {
+        const method = this.methods[36], opt = this._transport.mergeOptions(options);
+        return stackIntercept<SnapshotAPI_CreateSnapshot_Request, SnapshotAPI_CreateSnapshot_Response>("unary", this._transport, method, opt, input);
+    }
+    /**
+     * WatchSnapshotCreate streams the create frames of one snapshot create until the last frame has finished set.
+     * Admin and controller only. A create that is no longer in progress gets one terminal frame from its snapshot
+     * record; an unknown snapshot ID gets NOT_FOUND and no frame.
+     *
+     * @generated from protobuf rpc: WatchSnapshotCreate
+     */
+    watchSnapshotCreate(input: SnapshotAPI_WatchSnapshotCreate_Request, options?: RpcOptions): ServerStreamingCall<SnapshotAPI_WatchSnapshotCreate_Request, SnapshotAPI_WatchSnapshotCreate_Response> {
+        const method = this.methods[37], opt = this._transport.mergeOptions(options);
+        return stackIntercept<SnapshotAPI_WatchSnapshotCreate_Request, SnapshotAPI_WatchSnapshotCreate_Response>("serverStreaming", this._transport, method, opt, input);
+    }
+    /**
+     * ListSnapshots returns every snapshot record of the bucket in time order, with its availability. Admin and
+     * controller only. A record that does not read is an entry with its read error. A failed read of an instance record
+     * fails the whole list with INTERNAL.
+     *
+     * @generated from protobuf rpc: ListSnapshots
+     */
+    listSnapshots(input: SnapshotAPI_ListSnapshots_Request, options?: RpcOptions): UnaryCall<SnapshotAPI_ListSnapshots_Request, SnapshotAPI_ListSnapshots_Response> {
+        const method = this.methods[38], opt = this._transport.mergeOptions(options);
+        return stackIntercept<SnapshotAPI_ListSnapshots_Request, SnapshotAPI_ListSnapshots_Response>("unary", this._transport, method, opt, input);
+    }
+    /**
+     * DeleteSnapshot marks a snapshot record Deleted and clears currentSnapshot when it names the snapshot. Admin and
+     * controller only. It removes no data. A delete of a Deleted snapshot succeeds again. A snapshot that a restore
+     * uses gives FAILED_PRECONDITION with SNAPSHOT_IN_USE and changes nothing; an unknown snapshot gives NOT_FOUND.
+     *
+     * @generated from protobuf rpc: DeleteSnapshot
+     */
+    deleteSnapshot(input: SnapshotAPI_DeleteSnapshot_Request, options?: RpcOptions): UnaryCall<SnapshotAPI_DeleteSnapshot_Request, SnapshotAPI_DeleteSnapshot_Response> {
+        const method = this.methods[39], opt = this._transport.mergeOptions(options);
+        return stackIntercept<SnapshotAPI_DeleteSnapshot_Request, SnapshotAPI_DeleteSnapshot_Response>("unary", this._transport, method, opt, input);
+    }
     /**
      *
      * Other stuff
@@ -665,7 +759,7 @@ export class PlatformClient implements IPlatformClient, ServiceInfo {
      * @generated from protobuf rpc: ListResourceTypes
      */
     listResourceTypes(input: MiscAPI_ListResourceTypes_Request, options?: RpcOptions): UnaryCall<MiscAPI_ListResourceTypes_Request, MiscAPI_ListResourceTypes_Response> {
-        const method = this.methods[36], opt = this._transport.mergeOptions(options);
+        const method = this.methods[40], opt = this._transport.mergeOptions(options);
         return stackIntercept<MiscAPI_ListResourceTypes_Request, MiscAPI_ListResourceTypes_Response>("unary", this._transport, method, opt, input);
     }
     /**
@@ -676,14 +770,14 @@ export class PlatformClient implements IPlatformClient, ServiceInfo {
      * @generated from protobuf rpc: Ping
      */
     ping(input: MaintenanceAPI_Ping_Request, options?: RpcOptions): UnaryCall<MaintenanceAPI_Ping_Request, MaintenanceAPI_Ping_Response> {
-        const method = this.methods[37], opt = this._transport.mergeOptions(options);
+        const method = this.methods[41], opt = this._transport.mergeOptions(options);
         return stackIntercept<MaintenanceAPI_Ping_Request, MaintenanceAPI_Ping_Response>("unary", this._transport, method, opt, input);
     }
     /**
      * @generated from protobuf rpc: License
      */
     license(input: MaintenanceAPI_License_Request, options?: RpcOptions): UnaryCall<MaintenanceAPI_License_Request, MaintenanceAPI_License_Response> {
-        const method = this.methods[38], opt = this._transport.mergeOptions(options);
+        const method = this.methods[42], opt = this._transport.mergeOptions(options);
         return stackIntercept<MaintenanceAPI_License_Request, MaintenanceAPI_License_Response>("unary", this._transport, method, opt, input);
     }
 }

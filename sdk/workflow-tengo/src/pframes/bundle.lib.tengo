@@ -80,7 +80,8 @@ createBuilderWith := func(q, ctx) {
 		ignoreMissingDomains: false
 	}
 
-	addSingleInner := func(id, ...ops) {
+	addSingleInner := undefined
+	addSingleInner = func(id, ...ops) {
 		ll.assert(len(ops) <= 2, "addSingle accepts at most two optional arguments")
 
 		decodedId := undefined
@@ -139,9 +140,13 @@ createBuilderWith := func(q, ctx) {
 			ll.panic("addSingle does not support local-form PObjectId (resolvePath): ", decodedId)
 		}
 
-		isFiltered := is_map(decodedId) && !is_undefined(decodedId.source) && !is_undefined(decodedId.axisFilters)
+		isFiltered := !is_undefined(pSpec.sliceOfColumnId(decodedId))
 		if isFiltered && !is_undefined(queryKey) {
 			ll.panic("FilteredPColumnId cannot be used with a queryKey.")
+		}
+		if isFiltered && is_string(decodedId.source) {
+			addSingleInner(decodedId.source)
+			return
 		}
 
 		defaultKey := undefined
@@ -354,35 +359,31 @@ pColumnBundleUnmarshaller := func() {
 	// Process UniversalPColumnId inputs and return their components and canonical representation
 	processColumnId := func(id) {
 		columnKey := undefined
-		columnAxisFilters := undefined
+		slice := undefined
 		serializedId := undefined
 
 		if is_string(id) {
 			serializedId = id
-			decodedId := json.decode(id)
-
-			if is_map(decodedId) && !is_undefined(decodedId.source) && !is_undefined(decodedId.axisFilters) {
-				columnKey = canonical.encode(decodedId.source)
-				columnAxisFilters = decodedId.axisFilters
-			} else {
-				columnKey = id
-			}
+			slice = pSpec.sliceOfColumnId(json.decode(id))
 		} else if is_map(id) {
-			if !is_undefined(id.source) && !is_undefined(id.axisFilters) {
-				columnKey = canonical.encode(id.source)
-				columnAxisFilters = id.axisFilters
-				serializedId = canonical.encode(id)
-			} else {
-				columnKey = canonical.encode(id)
-				serializedId = columnKey
-			}
+			slice = pSpec.sliceOfColumnId(id)
+			serializedId = canonical.encode(id)
 		} else {
 			ll.panic("Invalid column ID type. Expected string or object.")
 		}
 
+		if is_undefined(slice) {
+			columnKey = serializedId
+		} else if is_string(slice.source) {
+			columnKey = slice.source
+		} else {
+			columnKey = canonical.encode(slice.source)
+		}
+
 		return {
 			columnKey: columnKey,
-			axisFilters: columnAxisFilters,
+			axisFilters: is_undefined(slice) ? undefined : slice.axisFilters,
+			splitAxes: is_undefined(slice) ? undefined : slice.splitAxes,
 			canonicalId: serializedId
 		}
 	}
@@ -541,6 +542,10 @@ pColumnBundleUnmarshaller := func() {
 					}
 
 					baseSpec := result.spec
+
+					if !keepColumns && !is_undefined(processedId.splitAxes) {
+						return pSpec.splitColumnSpec(baseSpec, processedId.splitAxes)
+					}
 
 					// If filters are present, prepare them and get the resulting spec
 					if !keepColumns && !is_undefined(columnAxisFilters) && len(columnAxisFilters) > 0 {

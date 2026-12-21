@@ -111,14 +111,10 @@ describe("getInitialStorageFromParamsInVM", () => {
     expect(storageFrom(result)).toEqual({});
   });
 
-  test("a block that does not support params is reported, with the way out", () => {
-    // The load-bearing case: the old block CAN be added to a project, so silently
-    // falling back to default initialization would produce a block that looks
-    // applied but ignores everything the template said about it.
-    //
-    // The wording is asserted because it is the whole value of this branch. Whoever
-    // applied the file did not build the block and cannot rebuild it, so a message
-    // about SDKs or callbacks would leave them with nothing to do.
+  test("a block that does not support params is reported, not created with its defaults", () => {
+    // The old block CAN be added to a project, so silently falling back to default
+    // initialization would produce a block that looks applied but ignores its params.
+    // Callers refuse such a block first, in their own words; this is the fallback.
     const result = helper.getInitialStorageFromParamsInVM(
       configWith(modelCode("(paramsJson) => ({ storageJson: paramsJson })"), {
         declareCallback: false,
@@ -128,9 +124,8 @@ describe("getInitialStorageFromParamsInVM", () => {
     );
 
     expect(result.error?.message).toBe(
-      "This version of the block cannot be created from a template. Use a newer version " +
-        "of the block, or remove the pinned block version from the template entry so a " +
-        "supported one is chosen automatically.",
+      "This version of the block cannot be created from params: its model was built before " +
+        "blocks could be.",
     );
   });
 

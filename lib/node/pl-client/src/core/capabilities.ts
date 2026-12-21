@@ -32,7 +32,12 @@ export type BackendCapability =
   | "scratchSpace:v1"
   // Project-sharing capability tokens.
   | "crossTreeRefs:v1" // cross-color field attach (accept a foreign-colored shared envelope)
-  | "userListing:v1" // list users for the recipient picker
+  // All user roles can list users (recipient picker). A v2 backend advertises it only when
+  // its configuration lets all roles list users.
+  | "userListing:v1"
+  // ListUsers controls access per client role: a role that cannot list users gets
+  // PERMISSION_DENIED. GetSessionInfo.can_list_users tells if the caller's role can list users.
+  | "userListing:v2"
   | "publicGrants:v1" // public (everyone) grants allowed for any role
   | "txListGrants:v1" // list grants inside a transaction (batched recipient reads)
   // Optional fields declared in resource schemas, created in the creating transaction before any
@@ -40,7 +45,11 @@ export type BackendCapability =
   | "optionalFieldsInSchemas:v1"
   // The instance statistics context: one per instance, readable by every user, its readings
   // written by the executor runner (CPU, RAM, GPU, jobs).
-  | "instanceStats:v1";
+  | "instanceStats:v1"
+  // TengoTemplateInstall: the backend materializes a block workflow from a pack stored in a Blob.
+  | "templateInstall:v1"
+  // SnapshotAPI: an admin starts a snapshot create and watches it.
+  | "snapshotCreate:v1";
 
 /**
  * Client capability tokens that this client implements. The backend lists the

@@ -1,0 +1,153 @@
+/**
+ * Turns the inputs of an exec.exec render (a plan) into the inputs of its exec-impl render:
+ * software load, resource-formula evaluation into the quota, settings. The pure exec.exec template
+ * calls it for attempt 0; the outcome router calls it for a fallback plan, so both run the same
+ * code (exec fallbacks).
+ */
+
+ll := import(":ll")
+smart := import(":smart")
+maps := import(":maps")
+text := import("text")
+assets := import(":assets")
+runcmd := import(":exec.runcmd")
+loadSoftware := import(":exec.load-software")
+execConstants := import(":exec.constants")
+execFormula := import(":exec.formula")
+execQuota := import(":exec.quota")
+
+mnzSw := assets.importSoftware("@platforma-open/milaboratories.software-small-binaries:mnz-client")
+
+/**
+ * @param inputs: map - the plan's inputs, resolved (pure and meta merged, as tpl.inputs() has them)
+ * @param raw: map - the plan's pure input fields by name, as tpl.rawInputs() has them
+ * @param fail: func(msg), optional - called instead of a panic when a resource formula computes
+ *        an invalid request (see exec.formula.evaluateResource); the result must then not be used
+ * @param customMetricsField: field, optional - the custom metric outputs as a meta input field of
+ *        the caller, not waited for. When given, the formulas that read custom metrics are not
+ *        evaluated here: they go to exec-impl with this field, both as meta inputs, so the metric
+ *        values stay out of the identity of the run. Without it, the outputs in `inputs` must be
+ *        ready (a regular input, or a fallback plan the router waited for).
+ * @return { pure: map, meta: map } - the inputs and the meta inputs of the exec-impl render
+ */
+implInputs := func(inputs, raw, ...opts) {
+	onFail := len(opts) > 0 ? opts[0] : undefined
+	customMetricsField := len(opts) > 1 ? opts[1] : undefined
+	plan := undefined
+	if (is_undefined(inputs.runOptions.software)) {
+		// Simple local command run, no software packages involved (backward compatibility)
+		plan = runcmd.createRunCommandPlan().cmd(inputs.runOptions.cmd).state()
+	} else {
+		software := inputs.runOptions.software
+		plan = loadSoftware.loadSoftware(software)
+	}
+
+	// Resource-formula evaluation happens HERE. By the time this runs, the meta formula ASTs and
+	// the regular line-count map (see the input-schema note in exec.tpl) are resolved and
+	// deep-waited, so it reads and evaluates them directly. Custom metrics are the exception
+	// when they come as a meta field (customMetricsField): see exec.quota.applyPendingFormulas.
+	quota := maps.clone(inputs.quota)
+	pending := {}
+
+	formulas := {}
+	for d in execQuota.DIMS {
+		if !is_undefined(inputs[d.input]) { formulas[d.dim] = inputs[d.input] }
+	}
+	if len(formulas) > 0 {
+		fileRefs := inputs.filesToAdd
+		lineCountMap := inputs[execConstants.REGULAR_INPUT_LINE_COUNT]
+		resolver := {
+			// size: sum of blob sizes (bytes) of the referenced input files.
+			size: func(files) {
+				total := 0
+				for fn in files {
+					ll.assert(!is_undefined(fileRefs[fn]), "exec.tpl: resource formula references file %q, which is not among the exec's input files", fn)
+					total += ll.getBlobSize(fileRefs[fn].id)
+				}
+				return total
+			},
+			// lineCount: sum of the deep-waited per-file line counts. Each map entry
+			// is a content resource holding a base-10 int (no trailing newline).
+			lineCount: func(files) {
+				ll.assert(!is_undefined(lineCountMap), "exec.tpl: a lineCount formula was evaluated but the __metric_lineCount__ metric map is missing")
+				total := 0
+				for fn in files {
+					// As a regular input, each map entry is deep-waited to a ready
+					// content-resource handle; read its bytes directly.
+					ll.assert(!is_undefined(lineCountMap[fn]), "exec.tpl: lineCount metric map has no entry for %q (the line-counter pre-exec did not produce a count for this file)", fn)
+					data := lineCountMap[fn].getData()
+					n := int(text.trim(string(data), "\n \r\t"))
+					ll.assert(!is_undefined(n), "exec.tpl: lineCount for %q is not a base-10 integer: %q", fn, string(data))
+					total += n
+				}
+				return total
+			}
+		}
+		now := {}
+		for dim, formula in formulas {
+			if !is_undefined(customMetricsField) && execFormula.hasCustomMetrics(formula) {
+				pending[dim] = execFormula.bindBuiltinMetrics(formula, resolver)
+			} else {
+				now[dim] = formula
+			}
+		}
+		if is_undefined(customMetricsField) {
+			resolver.custom = execQuota.customResolver(inputs[execConstants.META_INPUT_CUSTOM_METRICS], now, onFail)
+		}
+		execQuota.applyFormulas(quota, now, resolver, onFail)
+	}
+
+	metaImplInputs := { quota: smart.createJsonResource(quota) }
+	if len(pending) > 0 {
+		metaImplInputs[execConstants.META_INPUT_PENDING_FORMULAS] = smart.createJsonResource(pending)
+		metaImplInputs[execConstants.META_INPUT_CUSTOM_METRICS] = customMetricsField
+	}
+	pureImplInputs := { mainPlan: plan }
+
+	if !is_undefined(inputs.runOptions.monetization) {
+		pureImplInputs.mnzPlan = loadSoftware.loadSoftware(mnzSw)
+	}
+
+	//
+	// Code below uses raw inputs, to pass exactly same resource as we received in inputs.
+	// This will not be needed after we finish MILAB-685: https://github.com/milaboratory/platforma/pull/8
+	//
+
+	for name in ["filesToAdd", "filesToWrite", "assets", "wdProcessors", "fallbackPlans"] {
+		if !is_undefined(raw[name]) {
+			pureImplInputs[name] = raw[name]
+		}
+	}
+	// the policy is plain JSON: passing the decoded value creates an equal resource
+	if !is_undefined(inputs.fallbackPolicy) {
+		pureImplInputs.fallbackPolicy = inputs.fallbackPolicy
+	}
+	if !is_undefined(inputs.runPlan) {
+		pureImplInputs.runPlan = inputs.runPlan
+	}
+	for seam in [execConstants.META_INPUT_FORCE_RUN_COMMAND_V2, execConstants.META_INPUT_FORCE_WORKDIR_SAVE_V1] {
+		if !is_undefined(inputs[seam]) {
+			metaImplInputs[seam] = smart.createJsonResource(true)
+		}
+	}
+
+	pureImplInputs.settings = smart.createJsonResource(maps.clone({
+		dirsToCreate: inputs.dirsToCreate,
+		runOptions: inputs.runOptions,
+		filesToSave: inputs.filesToSave,
+		filesContentToSave: inputs.filesContentToSave,
+		fileSetsToSave: inputs.fileSetsToSave,
+		fileSetsContentToSave: inputs.fileSetsContentToSave,
+		filesToStream: inputs.filesToStream,
+		writableFiles: inputs.writableFiles,
+		assetDescriptors: inputs.assetDescriptors,
+		assetRules: inputs.assetRules,
+		assetCache: inputs.assetCache
+	}, { removeUndefs: true }))
+
+	return { pure: pureImplInputs, meta: metaImplInputs }
+}
+
+export ll.toStrict({
+	implInputs: implInputs
+})

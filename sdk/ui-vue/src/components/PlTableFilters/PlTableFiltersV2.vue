@@ -4,7 +4,6 @@ import type {
   PlDataTableFiltersWithMeta,
   PFrameHandle,
   PTableColumnId,
-  PColumnSpec,
   PlDataTableColumnsMeta,
 } from "@platforma-sdk/model";
 import {
@@ -15,7 +14,6 @@ import {
   getUniqueAxisValuesWithLabels,
   getUniqueSourceValuesWithLabels,
   getPTableColumnId,
-  deriveDistinctLabels,
   peerLinkedLast,
 } from "@platforma-sdk/model";
 import { computed, ref } from "vue";
@@ -28,13 +26,14 @@ import {
 import type { PlAdvancedFilterColumnId } from "../PlAdvancedFilter/types";
 import type { Nil } from "@milaboratories/helpers";
 import { isFunction, isNil } from "es-toolkit";
+import { filterColumnLabels } from "./filter-labels";
 import { resolveSuggestSource, TABLE_FILTER_TYPES } from "./suggest-source";
 import { effectiveLinkHint } from "../PlAgDataTable/sources/table-source-v2";
 
 const props = defineProps<{
   columns: PTableColumnSpec[];
   pframeHandle: Nil | PFrameHandle;
-  columnsMeta?: PlDataTableColumnsMeta;
+  columnsMeta?: PlDataTableColumnsMeta<string>;
   filters: PlDataTableFiltersWithMeta;
   defaultFilters: Nil | PlDataTableFiltersWithMeta;
   onUpdateFilters: (value: PlDataTableFiltersWithMeta) => void;
@@ -71,29 +70,15 @@ const onUpdateFilters = (_value: PlAdvancedFilter) => {
 };
 
 const options = computed<PlAdvancedFilterItem[]>(() => {
-  const columnEntries: { idx: number; spec: PColumnSpec }[] = [];
-  props.columns.forEach((col, idx) => {
-    if (col.type === "column") columnEntries.push({ idx, spec: col.spec });
-  });
-  const distinctLabelByIdx = new Map<number, string>();
-  deriveDistinctLabels(
-    columnEntries.map((e) => e.spec),
-    {},
-  ).forEach((label, i) => distinctLabelByIdx.set(columnEntries[i].idx, label));
-
-  const items = props.columns.map((col, idx) => {
-    const id = getPTableColumnId(col);
-    const label =
-      distinctLabelByIdx.get(idx)?.trim() ||
-      readAnnotation(col.spec, Annotation.Label)?.trim() ||
-      `Unlabeled ${col.type} ${idx}`;
+  const labels = filterColumnLabels(props.columns, props.columnsMeta);
+  const items = props.columns.map((column, index) => {
     const alphabet =
-      readDomain(col.spec, Domain.Alphabet) ?? readAnnotation(col.spec, Annotation.Alphabet);
+      readDomain(column.spec, Domain.Alphabet) ?? readAnnotation(column.spec, Annotation.Alphabet);
     return {
-      id,
-      label,
-      linkHint: effectiveLinkHint(col, props.columnsMeta),
-      spec: col.spec,
+      id: getPTableColumnId(column),
+      label: labels[index],
+      linkHint: effectiveLinkHint(column, props.columnsMeta),
+      spec: column.spec,
       alphabet: alphabet ?? undefined,
     };
   });

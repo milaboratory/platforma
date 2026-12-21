@@ -1,0 +1,57 @@
+test := import(":test")
+design := import(":experiment-design")
+json := import("json")
+
+sampleAxis := { `type`: "String", name: "pl7.app/sampleId", domain: { "pl7.app/blockId": "b1" } }
+
+TestSpecIdentifiesADesign := func() {
+	spec := design.spec({ label: "Campaign 1", sampleAxis: sampleAxis })
+	test.isEqual(spec.kind, "ExperimentDesign")
+	test.isEqual(spec.name, "pl7.app/design")
+	test.isEqual(spec.annotations["pl7.app/label"], "Campaign 1")
+	// Domain.Design.Id on the reader side
+	test.isEqual(design.ID_DOMAIN, "pl7.app/design/designId")
+}
+
+TestSampleAxisIsCarriedAsJson := func() {
+	spec := design.spec({ label: "d", sampleAxis: sampleAxis })
+	decoded := json.decode(spec.annotations[design.SAMPLE_AXIS_ANNOTATION])
+	test.isEqual(decoded.name, "pl7.app/sampleId")
+	test.isEqual(decoded.domain["pl7.app/blockId"], "b1")
+}
+
+TestDomainAndAnnotationsAreAdded := func() {
+	spec := design.spec({
+		label: "d",
+		sampleAxis: sampleAxis,
+		domain: { "pl7.app/blockId": "b1" },
+		annotations: { "pl7.app/description": "two arms" }
+	})
+	test.isEqual(spec.domain["pl7.app/blockId"], "b1")
+	test.isEqual(spec.annotations["pl7.app/description"], "two arms")
+	// the label is still there beside what the caller added
+	test.isEqual(spec.annotations["pl7.app/label"], "d")
+}
+
+TestSampleAxisKeepsContextDomain := func() {
+	scoped := {
+		`type`: "String",
+		name: "pl7.app/sampleId",
+		domain: { "pl7.app/blockId": "b1" },
+		contextDomain: { "pl7.app/axisNature": "heterogeneous" }
+	}
+	decoded := json.decode(design.spec({ label: "d", sampleAxis: scoped }).annotations[design.SAMPLE_AXIS_ANNOTATION])
+	// the annotation is an AxisId, and contextDomain is part of one: dropping it publishes a
+	// different axis, which a reader then fails to match against the data that covers the design
+	test.isEqual(decoded.contextDomain["pl7.app/axisNature"], "heterogeneous")
+	test.isEqual(decoded.domain["pl7.app/blockId"], "b1")
+	test.isEqual(decoded["type"], "String")
+	test.isEqual(len(decoded), 4)
+}
+
+TestSampleAxisOmitsFieldsTheAxisDoesNotHave := func() {
+	// an absent field must be absent, not a null: a null is not what an AxisId holds
+	decoded := json.decode(design.spec({ label: "d", sampleAxis: { `type`: "String", name: "s" } }).annotations[design.SAMPLE_AXIS_ANNOTATION])
+	test.isEqual(decoded.name, "s")
+	test.isEqual(len(decoded), 2)
+}

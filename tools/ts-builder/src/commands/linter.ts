@@ -1,15 +1,10 @@
 import { Command } from "commander";
 import { existsSync } from "fs";
-import { join, dirname } from "path";
-import { fileURLToPath } from "url";
-import { executeCommand, resolveOxlint } from "./utils/index";
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
+import { join } from "path";
+import { executeCommand, getConfigPath, resolveOxlint } from "./utils/index";
 
 function getDefaultConfigPath(): string {
-  // __dirname points to dist/commands after build, config is in dist/configs
-  return join(__dirname, "..", "configs", "oxlint-base.json");
+  return getConfigPath("oxlint-base.json");
 }
 
 export interface LintOptions {

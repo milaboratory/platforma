@@ -1,5 +1,86 @@
 test := import(":test")
 pSpec := import(":pframes.spec")
+json := import("json")
+
+TestSplitColumnSpec := func() {
+	spec := {
+		kind: "PColumn",
+		name: "reads",
+		valueType: "Int",
+		domain: { unit: "reads" },
+		annotations: { "pl7.app/trace": string(json.encode([{ type: "upstream", label: "Upstream" }])) },
+		axesSpec: [
+			{ name: "sample", type: "String" },
+			{ name: "key", type: "String", domain: { block: "b1" } }
+		]
+	}
+
+	split := pSpec.splitColumnSpec(spec, [{ idx: 0, value: "sample-0001" }])
+
+	test.isEqual(split.axesSpec, [{ name: "key", type: "String", domain: { block: "b1" } }])
+	test.isEqual(split.domain, { unit: "reads", sample: "sample-0001" })
+	test.isEqual(json.decode(split.annotations["pl7.app/trace"]), [
+		{ type: "upstream", label: "Upstream" },
+		{ type: `split:{"name":"sample","type":"String"}`, label: "sample-0001", importance: 1000000 }
+	])
+}
+
+TestSplitColumnSpecNumericValueOnAxisWithDomain := func() {
+	spec := {
+		kind: "PColumn",
+		name: "reads",
+		valueType: "Int",
+		axesSpec: [
+			{ name: "key", type: "String" },
+			{ name: "lane", type: "Int", domain: { run: "r1" } }
+		]
+	}
+
+	split := pSpec.splitColumnSpec(spec, [{ idx: 1, value: 7 }])
+
+	test.isEqual(split.axesSpec, [{ name: "key", type: "String" }])
+	test.isEqual(split.domain, { lane: "7" })
+	test.isEqual(json.decode(split.annotations["pl7.app/trace"]), [
+		{ type: `split:{"domain":{"run":"r1"},"name":"lane","type":"Int"}`, label: "7", importance: 1000000 }
+	])
+}
+
+TestSplitColumnSpecKeepsAnyStoredTrace := func() {
+	spec := {
+		kind: "PColumn",
+		name: "reads",
+		valueType: "Int",
+		annotations: { "pl7.app/trace": string(json.encode([{ type: "upstream", importance: 5 }])) },
+		axesSpec: [
+			{ name: "sample", type: "String" },
+			{ name: "key", type: "String" }
+		]
+	}
+
+	split := pSpec.splitColumnSpec(spec, [{ idx: 0, value: "sample-0001" }])
+
+	test.isEqual(json.decode(split.annotations["pl7.app/trace"]), [
+		{ type: "upstream", importance: 5 },
+		{ type: `split:{"name":"sample","type":"String"}`, label: "sample-0001", importance: 1000000 }
+	])
+}
+
+TestSliceOfColumnId := func() {
+	source := { blockId: "b1", name: "reads" }
+	test.isEqual(
+		pSpec.sliceOfColumnId(json.decode(json.encode({ __isSplit: true, source: source, axes: [{ idx: 0, value: "sample-0001" }] }))),
+		{ source: source, axisFilters: [[0, "sample-0001"]], splitAxes: [{ idx: 0, value: "sample-0001" }] }
+	)
+	test.isEqual(
+		pSpec.sliceOfColumnId({ source: source, axisFilters: [[1, 3]] }),
+		{ source: source, axisFilters: [[1, 3]] }
+	)
+	test.isEqual(
+		pSpec.sliceOfColumnId({ __isSplit: true, source: "reads-id", axes: [{ idx: 0, value: 3 }] }),
+		{ source: "reads-id", axisFilters: [[0, 3]], splitAxes: [{ idx: 0, value: 3 }] }
+	)
+	test.isTrue(is_undefined(pSpec.sliceOfColumnId(source)))
+}
 
 TestMakeTrace := func() {
 	trace1 := pSpec.makeTrace(undefined, {type: "type", label: "the label"})

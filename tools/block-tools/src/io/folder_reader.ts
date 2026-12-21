@@ -9,6 +9,21 @@ import { util } from "@platforma-sdk/package-builder-lib";
 
 export type ReadFileOptions = { signal?: AbortSignal };
 
+/** Thrown by {@link FolderReader.readFile} over HTTP when the server answers 404. */
+export class FileNotFoundError extends Error {
+  name = "FileNotFoundError";
+}
+
+/**
+ * Whether `e` says the file is absent, as opposed to unreadable: HTTP 404 from an HTTP folder,
+ * `ENOENT` from a local one.
+ */
+export function isFileNotFound(e: unknown): boolean {
+  return (
+    e instanceof FileNotFoundError || (e instanceof Error && "code" in e && e.code === "ENOENT")
+  );
+}
+
 export interface FolderReader {
   readonly rootUrl: URL;
   relativeReader(relativePath: string): FolderReader;
@@ -31,7 +46,8 @@ class HttpFolderReader implements FolderReader {
     if (response.statusCode < 200 || response.statusCode >= 300) {
       // Release the connection; the error body (S3/GCS XML, an HTML page) is not registry content.
       await response.body.dump();
-      throw new Error(`Failed to read ${util.redactUrl(targetUrl)}: HTTP ${response.statusCode}`);
+      const message = `Failed to read ${util.redactUrl(targetUrl)}: HTTP ${response.statusCode}`;
+      throw response.statusCode === 404 ? new FileNotFoundError(message) : new Error(message);
     }
     return Buffer.from(await response.body.arrayBuffer());
   }

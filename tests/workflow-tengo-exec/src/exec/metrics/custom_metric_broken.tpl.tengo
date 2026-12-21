@@ -1,0 +1,30 @@
+/**
+ * A custom metric template for exec.metrics.custom_metric (exec.formula.customMetric, MILAB-6912)
+ * whose command fails: a job that waits for it fails too. In mode "fallbackOnly" only a fallback
+ * that never runs reads it, so it must never run.
+ *
+ * inputs.files: { <file name>: <file> } - the files the metric reads
+ * outputs.output: the content the formula's metrics are parsed from
+ */
+
+self := import("@platforma-sdk/workflow-tengo:tpl")
+exec := import("@platforma-sdk/workflow-tengo:exec")
+assets := import("@platforma-sdk/workflow-tengo:assets")
+
+self.defineOutputs(["output"])
+
+shellSw := assets.importSoftware("@platforma-open/milaboratories.software-test-utils:shell")
+
+self.body(func(inputs) {
+	b := exec.builder().
+		inLightQueue().
+		software(shellSw).
+		cpu(1).
+		mem("64MiB").
+		arg("-c").
+		arg("echo 'the broken metric ran' >&2; exit 3")
+	for name, f in inputs.files {
+		b.addFile(name, f)
+	}
+	return { output: b.saveStdoutContent().run().getStdoutContent() }
+})

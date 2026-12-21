@@ -9,6 +9,7 @@ regexp := import(":regexp")
 smart := import(":smart")
 maps := import(":maps")
 feats := import(":feats")
+text := import("text")
 
 createContext := func() {
 	return {
@@ -46,9 +47,19 @@ awaitOneState := func(field, path, state) {
 		resource := field.getValue()
 
 		if is_string(step) {
-			nextField := resource.inputs()[step]
+			// "name,?" is an optional field: absent from a resource with locked inputs, it is
+			// in the state awaited. A field is looked up among the meta (service) inputs too.
+			optional := text.has_suffix(step, ",?")
+			name := optional ? step[:len(step) - 2] : step
+			nextField := resource.inputs()[name]
+			if nextField == undefined {
+				nextField = resource.metaInputs()[name]
+			}
 			if nextField == undefined {
 				if resource.info().InputsLocked {
+					if optional {
+						return { type: "Ready" }
+					}
 					ll.panic("field %v not found and inputs locked", step)
 				}
 				return {

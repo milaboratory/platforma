@@ -1,3 +1,4 @@
+import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 import { BlockPointer } from "@milaboratories/milaboratories.test-enter-numbers";
 import {
   field,
@@ -72,7 +73,7 @@ describe("V3 template cache", () => {
         expect(id1).toBe(id2);
       });
     },
-    15000,
+    3 * TEST_TIMEOUT,
   );
 
   test.skipIf(!V3TemplateContent)(
@@ -111,6 +112,6 @@ describe("V3 template cache", () => {
         );
       });
     },
-    30000,
+    6 * TEST_TIMEOUT,
   );
 });

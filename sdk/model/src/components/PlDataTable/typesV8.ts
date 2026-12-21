@@ -11,6 +11,7 @@ import type {
   RootFilterSpec,
   PTableColumnId,
   PFrameHandle,
+  PObjectId,
 } from "@milaboratories/pl-model-common";
 import type { FilterSpecLeaf } from "../../filters";
 import { Nil } from "@milaboratories/helpers";
@@ -47,14 +48,35 @@ export type PlDataTableSheet = {
   options: ListOptionBase<string | number>[];
   /** default (selected) value */
   defaultValue?: string | number;
+  /** Whether the user picks one value of the axis at a time, or any number of them */
+  selection: "single" | "multiple";
 };
 
-export type PlDataTableSheetState = {
-  /** id of the axis */
-  axisId: AxisId;
-  /** selected value */
-  value: string | number;
-};
+/**
+ * The values picked on a sheet. A sheet with `selection: "single"` stores one
+ * `value`; a sheet with `selection: "multiple"` stores the picked `values`, or
+ * `allValues` to take every value the sheet offers, including ones that appear
+ * later.
+ */
+export type PlDataTableSheetState =
+  | {
+      /** id of the axis */
+      axisId: AxisId;
+      /** selected value */
+      value: string | number;
+    }
+  | {
+      /** id of the axis */
+      axisId: AxisId;
+      /** selected values */
+      values: (string | number)[];
+    }
+  | {
+      /** id of the axis */
+      axisId: AxisId;
+      /** every value of the sheet, including ones that appear later */
+      allValues: true;
+    };
 
 /** Tree-based filter state compatible with PlAdvancedFilter's RootFilter */
 export type PlDataTableFilterMeta = {
@@ -70,15 +92,40 @@ export type PlDataTableFiltersWithMeta = RootFilterSpec<
   PlDataTableFilterMeta
 >;
 
+/**
+ * What the user changed about the columns, relative to what the table shows by
+ * default. Its size follows the user's actions, not the number of columns, and a
+ * column that appears later comes with its default place and visibility.
+ */
+export type PlDataTableColumnChanges = {
+  /** Columns the user showed although they were optional */
+  shown: PTableColumnId[];
+  /** Columns the user hid although they were shown by default */
+  hidden: PTableColumnId[];
+  /**
+   * Columns the user moved, each right after the named one, or first when it is `null`.
+   * Axes and label columns always stay before them, so they are never named.
+   */
+  moved: { column: PTableColumnId; after: null | PTableColumnId }[];
+};
+
 export type PlDataTableStateV2CacheEntry = {
   /** DataSource identifier for state management */
   sourceId: string;
-  /** The grid's own state, kept to restore the grid; opaque to everything but the grid */
+  /**
+   * Sorting, order and visibility of all columns, as earlier versions stored them.
+   * The UI reads them once, and stores `{}` from then on.
+   */
   gridState: PlDataTableGridStateCore;
   /** Sorting the user set; `null` while untouched, so the block's default applies, `[]` once cleared */
   sorting: null | PTableSorting[];
-  /** Columns the user hid; `null` while untouched, so optional columns stay hidden */
+  /**
+   * The exact set of hidden columns, for an entry written by a block or an earlier
+   * version; wins over `columnChanges`. The UI turns it into `columnChanges`.
+   */
   hiddenColIds: null | PTableColumnId[];
+  /** `null` or absent while the user changed nothing, so optional columns stay hidden */
+  columnChanges?: null | PlDataTableColumnChanges;
   /** Sheets state */
   sheetsState: PlDataTableSheetState[];
   /** User filters state (tree-based, compatible with PlAdvancedFilter) */
@@ -103,8 +150,8 @@ export type PTableParamsV2 = {
 };
 
 export type PlDataTableStateV2Normalized = {
-  /** Version for upgrades. v9 has the v8 shape; it marks column ids rewritten to the current form. */
-  version: 9;
+  /** Version for upgrades. v9 and v10 mark column ids rewritten to the current form. */
+  version: 10;
   /** Internal states, LRU cache for 5 sourceId-s */
   stateCache: PlDataTableStateV2CacheEntry[];
   /** Which source the UI shows */
@@ -134,10 +181,38 @@ export type PlDataTableModel = {
   columnsMeta?: PlDataTableColumnsMeta;
 };
 
-/** Display metadata for one column, applied by the UI over the emitted spec. */
-export type PlDataTableColumnMeta = {
+/**
+ * The label of a value, as a part of a column label. The model reads no label: it names the value
+ * and the column that holds its label, and the UI reads the label and shows it in place of the part.
+ */
+export type PlDataTableValueLabel = {
+  type: "valueLabel";
+  /** The value of the axis; shown itself while the label column holds no label for it. */
+  value: string | number;
+  /** The `pl7.app/label` column of the axis, a column of the table's `fullPframeHandle`. */
+  labelColumn: PObjectId;
+};
+
+/** A part of a column label: text shown as it is, or the label of a value. */
+export type PlDataTableLabelPart = string | PlDataTableValueLabel;
+
+/**
+ * A column label as the model gives it: text, or parts shown joined in order.
+ *
+ * A label has parts when it names values whose labels the model does not read, such as the values
+ * that a split fixes its axes to.
+ */
+export type PlDataTableLabel = string | PlDataTableLabelPart[];
+
+/**
+ * Display metadata for one column, applied by the UI over the emitted spec.
+ *
+ * @typeParam Label the form of the label: {@link PlDataTableLabel} from the model, `string` once
+ * the UI has read the labels of the values.
+ */
+export type PlDataTableColumnMeta<Label = PlDataTableLabel> = {
   /** Disambiguated label (overrides the spec's intrinsic `pl7.app/label`). */
-  label?: string;
+  label?: Label;
   /** Effective visibility from rules + intrinsic annotations. */
   visibility?: "default" | "optional" | "hidden";
   /** Effective order priority (higher = further left). */
@@ -154,10 +229,14 @@ export type PlDataTableAxisMeta = {
   hidden: boolean;
 };
 
-/** Sidecar display metadata for a table, keyed by emitted column/axis identity. */
-export type PlDataTableColumnsMeta = {
+/**
+ * Sidecar display metadata for a table, keyed by emitted column/axis identity.
+ *
+ * @typeParam Label the form of the column labels, see {@link PlDataTableColumnMeta}.
+ */
+export type PlDataTableColumnsMeta<Label = PlDataTableLabel> = {
   /** Per-column metadata keyed by the emitted `ColumnUniversalId`. */
-  columns: Record<ColumnUniversalId, PlDataTableColumnMeta>;
+  columns: Record<ColumnUniversalId, PlDataTableColumnMeta<Label>>;
   /** Per-axis metadata keyed by the canonicalized `AxisId`. */
   axes: Record<CanonicalizedJson<AxisId>, PlDataTableAxisMeta>;
 };

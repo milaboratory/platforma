@@ -7,7 +7,7 @@ import {
   createColumnValueId,
   createGlobalPObjectId,
 } from "@milaboratories/pl-model-common";
-import { inferAllReferencedBlocks, outputRef } from "./args";
+import { inferAllReferencedBlocks, missingBlockReferences, outputRef } from "./args";
 
 describe("inferAllReferencedBlocks", () => {
   it("finds __isRef inside nested PrimaryRef column and filter fields", () => {
@@ -194,5 +194,27 @@ describe("a column value id names its producer as an upstream", () => {
 
     expect(result.upstreams.size).toBe(0);
     expect(result.missingReferences).toBe(true);
+  });
+});
+
+describe("missingBlockReferences", () => {
+  const ref = (blockId: string) => outputRef(blockId, "main");
+
+  test("lists references to blocks the project does not have and to blocks not above", () => {
+    const args = { a: ref("up"), b: [ref("gone"), ref("down")], c: ref("self") };
+    expect(missingBlockReferences(args, "self", ["up", "self", "down"])).toEqual([
+      { blockId: "gone", reason: "unknown-block" },
+      { blockId: "down", reason: "not-above" },
+      { blockId: "self", reason: "not-above" },
+    ]);
+  });
+
+  test("references to blocks above are fine, and each block is listed once", () => {
+    expect(missingBlockReferences({ a: ref("up"), b: ref("up") }, "self", ["up", "self"])).toEqual(
+      [],
+    );
+    expect(missingBlockReferences([ref("x"), ref("x")], "self", ["self"])).toEqual([
+      { blockId: "x", reason: "unknown-block" },
+    ]);
   });
 });

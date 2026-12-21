@@ -21,7 +21,13 @@ export const plTest = test.extend<{
   createTree: (res: SignedResourceId, ops?: SynchronizedTreeOps) => Promise<SynchronizedTreeState>;
   rootTree: SynchronizedTreeState;
   tmpFolder: string;
+  testCancel: AbortSignal;
 }>({
+  // Vitest keeps one context.signal for all retries, so a retry would start with the signal of the timed-out attempt.
+  testCancel: async ({ task }, use) => {
+    await use(attemptSignal(task.timeout));
+  },
+
   tmpFolder: async ({ onTestFinished }, use) => {
     const workFolder = path.resolve(`work/${randomUUID()}`);
     await fsp.mkdir(workFolder, { recursive: true });
@@ -96,3 +102,9 @@ export const plTest = test.extend<{
     await use(await tree(pl.clientRoot));
   },
 });
+
+/** Aborts when the attempt runs out of its test budget; a budget of 0 means no limit in vitest. */
+function attemptSignal(testTimeout: number): AbortSignal {
+  if (testTimeout <= 0) return new AbortController().signal;
+  return AbortSignal.timeout(testTimeout);
+}

@@ -11,6 +11,7 @@ import { stringifyWithResourceId } from "@milaboratories/pl-client";
 import { PlQuickJSError } from "@milaboratories/pl-errors";
 import { ComputableContextHelper } from "./computable_context";
 
+import { evaluateBundleCached } from "./bundle_bytecode_cache";
 export type DeadlineSettings = {
   currentExecutionTarget: string;
   deadline: number;
@@ -63,6 +64,7 @@ export class JsExecutionContext {
   private readonly callbackRegistry: QuickJSHandle;
   private readonly fnJSONStringify: QuickJSHandle;
   private readonly fnJSONParse: QuickJSHandle;
+  private readonly fnPlainObjectKeys: QuickJSHandle;
 
   public readonly errorRepo = new ErrorRepository();
 
@@ -112,6 +114,15 @@ export class JsExecutionContext {
     );
     if (vm.typeof(this.fnJSONParse) !== "function") throw new Error(`JSON.parse() not found.`);
 
+    // The keys of a value that JSON writes as an object of its own fields, otherwise undefined.
+    this.fnPlainObjectKeys = scope.manage(
+      vm.unwrapResult(
+        vm.evalCode(
+          "(value) => value !== null && typeof value === 'object' && !Array.isArray(value) && typeof value.toJSON !== 'function' ? Object.keys(value) : undefined",
+        ),
+      ),
+    );
+
     if (computableEnv !== undefined)
       this.computableHelper = new ComputableContextHelper(
         this,
@@ -153,6 +164,30 @@ export class JsExecutionContext {
         deadline: Date.now() + 10000,
       });
       this.vm.unwrapResult(this.vm.evalCode(code, "bundle.js", { type: "global" })).dispose();
+    } catch (err: unknown) {
+      JsExecutionContext.cleanErrorContext(err);
+      throw err;
+    } finally {
+      this.deadlineSetter(undefined);
+      this.stats.bundleEvalMs += performance.now() - t0;
+      this.stats.bundleBytes += code.length;
+    }
+  }
+
+  /**
+   * {@link evaluateBundle}, reusing bytecode compiled for an earlier context with the same
+   * code (identified by `cacheKey` when given, by its hash otherwise). Every lambda gets its own
+   * context and needs the whole bundle in scope, so parsing per context was the dominant cost of
+   * rendering a block.
+   */
+  public evaluateBundleCached(cacheKey: string | undefined, code: string) {
+    const t0 = performance.now();
+    try {
+      this.deadlineSetter({
+        currentExecutionTarget: "evaluateBundle",
+        deadline: Date.now() + 10000,
+      });
+      evaluateBundleCached(this.vm, cacheKey, code);
     } catch (err: unknown) {
       JsExecutionContext.cleanErrorContext(err);
       throw err;
@@ -293,6 +328,27 @@ export class JsExecutionContext {
     const result = JSON.parse(text);
     this.stats.serOutMs += performance.now() - t0;
     return result;
+  }
+
+  /**
+   * Imports a plain object field by field, so that a string field crosses without a
+   * JSON-escaped copy. Any other value is imported as {@link importObjectUniversal} does.
+   */
+  public importObjectFields(handle: QuickJSHandle): unknown {
+    const keys: unknown = this.vm
+      .unwrapResult(this.vm.callFunction(this.fnPlainObjectKeys, this.vm.undefined, handle))
+      .consume((keysHandle) => this.importObjectUniversal(keysHandle));
+    if (!Array.isArray(keys)) {
+      return this.importObjectUniversal(handle);
+    }
+    return Object.fromEntries(
+      keys
+        .map((key: string) => [
+          key,
+          this.vm.getProp(handle, key).consume((field) => this.importObjectUniversal(field)),
+        ])
+        .filter(([, value]) => value !== undefined),
+    );
   }
 
   private injectCtx() {

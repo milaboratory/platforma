@@ -73,6 +73,10 @@ export function readMetadataJson<M extends Metadata, T extends keyof MetadataJso
 export const Domain = {
   Alphabet: "pl7.app/alphabet",
   BlockId: "pl7.app/blockId",
+  Design: {
+    /** The publisher's own id for an experiment design. Unique only inside that block. */
+    Id: "pl7.app/design/designId",
+  },
   VDJ: {
     Clustering: {
       BlockId: "pl7.app/vdj/clustering/blockId",
@@ -118,6 +122,7 @@ export type Domain = Metadata &
   Partial<{
     [Domain.Alphabet]: "nucleotide" | "aminoacid" | (string & {});
     [Domain.BlockId]: string;
+    [Domain.Design.Id]: string;
     [Domain.VDJ.ScClonotypeChain.Index]: "primary" | "secondary" | (string & {});
   }>;
 
@@ -154,6 +159,10 @@ export const Annotation = {
   Alphabet: "pl7.app/alphabet",
   Description: "pl7.app/description",
   DataStatus: "pl7.app/dataStatus",
+  Design: {
+    /** On an experiment design: the axis whose values its positions name. */
+    SampleAxis: "pl7.app/design/sampleAxis",
+  },
   DiscreteValues: "pl7.app/discreteValues",
   Format: "pl7.app/format",
   Graph: {
@@ -220,6 +229,7 @@ export type Annotation = Metadata &
     [Annotation.AxisNature]: "homogeneous" | "heterogeneous" | "scaleCompatible" | (string & {});
     [Annotation.Description]: string;
     [Annotation.DataStatus]: AnnotationDataStatus;
+    [Annotation.Design.SampleAxis]: StringifiedJson<AxisId>;
     [Annotation.DiscreteValues]: StringifiedJson<number[]> | StringifiedJson<string[]>;
     [Annotation.Format]: string;
     [Annotation.Graph.Axis.HighCardinality]: StringifiedJson<boolean>;
@@ -296,6 +306,12 @@ export type AnnotationJson = MetadataJson<Annotation>;
 
 const ValueTypeSchema = z.enum(["Int", "Long", "Float", "Double", "String"] as const);
 export const AnnotationJson: AnnotationJson = {
+  [Annotation.Design.SampleAxis]: z.object({
+    type: z.enum(["Int", "Long", "String"] as const),
+    name: z.string(),
+    domain: z.record(z.string(), z.string()).optional(),
+    contextDomain: z.record(z.string(), z.string()).optional(),
+  }),
   [Annotation.DiscreteValues]: z.array(z.string()).or(z.array(z.number())),
   [Annotation.Graph.Axis.HighCardinality]: z.boolean(),
   [Annotation.Graph.Axis.LowerLimit]: z.number(),

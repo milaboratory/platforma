@@ -8,3 +8,5 @@ export * from "./discovered_column";
 export * from "./overridden";
 export * from "./column_value";
 export * from "./column_references";
+export * from "./column_query";
+export * from "./split_column";

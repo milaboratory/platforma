@@ -1,79 +1,44 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { toNodeHandler } from "@modelcontextprotocol/node";
+import { createMcpHandler, McpServer, type McpHttpHandler } from "@modelcontextprotocol/server";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { randomUUID } from "node:crypto";
-import type { MiddleLayer } from "@milaboratories/pl-middle-layer";
-import type { Branded } from "@milaboratories/pl-model-common";
-import type { ToolContext } from "./tools/types";
-import { registerPingTool } from "./tools/ping";
-import { registerConnectionTools } from "./tools/connection";
-import { registerProjectTools } from "./tools/projects";
-import { registerBlockTools } from "./tools/blocks";
-import { registerBlockStateTools } from "./tools/block-state";
-import { registerBlockActionContextTools } from "./tools/block-action-context";
-import { registerAwaitTools } from "./tools/await";
-import { registerLogTools } from "./tools/logs";
-import { registerDataQueryTools } from "./tools/data-query";
-import { registerScreenshotTool } from "./tools/screenshot";
-import { registerUIInteractionTools } from "./tools/ui-interaction";
+import type { MiLogger } from "@milaboratories/helpers";
+import { asProjectHolder } from "@milaboratories/pl-middle-layer";
+import type { MiddleLayer, Project } from "@milaboratories/pl-middle-layer";
+import type { Branded, ProjectId } from "@milaboratories/pl-model-common";
+import { version } from "../package.json";
+import type { PlMcpServerCallbacks } from "./host";
+import { newMcpInstanceId } from "./instance-id";
+import { AgentTables, projectHoldsWithTables } from "./agent-table-registry";
+import { SERVER_INSTRUCTIONS } from "./instructions";
+import type { ProjectHolds } from "./project-holds";
+import { findListedProject } from "./project-list";
+import type { TxCounters } from "./server-log";
+import { ServerLog } from "./server-log";
+import type { ToolContext } from "./tools/context";
+import { ToolError } from "./tools/errors";
+import type { Tool } from "./tools/define";
+import { registerTools } from "./tools/define";
+import { authorMarkerSource } from "./tools/context";
+import { pingTools } from "./tools/ping";
+import { connectionTools } from "./tools/connection";
+import { projectTools } from "./tools/projects";
+import { blockTools } from "./tools/blocks";
+import { hostBlockTools } from "./tools/host-blocks";
+import { blockUpdateTools } from "./tools/block-updates";
+import { blockParamsTools } from "./tools/block-params";
+import { projectOverviewTools } from "./tools/project-overview";
+import { blockStateTools } from "./tools/block-state";
+import { blockDataTools } from "./tools/block-data";
+import { blockActionContextTools } from "./tools/block-action-context";
+import { awaitTools } from "./tools/await";
+import { logTools } from "./tools/logs";
+import { dataQueryTools } from "./tools/data-query/tools";
+import { fileTools } from "./tools/files/tools";
+import { resultPoolTools } from "./tools/result-pool";
+import { AGENT_TABLE_IDLE_MS, MAX_AGENT_TABLES, agentTableTools } from "./tools/agent-tables";
+import { pendingUploadsOfProject } from "./tools/imports";
 
-export interface PlMcpServerCallbacks {
-  onProjectCreated?: (projectId: string) => void | Promise<void>;
-  onProjectOpened?: (projectId: string) => void | Promise<void>;
-  onProjectClosed?: (projectId: string) => void | Promise<void>;
-  onProjectDeleted?: (projectId: string) => void | Promise<void>;
-  /** Capture the current application window as a PNG screenshot. Returns base64-encoded PNG. */
-  captureScreenshot?: () => Promise<string>;
-  /** Send an input event to the application window. */
-  sendInputEvent?: (event: unknown) => Promise<void>;
-  /**
-   * Execute JavaScript in a renderer and return the result.
-   * With no `target`, runs in the topmost webContents (usually the main app).
-   * With `target`, runs in the specified block's webview (where `window.platforma` is
-   * exposed) — the block must already be loaded (e.g. via `select_block`).
-   */
-  executeJavaScript?: (
-    code: string,
-    target?: { projectId: string; blockId: string },
-  ) => Promise<unknown>;
-  /** List available blocks from all configured registries. */
-  listAvailableBlocks?: (query?: string) => Promise<unknown[]>;
-  /** Navigate the desktop UI to show a specific block. */
-  selectBlock?: (projectId: string, blockId: string) => Promise<void>;
-  /** Read recent lines from the application log. */
-  readAppLog?: (lines: number, search?: string) => Promise<string>;
-  /** List saved server connections. */
-  listConnections?: () => Promise<ServerConnection[]>;
-  /** Connect to a server. */
-  connectToServer?: (
-    addr: string,
-    login: string,
-    password?: string,
-  ) => Promise<{ status: string; message: string }>;
-  /** Get current connection status. */
-  getConnectionStatus?: () => Promise<{
-    connected: boolean;
-    type?: string;
-    addr?: string;
-    login?: string;
-  }>;
-  /** Disconnect from current server. */
-  disconnect?: () => Promise<void>;
-  /** Get detailed info about a specific block package. */
-  getBlockInfo?: (
-    registryUrl: string,
-    organization: string,
-    name: string,
-    version: string,
-  ) => Promise<unknown>;
-}
-
-export interface ServerConnection {
-  addr: string;
-  login: string;
-  coreVersion?: string;
-  lastConnected?: string;
-}
+export type { PlMcpServerCallbacks, ServerConnection } from "./host";
 
 /** Branded type for the MCP server URL secret path segment. */
 export type McpSecret = Branded<string, "McpSecret">;
@@ -87,7 +52,26 @@ export interface PlMcpServerOptions {
   secret: McpSecret;
   /** Optional callbacks for project lifecycle events (e.g. to sync UI state). */
   callbacks?: PlMcpServerCallbacks;
+  /**
+   * Where the server writes what it does: a line per tool call, the errors of failed calls, slow
+   * calls, its start and stop, and the failures outside tool handlers. The secret and the values of
+   * secret arguments (`password` and the like) are never written; the error of a failed call is
+   * written as it is. Without a logger the server writes nothing.
+   */
+  logger?: MiLogger;
+  /**
+   * How long, in milliseconds, the server keeps holding a project after the last tool call on it
+   * ended. Holding keeps the project loaded, so the next call does not load it again; the price is
+   * the project's maintenance loop running meanwhile. A project whose blocks still have files to
+   * upload is held on while the uploads move; after 5 idle times in a row with no byte uploaded
+   * (15 minutes at the default) it is let go, and the log says so. Default
+   * {@link DEFAULT_PROJECT_IDLE_RELEASE_MS}.
+   */
+  projectIdleReleaseMs?: number;
 }
+
+/** Default of {@link PlMcpServerOptions.projectIdleReleaseMs}: three minutes. */
+export const DEFAULT_PROJECT_IDLE_RELEASE_MS = 180_000;
 
 export class PlMcpServer {
   private ml: MiddleLayer | null;
@@ -95,18 +79,83 @@ export class PlMcpServer {
   private readonly secret: McpSecret;
   private readonly callbacks: PlMcpServerCallbacks;
   private httpServer: Server | undefined;
-  private readonly transports = new Map<string, StreamableHTTPServerTransport>();
+  /** Serves the MCP requests of the running HTTP server. */
+  private handler: McpHttpHandler | undefined;
+  /**
+   * What the tools work with. One per server instance, so every write made through MCP carries the
+   * same author id, whichever client and connection it came from.
+   */
+  private readonly toolContext: ToolContext;
+  /** Writes the server's log; absent when the server was given no logger. */
+  private readonly log: ServerLog | undefined;
+  /** The server's holds on the projects its tools work on. */
+  private readonly holds: ProjectHolds<Project>;
+  /**
+   * The tables agents built with create_table. A table goes with the server's hold on its
+   * project, at the latest.
+   */
+  private readonly agentTables = new AgentTables({
+    idleMs: AGENT_TABLE_IDLE_MS,
+    maxTables: MAX_AGENT_TABLES,
+  });
 
   constructor(options: PlMcpServerOptions) {
     this.ml = options.middleLayer ?? null;
     this.port = options.port;
     this.secret = options.secret;
     this.callbacks = options.callbacks ?? {};
+    // Also the first part of every call id in the log, which ties a logged call to the writes it
+    // made.
+    const instanceId = newMcpInstanceId();
+    this.log = options.logger
+      ? new ServerLog({
+          logger: options.logger,
+          instanceId,
+          txCounters: () => this.txCounters(),
+          secrets: [this.secret],
+        })
+      : undefined;
+    // Every hold the server takes carries this label, so the middle layer can tell them from the
+    // holds of the application and of other servers.
+    const projectHolder = asProjectHolder(`mcp:${instanceId}`);
+    // The agent tables of a project go with the server's hold on it, but not under a call still
+    // running on the project.
+    this.holds = projectHoldsWithTables<Project>(this.agentTables, {
+      holder: projectHolder,
+      idleMs: options.projectIdleReleaseMs ?? DEFAULT_PROJECT_IDLE_RELEASE_MS,
+      onRelease: (projectId, reason) => this.log?.projectReleased(projectId, reason),
+      // An upload runs only while its project is loaded, so a project with files still uploading
+      // stays held after the agent's last call, while the uploads move.
+      pendingWork: async (_projectId, project) => {
+        const uploads = await pendingUploadsOfProject(project);
+        return { count: uploads.count, progress: uploads.bytesProcessed };
+      },
+      onKeep: (projectId, reason, pending) => this.log?.projectKept(projectId, reason, pending),
+    });
+    this.toolContext = {
+      getMl: () => this.ml,
+      requireMl: () => this.requireMl(),
+      resolveProject: (id, ml) => this.resolveProject(id, ml),
+      withProject: (id, fn, ml) => this.withProject(id, fn, ml),
+      agentTables: this.agentTables,
+      projectHolder,
+      callsInFlight: (projectId) => this.holds.callsInFlight(projectId),
+      callbacks: this.callbacks,
+      getAuthorMarker: authorMarkerSource(instanceId),
+    };
   }
 
-  /** Set or update the MiddleLayer instance (e.g. after connecting to a server). */
+  /**
+   * Set or update the MiddleLayer instance (e.g. after connecting to a server). The projects held
+   * on the previous one are given back.
+   */
   setMiddleLayer(ml: MiddleLayer | null | undefined) {
-    this.ml = ml ?? null;
+    const next = ml ?? null;
+    if (next !== this.ml) {
+      this.holds.releaseAll();
+      this.agentTables.releaseAll();
+    }
+    this.ml = next;
   }
 
   get url(): string {
@@ -120,7 +169,20 @@ export class PlMcpServer {
 
     const expectedPath = `/${this.secret}/mcp`;
 
-    this.httpServer = createServer(async (req: IncomingMessage, res: ServerResponse) => {
+    // Nothing is kept between requests: every request is answered by an MCP server made for it.
+    // Clients of the 2025 protocol revisions are served the same way, without a session.
+    const handler = createMcpHandler(() => this.createMcpServer(), {
+      // A tool can hold a request for minutes (a wait for a block). Answering as an event stream
+      // with keep-alives is what keeps a client from timing out while it waits for the headers;
+      // without this a 2026-07-28 request gets one JSON body, and no bytes until the tool returns.
+      responseMode: "sse",
+      // Errors the handler has nobody to answer with, and requests it refused.
+      onerror: (error) => this.log?.sdkError(error),
+    });
+    const serveMcp = toNodeHandler(handler);
+    this.handler = handler;
+
+    const requestHandler = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
       try {
         // Origin validation — only allow localhost
         if (req.headers.origin !== undefined) {
@@ -145,41 +207,20 @@ export class PlMcpServer {
           return;
         }
 
-        // Route to existing session transport
-        const sessionId = req.headers["mcp-session-id"] as string | undefined;
-        if (sessionId && this.transports.has(sessionId)) {
-          await this.transports.get(sessionId)!.handleRequest(req, res);
-          return;
-        }
-
-        // New session — create transport and connect MCP server
-        const transport = new StreamableHTTPServerTransport({
-          sessionIdGenerator: () => randomUUID(),
-        });
-        transport.onclose = () => {
-          const sid = transport.sessionId;
-          if (sid) this.transports.delete(sid);
-        };
-
-        const server = this.createMcpServer();
-        await server.connect(transport);
-        await transport.handleRequest(req, res);
-
-        const sid = transport.sessionId;
-        if (sid) this.transports.set(sid, transport);
-      } catch {
+        await serveMcp(req, res);
+      } catch (error: unknown) {
+        // With the headers already sent there is no status left to answer with.
+        this.log?.requestFailed(req.method, res.headersSent ? undefined : 500, error);
         if (!res.headersSent) {
           res.writeHead(500, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ error: "Internal Server Error" }));
         }
       }
-    });
+    };
+
+    this.httpServer = createServer(requestHandler);
 
     const maxRetries = 10;
-    const requestHandler = this.httpServer.listeners("request")[0] as (
-      req: IncomingMessage,
-      res: ServerResponse,
-    ) => void;
     for (let attempt = 0; attempt < maxRetries; attempt++) {
       const server = this.httpServer;
       try {
@@ -192,6 +233,7 @@ export class PlMcpServer {
         if (addr && typeof addr === "object") {
           this.port = addr.port;
         }
+        this.log?.serverStarted(this.port, version);
         return;
       } catch (err: unknown) {
         if (
@@ -205,77 +247,117 @@ export class PlMcpServer {
           this.port++;
           continue;
         }
+        // Nothing is listening: leave the instance as it was before the call, so that `stop()`
+        // has nothing to close and a later `start()` is not refused as already running.
+        this.httpServer = undefined;
+        this.handler = undefined;
         throw err;
       }
     }
   }
 
   async stop(): Promise<void> {
-    for (const transport of this.transports.values()) {
-      await transport.close();
-    }
-    this.transports.clear();
+    this.holds.releaseAll();
+    this.agentTables.releaseAll();
+    const handler = this.handler;
+    this.handler = undefined;
+    await handler?.close();
 
     const server = this.httpServer;
     if (server) {
       await new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));
+        // Requests still being answered would keep the server open until they finish, and a
+        // request waiting for a block can take long.
+        server.closeAllConnections();
       });
       this.httpServer = undefined;
+      this.log?.serverStopped(this.port);
     }
   }
 
   private createMcpServer(): McpServer {
-    const sessionId = randomUUID().slice(0, 8);
-    const server = new McpServer({ name: "pl", version: "0.1.0" }, { capabilities: { tools: {} } });
-    this.registerTools(server, sessionId);
+    const server = new McpServer(
+      { name: "pl", title: "Platforma", version },
+      // The set of tools never changes while the server runs.
+      { capabilities: { tools: { listChanged: false } }, instructions: SERVER_INSTRUCTIONS },
+    );
+    // Every tool goes through the same registration, which puts the log, when there is one, and
+    // the error boundary around every call.
+    registerTools(server, allTools(this.toolContext), this.log);
     return server;
   }
 
-  private registerTools(server: McpServer, sessionId: string): void {
-    const authorId = `mcp-${sessionId}`;
-    let localVersion = 0;
-    const ctx: ToolContext = {
-      getMl: () => this.ml,
-      requireMl: () => this.requireMl(),
-      resolveProject: (id) => this.resolveProject(id),
-      getOpenedProject: (id) => this.getOpenedProject(id),
-      callbacks: this.callbacks,
-      getAuthorMarker: () => ({ authorId, localVersion: ++localVersion }),
-    };
-    registerPingTool(server, ctx);
-    registerConnectionTools(server, ctx);
-    registerProjectTools(server, ctx);
-    registerBlockTools(server, ctx);
-    registerBlockStateTools(server, ctx);
-    registerBlockActionContextTools(server, ctx);
-    registerAwaitTools(server, ctx);
-    registerLogTools(server, ctx);
-    registerDataQueryTools(server, ctx);
-    registerScreenshotTool(server, ctx);
-    registerUIInteractionTools(server, ctx);
+  /** The counters of the backend client in use, for the log; `undefined` when not connected. */
+  private txCounters(): TxCounters | undefined {
+    const pl = this.ml?.pl;
+    if (pl === undefined) return undefined;
+    return { client: pl, conflicts: pl.txConflictStat.txCount };
   }
 
-  /** Throws if MiddleLayer is not available (not connected to a server). */
+  /** The middle layer; without one (not connected to a server), the call is refused. */
   private requireMl(): MiddleLayer {
-    if (!this.ml) throw new Error("Not connected to a server. Use connect_to_server first.");
+    if (!this.ml)
+      throw new ToolError(
+        "not-connected",
+        "Not connected to a server.",
+        "Use connect_to_server first.",
+      );
     return this.ml;
   }
 
-  /** Resolves a project from the list by its projectId. */
-  private async resolveProject(projectId: string) {
-    const ml = this.requireMl();
-    await ml.projectList.refreshState();
-    const projects = await ml.projectList.awaitStableValue();
-    const entry = projects.find((p) => p.id === projectId);
-    if (!entry) throw new Error(`Project ${projectId} not found`);
+  /**
+   * Resolves a project from the list by its projectId: the list as the middle layer last read it,
+   * read again from the backend only when the project is not in it (see {@link findListedProject}).
+   */
+  private async resolveProject(projectId: ProjectId, ml: MiddleLayer) {
+    const entry = await findListedProject(ml.projectList, projectId);
+    if (!entry)
+      throw new ToolError(
+        "project-not-found",
+        `Project ${projectId} not found.`,
+        "list_projects lists the projects and their ids.",
+      );
     return entry;
   }
 
-  /** Gets an opened project by projectId. */
-  private async getOpenedProject(projectId: string) {
-    const ml = this.requireMl();
-    const entry = await this.resolveProject(projectId);
-    return ml.getOpenedProject(entry.id);
+  /**
+   * Runs `fn` on the project, loading it when nobody holds it. The project is held while `fn`
+   * runs, so nothing else can destroy it under the call, and for the idle time after. `fn` is
+   * also given the middle layer the project is of: `callMl` when the call already took one, the
+   * server's current one otherwise.
+   */
+  private async withProject<T>(
+    projectId: ProjectId,
+    fn: (project: Project, ml: MiddleLayer) => Promise<T>,
+    callMl?: MiddleLayer,
+  ): Promise<T> {
+    // The project and what `fn` is given of the middle layer come from the same one.
+    const ml = callMl ?? this.requireMl();
+    const entry = await this.resolveProject(projectId, ml);
+    return await this.holds.use(ml, entry.id, (project) => fn(project, ml));
   }
+}
+
+/** Every tool of the server. */
+export function allTools(ctx: ToolContext): Tool[] {
+  return [
+    ...pingTools(ctx),
+    ...connectionTools(ctx),
+    ...projectTools(ctx),
+    ...blockTools(ctx),
+    ...hostBlockTools(ctx),
+    ...blockUpdateTools(ctx),
+    ...blockParamsTools(ctx),
+    ...projectOverviewTools(ctx),
+    ...blockStateTools(ctx),
+    ...blockDataTools(ctx),
+    ...blockActionContextTools(ctx),
+    ...awaitTools(ctx),
+    ...logTools(ctx),
+    ...dataQueryTools(ctx),
+    ...fileTools(ctx),
+    ...resultPoolTools(ctx),
+    ...agentTableTools(ctx),
+  ];
 }

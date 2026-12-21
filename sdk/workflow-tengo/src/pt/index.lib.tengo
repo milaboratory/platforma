@@ -424,6 +424,7 @@ workflow := func() {
 	scratchFreeSpace := undefined
 	inputCache := undefined
 	queue := execConstants.MEDIUM_QUEUE
+	runName := undefined
 
 	self := undefined
 
@@ -836,8 +837,9 @@ workflow := func() {
 			for column in columns {
 				decoded := json.decode(column)
 				aliases = append(aliases, exp.col(column))
+				slice := pframesSpec.sliceOfColumnId(decoded)
 
-				if (is_undefined(decoded.axisFilters)) {
+				if is_undefined(slice) {
 					entry := p.column(column, bundle.getColumn(decoded))
 					entries = append(entries, entry)
 				} else {
@@ -847,7 +849,7 @@ workflow := func() {
 							keepColumns: true,
 							ignoreNonPartitioned: true
 						}),
-						slices.map(decoded.axisFilters, func(axisFilter) {
+						slices.map(slice.axisFilters, func(axisFilter) {
 							return {
 								axisIndex: axisFilter[0],
 								constant: axisFilter[1]
@@ -1039,9 +1041,17 @@ workflow := func() {
 		 *
 		 *     max(intercept + slope × size, floor)
 		 *
-		 * The defaults are intercept 4 GiB, slope 10 and floor 4 GiB. The request has no
-		 * upper limit. `.memIntercept()`, `.memSlope()` and `.memFloor()` change the
-		 * defaults. An explicit value replaces the formula and ignores those setters.
+		 * An auto-sized step that runs out of memory retries, up to 2 times, each time with
+		 * twice the RAM of the attempt before it. The defaults depend on the retry:
+		 *
+		 *     with retry:     intercept 2 GiB, slope 7,  floor 2 GiB
+		 *     without retry:  intercept 4 GiB, slope 10, floor 4 GiB
+		 *
+		 * A step runs without retry where the backend or the queue does not support it, and
+		 * when `.mem()` is set.
+		 *
+		 * The request has no upper limit. `.memIntercept()`, `.memSlope()` and `.memFloor()`
+		 * change the defaults. An explicit value replaces the formula and ignores those setters.
 		 *
 		 * @return builder
 		 */
@@ -1051,7 +1061,26 @@ workflow := func() {
 		},
 
 		/**
-		 * Sets the floor of the auto-sized RAM request (see `.mem()`). Default 4 GiB.
+		 * Names the ptabler run for telemetry and job listings. The backend shows the name
+		 * as the job name and as the first segment of the exec id, e.g.
+		 * `aggregate-by-clonotype-key/python:<hash>`. Without a name, the exec id is
+		 * `main/python:<hash>`.
+		 *
+		 * The name is a deduplication input of the exec: a run with a new name does not
+		 * reuse the result of a run with a different name or with no name.
+		 *
+		 * @param n: string - the run name, e.g. "aggregate-by-clonotype-key"
+		 * @return builder
+		 */
+		name: func(n) {
+			validation.assertType(n, "string", "pt.workflow.name: name must be a string")
+			runName = n
+			return self
+		},
+
+		/**
+		 * Sets the floor of the auto-sized RAM request (see `.mem()`). Default: 2 GiB with retry,
+		 * 4 GiB without retry.
 		 * Above the floor, the request still follows input volume.
 		 *
 		 * Use this, not `.mem()`, for "at least this much". `.mem()` ignores input volume.
@@ -1071,11 +1100,12 @@ workflow := func() {
 
 		/**
 		 * Sets the slope of the auto-sized RAM request (see `.mem()`), in GiB of RAM per
-		 * GiB of input. Default 10. The slope must be an integer of at least 0. Slope 0
-		 * gives a flat request of max(intercept, floor), for small inputs. If a caller
+		 * GiB of input. Default: 7 with retry, 10 without retry. The slope is a number of at
+		 * least 0. A fraction keeps three decimals and is rounded up: 0.0301 acts as 0.031.
+		 * Slope 0 gives a flat request of max(intercept, floor), for small inputs. If a caller
 		 * also sets `.mem()`, `.mem()` wins.
 		 *
-		 * @param slope: int - at least 0, e.g. `6`
+		 * @param slope: number - at least 0, e.g. `6` or `0.03`
 		 * @return builder
 		 */
 		memSlope: func(slope) {
@@ -1085,10 +1115,11 @@ workflow := func() {
 		},
 
 		/**
-		 * Sets the intercept of the auto-sized RAM request (see `.mem()`). Default and
-		 * minimum 4 GiB. If a caller also sets `.mem()`, `.mem()` wins.
+		 * Sets the intercept of the auto-sized RAM request (see `.mem()`). Default: 2 GiB with
+		 * retry, 4 GiB without retry. The minimum of a given value is 2 GiB. If a caller also
+		 * sets `.mem()`, `.mem()` wins.
 		 *
-		 * @param amount: int - bytes, at least 4 GiB, e.g. `8 * units.GiB`
+		 * @param amount: int - bytes, at least 2 GiB, e.g. `8 * units.GiB`
 		 * @return builder
 		 */
 		memIntercept: func(amount) {
@@ -1235,7 +1266,9 @@ workflow := func() {
 			// It cannot read them from compressed JSON. We count the steps here.
 			frameSteps := sizing.countFrameSteps(workflowJsonStruct.workflow)
 
+			// render.create drops undefined meta inputs, so an unset setter leaves the run inputs unchanged.
 			runMetaInputs := {
+				name: runName,
 				queue: queue,
 				cpu: cpu,
 				cpuFloor: cpuFloor,

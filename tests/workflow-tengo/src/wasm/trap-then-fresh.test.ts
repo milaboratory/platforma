@@ -9,7 +9,7 @@ import { tplTest } from "@platforma-sdk/test";
 // step 2 would fail at instantiation or its first method call.
 tplTest.concurrent(
   "assets.importWasm — guest trap in one render doesn't break the next",
-  async ({ pl, helper, expect, skip }) => {
+  async ({ pl, helper, expect, skip, testCancel }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;
@@ -23,12 +23,14 @@ tplTest.concurrent(
       () => ({}),
     );
     await expect(
-      trapped.computeOutput("unreachable", (a) => a?.getDataAsJson()).awaitStableValue(),
+      trapped.computeOutput("unreachable", (a) => a?.getDataAsJson()).awaitStableValue(testCancel),
     ).rejects.toThrow(/wasm trap|unreachable|always-panic/);
 
     // Step 2: fresh-import render against the same fixture must succeed.
     const ok = await helper.renderTemplate(false, "wasm.trap-then-fresh", ["fresh"], () => ({}));
-    const fresh = await ok.computeOutput("fresh", (a) => a?.getDataAsJson()).awaitStableValue();
+    const fresh = await ok
+      .computeOutput("fresh", (a) => a?.getDataAsJson())
+      .awaitStableValue(testCancel);
     expect(fresh as string).toContain('"sample_id"');
     expect(fresh as string).toContain('"index"');
   },

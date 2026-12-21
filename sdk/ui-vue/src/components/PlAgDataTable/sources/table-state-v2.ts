@@ -1,9 +1,10 @@
+import type { Nil } from "@milaboratories/helpers";
+import { getField, isJsonEqual, randomInt } from "@milaboratories/helpers";
 import {
   createDefaultPTableParams,
   getAxisId,
   upgradePlDataTableStateV2,
   type FilterSpec,
-  type PlDataTableGridStateCore,
   type PlDataTableSheet,
   type PlDataTableSheetState,
   type PlDataTableStateV2,
@@ -13,9 +14,8 @@ import {
   type PlDataTableFilterMeta,
   type PlDataTableFilters,
   type PlDataTableFiltersWithMeta,
-  type PTableColumnId,
-  type PTableSorting,
 } from "@platforma-sdk/model";
+import { isNil, pick } from "es-toolkit";
 import {
   computed,
   shallowRef,
@@ -26,8 +26,7 @@ import {
 } from "vue";
 import type { PlDataTableSettingsV2 } from "../types";
 import type { PlDataTableGridFields } from "./grid-state";
-import { isJsonEqual, randomInt, getField, type Nil } from "@milaboratories/helpers";
-import { isNil } from "es-toolkit";
+import { UNTOUCHED_GRID_FIELDS } from "./grid-state";
 
 /** The source the table shows, as the stored state has to describe it. */
 export type PlDataTableTarget = {
@@ -65,9 +64,13 @@ export function reduceTableState(
 }
 
 /**
- * The value shown on each sheet: the saved one while the sheet still offers it,
- * otherwise the sheet's default, otherwise its first option. Sheets without
- * options are not shown and get no entry.
+ * The values shown on each sheet. A sheet showing one value keeps the saved one
+ * while the sheet still offers it; a sheet showing several keeps taking all its
+ * values, or the saved values it still offers. When nothing saved is left, the sheet shows its
+ * default, otherwise its first option. A saved state of the other kind, from
+ * before the sheet changed how many values it shows, gives what it can: its
+ * value, or its first value still offered. Sheets without options are not shown
+ * and get no entry.
  */
 export function resolveSheetsState(
   sheets: PlDataTableSheet[],
@@ -75,16 +78,23 @@ export function resolveSheetsState(
 ): PlDataTableSheetState[] {
   return sheets
     .filter((sheet) => sheet.options.length > 0)
-    .map((sheet) => {
+    .map((sheet): PlDataTableSheetState => {
       const axisId = getAxisId(sheet.axis);
-      const savedValue = saved.find((s) => isJsonEqual(s.axisId, axisId))?.value;
-      const value =
-        !isNil(savedValue) && isSheetOption(sheet, savedValue)
-          ? savedValue
-          : !isNil(sheet.defaultValue) && isSheetOption(sheet, sheet.defaultValue)
-            ? sheet.defaultValue
-            : sheet.options[0].value;
-      return { axisId, value };
+      const savedState = saved.find((s) => isJsonEqual(s.axisId, axisId));
+      if (sheet.selection === "multiple" && !isNil(savedState) && "allValues" in savedState) {
+        return { axisId, allValues: true };
+      }
+      const savedValues =
+        isNil(savedState) || "allValues" in savedState
+          ? []
+          : "value" in savedState
+            ? [savedState.value]
+            : savedState.values;
+      const offered = savedValues.filter((value) => isSheetOption(sheet, value));
+      if (sheet.selection === "multiple") {
+        return { axisId, values: offered.length > 0 ? offered : [defaultSheetValue(sheet)] };
+      }
+      return { axisId, value: offered[0] ?? defaultSheetValue(sheet) };
     });
 }
 
@@ -95,13 +105,10 @@ export function useTableState(
 ): {
   /** Source whose settings the controls show and edit; `null` while there is none. */
   sourceId: ComputedRef<null | string>;
-  /** The grid's own state for the source on screen, to restore the grid from */
-  gridState: ComputedRef<PlDataTableGridStateCore>;
-  /** Sorting the user set on the source on screen; `null` while untouched */
-  sorting: ComputedRef<null | PTableSorting[]>;
-  /** Columns the user hid on the source on screen; `null` while untouched */
-  hiddenColIds: ComputedRef<null | PTableColumnId[]>;
-  getEntry: (sourceId: string) => undefined | PlDataTableStateV2CacheEntry;
+  /** How the user sorted and arranged the table on screen; the same object until that changes */
+  gridFields: ComputedRef<PlDataTableGridFields>;
+  /** The same for any source */
+  getGridFields: (sourceId: null | string) => PlDataTableGridFields;
   updateGrid: (sourceId: string, grid: PlDataTableGridFields) => void;
   sheetsState: WritableComputedRef<PlDataTableSheetState[]>;
   searchString: WritableComputedRef<string>;
@@ -159,9 +166,18 @@ export function useTableState(
     if (sourceId.value !== null) edit({ sourceId: sourceId.value, patch });
   }
 
-  const gridState = computed<PlDataTableGridStateCore>(() => entry.value?.gridState ?? {});
-  const sorting = computed(() => entry.value?.sorting ?? null);
-  const hiddenColIds = computed(() => entry.value?.hiddenColIds ?? null);
+  const gridFields = computed<PlDataTableGridFields>((previous) => {
+    const fields = pick(entry.value ?? UNTOUCHED_GRID_FIELDS, [
+      "gridState",
+      "sorting",
+      "hiddenColIds",
+      "columnChanges",
+    ]);
+    if (previous !== undefined && isJsonEqual(fields, previous)) {
+      return previous;
+    }
+    return fields;
+  });
 
   const sheetsState = computed<PlDataTableSheetState[]>({
     get: () => entry.value?.sheetsState ?? [],
@@ -201,10 +217,8 @@ export function useTableState(
 
   return {
     sourceId,
-    gridState,
-    sorting,
-    hiddenColIds,
-    getEntry: (id) => findEntry(state.value, id),
+    gridFields,
+    getGridFields: (id) => findEntry(state.value, id) ?? UNTOUCHED_GRID_FIELDS,
     updateGrid: (id, grid) => edit({ sourceId: id, patch: grid }),
     sheetsState,
     searchString,
@@ -259,9 +273,7 @@ function findEntry(
 function createEntry(sourceId: string): PlDataTableStateV2CacheEntry {
   return {
     sourceId,
-    gridState: {},
-    sorting: null,
-    hiddenColIds: null,
+    ...UNTOUCHED_GRID_FIELDS,
     sheetsState: [],
     filtersState: null,
     defaultFiltersState: null,
@@ -270,6 +282,12 @@ function createEntry(sourceId: string): PlDataTableStateV2CacheEntry {
 
 function isSheetOption(sheet: PlDataTableSheet, value: string | number): boolean {
   return sheet.options.some((option) => option.value === value);
+}
+
+function defaultSheetValue(sheet: PlDataTableSheet): string | number {
+  return !isNil(sheet.defaultValue) && isSheetOption(sheet, sheet.defaultValue)
+    ? sheet.defaultValue
+    : sheet.options[0].value;
 }
 
 /**

@@ -2,13 +2,21 @@ name: Pull Request
 
 on:
   pull_request:
-    types: [opened, reopened, synchronize]
+    # `labeled` starts a run when the `test-k8s` label is added.
+    types: [opened, reopened, synchronize, labeled]
     branches:
       - main
 
 permissions:
   id-token: write
   contents: read
+
+# A new push to a PR cancels the run of the previous push. Superseded runs
+# otherwise keep their k8s e2e backends and jobs on the shared CI nodes and
+# slow down every other run there.
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 env:
   BODY_LIMIT: "1048576000"
@@ -39,9 +47,68 @@ jobs:
     uses: ./.github/workflows/_test.yaml
     secrets: inherit
 
+  test-localfs-docker:
+    uses: ./.github/workflows/_test-localfs-docker.yaml
+    secrets: inherit
+
+  # The k8s suites hold shared e2e nodes, so they run only on a PR with the `test-k8s` label.
   test-k8s-s3:
+    if: ${{ contains(github.event.pull_request.labels.*.name, 'test-k8s') }}
     uses: ./.github/workflows/_test-k8s-s3.yaml
     secrets: inherit
+
+  # Cancels the run as soon as a check job fails, so a red PR frees its runners and e2e nodes.
+  # Off with the `debug` label: the debug job needs the failed job's runner state.
+  fail-fast:
+    if: ${{ !contains(github.event.pull_request.labels.*.name, 'debug') }}
+    runs-on: hz-ubuntu-dind
+    timeout-minutes: 150
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel the run on the first failed check job
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOBS_URL: ${{ github.api_url }}/repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs?per_page=100
+          CANCEL_URL: ${{ github.api_url }}/repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/cancel
+          # Not watched: this job, the jobs that run after the checks, and the advisory legacy row.
+          IGNORED_JOBS: '["fail-fast", "quality-gate", "debug", "test / test (pl 1.45.3)"]'
+        run: |
+          api() { curl -fsS -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" "$@"; }
+          watched='.jobs[] | select(.name as $n | $ignored | index($n) | not)'
+          while true; do
+            jobs=$(api "${JOBS_URL}")
+            failed=$(jq -r --argjson ignored "${IGNORED_JOBS}" "${watched} | select(.conclusion == \"failure\") | .name" <<<"${jobs}" | head -n 1)
+            if [ -n "${failed}" ]; then
+              echo "fail-fast: job ${failed} failed; cancelling the run"
+              api -X POST "${CANCEL_URL}"
+              exit 0
+            fi
+            open=$(jq --argjson ignored "${IGNORED_JOBS}" "[${watched} | select(.status != \"completed\")] | length" <<<"${jobs}")
+            if [ "${open}" -eq 0 ]; then exit 0; fi
+            sleep 20
+          done
+
+  # The one required check of the branch protection. Every check job MUST be in `needs`.
+  quality-gate:
+    if: ${{ always() }}
+    needs: [init, check-changesets, check-pnpm-consistency, test, test-localfs-docker, test-k8s-s3]
+    runs-on: hz-ubuntu-dind
+    steps:
+      - name: Require every check to pass
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          # A label-gated job may be skipped only when the PR has no such label.
+          LABEL_GATED: |
+            {"test-k8s-s3": ${{ contains(github.event.pull_request.labels.*.name, 'test-k8s') }}}
+        run: |
+          echo "${NEEDS}" | jq -r --argjson gated "${LABEL_GATED}" '
+            to_entries[]
+            | select(.value.result != "success")
+            | select(.value.result != "skipped" or (.key as $k | ($gated | has($k) | not) or $gated[$k]))
+            | "quality-gate: job \(.key) ended with \(.value.result)"' > failed.txt
+          cat failed.txt
+          test ! -s failed.txt
 
   debug:
     needs: [check-pnpm-consistency, test]

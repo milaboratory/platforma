@@ -85,6 +85,16 @@ export const BlockStorageFacadeCallbacks = {
   InitializationParamsDerive: "__pl_initializationParams_derive",
   StorageInitialFromParams: "__pl_storage_initialFromParams",
   InitializationParamsValidate: "__pl_initializationParams_validate",
+  StorageApplyParams: "__pl_storage_applyParams",
+} as const;
+
+/**
+ * Callbacks a block registers only when its model declares what they run. A block's config lists
+ * their handles only then, so whoever reads the config knows whether it may call them; the
+ * defaults filled in for a config that lists no callbacks leave them out.
+ */
+const OptionalFacadeCallbacks = {
+  StorageApplyParams: BlockStorageFacadeCallbacks.StorageApplyParams,
 } as const;
 
 /**
@@ -99,11 +109,19 @@ function createFacadeHandles<T extends Record<string, string>>(
   ) as { [K in T[keyof T]]: ConfigRenderLambda };
 }
 
+const { StorageApplyParams: _optional, ...requiredFacadeCallbacks } = BlockStorageFacadeCallbacks;
+
 /**
- * Lambda handles for facade callbacks.
+ * Lambda handles of the facade callbacks every block registers.
  * Used by the middle layer to invoke callbacks via executeSingleLambda().
  */
-export const BlockStorageFacadeHandles = createFacadeHandles(BlockStorageFacadeCallbacks);
+export const BlockStorageFacadeHandles = createFacadeHandles(requiredFacadeCallbacks);
+
+/**
+ * Lambda handles of the facade callbacks a block registers only when its model declares what
+ * they run (see {@link BlockStorageFacadeCallbacks.StorageApplyParams}).
+ */
+export const BlockStorageFacadeOptionalHandles = createFacadeHandles(OptionalFacadeCallbacks);
 
 // =============================================================================
 // Facade Interface (source of truth for callback signatures)
@@ -316,11 +334,40 @@ export interface BlockStorageFacade {
   [BlockStorageFacadeCallbacks.InitializationParamsValidate]: (
     paramsJson: StringifiedJson,
   ) => { error: string } | { error?: undefined };
+
+  /**
+   * Put params onto the block's live data with the block's own `applyParams`.
+   *
+   * Registered, and listed in the block's config, only when the block declares `applyParams`
+   * (`BlockModelV3.applyParams`); a block without it, or bundled with an older SDK, has no such
+   * callback, and the caller builds data from params with
+   * {@link BlockStorageFacadeCallbacks.StorageInitialFromParams} instead.
+   *
+   * The params get what the from-params path gives them: the readable reference spelling is
+   * expanded and the kind's parser checks them; its output is what `applyParams` gets. They are
+   * live params, so nothing is relocated: references name blocks of this project.
+   *
+   * The data must be at the data model's current version, the one `applyParams` is written
+   * against; data waiting for a migration is refused. Plugin data and everything else in the
+   * storage stay as they are. Nothing is written: the caller decides what to do with the result.
+   *
+   * @param storageJson - Current storage as JSON string
+   * @param paramsJson - The new params as JSON string, whole
+   * @returns Either an error, or the storage with the params applied as JSON string
+   */
+  [BlockStorageFacadeCallbacks.StorageApplyParams]?: (
+    storageJson: StringifiedJson,
+    paramsJson: StringifiedJson,
+  ) => { error: string } | { error?: undefined; storageJson: StringifiedJson };
 }
 
-/** Register all facade callbacks at once. Ensures all required callbacks are provided. */
+/**
+ * Register all facade callbacks at once. The types ensure every required callback is provided;
+ * an optional one left undefined is not registered.
+ */
 export function registerFacadeCallbacks(callbacks: BlockStorageFacade): void {
   for (const key of Object.values(BlockStorageFacadeCallbacks)) {
-    tryRegisterCallback(key, callbacks[key] as (...args: any[]) => any);
+    const callback = callbacks[key];
+    if (callback !== undefined) tryRegisterCallback(key, callback as (...args: any[]) => any);
   }
 }

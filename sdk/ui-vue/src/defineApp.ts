@@ -1,4 +1,5 @@
 import { notEmpty } from "@milaboratories/helpers";
+import { installWebHapticsPolyfill } from "@milaboratories/web-haptics-polyfill";
 import type {
   PlatformaV3,
   BlockCodeKnownFeatureFlags,
@@ -44,6 +45,8 @@ export function defineAppV3<
   extendApp: (app: BaseAppV3<Data, Args, Outputs, Href, Plugins, UiServices>) => Extend,
   settings: AppSettings = {},
 ): SdkPluginV3<Data, Args, Outputs, Href, Plugins, Extend, UiServices> {
+  installWebHapticsPolyfill();
+
   let app: AppV3<Data, Args, Outputs, Href, Plugins, Extend, UiServices> | undefined = undefined;
 
   // Captured during install() so V3 can provide plugin data access after async load
@@ -79,8 +82,8 @@ export function defineAppV3<
 
       const routes = Object.fromEntries(
         Object.entries(localState.routes as Routes<Href>).map(([href, component]) => {
-          const c = typeof component === "function" ? component() : component;
-          return [href, markRaw(c as Component)];
+          const resolvedComponent = typeof component === "function" ? component() : component;
+          return [href, markRaw(resolvedComponent as Component)];
         }),
       );
 

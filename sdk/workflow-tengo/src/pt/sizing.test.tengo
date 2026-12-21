@@ -15,12 +15,20 @@ _evalAt := func(formula, inputBytes) {
 
 // inputBytes stays an integer throughout: the evaluator asserts integer operands, and
 // a float would silently change the arithmetic it is being checked against.
+// The tests below the ram attempts section size a step that cannot retry after an OOM: the
+// 4 GiB / 10 / 4 GiB defaults.
+_noRetry := func(opts) {
+	o := copy(opts)
+	o.canRetry = false
+	return sizing.ramFormula(o)
+}
+
 _ram := func(inputBytes, opts) {
-	return _evalAt(sizing.ramFormula(opts), inputBytes)
+	return _evalAt(_noRetry(opts), inputBytes)
 }
 
 _fallback := func(opts) {
-	return f.fallbackOf(sizing.ramFormula(opts))
+	return f.fallbackOf(_noRetry(opts))
 }
 
 _cpu := func(inputBytes) {
@@ -90,12 +98,76 @@ TestZeroSlopeIsFlat := func() {
 
 TestCustomIntercept := func() {
 	test.isEqual(88 * GiB, _ram(8 * GiB, { intercept: 8 * GiB }))  //  8 + 10*8
-	test.isEqual(84 * GiB, _ram(8 * GiB, { intercept: 4 * GiB }))  //  the minimum intercept
+	test.isEqual(82 * GiB, _ram(8 * GiB, { intercept: 2 * GiB }))  //  the minimum intercept
 }
 
 TestFloorStillAppliesWithCustomParams := func() {
 	test.isEqual(12 * GiB, _ram(0, { floor: 12 * GiB, slope: 6, intercept: 4 * GiB }))
 	test.isEqual(52 * GiB, _ram(8 * GiB, { floor: 12 * GiB, slope: 6, intercept: 4 * GiB }))  //  4 + 6*8
+}
+
+// ---- ram: fractional slope ------------------------------------------------
+// size * thousandths / 1000, ceiling division
+
+TestIntegerSlopeFormulaIsUnchanged := func() {
+	// Existing requests and template hashes depend on this tree.
+	_old := func(slope, intercept, floor) {
+		fallback := intercept > floor ? intercept : floor
+		return f.size({ default: 0 }).times(slope).plus(f.const(intercept)).
+			atLeast(f.const(floor)).
+			staticFallback(fallback)
+	}
+	test.isEqual(f.astOf(_old(10, 4 * GiB, 4 * GiB)), f.astOf(sizing.ramFormula({})))
+	test.isEqual(f.astOf(_old(10, 4 * GiB, 4 * GiB)), f.astOf(sizing.ramFormula({ slope: 10 })))
+	test.isEqual(f.astOf(_old(0, 4 * GiB, 4 * GiB)), f.astOf(sizing.ramFormula({ slope: 0 })))
+	test.isEqual(f.astOf(_old(6, 4 * GiB, 12 * GiB)), f.astOf(sizing.ramFormula({ slope: 6, floor: 12 * GiB })))
+	test.isEqual(f.fallbackOf(_old(6, 8 * GiB, 4 * GiB)), _fallback({ slope: 6, intercept: 8 * GiB }))
+}
+
+TestWholeFloatSlopeUsesTheIntegerFormula := func() {
+	test.isEqual(f.astOf(sizing.ramFormula({ slope: 2 })), f.astOf(sizing.ramFormula({ slope: 2.0 })))
+	test.isEqual(f.astOf(sizing.ramFormula({ slope: 0 })), f.astOf(sizing.ramFormula({ slope: 0.0 })))
+}
+
+TestFractionalSlopeFormula := func() {
+	expected := f.size({ default: 0 }).times(30).dividedBy(1000).plus(f.const(4 * GiB)).
+		atLeast(f.const(4 * GiB)).
+		staticFallback(4 * GiB)
+	test.isEqual(f.astOf(expected), f.astOf(sizing.ramFormula({ slope: 0.03 })))
+	test.isEqual(f.fallbackOf(expected), _fallback({ slope: 0.03 }))
+}
+
+TestFractionalSlopeGoverns := func() {
+	test.isEqual(4 * GiB, _ram(0, { slope: 0.03 }))
+	test.isEqual(7 * GiB, _ram(100 * GiB, { slope: 0.03 }))      //  4 + 0.03*100
+	test.isEqual(34 * GiB, _ram(1000 * GiB, { slope: 0.03 }))    //  4 + 0.03*1000
+	test.isEqual(8 * GiB, _ram(8 * GiB, { slope: 0.5 }))         //  4 + 0.5*8
+	test.isEqual(24 * GiB, _ram(8 * GiB, { slope: 2.5 }))        //  4 + 2.5*8
+}
+
+TestFractionalSlopeRoundsUp := func() {
+	// Ceiling division: a byte of input adds a byte of RAM.
+	test.isEqual(4 * GiB + 1, _ram(1, { slope: 0.03 }))
+	test.isEqual(4 * GiB + 2, _ram(3, { slope: 0.5 }))     //  ceil(1.5)
+	// Past three decimals, the slope is rounded up.
+	test.isEqual(35 * GiB, _ram(1000 * GiB, { slope: 0.0301 }))      //  acts as 0.031
+	test.isEqual(34 * GiB, _ram(1000 * GiB, { slope: 0.0299999 }))   //  acts as 0.03
+}
+
+TestFractionalSlopeKeepsFloorAndIntercept := func() {
+	test.isEqual(12 * GiB, _ram(100 * GiB, { slope: 0.03, floor: 12 * GiB }))
+	test.isEqual(34 * GiB, _ram(1000 * GiB, { slope: 0.03, floor: 12 * GiB }))     //  4 + 30
+	test.isEqual(38 * GiB, _ram(1000 * GiB, { slope: 0.03, intercept: 8 * GiB }))  //  8 + 30
+}
+
+TestZeroFloatSlopeIsFlat := func() {
+	test.isEqual(4 * GiB, _ram(500 * GiB, { slope: 0.0 }))
+}
+
+TestTinySlopeRoundsUpToOneThousandth := func() {
+	test.isEqual(4 * GiB + 512 * units.MiB, _ram(500 * GiB, { slope: 0.0001 }))  //  acts as 0.001
+	// Below the rounding tolerance, a positive slope still acts as 0.001.
+	test.isEqual(4 * GiB + 512 * units.MiB, _ram(500 * GiB, { slope: 0.0000000005 }))
 }
 
 // ---- ram: static fallback -------------------------------------------------
@@ -117,8 +189,8 @@ TestFallbackIsAtLeastTheIntercept := func() {
 	test.isEqual(8 * GiB, _fallback({ floor: 2 * GiB, intercept: 8 * GiB }))
 }
 
-// ll.assert rejects a non-integer or non-positive floor, a non-integer slope, a slope
-// below 0, and an intercept below 4 GiB. ll.assert stops the template, and is_error cannot
+// ll.assert rejects a non-integer or non-positive floor, a slope that is not a finite
+// number, a slope below 0, and an intercept below 2 GiB. ll.assert stops the template, and is_error cannot
 // catch that. Thus no test checks it.
 
 // ---- cpu ------------------------------------------------------------------
@@ -234,11 +306,14 @@ TestPolarsThreadsGranted := func() {
 // ---- an explicit mem() is not this module's business ----------------------
 
 TestConstantsMatchTheDocumentedFormula := func() {
-	test.isEqual(4, sizing.RAM_INTERCEPT_GIB)
-	test.isEqual(4, sizing.RAM_INTERCEPT_MIN_GIB)
-	test.isEqual(10, sizing.RAM_SLOPE)
+	test.isEqual(2, sizing.RAM_INTERCEPT_GIB)
+	test.isEqual(2, sizing.RAM_INTERCEPT_MIN_GIB)
+	test.isEqual(7, sizing.RAM_SLOPE)
+	test.isEqual(10, sizing.RAM_SLOPE_NO_RETRY)
 	test.isEqual(0, sizing.RAM_SLOPE_MIN)
-	test.isEqual(4, sizing.RAM_FLOOR_GIB)
+	test.isEqual(2, sizing.RAM_FLOOR_GIB)
+	test.isEqual(4, sizing.RAM_INTERCEPT_NO_RETRY_GIB)
+	test.isEqual(4, sizing.RAM_FLOOR_NO_RETRY_GIB)
 	test.isEqual(2, sizing.CPU_MIN)
 	test.isEqual(8, sizing.CPU_MAX)
 }
@@ -293,4 +368,48 @@ TestCountFrameStepsCountsEachKind := func() {
 	]
 	// import_parquet_frame counts as one read and one write.
 	test.isEqual({ readFrames: 3, writeFrames: 2 }, sizing.countFrameSteps(steps))
+}
+
+// ---- ram with OOM retry: lower intercept, floor and slope ----------------------
+
+// A step that retries after an OOM starts at 2 GiB + 7 x input, floor 2 GiB. The retries
+// (exec.builder().oomRetry()) ask 2x and 4x of it.
+TestRetryLowersTheDefaults := func() {
+	ram := sizing.ramFormula({ canRetry: true })
+	test.isEqual([2 * GiB, 9 * GiB, 58 * GiB],
+		[_evalAt(ram, 0), _evalAt(ram, 1 * GiB), _evalAt(ram, 8 * GiB)])
+	test.isEqual(2 * GiB, f.fallbackOf(ram))
+}
+
+// Without retry the defaults stay as they were: 4 GiB + 10 x input, floor 4 GiB.
+TestNoRetryKeepsTheDefaults := func() {
+	ram := sizing.ramFormula({ canRetry: false })
+	test.isEqual([4 * GiB, 14 * GiB, 84 * GiB],
+		[_evalAt(ram, 0), _evalAt(ram, 1 * GiB), _evalAt(ram, 8 * GiB)])
+	test.isEqual(4 * GiB, f.fallbackOf(ram))
+}
+
+// A caller that does not pass canRetry gets the no-retry defaults, as before canRetry existed.
+TestCanRetryDefaultsToFalse := func() {
+	ram := sizing.ramFormula({})
+	test.isEqual([4 * GiB, 14 * GiB], [_evalAt(ram, 0), _evalAt(ram, 1 * GiB)])
+	test.isEqual(4 * GiB, f.fallbackOf(ram))
+}
+
+// Values the block gives are used as they are, with retry or without.
+TestGivenFloorSlopeInterceptAreKept := func() {
+	for canRetry in [true, false] {
+		ram := sizing.ramFormula({ floor: 8 * GiB, slope: 6, intercept: 5 * GiB, canRetry: canRetry })
+		test.isEqual(11 * GiB, _evalAt(ram, 1 * GiB))   // 5 + 6*1
+		test.isEqual(8 * GiB, _evalAt(ram, 0))
+		test.isEqual(8 * GiB, f.fallbackOf(ram))
+	}
+}
+
+// A block that sets only the floor gets the default intercept of its retry mode.
+TestUnsetValuesFollowTheRetryMode := func() {
+	test.isEqual(3 * GiB, _evalAt(sizing.ramFormula({ floor: 3 * GiB, canRetry: true }), 0))
+	test.isEqual(4 * GiB, _evalAt(sizing.ramFormula({ floor: 3 * GiB, canRetry: false }), 0))
+	test.isEqual(9 * GiB, _evalAt(sizing.ramFormula({ floor: 3 * GiB, canRetry: true }), 1 * GiB))
+	test.isEqual(14 * GiB, _evalAt(sizing.ramFormula({ floor: 3 * GiB, canRetry: false }), 1 * GiB))
 }

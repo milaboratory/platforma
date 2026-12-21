@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { TreeNodeAccessor } from "./accessor";
 import * as internal from "../internal";
-import type { AccessorHandle } from "./internal";
+import { GlobalCfgRenderCtxFeatureFlags, type AccessorHandle } from "./internal";
 
 const HANDLE = "test-handle" as AccessorHandle;
 const ERROR_HANDLE = "error-handle" as AccessorHandle;
@@ -12,6 +12,9 @@ function accessorWithCtx(ctx: Partial<RenderCtx>, resolvePath: string[] = []): T
   vi.spyOn(internal, "getCfgRenderCtx").mockReturnValue(ctx as RenderCtx);
   return new TreeNodeAccessor(HANDLE, resolvePath);
 }
+
+/** A runtime that reads a field together with its error. */
+const FIELD_ERRORS = { featureFlags: GlobalCfgRenderCtxFeatureFlags };
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -103,4 +106,65 @@ test("getDataAsJsonOrUndefined throws when a ready resource has no error and no 
     getDataAsString: () => undefined,
   });
   expect(() => acc.getDataAsJsonOrUndefined()).toThrow("Resource has no content.");
+});
+
+test("getField gives the value and the error of a field that holds both", () => {
+  const VALUE_HANDLE = "value-handle" as AccessorHandle;
+  const acc = accessorWithCtx(
+    { ...FIELD_ERRORS, getField: () => ({ value: VALUE_HANDLE, error: ERROR_HANDLE }) },
+    ["outputs"],
+  );
+
+  const field = acc.getField({ field: "col.data", assertFieldType: "Input" });
+
+  expect(field?.value?.handle).toBe(VALUE_HANDLE);
+  expect(field?.value?.resolvePath).toEqual(["outputs", "col.data"]);
+  expect(field?.error?.handle).toBe(ERROR_HANDLE);
+  expect(field?.error?.resolvePath).toEqual(["outputs", "col.data", "error"]);
+});
+
+test("getField gives neither a value nor an error for a field that is not resolved yet", () => {
+  const acc = accessorWithCtx({ ...FIELD_ERRORS, getField: () => ({}) });
+
+  expect(acc.getField("col.data")).toEqual({ value: undefined, error: undefined });
+});
+
+test("getField gives undefined for a field the resource does not have", () => {
+  const acc = accessorWithCtx({ ...FIELD_ERRORS, getField: () => undefined });
+
+  expect(acc.getField("col.data")).toBeUndefined();
+});
+
+test("getField asks the runtime for the field of its own resource", () => {
+  const getField = vi.fn(() => undefined);
+  const acc = accessorWithCtx({ ...FIELD_ERRORS, getField });
+
+  acc.getField("col.data");
+  acc.getField({ field: "col.spec", assertFieldType: "Input" });
+
+  expect(getField.mock.calls).toEqual([
+    [HANDLE, { field: "col.data" }],
+    [HANDLE, { field: "col.spec", assertFieldType: "Input" }],
+  ]);
+});
+
+test("getField falls back to traverse on a runtime without fieldErrorsSupport", () => {
+  const VALUE_HANDLE = "value-handle" as AccessorHandle;
+  const resolveWithCommon = vi.fn(() => VALUE_HANDLE);
+  const acc = accessorWithCtx({ resolveWithCommon }, ["outputs"]);
+
+  const field = acc.getField({ field: "col.data", assertFieldType: "Input" });
+
+  expect(resolveWithCommon.mock.calls).toEqual([
+    [HANDLE, {}, { field: "col.data", assertFieldType: "Input", ignoreError: true }],
+  ]);
+  expect(field?.value?.handle).toBe(VALUE_HANDLE);
+  expect(field?.value?.resolvePath).toEqual(["outputs", "col.data"]);
+  expect(field?.error).toBeUndefined();
+});
+
+test("getField gives undefined on a runtime without fieldErrorsSupport when traverse finds no value", () => {
+  const acc = accessorWithCtx({ resolveWithCommon: () => undefined });
+
+  expect(acc.getField("col.data")).toBeUndefined();
 });

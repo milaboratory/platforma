@@ -7,8 +7,6 @@ import type {
   PlDataTableStateV2,
   PlSelectionModel,
   PlTableColumnIdJson,
-  PTableColumnId,
-  PTableColumnSpec,
   PTableKey,
 } from "@platforma-sdk/model";
 import {
@@ -19,7 +17,7 @@ import {
   canonicalizeJson,
   isAbortError,
 } from "@platforma-sdk/model";
-import type { CellRendererSelectorFunc, GridApi, GridState } from "ag-grid-enterprise";
+import type { CellRendererSelectorFunc, ColDef, GridApi, GridState } from "ag-grid-enterprise";
 import { AgGridVue } from "ag-grid-vue3";
 import { computed, effectScope, nextTick, ref, shallowRef, toRefs, watch, watchEffect } from "vue";
 import PlAgCsvExporter from "../PlAgCsvExporter/PlAgCsvExporter.vue";
@@ -28,11 +26,12 @@ import PlTableFiltersV2 from "../PlTableFilters/PlTableFiltersV2.vue";
 import { PlTableFastSearch } from "../PlTableFastSearch";
 import PlAgDataTableSheets from "./PlAgDataTableSheets.vue";
 import PlAgRowCount from "./PlAgRowCount.vue";
+import type { DefaultColumnLayout } from "./sources/column-changes";
 import { DeferredCircular, ensureNodeVisible } from "./sources/focus-row";
+import { createGridRestoreState, isStoredStateApplied, readGridReport } from "./sources/grid-state";
 import { PlAgDataTableRowNumberColId } from "./sources/row-number";
 import type { PlAgCellButtonAxisParams } from "./sources/table-source-v2";
-import { calculateGridOptions, effectiveVisibility } from "./sources/table-source-v2";
-import { createGridRestoreState, isStoredStateApplied, readGridReport } from "./sources/grid-state";
+import { calculateGridOptions } from "./sources/table-source-v2";
 import { useTableState } from "./sources/table-state-v2";
 import type {
   PlAgDataTableV2Controller,
@@ -128,22 +127,27 @@ const { gridApi, gridOptions } = useGrid({
   cellRendererSelector: props.cellRendererSelector,
 });
 let isReloading = false;
-/** Source the grid's columns were built for; `null` while the grid has none. */
-const boundSourceId = shallowRef<null | string>(null);
+/** Source the grid's columns were built for, with their default layout; `null` while the grid has none. */
+const boundSource = shallowRef<null | { sourceId: string; defaultLayout: DefaultColumnLayout }>(
+  null,
+);
 gridOptions.value.onGridPreDestroyed = (event) => {
-  if (!isReloading) saveGridState(event.api, makePartialState(event.api.getState()));
-  gridOptions.value.initialState = restoreState.value;
+  if (!isReloading) saveGridState(makePartialState(event.api.getState()));
+  gridOptions.value.initialState = restoreGridState.value;
   // A replaced grid destroyed after its successor is ready must leave the successor's api in place
   if (gridApi.value?.getGridId() === event.api.getGridId()) gridApi.value = null;
 };
 gridOptions.value.onRowDoubleClicked = (event) => {
   if (event.data && event.data.axesKey) emit("rowDoubleClicked", event.data.axesKey);
 };
+/** What the grid last reported. While its state differs, it has a change that it has yet to report. */
+let lastReport: PlDataTableGridStateCore = {};
 gridOptions.value.onStateUpdated = (event) => {
-  saveGridState(event.api, makePartialState(event.state));
+  lastReport = makePartialState(event.state);
+  saveGridState(lastReport);
   // Keep initialState in step with the stored grid state, so the grid recreated
   // by the reload watch below comes back with it.
-  gridOptions.value.initialState = restoreState.value;
+  gridOptions.value.initialState = restoreGridState.value;
 
   if (!isJsonEqual(event.sources, ["columnSizing"])) {
     event.api.autoSizeColumns(
@@ -163,10 +167,8 @@ const defaultFilters = computed(() =>
 );
 const {
   sourceId: shownSourceId,
-  gridState,
-  sorting,
-  hiddenColIds,
-  getEntry,
+  gridFields,
+  getGridFields,
   updateGrid,
   sheetsState,
   searchString,
@@ -175,34 +177,72 @@ const {
   resetDefaultFilters,
 } = useTableState(tableState, settings, defaultFilters);
 const sheets = computed(() => (settings.value.sourceId !== null ? settings.value.sheets : []));
-const restoreState = computed(() =>
-  createGridRestoreState({
-    gridState: gridState.value,
-    sorting: sorting.value,
-    hiddenColIds: hiddenColIds.value,
-  }),
-);
-gridOptions.value.initialState = restoreState.value;
+const restoreState = computed(() => {
+  const bound = boundSource.value;
+  return createGridRestoreState(
+    gridFields.value,
+    bound?.sourceId === shownSourceId.value ? bound.defaultLayout : null,
+  );
+});
+const restoreGridState = computed(() => toGridState(restoreState.value));
+gridOptions.value.initialState = restoreGridState.value;
 
 /**
  * Store what the grid reports under the source its columns belong to: while
  * the table switches sources the grid still holds the previous source's
  * columns, and their state must not land on the new source.
  */
-function saveGridState(api: GridApi<PlAgDataTableV2Row>, reported: PlDataTableGridStateCore) {
-  const sourceId = boundSourceId.value;
+function saveGridState(reported: PlDataTableGridStateCore) {
+  const bound = boundSource.value;
   // AG Grid reports an entirely empty state until its columns have been taken
-  // into its own state. Such a report says nothing about the user's choices, and
-  // reading defaults from the live columns at that point would invent some.
+  // into its own state. Such a report says nothing about the user's choices.
   // Wait for the grid to say something about itself; it always does once its
   // columns are in.
-  if (sourceId === null || isJsonEqual(reported, {})) return;
+  if (bound === null || isJsonEqual(reported, {})) {
+    return;
+  }
   updateGrid(
-    sourceId,
-    readGridReport(reported, getEntry(sourceId), () =>
-      getDefaultHiddenColIds(api, getColumnsMeta()),
-    ),
+    bound.sourceId,
+    readGridReport(reported, {
+      previous: getGridFields(bound.sourceId),
+      defaults: bound.defaultLayout,
+    }),
   );
+}
+
+/**
+ * Names the row number column first, or the grid puts it after the other locked columns.
+ * What the state leaves out stays as the column definitions say: without
+ * `partialColumnState`, a state with only a sorting shows all hidden columns.
+ */
+function toGridState({ columnOrder, ...state }: PlDataTableGridStateCore): GridState {
+  return {
+    ...state,
+    partialColumnState: true,
+    ...(columnOrder !== undefined && {
+      columnOrder: {
+        orderedColIds: [PlAgDataTableRowNumberColId, ...columnOrder.orderedColIds],
+      },
+    }),
+  };
+}
+
+/**
+ * `columnDefs` in the order and visibility of a state: in a new grid they win over its
+ * initial state. The row number column, which has no place in the state, goes first.
+ */
+function arrangeColumnDefs(
+  columnDefs: ColDef<PlAgDataTableV2Row>[],
+  { columnOrder, columnVisibility }: PlDataTableGridStateCore,
+): ColDef<PlAgDataTableV2Row>[] {
+  const places = new Map<undefined | string, number>(
+    columnOrder?.orderedColIds.map((colId, place) => [colId, place]),
+  );
+  const hidden = new Set<undefined | string>(columnVisibility?.hiddenColIds);
+  const getPlace = ({ colId }: ColDef<PlAgDataTableV2Row>) => places.get(colId) ?? -1;
+  return columnDefs
+    .toSorted((left, right) => getPlace(left) - getPlace(right))
+    .map((columnDef) => ({ ...columnDef, hide: hidden.has(columnDef.colId) }));
 }
 
 // Restore proper types erased by AgGrid
@@ -229,47 +269,32 @@ function makePartialState(state: GridState): PlDataTableGridStateCore {
   };
 }
 
-/** Sidecar display meta is only on the `model` branch of the settings union. */
-function getColumnsMeta(): PlDataTableColumnsMeta | undefined {
-  return "model" in props.settings ? props.settings.model?.columnsMeta : undefined;
-}
-
-function getDefaultHiddenColIds(
-  api: GridApi<PlAgDataTableV2Row>,
-  columnsMeta: PlDataTableColumnsMeta | undefined,
-): PlTableColumnIdJson[] {
-  const cols = api.getAllGridColumns();
-  if (!cols) return [];
-
-  return cols
-    .filter((col) => {
-      const spec = col.getColDef().context as PTableColumnSpec | undefined;
-      return (
-        spec !== undefined &&
-        spec.type === "column" &&
-        effectiveVisibility(spec, columnsMeta) === "optional"
-      );
-    })
-    .map((col) => col.getColId() as PlTableColumnIdJson);
-}
+/**
+ * The display meta the grid columns were built from: the model's, with the labels of split values
+ * read. The filters and the export take it, so they name a column as its header does.
+ */
+const shownColumnsMeta = shallowRef<PlDataTableColumnsMeta<string>>();
 
 // Reload AgGrid when new state arrives from server, or when the grid takes the
 // columns of a source whose stored state it does not show yet
 const reloadKey = ref(0);
 watch(
-  () => [gridApi.value, restoreState.value, boundSourceId.value] as const,
-  ([gridApi, restoreState, boundSourceId]) => {
-    if (!gridApi || gridApi.isDestroyed() || boundSourceId !== shownSourceId.value) return;
+  () => [gridApi.value, restoreState.value, boundSource.value] as const,
+  ([gridApi, restoreState, boundSource]) => {
+    if (!gridApi || gridApi.isDestroyed() || boundSource?.sourceId !== shownSourceId.value) {
+      return;
+    }
     const selfState = makePartialState(gridApi.getState());
     const gridColIds = new Set(
       (gridApi.getAllGridColumns() ?? []).map((column) => column.getColId() as PlTableColumnIdJson),
     );
-    if (
-      !isJsonEqual(restoreState, {}) &&
-      !isStoredStateApplied(restoreState, selfState, gridColIds)
-    ) {
+    if (!isStoredStateApplied(restoreState, selfState, gridColIds)) {
       isReloading = true;
-      gridOptions.value.initialState = restoreState;
+      gridOptions.value = {
+        ...gridOptions.value,
+        initialState: restoreGridState.value,
+        columnDefs: arrangeColumnDefs(gridOptions.value.columnDefs ?? [], restoreState),
+      };
       ++reloadKey.value;
       nextTick(() => {
         isReloading = false;
@@ -357,7 +382,8 @@ watch(
       // No data source selected -> reset state to default
       if (settings.sourceId === null) {
         ++generation.value;
-        boundSourceId.value = null;
+        boundSource.value = null;
+        shownColumnsMeta.value = undefined;
         gridApi.updateGridOptions({
           loading: true,
           loadingOverlayComponentParams: {
@@ -445,10 +471,20 @@ watch(
         pfDriver: getRawPlatformaInstance().pFrameDriver,
         fullTableHandle: settings.model?.fullTableHandle,
         visibleTableHandle: settings.model?.visibleTableHandle,
+        fullPframeHandle: settings.model?.fullPframeHandle,
         columnsMeta: settings.model?.columnsMeta,
         sheets: settings.sheets ?? [],
+        sheetsState: sheetsState.value,
         dataRenderedTracker,
-        hiddenColIds: hiddenColIds.value?.map((id) => canonicalizeJson<PTableColumnId>(id)),
+        saveAndGetColumnFields: () => {
+          if (!isReloading && !gridApi.isDestroyed()) {
+            const gridState = makePartialState(gridApi.getState());
+            if (!isJsonEqual(gridState, lastReport)) {
+              saveGridState(gridState);
+            }
+          }
+          return getGridFields(stateSourceId);
+        },
         cellButtonAxisParams: {
           showCellButtonForAxisId: props.showCellButtonForAxisId,
           cellButtonInvokeRowsOnDoubleClick: props.cellButtonInvokeRowsOnDoubleClick,
@@ -457,11 +493,11 @@ watch(
       })
         .then((result) => {
           if (gridApi.isDestroyed() || stateGeneration !== generation.value) return;
-          const { axesSpec, ...options } = result;
-          gridApi.updateGridOptions({
-            ...options,
-          });
-          boundSourceId.value = stateSourceId;
+          const { axesSpec, defaultLayout, columnsMeta, ...options } = result;
+          shownColumnsMeta.value = columnsMeta;
+          // In the update that brings the columns: binding the source may replace this grid.
+          gridApi.updateGridOptions({ ...options, loading: false });
+          boundSource.value = { sourceId: stateSourceId, defaultLayout };
           if (selection.value) {
             // Update selection if axesSpec changed, as order of axes may have changed and so we need to remap selected keys
             const { axesSpec: oldAxesSpec, selectedKeys: oldSelectedKeys } = selection.value;
@@ -507,17 +543,13 @@ watch(
           }
         })
         .catch((error: unknown) => {
-          if (gridApi.isDestroyed() || stateGeneration !== generation.value) return;
-          if (isAbortError(error)) return;
-          console.trace(error);
-        })
-        .finally(() => {
           // Only the current calculation may take the overlay down: a superseded
           // one would hide the overlay the newer settings just put up.
           if (gridApi.isDestroyed() || stateGeneration !== generation.value) return;
-          gridApi.updateGridOptions({
-            loading: false,
-          });
+          gridApi.updateGridOptions({ loading: false });
+          if (!isAbortError(error)) {
+            console.trace(error);
+          }
         });
       dataRenderedTracker.promise.then(() => emit("newDataRendered"));
     } catch (error: unknown) {
@@ -586,7 +618,7 @@ watchEffect(() => {
       :default-filters="defaultFiltersState"
       :pframe-handle="'model' in settings ? settings?.model?.fullPframeHandle : undefined"
       :columns="filterableColumns"
-      :columns-meta="getColumnsMeta()"
+      :columns-meta="shownColumnsMeta"
       @updateFilters="(v) => (filtersState = v)"
       @resetDefaultFilters="resetDefaultFilters"
       @updateDefaultFilters="(v) => (defaultFiltersState = v)"
@@ -596,7 +628,7 @@ watchEffect(() => {
       v-if="gridApi && showExportButton"
       :api="gridApi"
       :table-handle="'model' in settings ? settings?.model?.visibleTableHandle : undefined"
-      :columns-meta="getColumnsMeta()"
+      :columns-meta="shownColumnsMeta"
     />
     <PlAgDataTableSheets
       :sheets="sheets"

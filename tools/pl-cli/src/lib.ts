@@ -3,7 +3,19 @@ export {
   createAdminPlConnection,
   type PlConnectionOptions,
   type AdminConnectionOptions,
+  type UsedSession,
+  SessionRequiredError,
+  authenticatedLogin,
 } from "./connection";
+export {
+  SessionStore,
+  defaultSessionsPath,
+  SessionsFileEnv,
+  type StoredSession,
+  type SessionsFileData,
+  type SessionListEntry,
+  type SessionLoginKind,
+} from "./session_store";
 export {
   listProjects,
   getProjectInfo,

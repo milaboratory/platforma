@@ -7,7 +7,7 @@ import { tplTest } from "@platforma-sdk/test";
 // expected JSON string.
 tplTest.concurrent(
   "pframes-rs-wasip2 — frame.buildQuery returns the expected JSON",
-  async ({ pl, helper, expect, skip }) => {
+  async ({ pl, helper, expect, skip, testCancel }) => {
     if (!pl.hasCapability("wasm:v1")) {
       skip();
       return;
@@ -21,7 +21,7 @@ tplTest.concurrent(
 
     const out = await result
       .computeOutput("resultJson", (a) => a?.getDataAsJson())
-      .awaitStableValue();
+      .awaitStableValue(testCancel);
 
     expect(typeof out).toBe("string");
     expect(out as string).toEqual('{"entry":{"type":"column","column":"abundance"}}');

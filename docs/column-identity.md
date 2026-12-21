@@ -34,6 +34,10 @@ serialized as canonical JSON:
 
 - `LocalPObjectId` / `GlobalPObjectId` — bare physical id.
 - `ColumnFilteredId` — `{source, axisFilters}`.
+- `ColumnSplitId` — `{source, axes: {idx, value}[]}`, one column of
+  `splitByAxes`. Its spec follows from the id and the source spec alone
+  (`splitColumnSpec` in `split_column.ts`): the pinned values in the domain and
+  one `split:` trace entry per pinned axis that names the raw value.
 - `ColumnDiscoveredId` — `{column, path, qualifications}`.
 - `ColumnOverriddenId` — `{source, specOverrides}`.
 
@@ -92,7 +96,8 @@ pickers (`createColumnValueOptions`, `PlColumnValueDropdown`) are in
 (`lib/model/common/src/drivers/pframe/spec/ids.ts:97`) is the **only**
 sanctioned way to drop from a logical id to its physical counterpart. It
 walks wrapper layers (`isColumnFilteredKey` → `source`,
-`isColumnOverriddenKey` → `source`, `isColumnDiscoveredKey` → `column`)
+`isColumnSplitKey` → `source`, `isColumnOverriddenKey` → `source`,
+`isColumnDiscoveredKey` → `column`)
 until it reaches a bare `PObjectId`.
 
 Call it only at the boundary points listed above. Recipe internals and
@@ -172,6 +177,7 @@ the leaves is what makes that lookup succeed.
   `sdk/model/src/columns/data_column.ts`,
   `sdk/model/src/columns/column_recipes/column_overrided_recipe.ts`,
   `sdk/model/src/columns/column_recipes/column_filtered_recipe.ts`,
+  `sdk/model/src/columns/column_recipes/column_split_recipe.ts`,
   `sdk/model/src/columns/column_recipes/column_discovered_recipe.ts`,
   `sdk/model/src/columns/column_recipes/leaf_rebrand.ts`.
 - Linker collection (logical→physical at the boundary):

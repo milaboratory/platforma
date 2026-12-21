@@ -1,7 +1,8 @@
-import { BLOCK_STORAGE_FACADE_VERSION, extractConfig } from "@platforma-sdk/model";
+import { extractConfig } from "@platforma-sdk/model";
 import type { ProjectTemplateV1 } from "@milaboratories/pl-model-common";
 import type { BlockPackSpecPrepared } from "../model";
 import type { ProjectHelper } from "../model/project_helper";
+import { blockParamsModelOf } from "../model/block_params_model";
 import type { AppliedEntry } from "../model/template_apply";
 import { TemplateEntryRejected } from "../model/template_apply";
 import { randomUUID } from "node:crypto";
@@ -102,11 +103,22 @@ export function applyTemplateEntries(deps: {
     // Kind resolution never picks such a block, since declaring a kind requires a
     // recent SDK. An entry pinning an exact version can name anything ever published,
     // which is the way this is reached.
-    if (blockConfig.modelAPIVersion !== BLOCK_STORAGE_FACADE_VERSION) {
+    const model = blockParamsModelOf(projectHelper, blockConfig);
+    if (model === undefined) {
       throw new TemplateEntryRejected(
         entry.id,
         "This version of the block is too old to be created from a template. Use a " +
           "newer version of the block, or remove the pinned block version from this " +
+          "entry so a supported one is chosen automatically.",
+      );
+    }
+    // A model built before blocks could be created from params is refused for the same reason:
+    // created with its defaults, it would look applied while ignoring what the template says.
+    if (!model.createsFromParams) {
+      throw new TemplateEntryRejected(
+        entry.id,
+        "This version of the block cannot be created from a template. Use a newer " +
+          "version of the block, or remove the pinned block version from the template " +
           "entry so a supported one is chosen automatically.",
       );
     }
@@ -125,11 +137,7 @@ export function applyTemplateEntries(deps: {
     // Params are a mapping by the time a document exists — the parser reads an omitted key
     // as `{}` — so every entry goes through this path and is checked against its kind. Run
     // before anything is placed, so params the block declines cost nothing but the report.
-    const storage = projectHelper.getInitialStorageFromParamsInVM(
-      blockConfig,
-      entry.params,
-      blockIds,
-    );
+    const storage = model.initialStorage(entry.params, blockIds);
     if (storage.error !== undefined) {
       throw new TemplateEntryRejected(entry.id, storage.error.message);
     }

@@ -1,5 +1,11 @@
 # @milaboratories/ts-helpers-winston
 
+## 1.0.48
+
+### Patch Changes
+
+- @milaboratories/ts-helpers@1.9.2
+
 ## 1.0.47
 
 ### Patch Changes

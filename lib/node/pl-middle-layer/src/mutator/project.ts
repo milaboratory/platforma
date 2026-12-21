@@ -19,6 +19,7 @@ import {
   Pl,
   PlClient,
   readyOrDuplicateOrError,
+  resourceIdToString,
 } from "@milaboratories/pl-client";
 import {
   createRenderHeavyBlock,
@@ -99,6 +100,7 @@ import { exportProjectAsTemplateV1 } from "../model/template_serializer";
 import type { TemplateParamsResult } from "../model/template_export";
 import { getDebugFlags } from "../debug";
 import type { BlockPackInfo } from "../model/block_pack";
+import { storedBlockData, type StoredDataVersion } from "../model/block_params_model";
 
 type FieldStatus = "NotReady" | "Ready" | "Error";
 
@@ -698,6 +700,11 @@ export class ProjectMutator {
     return info;
   }
 
+  /** The version of the block's data as this transaction sees it stored. */
+  public getBlockDataVersion(blockId: string): StoredDataVersion {
+    return storedBlockData(this.getBlockInfo(blockId).blockStorageJson).dataVersion;
+  }
+
   /** Create a plain JSON resource value from a JS object (no compression). */
   private createJsonFieldValue(obj: unknown): BlockFieldStateValue {
     const value = Buffer.from(JSON.stringify(obj));
@@ -740,6 +747,7 @@ export class ProjectMutator {
       name: this.getBlock(blockId).label,
       blockPack: JSON.stringify(info.source),
       blockId,
+      projectId: resourceIdToString(this.rid),
     };
   }
 

@@ -1,0 +1,48 @@
+// Unions the fields of several PColumnData resources of one type and the same
+// metadata into one resource. Used to merge the outputs of process-pcolumn-data shards.
+
+self := import(":tpl.light")
+
+ll := import(":ll")
+smart := import(":smart")
+maps := import(":maps")
+text := import("text")
+
+self.awaitState("InputsLocked")
+self.awaitState({ wildcard: "*" }, "InputsLocked")
+
+self.body(func(inputs) {
+	// Sorted source names (src_0000, src_0001, ...) keep the merge deterministic.
+	rawInputs := self.rawInputs()
+	sources := []
+	for name in maps.getKeys(rawInputs) {
+		if text.has_prefix(name, "src_") {
+			sources = append(sources, rawInputs[name].getValue())
+		}
+	}
+	ll.assert(len(sources) > 0, "merge-pcolumn-data: no sources provided")
+
+	first := sources[0].info()
+	merged := smart.structBuilder(first.Type, string(first.Data))
+
+	seenKeys := {}
+	for src in sources {
+		info := src.info()
+		ll.assert(info.Type == first.Type,
+			"merge-pcolumn-data: type mismatch: %v vs %v", info.Type, first.Type)
+		// compared decoded: json.encode writes map keys in random order
+		ll.assert(src.getDataAsJson() == sources[0].getDataAsJson(),
+			"merge-pcolumn-data: metadata mismatch: %v vs %v", string(info.Data), string(first.Data))
+
+		srcInputs := src.inputs()
+		for key in maps.getKeys(srcInputs) {
+			ll.assert(is_undefined(seenKeys[key]), "merge-pcolumn-data: duplicate key %v across shards", key)
+			seenKeys[key] = true
+			merged.createInputField(key).set(srcInputs[key])
+		}
+	}
+
+	return {
+		result: merged.lockAndBuild()
+	}
+})

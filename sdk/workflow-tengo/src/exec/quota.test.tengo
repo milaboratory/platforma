@@ -1,0 +1,58 @@
+test := import(":test")
+f := import(":exec.formula")
+quota := import(":exec.quota")
+text := import("text")
+
+_statsTpl := { id: 101 }
+
+// A template output, as exec-impl gets it: a ready content resource.
+_output := func(data) { return { getData: func() { return data } } }
+
+_metrics := func(...names) {
+	res := undefined
+	for name in names {
+		m := f.customMetric(name, "input", _statsTpl)
+		res = is_undefined(res) ? m : res.plus(m)
+	}
+	return f.resolveAst(res, { input: ["a.fq"] }, ["a.fq"])
+}
+
+TestCustomResolverReadsEachMetricOfAnObject := func() {
+	formula := _metrics("reads", "longestRead")
+	key := "101|tag:input"
+	custom := quota.customResolver({ "101|tag:input": _output(`{"reads": 10, "longestRead": 3}`) }, { ram: formula }, undefined)
+	test.isEqual(13, f.evaluateResource(formula, { custom: custom }, "ram"))
+	test.isEqual(10, custom({ source: key, name: "reads" }))
+}
+
+TestCustomResolverTakesABareIntegerForOneMetric := func() {
+	formula := _metrics("reads")
+	custom := quota.customResolver({ "101|tag:input": _output(`42`) }, { ram: formula }, undefined)
+	test.isEqual(42, f.evaluateResource(formula, { custom: custom }, "ram"))
+}
+
+TestCustomResolverRejectsABareIntegerForTwoMetrics := func() {
+	// two metrics read one output, in two dimensions: one number is not both of them
+	failed := undefined
+	custom := quota.customResolver({ "101|tag:input": _output(`42`) },
+		{ ram: _metrics("reads"), cpu: _metrics("longestRead") }, func(msg) { failed = msg })
+	custom({ source: "101|tag:input", name: "reads" })
+	test.isFalse(is_undefined(failed))
+	test.isTrue(text.contains(failed, "reads"), failed)
+}
+
+TestCustomResolverReadsEachOutputMetricWithItsOwnDefault := func() {
+	content := { id: { ResourceID: 7, Name: "report.json" } }
+	a := f._internal.outputMetric("clones", "run1/report.json", content, { default: 5 })
+	b := f._internal.outputMetric("clones", "run1/report.json", content, { default: 9 })
+	formula := f.resolveAst(a.plus(b.times(10)), {}, [])
+	custom := quota.customResolver({ "output:run1/report.json": _output(`{"aligned": 1}`) }, { ram: formula }, undefined)
+	test.isEqual(95, f.evaluateResource(formula, { custom: custom }, "ram"))
+	// and an absent key without a default is an error, whatever the other node's default
+	c := f._internal.outputMetric("clones", "run1/report.json", content)
+	failed := undefined
+	withoutDefault := f.resolveAst(a.plus(c), {}, [])
+	custom = quota.customResolver({ "output:run1/report.json": _output(`{"aligned": 1}`) }, { ram: withoutDefault }, func(msg) { failed = msg })
+	f.evaluateResource(withoutDefault, { custom: custom }, "ram", func(msg) {})
+	test.isFalse(is_undefined(failed))
+}

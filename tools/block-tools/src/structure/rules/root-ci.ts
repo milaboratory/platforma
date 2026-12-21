@@ -15,6 +15,7 @@
 // `when(!isSdkInternal)` guard, matching the rest of the root scope.
 
 import { scope, when, fixed, tpl } from "../engine/api";
+import type { DockerRelayer } from "../engine/version";
 import { NODE_VERSION } from "./shared/toolchain";
 
 /** Readable default CI label from a short name (`mixcr-clonotyping-2` →
@@ -27,6 +28,26 @@ function humanizeShortName(shortName: string): string {
     .filter((w) => w.length > 0)
     .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
     .join(" ");
+}
+
+/** Appended after `require-package-path-bump` unless `.structure` has
+ *  `ownNpmRegistry: false`: the shared CI then installs and publishes
+ *  `@platforma-open` through npm.platforma.bio. Empty for an opted-out block,
+ *  which keeps publishing to npmjs. */
+const OWN_NPM_REGISTRY_INPUT = `
+
+      # Publish @platforma-open to npm.platforma.bio (opt out: .structure "ownNpmRegistry": false).
+      npm-own-registry-scopes: '@platforma-open'`;
+
+/** Appended after `npmrc-config` when `.structure` has `dockerRelayer`: the
+ *  build re-layers docker images with that tool before the push. Empty
+ *  otherwise. */
+function dockerRelayerInput(relayer: DockerRelayer | undefined): string {
+  if (relayer === undefined) return "";
+  return `
+
+      env: |
+        { "PL_DOCKER_RELAYER": "${relayer}" }`;
 }
 
 export function rootCiRules(): void {
@@ -42,6 +63,8 @@ export function rootCiRules(): void {
               appName: `Block: ${humanizeShortName(shortName)}`,
               appNameSlug: `block-${shortName}`,
               nodeVersion: NODE_VERSION,
+              ownNpmRegistry: ctx.ownNpmRegistry ? OWN_NPM_REGISTRY_INPUT : "",
+              dockerRelayer: dockerRelayerInput(ctx.dockerRelayer),
             };
           }),
         );

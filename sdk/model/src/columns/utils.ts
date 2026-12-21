@@ -18,8 +18,10 @@ import {
   ColumnOverriddenRecipe,
   DataColumnOverriddenRecipe,
 } from "./column_recipes/column_overrided_recipe";
+import { ColumnSplitRecipe } from "./column_recipes/column_split_recipe";
 import type { ColumnRecipe } from "./column_recipes/types";
 import { ColumnsCollection, isColumnsCollection } from "./columns_collection";
+import { createSplitTraceLabelsFinder } from "./split_trace_labels";
 import type { ColumnsSource } from "./column_providers/types";
 import {
   describePeerLinks,
@@ -108,30 +110,46 @@ export function queriesQualifications(
 }
 
 /**
- * Whether the recipe's underlying data resources actually carry bytes —
- * strictly stronger than `getDataStatus() === "present"`, which only tells
- * that the `.data` field is wired onto the accessor.
+ * What reading a recipe's data finds: bytes in every data resource it depends
+ * on (`ready`), data still to come (`pending`), or data that failed (`errored`).
+ */
+export type ColumnDataState = "ready" | "pending" | "errored";
+
+/**
+ * The state of the recipe's underlying data resources — strictly stronger
+ * than `getDataStatus() === "present"`, which only tells that the `.data`
+ * field is wired onto the accessor.
  *
  * Walks every physical leaf the recipe depends on via
  * {@link ColumnRecipe.getReferencedIds} (resolves each id back to a
- * {@link DataColumnRecipe} through the ambient ctx) and ANDs `hasData()` across
- * all of them. Inline {@link PColumnValues} payloads count as present.
+ * {@link DataColumnRecipe} through the ambient ctx), in order, and stops at
+ * the first leaf whose data is not ready: a leaf after it is not read. Inline
+ * {@link PColumnValues} payloads count as ready.
  *
- * Returns `false` if any leaf cannot be re-resolved in `opts.ctx` (treat as
- * "not yet ready") rather than throwing — this is a UI-facing predicate, not
- * a contract assertion.
+ * `pending` if any leaf cannot be re-resolved in `opts.ctx` (treat as "not
+ * yet ready") rather than throwing — this is a UI-facing probe, not a
+ * contract assertion.
  */
+export function getColumnDataState(
+  recipe: ColumnRecipe,
+  opts: { ctx?: GlobalCfgRenderCtx } = {},
+): ColumnDataState {
+  for (const id of recipe.getReferencedIds()) {
+    const leaf = DataColumnImpl.fromId(id, opts);
+    if (leaf === undefined) return "pending";
+    if (leaf.getDataStatus() !== "present") return "pending";
+    if (leaf.hasDataError()) return "errored";
+    if (!isLeafDataPresent(leaf.getData())) return "pending";
+  }
+  return "ready";
+}
+
+/** Whether the recipe's underlying data resources actually carry bytes. */
 export function hasColumnData(
   recipe: ColumnRecipe,
   opts: { ctx?: GlobalCfgRenderCtx } = {},
 ): boolean {
-  for (const id of recipe.getReferencedIds()) {
-    const leaf = DataColumnImpl.fromId(id, opts);
-    if (leaf === undefined) return false;
-    if (leaf.getDataStatus() !== "present") return false;
-    if (!isLeafDataPresent(leaf.getData())) return false;
-  }
-  return true;
+  return getColumnDataState(recipe, opts) === "ready";
 }
 
 function isLeafDataPresent(data: ColumnData): boolean {
@@ -161,7 +179,11 @@ function findDiscovered(recipe: ColumnRecipe): undefined | ColumnDiscoveredRecip
   let current: ColumnRecipe = recipe;
   while (true) {
     if (current instanceof ColumnDiscoveredRecipe) return current;
-    if (current instanceof ColumnOverriddenRecipe || current instanceof ColumnFilteredRecipe) {
+    if (
+      current instanceof ColumnOverriddenRecipe ||
+      current instanceof ColumnFilteredRecipe ||
+      current instanceof ColumnSplitRecipe
+    ) {
       current = current.getInner();
       continue;
     }
@@ -253,19 +275,20 @@ export function deriveRecipeOptions<R extends ColumnRecipe>(
   recipes: R[],
   labelOptions: DeriveLabelsOptions = {},
 ): (ColumnOption & { readonly recipe: R })[] {
+  const splitTraceLabels = createSplitTraceLabelsFinder();
   const labels = deriveDistinctLabels(
-    recipes.map((r) => r.getSpec()),
+    recipes.map((recipe) => ({ spec: recipe.getSpec(), traceLabels: splitTraceLabels(recipe) })),
     labelOptions,
   );
   const findPeerLinks = createPeerLinkFinder();
-  const options = recipes.map((recipe, i) => {
+  const options = recipes.map((recipe, index) => {
     const links = findPeerLinks(recipe);
     return {
       id: recipe.id,
-      label: labels[i],
+      label: labels[index],
       linkHint: links.length > 0 ? describePeerLinks(links) : undefined,
       recipe,
     };
   });
-  return peerLinkedLast(options, (o) => o.linkHint !== undefined);
+  return peerLinkedLast(options, (option) => option.linkHint !== undefined);
 }
