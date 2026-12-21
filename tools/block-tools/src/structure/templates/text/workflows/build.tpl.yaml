@@ -52,7 +52,7 @@ jobs:
               "tokenVar": "NPMJS_TOKEN"
             }
           }
-        }
+        }${dockerRelayer}
     secrets:
       env: |
         { "PL_LICENSE": ${{ toJSON(secrets.MI_LICENSE) }},
