@@ -855,10 +855,7 @@ describe("ColumnRecipe(id).getQuery() equals columnIdQuery of the recipe's id", 
       spec: specs[hit],
       data: new JsonPartitionedData([["s1", "c1", "IGH"]]),
     });
-    const [splitRecipe] =
-      splitByAxes([source], [{ idx: 0 }, { idx: 2 }], {
-        axisValuesLabels: () => ({ s1: "Sample A" }),
-      }) ?? throwError("no split");
+    const [splitRecipe] = splitByAxes([source], [{ idx: 0 }, { idx: 2 }]) ?? throwError("no split");
     const recipe = ColumnRecipe(split) ?? throwError(`no recipe for ${split}`);
     const [sampleId, , chain] = specs[hit].axesSpec.map(getAxisId);
     const domain = { sampleId: "s1", chain: "IGH" };

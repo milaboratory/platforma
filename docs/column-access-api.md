@@ -105,8 +105,8 @@ you cannot import them.
 | `deriveColumnValueOptions(column, values)`     | function | `ColumnValueOption[]` — distinct values as `{ value, label }`, natural order.               |
 | `deriveLabelledColumnValueOptions(c, rows)`    | function | `ColumnValueOption[]` — distinct values labelled by their rows' labels.                     |
 | `ColumnValueOptionsModel`, `ColumnValueOption` | types    | `resolving \| absent \| present` with `valueColumn`, and `{ value: ColumnValueId; label }`. |
-| `splitByAxes(inputs, splitAxes, opts?)`        | function | Fan a column out into one recipe per distinct value of the given axes.                      |
-| `SplitAxis`, `SplitByAxesOpts`                 | types    | `{ idx }` and `{ axisValuesLabels? }`.                                                      |
+| `splitByAxes(inputs, splitAxes)`               | function | Fan a column out into one recipe per distinct value of the given axes.                      |
+| `SplitAxis`                                    | type     | `{ idx }`.                                                                                  |
 
 ### Exported but Not Part of the Surface
 
@@ -118,7 +118,8 @@ meet them in SDK code, not so you call them.
 
 | Export                                   | What it is                                                                                                                                      |
 | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `deriveAxisValuesLabels(source?, opts?)` | Builds an `(axisId) => Record<value, label>` callback from `pl7.app/label` columns — the shape `splitByAxes`'s `axisValuesLabels` option takes. |
+| `deriveAxisValuesLabels(source?, opts?)` | Builds an `(axisId) => Record<value, label>` callback from `pl7.app/label` columns — the shape `createSplitTraceLabelsFinder` takes.            |
+| `createSplitTraceLabelsFinder(labels?)`  | Gives `(recipe) => traceLabels` for split columns: the labels of their fixed values, for `deriveDistinctLabels`.                                |
 | `collectLinkerIds(recipe)`               | Non-hit `PObjectId`s referenced by the recipe's query.                                                                                          |
 | `collectLinkerColumns(recipe, opts?)`    | The same set, resolved to leaves. Throws if any is unresolvable.                                                                                |
 | `hitQualifications(recipe)`              | Hit-side axis qualifications, or `[]`.                                                                                                          |
@@ -641,7 +642,6 @@ const groupValues = usePlColumnValueSettings({
 splitByAxes(
   inputs: Column[],
   splitAxes: { idx: number }[],
-  opts?: { axisValuesLabels?: (axisId: AxisId) => undefined | Record<string | number, string> },
 ): ColumnRecipe[] | undefined;
 ```
 
@@ -657,28 +657,28 @@ values only, and gives the same spec on every path (`splitByAxes`,
 renamed or added sample does not change it, so a sorting or a column setting
 saved with it stays.
 
-The labels of the values are display data that the recipe keeps apart from the
-spec. The `split:` trace entry always holds the raw value, such as a sample id,
-which is not a readable name. Do not build labels of splits from the trace:
+A split holds nothing that its id does not. The labels of the values are
+display data and no part of a split: neither the id nor the recipe carries
+them. The `split:` trace entry always holds the raw value, such as a sample id,
+which is not a readable name. Labels are looked up as a separate step, where
+columns are labelled, from the axis each split fixes. So a split gets the same
+labels however it was built: by `splitByAxes`, from its id, or by a
+`ColumnsCollection`.
 
 - A table takes them from its `columnsMeta`.
-- `createPlDataTableV3`, `deriveColumnOptions` and `deriveRecipeOptions` show
-  them in headers and options. A `ColumnsCollection` keeps the recipes it was
-  given, so its columns keep their labels.
-- Elsewhere, pass `splitTraceLabels(recipe)` to `deriveDistinctLabels` as the
-  entry's `traceLabels`.
+- `createPlDataTableV3`, `deriveColumnOptions` and `deriveRecipeOptions` do the
+  lookup and show the labels in headers and options.
+- Elsewhere, make one finder for the columns you label together,
+  `createSplitTraceLabelsFinder()`, and pass `finder(recipe)` to
+  `deriveDistinctLabels` as the entry's `traceLabels`.
 
-Over the specs alone, or for a recipe built from an id, labels show the raw
-values.
+The finder reads the labels from the `pl7.app/label` columns in scope
+(`deriveAxisValuesLabels()` over the ambient render ctx), on the first split
+column it meets. Pass your own `(axisId) => Record<value, label>` to narrow the
+label source. Over the specs alone, labels show the raw values.
 
 Inputs must be readable here — partition keys are inspected via `getData()`.
 Guard with `hasReachableData`, not `hasSingleDataColumn`.
-
-`axisValuesLabels` defaults to `deriveAxisValuesLabels()` over the ambient
-render ctx, so splits are labelled from the `pl7.app/label` columns in scope
-without any wiring. The label columns are discovered lazily, on the first axis
-lookup. Supply your own resolver to narrow the label source, or
-`() => undefined` to keep raw axis values.
 
 Returns `undefined` when an input's data is neither a live `TreeNodeAccessor`
 nor parsed `DataInfoEntries`, or when partition keys can't be read — i.e. "not

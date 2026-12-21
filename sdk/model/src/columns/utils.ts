@@ -18,9 +18,10 @@ import {
   ColumnOverriddenRecipe,
   DataColumnOverriddenRecipe,
 } from "./column_recipes/column_overrided_recipe";
-import { ColumnSplitRecipe, splitTraceLabels } from "./column_recipes/column_split_recipe";
+import { ColumnSplitRecipe } from "./column_recipes/column_split_recipe";
 import type { ColumnRecipe } from "./column_recipes/types";
 import { ColumnsCollection, isColumnsCollection } from "./columns_collection";
+import { createSplitTraceLabelsFinder } from "./split_trace_labels";
 import type { ColumnsSource } from "./column_providers/types";
 import {
   describePeerLinks,
@@ -274,6 +275,7 @@ export function deriveRecipeOptions<R extends ColumnRecipe>(
   recipes: R[],
   labelOptions: DeriveLabelsOptions = {},
 ): (ColumnOption & { readonly recipe: R })[] {
+  const splitTraceLabels = createSplitTraceLabelsFinder();
   const labels = deriveDistinctLabels(
     recipes.map((recipe) => ({ spec: recipe.getSpec(), traceLabels: splitTraceLabels(recipe) })),
     labelOptions,

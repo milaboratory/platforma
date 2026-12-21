@@ -1,11 +1,9 @@
-import type { AxisId } from "@milaboratories/pl-model-common";
-import { getAxisId, isDataInfoEntries } from "@milaboratories/pl-model-common";
+import { isDataInfoEntries } from "@milaboratories/pl-model-common";
 import { TreeNodeAccessor } from "../render/accessor";
 import { getUniquePartitionKeys } from "../render/util/pcolumn_data";
 import type { Column } from "./column";
 import type { ColumnRecipe } from "./column_recipes";
 import { ColumnSplitRecipe } from "./column_recipes/column_split_recipe";
-import { deriveAxisValuesLabels } from "./derive_axis_values_labels";
 import { hasReachableData } from "./utils";
 
 // --- Types ---
@@ -13,18 +11,6 @@ import { hasReachableData } from "./utils";
 export interface SplitAxis {
   /** Index of the axis in the column's axesSpec to split by. */
   readonly idx: number;
-}
-
-export interface SplitByAxesOpts {
-  /**
-   * Resolve axis values to human-readable labels.
-   *
-   * Defaults to {@link deriveAxisValuesLabels} over the ambient render ctx
-   * (current block outputs + result pool), resolved lazily on the first
-   * lookup. Pass an explicit callback to narrow the label source, or
-   * `() => undefined` to keep raw axis values.
-   */
-  axisValuesLabels?: (axisId: AxisId) => undefined | Record<string | number, string>;
 }
 
 // --- Implementation ---
@@ -46,22 +32,17 @@ const MAX_KEY_COMBINATIONS = 10_000;
  *
  * The id names the input and the fixed values, so a column built from it has the
  * same spec, and it stays the same when a sample is renamed or added. The labels of
- * the values are kept apart from the spec: the table shows them in its headers.
+ * the values are no part of a split: they are looked up where columns are labelled
+ * (`createSplitTraceLabelsFinder`).
  *
  * Returns `undefined` when the partitions of any input cannot be read: its
  * data is not there yet, or it failed. A failed input stays that way, and
  * tells so through `hasDataError()`.
  */
-export function splitByAxes(
-  inputs: Column[],
-  splitAxes: SplitAxis[],
-  opts?: SplitByAxesOpts,
-): ColumnRecipe[] | undefined {
+export function splitByAxes(inputs: Column[], splitAxes: SplitAxis[]): ColumnRecipe[] | undefined {
   if (splitAxes.length === 0) {
     return [...inputs];
   }
-
-  const axisValuesLabels = opts?.axisValuesLabels ?? deriveAxisValuesLabels();
 
   const splitAxisIdxs = splitAxes.map(({ idx }) => idx).sort((left, right) => left - right);
   const maxSplitIdx = splitAxisIdxs[splitAxisIdxs.length - 1];
@@ -86,14 +67,10 @@ export function splitByAxes(
       );
     }
 
-    const spec = inner.getSpec();
-    const axesLabels = splitAxisIdxs.map((idx) => axisValuesLabels(getAxisId(spec.axesSpec[idx])));
-
     const splits = generateKeyCombinations(uniqueKeys, splitAxisIdxs).map((values) =>
       ColumnSplitRecipe.wrap(
         inner,
         values.map((value, position) => ({ idx: splitAxisIdxs[position], value })),
-        values.map((value, position) => axesLabels[position]?.[value]),
       ),
     );
     result.push(...splits);

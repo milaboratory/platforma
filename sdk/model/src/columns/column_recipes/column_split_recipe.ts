@@ -1,5 +1,4 @@
 import type {
-  AxisId,
   ColumnSplitAxis,
   ColumnSplitId,
   PColumnSpec,
@@ -8,13 +7,10 @@ import type {
   SpecQuery,
 } from "@milaboratories/pl-model-common";
 import {
-  getAxisId,
   splitColumnQuery,
   splitColumnSpec,
-  splitTraceType,
   stringifyColumnSplitId,
 } from "@milaboratories/pl-model-common";
-import { ColumnFilteredRecipe } from "./column_filtered_recipe";
 import { ColumnOverriddenRecipe } from "./column_overrided_recipe";
 import type { ColumnRecipe } from "./index";
 import type { ColumnFieldStatus } from "./types";
@@ -22,19 +18,12 @@ import type { ColumnFieldStatus } from "./types";
 /**
  * One column of a split by axes: `inner` with each axis of `axes` fixed to its value. The spec
  * follows from the id and the inner spec alone ({@link splitColumnSpec}); its `split:` trace
- * entries name the raw values. The labels of the values are display data: the recipe keeps them
- * apart from the spec ({@link getValueLabels}).
+ * entries name the raw values. The recipe holds nothing that its id does not: the labels of the
+ * values are display data, looked up where they are shown.
  */
 export class ColumnSplitRecipe implements ColumnRecipe<ColumnSplitId> {
-  /**
-   * @param labels Label of each entry of `axes`, by position; `undefined` where no label is known.
-   * @throws when an axis index is out of range for `inner`, or the axes fix all of its axes
-   */
-  static wrap(
-    inner: ColumnRecipe,
-    axes: readonly ColumnSplitAxis[],
-    labels: readonly (string | undefined)[] = [],
-  ): ColumnSplitRecipe {
+  /** @throws when an axis index is out of range for `inner`, or the axes fix all of its axes */
+  static wrap(inner: ColumnRecipe, axes: readonly ColumnSplitAxis[]): ColumnSplitRecipe {
     const { axesSpec } = inner.getSpec();
     const missing = axes.find(({ idx }) => axesSpec[idx] === undefined);
     if (missing !== undefined) {
@@ -47,29 +36,20 @@ export class ColumnSplitRecipe implements ColumnRecipe<ColumnSplitId> {
         `ColumnSplitRecipe.wrap: ${axes.length} split axes for ${axesSpec.length} axes — at least one of each is needed`,
       );
     }
-    return new ColumnSplitRecipe(inner, axes, labels);
+    return new ColumnSplitRecipe(inner, axes);
   }
 
   readonly id: ColumnSplitId;
   readonly #inner: ColumnRecipe;
   readonly #axes: readonly ColumnSplitAxis[];
-  readonly #labels: readonly (string | undefined)[];
   #spec?: PColumnSpec;
   #query?: SpecQuery;
   #dataStatus?: ColumnFieldStatus;
 
-  /** Prefer {@link wrap}, which checks the axes. Takes the axes in any order; `labels` by position. */
-  constructor(
-    inner: ColumnRecipe,
-    axes: readonly ColumnSplitAxis[],
-    labels: readonly (string | undefined)[] = [],
-  ) {
-    const byIndex = axes
-      .map((axis, position) => ({ axis, label: labels[position] }))
-      .sort((left, right) => left.axis.idx - right.axis.idx);
+  /** Prefer {@link wrap}, which checks the axes. Takes the axes in any order. */
+  constructor(inner: ColumnRecipe, axes: readonly ColumnSplitAxis[]) {
     this.#inner = inner;
-    this.#axes = byIndex.map(({ axis }) => axis);
-    this.#labels = byIndex.map(({ label }) => label);
+    this.#axes = [...axes].sort((left, right) => left.idx - right.idx);
     this.id = stringifyColumnSplitId({ source: inner.id, axes: this.#axes });
   }
 
@@ -104,43 +84,12 @@ export class ColumnSplitRecipe implements ColumnRecipe<ColumnSplitId> {
     return this.#query;
   }
 
-  /** The label of each fixed value whose label is known, with the axis it fixes. */
-  getValueLabels(): { axis: AxisId; label: string }[] {
-    const { axesSpec } = this.#inner.getSpec();
-    return this.#axes
-      .map(({ idx }, position) => {
-        const label = this.#labels[position];
-        if (label === undefined) {
-          return undefined;
-        }
-        return { axis: getAxisId(axesSpec[idx]), label };
-      })
-      .filter((entry) => entry !== undefined);
+  /** The axes this split fixes and their values, in axis order. */
+  getAxes(): readonly ColumnSplitAxis[] {
+    return this.#axes;
   }
 
   withSpecs(overrides: SpecOverrides): ColumnRecipe {
     return ColumnOverriddenRecipe.wrap(this, overrides);
   }
-}
-
-/**
- * The labels of the values that the split layers of `recipe` fix, by the type of the trace entry
- * that names each value raw ({@link ColumnSplitRecipe.getValueLabels}); `undefined` when it has
- * none. Label derivation takes them as `traceLabels`.
- */
-export function splitTraceLabels(recipe: ColumnRecipe): ReadonlyMap<string, string> | undefined {
-  if (recipe instanceof ColumnOverriddenRecipe || recipe instanceof ColumnFilteredRecipe) {
-    return splitTraceLabels(recipe.getInner());
-  }
-  if (!(recipe instanceof ColumnSplitRecipe)) {
-    return undefined;
-  }
-  const labels = new Map([
-    ...(splitTraceLabels(recipe.getInner()) ?? []),
-    ...recipe.getValueLabels().map(({ axis, label }) => [splitTraceType(axis), label] as const),
-  ]);
-  if (labels.size === 0) {
-    return undefined;
-  }
-  return labels;
 }

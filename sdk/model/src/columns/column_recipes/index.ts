@@ -16,21 +16,14 @@ import { ColumnSplitRecipe } from "./column_split_recipe";
 import type {
   ColumnRecipe as ColumnRecipeBase,
   ColumnRecipeId,
-  ColumnRecipeOptions,
   ColumnResolutionStatus,
 } from "./types";
 
-export type {
-  ColumnFieldStatus,
-  ColumnRecipeId,
-  ColumnRecipeOptions,
-  ColumnResolutionStatus,
-  SpecQuery,
-} from "./types";
+export type { ColumnFieldStatus, ColumnRecipeId, ColumnResolutionStatus, SpecQuery } from "./types";
 export { ColumnDiscoveredRecipe } from "./column_discovered_recipe";
 export { ColumnFilteredRecipe } from "./column_filtered_recipe";
 export { ColumnOverriddenRecipe } from "./column_overrided_recipe";
-export { ColumnSplitRecipe, splitTraceLabels } from "./column_split_recipe";
+export { ColumnSplitRecipe } from "./column_split_recipe";
 
 // Re-declare the interface locally so the name can merge with the dispatcher
 // value declared below: a single name `ColumnRecipe` resolves to the
@@ -53,10 +46,7 @@ export interface ColumnRecipe<
  *   - `ColumnFilteredKey { source, axisFilters }`     → recurse on `source`,
  *                                                       then {@link ColumnFilteredRecipe.wrap}
  *   - `ColumnSplitKey { source, axes }`               → recurse on `source`,
- *                                                       then {@link ColumnSplitRecipe.wrap}, with
- *                                                       no labels
- *
- * An id in `opts.known`, at any layer, gives that recipe as it is.
+ *                                                       then {@link ColumnSplitRecipe.wrap}
  *
  * Returns `undefined` for unsupported variants (e.g. AnchoredPColumnId,
  * which needs an anchor map to resolve) or when a nested source itself
@@ -64,12 +54,8 @@ export interface ColumnRecipe<
  */
 function ColumnRecipeBuild(
   id: ColumnUniversalId,
-  opts: ColumnRecipeOptions = {},
+  opts: { ctx?: GlobalCfgRenderCtx } = {},
 ): undefined | ColumnRecipe {
-  const known = opts.known?.get(id);
-  if (known !== undefined) {
-    return known;
-  }
   const parsed = parseColumnIdSafely(id);
 
   if (isPObjectKey(parsed)) {

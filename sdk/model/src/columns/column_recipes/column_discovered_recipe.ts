@@ -13,7 +13,7 @@ import {
   type SpecQuery,
 } from "@milaboratories/pl-model-common";
 import type { GlobalCfgRenderCtx } from "../../render/internal";
-import type { ColumnFieldStatus, ColumnRecipeOptions, ColumnResolutionStatus } from "./types";
+import type { ColumnFieldStatus, ColumnResolutionStatus } from "./types";
 import { ColumnRecipe } from "./index";
 import { ColumnOverriddenRecipe } from "./column_overrided_recipe";
 import { Column } from "../column";
@@ -45,7 +45,7 @@ export class ColumnDiscoveredRecipe implements ColumnRecipe<ColumnDiscoveredId> 
    */
   static fromKey(
     key: ColumnDiscoveredKey,
-    opts: ColumnRecipeOptions = {},
+    opts: { ctx?: GlobalCfgRenderCtx } = {},
   ): undefined | ColumnDiscoveredRecipe {
     const distilled = distillColumnDiscoveredKey(key);
     const columns: Record<ColumnUniversalId, Column> = {};

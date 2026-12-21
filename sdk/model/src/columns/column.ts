@@ -5,8 +5,8 @@ import {
   type PlRef,
   type PObjectId,
 } from "@milaboratories/pl-model-common";
+import type { GlobalCfgRenderCtx } from "../render/internal";
 import type { TreeNodeAccessor } from "../render";
-import type { ColumnRecipeOptions } from "./column_recipes";
 import { DataColumn, DataColumnRecipe, DataColumnImpl, type ColumnData } from "./data_column";
 import {
   ColumnDiscoveredRecipe,
@@ -33,7 +33,10 @@ export type ColumnSource =
  * `DataColumnRecipe` is itself a `ColumnRecipe<PObjectId>`, so the return type is
  * the common `ColumnRecipe`.
  */
-export function Column(source: ColumnSource, opts?: ColumnRecipeOptions): undefined | ColumnRecipe {
+export function Column(
+  source: ColumnSource,
+  opts?: { ctx?: GlobalCfgRenderCtx },
+): undefined | ColumnRecipe {
   if (typeof source === "string") return ColumnRecipe(source, opts);
   return DataColumn(source, opts);
 }

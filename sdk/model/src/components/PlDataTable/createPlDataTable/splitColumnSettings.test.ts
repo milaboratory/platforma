@@ -30,6 +30,16 @@ import type {
 import type { ColumnVisibilityRule } from "./createPlDataTableV3";
 import { createPlDataTableV3 } from "./createPlDataTableV3";
 
+/** The labels of the sample axis that the render ctx gives: what `deriveAxisValuesLabels()` reads. */
+const sampleLabels = vi.hoisted((): { current: Record<string | number, string> } => ({
+  current: {},
+}));
+
+vi.mock("../../../columns/derive_axis_values_labels", () => ({
+  deriveAxisValuesLabels: () => (axisId: AxisId) =>
+    axisId.name === "sample" ? sampleLabels.current : undefined,
+}));
+
 const SAMPLE: AxisSpec = { name: "sample", type: "String" };
 const KEY: AxisSpec = { name: "key", type: "String" };
 const SAMPLES = ["sample-0001", "sample-0002"];
@@ -110,8 +120,14 @@ function table(labels: readonly (string | undefined)[], visibility?: ColumnVisib
   ]);
   const key = DataColumn.fromColumn({ id: keyId, spec: keySpec, data: undefined });
   const reads = DataColumn.fromColumn({ id: readsId, spec: readsSpec, data: undefined });
-  const splits = SAMPLES.map((sample, index) =>
-    ColumnSplitRecipe.wrap(reads, [{ idx: 0, value: sample }], [labels[index]]),
+  sampleLabels.current = Object.fromEntries(
+    SAMPLES.flatMap((sample, index) => {
+      const label = labels[index];
+      return label === undefined ? [] : [[sample, label]];
+    }),
+  );
+  const splits = SAMPLES.map((sample) =>
+    ColumnSplitRecipe.wrap(reads, [{ idx: 0, value: sample }]),
   );
   const ctx = new TestRenderCtx();
   vi.spyOn(ctx, "createPFrame").mockReturnValue(undefined);
@@ -187,6 +203,15 @@ describe("a split column", () => {
     const columnsMeta = build({})?.columnsMeta;
     expect(splits.map(({ id }) => columnsMeta?.columns[id]?.label)).toEqual([
       "Sample A",
+      "Sample B",
+    ]);
+  });
+
+  test("shows the sample id in the table header while the sample has no label", () => {
+    const { splits, build } = table([undefined, "Sample B"]);
+    const columnsMeta = build({})?.columnsMeta;
+    expect(splits.map(({ id }) => columnsMeta?.columns[id]?.label)).toEqual([
+      "sample-0001",
       "Sample B",
     ]);
   });

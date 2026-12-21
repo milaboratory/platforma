@@ -43,7 +43,7 @@ import {
   queriesQualifications,
   type ColumnRecipe,
 } from "../../../columns";
-import { splitTraceLabels } from "../../../columns/column_recipes/column_split_recipe";
+import { createSplitTraceLabelsFinder } from "../../../columns/split_trace_labels";
 import type { DeriveLabelsOptions } from "../../../labels/derive_distinct_labels";
 import {
   collectPreservedColumnIds,
@@ -137,7 +137,8 @@ export function createPlDataTableV3<A, U>(
   const { direct, linked } = splitByTopology(secondary);
 
   const allColumns = [...primary, ...secondary];
-  const labelable = allColumns.map(toLabelableColumn);
+  const splitTraceLabels = createSplitTraceLabelsFinder();
+  const labelable = allColumns.map((column) => toLabelableColumn(column, splitTraceLabels));
   // From all columns: a hidden one still shows when sorted, filtered or made visible by a rule.
   const linkHints = collectLinkHints(labelable);
   const derivedLabels = deriveAllLabels({
@@ -340,7 +341,10 @@ function collectLinkHints(columns: LabelableColumn[]): Map<ColumnUniversalId, st
   );
 }
 
-function toLabelableColumn(col: ColumnRecipe): LabelableColumn {
+function toLabelableColumn(
+  col: ColumnRecipe,
+  splitTraceLabels: (recipe: ColumnRecipe) => ReadonlyMap<string, string> | undefined,
+): LabelableColumn {
   return {
     id: col.id,
     spec: col.getSpec(),

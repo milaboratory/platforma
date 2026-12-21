@@ -2,15 +2,11 @@ import type { AxisSpec, PColumnSpec, PObjectId } from "@milaboratories/pl-model-
 import { createGlobalPObjectId } from "@milaboratories/pl-model-common";
 
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { ColumnsCollection } from "./columns_collection";
 import {
   createTestCollectionDriver,
   type TestCollectionDriverHandle,
 } from "./__test_helpers__/collection_driver";
-import { ColumnRecipe } from "./column_recipes";
-import { ColumnSplitRecipe, splitTraceLabels } from "./column_recipes/column_split_recipe";
-import { ColumnsCollection } from "./columns_collection";
-import { DataColumn } from "./data_column";
-import { deriveColumnOptions } from "./utils";
 
 let handle: TestCollectionDriverHandle;
 
@@ -250,53 +246,5 @@ describe("ColumnsCollection.discoverRoots", () => {
     });
 
     expect(found).toEqual([]);
-  });
-});
-
-describe("ColumnsCollection keeps the labels of split columns", () => {
-  const sampleAxis = { name: "sample", type: "String" } as AxisSpec;
-  const reads = { id: gid("reads"), spec: spec("reads", [sampleAxis, DEFAULT_AXIS]) };
-  const splitOf = () =>
-    ColumnSplitRecipe.wrap(
-      DataColumn.fromColumn({ ...reads, data: undefined }),
-      [{ idx: 0, value: "s1" }],
-      ["Sample A"],
-    );
-
-  beforeEach(() => {
-    handle.register([reads]);
-    handle.installAmbientCtx();
-  });
-  afterEach(() => handle.uninstallAmbientCtx());
-
-  test("gives back the split recipe it was given", () => {
-    const split = splitOf();
-    const [column] = ColumnsCollection([{ columns: [split], isFinal: true }]).getColumns();
-
-    expect(column?.id).toBe(split.id);
-    expect(column === undefined ? undefined : splitTraceLabels(column)).toEqual(
-      splitTraceLabels(split),
-    );
-  });
-
-  test("keeps them through a filter, and in column options", () => {
-    const split = splitOf();
-    const collection = ColumnsCollection([{ columns: [split], isFinal: true }]);
-
-    expect(collection.filter({ include: { name: "^reads$" } }).getColumns()).toEqual([split]);
-    expect(deriveColumnOptions(collection).map(({ label }) => label)).toEqual([
-      expect.stringContaining("Sample A"),
-    ]);
-  });
-
-  test("finds a known split under a wrapper of its id", () => {
-    const split = splitOf();
-    const wrapped = split.withSpecs({ annotations: { "pl7.app/label": "Reads" } });
-
-    const rebuilt = ColumnRecipe(wrapped.id, { known: new Map([[split.id, split]]) });
-
-    expect(rebuilt === undefined ? undefined : splitTraceLabels(rebuilt)).toEqual(
-      splitTraceLabels(split),
-    );
   });
 });
