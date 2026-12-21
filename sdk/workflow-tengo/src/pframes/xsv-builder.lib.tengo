@@ -481,7 +481,7 @@ xsvFileBuilder := func(xsvType) {
         /**
          * Sets the floor of the auto-sized RAM request. See pt.workflow().memFloor().
          *
-         * @param amount: int - bytes, greater than 0. Another value fails the import.
+         * @param amount: int - bytes, greater than 0. Another value fails the export.
          * @return builder
          */
         memFloor: func(amount) {
@@ -492,8 +492,8 @@ xsvFileBuilder := func(xsvType) {
         /**
          * Sets the slope of the auto-sized RAM request. See pt.workflow().memSlope().
          *
-         * @param slope: int - GiB of RAM per GiB of input, at least 0. A fraction or a
-         *                     negative value fails the import.
+         * @param slope: number - GiB of RAM per GiB of input, at least 0; three decimals,
+         *                        rounded up. A negative value fails the export.
          * @return builder
          */
         memSlope: func(slope) {
@@ -504,7 +504,7 @@ xsvFileBuilder := func(xsvType) {
         /**
          * Sets the intercept of the auto-sized RAM request. See pt.workflow().memIntercept().
          *
-         * @param amount: int - bytes, at least 4 GiB. Another value fails the import.
+         * @param amount: int - bytes, at least 2 GiB. Another value fails the export.
          * @return builder
          */
         memIntercept: func(amount) {
