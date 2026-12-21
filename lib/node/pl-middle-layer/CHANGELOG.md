@@ -1,5 +1,12 @@
 # @milaboratories/pl-middle-layer
 
+## 2.15.4
+
+### Patch Changes
+
+- Updated dependencies [eed7897]
+  - @platforma-sdk/block-tools@2.25.0
+
 ## 2.15.3
 
 ### Patch Changes

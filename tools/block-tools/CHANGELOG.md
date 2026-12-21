@@ -1,5 +1,11 @@
 # @platforma-sdk/block-tools
 
+## 2.25.0
+
+### Minor Changes
+
+- eed7897: `structure refresh` keeps the docker relayer setting of a block: the new `.structure` option `"dockerRelayer": "chunkah"` adds `PL_DOCKER_RELAYER` to the build workflow, and a setting already present in the workflow is picked up automatically.
+
 ## 2.24.8
 
 ### Patch Changes
