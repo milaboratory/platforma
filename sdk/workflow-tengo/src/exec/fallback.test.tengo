@@ -220,7 +220,14 @@ Test_ramBytes := func() {
 	test.isEqual(50 * 1048576, fallback.ramBytes("50Mi"))
 	test.isEqual(4096, fallback.ramBytes("4096b"))
 	test.isEqual(4096, fallback.ramBytes(4096))
-	test.isEqual(undefined, fallback.ramBytes("1.5GiB"))
+	test.isEqual(1536 * 1048576, fallback.ramBytes("1.5GiB"))
+	test.isEqual(256 * 1048576, fallback.ramBytes(" 0.25 giB "))
+	test.isEqual(1100000000, fallback.ramBytes("1.1GB"))
+	test.isEqual(103, fallback.ramBytes("0.1KiB"))
+	test.isEqual(1, fallback.ramBytes("0.000000000000000001TiB"))
+	test.isEqual(undefined, fallback.ramBytes("1..5GiB"))
+	test.isEqual(undefined, fallback.ramBytes("-1.5GiB"))
+	test.isEqual(undefined, fallback.ramBytes("1.5XiB"))
 	test.isEqual(undefined, fallback.ramBytes("64XiB"))
 	test.isEqual(undefined, fallback.ramBytes(undefined))
 }
@@ -262,6 +269,16 @@ Test_oomRetry_doublesStaticRam := func() {
 	// without oomFailReason or RunCommand v3 the biggest retry runs as the root
 	test.isEqual("oomRetry2", root._biggestOomFallback().plan)
 	test.isEqual([], root._verifyErrors())
+}
+
+Test_oomRetry_fractionalRam := func() {
+	root := _shell("x").mem("4.5GiB").oomRetry()
+	first := root._fallbackEntries().OOM[0].builder
+	second := first._fallbackEntries().OOM[0].builder
+	test.isEqual("4.5GiB", root._ramRequest())
+	test.isEqual(string(9 * 1073741824) + "b", first._ramRequest())
+	test.isEqual(string(18 * 1073741824) + "b", second._ramRequest())
+	test.isEqual("oomRetry2", root._biggestOomFallback().plan)
 }
 
 // The handlers of other reasons stay on every retry.
