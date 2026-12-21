@@ -1,13 +1,12 @@
 import {
   Annotation,
-  parseJson,
   readAnnotation,
+  readAnnotationJson,
   type AxisQualification,
   type MatchQualifications,
   type PColumnSpec,
   type PObjectId,
   type PObjectSpec,
-  type StringifiedJson,
   type Trace,
 } from "@milaboratories/pl-model-common";
 import { throwError } from "@milaboratories/helpers";
@@ -276,10 +275,7 @@ function enrichRecord(value: Entry, index: number, options: DeriveLabelsOptions)
   const formatters = options.formatters;
 
   const rawLabel = readAnnotation(spec, Annotation.Label);
-  const traceStr = readAnnotation(spec, Annotation.Trace);
-  const storedTrace = traceStr
-    ? (parseJson(traceStr as StringifiedJson<ExtendedTraceEntry[]>) ?? [])
-    : [];
+  const storedTrace = readAnnotationJson(spec, Annotation.Trace) ?? [];
   const baseTrace =
     traceLabels === undefined
       ? storedTrace

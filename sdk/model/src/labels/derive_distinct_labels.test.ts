@@ -379,6 +379,21 @@ test.each<{ name: string; traces: Trace[]; labels: string[]; forceTraceElements:
   },
 );
 
+test("a column with a malformed trace gets its native label, and the others keep theirs", () => {
+  const broken = (trace: string) =>
+    createSpec({ annotations: { [Annotation.Label]: "Broken", [Annotation.Trace]: trace } });
+  const traced = (label: string) =>
+    createSpec({
+      annotations: {
+        [Annotation.Label]: "Count",
+        [Annotation.Trace]: JSON.stringify([{ type: "t1", label }]),
+      },
+    });
+  expect(
+    deriveDistinctLabels([broken("{not json"), broken('"text"'), traced("A"), traced("B")]),
+  ).toEqual(["Broken", "Broken", "Count / A", "Count / B"]);
+});
+
 test("Entry with extraTrace (suffix, default) appends to labels", () => {
   const spec = createSpec({
     annotations: {
