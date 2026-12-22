@@ -1,4 +1,5 @@
 test := import(":test")
+maps := import(":maps")
 units := import(":units")
 impl := import(":pframes.process-pcolumn-data-impl")
 
@@ -6,14 +7,6 @@ impl := import(":pframes.process-pcolumn-data-impl")
 // xsv.importFile.
 
 GiB := units.GiB
-
-_keys := func(m) {
-	r := {}
-	for k, _ in m {
-		r[k] = true
-	}
-	return r
-}
 
 TestXsvImportOpsUnsetAddsNoKeys := func() {
 	ops := impl._xsvImportOps({ type: "Xsv", name: "t" }, {}, false)
@@ -36,7 +29,7 @@ TestXsvImportOpsPassesSizingPerOutput := func() {
 	test.isEqual(52, ops.memSlope)
 	test.isEqual(2 * GiB, ops.memFloor)
 	test.isEqual(3 * GiB, ops.memIntercept)
-	test.isTrue(is_undefined(_keys(ops).mem), "no mem key")
+	test.isTrue(!maps.containsKey(ops, "mem"), "no mem key")
 }
 
 TestXsvImportOpsPassesSizingFromCall := func() {
@@ -46,7 +39,7 @@ TestXsvImportOpsPassesSizingFromCall := func() {
 		false)
 	test.isEqual(52, ops.memSlope, "the output wins over the call")
 	test.isEqual(4 * GiB, ops.memFloor, "the call fills what the output leaves unset")
-	test.isTrue(is_undefined(_keys(ops).memIntercept), "no memIntercept key")
+	test.isTrue(!maps.containsKey(ops, "memIntercept"), "no memIntercept key")
 }
 
 TestXsvImportOpsKeepsMemWithSlope := func() {

@@ -232,6 +232,15 @@ tableBuilderWith := func(q, format, ...ctxArg) {
 
 	self := undefined
 	self = {
+		_metaInputs: func() {
+			metaInputs := {}
+			if !is_undefined(_cpu) { metaInputs.cpu = _cpu }
+			if !is_undefined(_mem) { metaInputs.mem = _mem }
+			pUtil.copyPtRamSizing(metaInputs, _ramSizing)
+			if !is_undefined(_cacheInputs) { metaInputs.cacheInputs = _cacheInputs }
+			return metaInputs
+		},
+
 		/**
 		 * Adds a named primary anchor. The `name` identifies the primary for
 		 * column axis references like `{ anchor: "<name>", name: "pl7.app/sampleId" }`.
@@ -726,13 +735,7 @@ tableBuilderWith := func(q, format, ...ctxArg) {
 				columns: columnsMap
 			}
 
-			metaInputs := {}
-			if !is_undefined(_cpu) { metaInputs.cpu = _cpu }
-			if !is_undefined(_mem) { metaInputs.mem = _mem }
-			pUtil.copyPtRamSizing(metaInputs, _ramSizing)
-			if !is_undefined(_cacheInputs) { metaInputs.cacheInputs = _cacheInputs }
-
-			run := render.createEphemeral(buildTableTpl, tplInputs, { metaInputs: metaInputs })
+			run := render.createEphemeral(buildTableTpl, tplInputs, { metaInputs: self._metaInputs() })
 			return run.output("result")
 		}
 	}

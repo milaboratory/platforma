@@ -167,15 +167,7 @@ importFileParquet := func(xsvFile, xsvType, spec, ops) {
 	if !is_undefined(ops.mem) {
 		wf.mem(ops.mem)
 	}
-	if !is_undefined(ops.memFloor) {
-		wf.memFloor(ops.memFloor)
-	}
-	if !is_undefined(ops.memSlope) {
-		wf.memSlope(ops.memSlope)
-	}
-	if !is_undefined(ops.memIntercept) {
-		wf.memIntercept(ops.memIntercept)
-	}
+	util.applyPtRamSizing(wf, ops)
 	if !is_undefined(ops.inputCache) {
 		wf.cacheInputs(ops.inputCache)
 	}

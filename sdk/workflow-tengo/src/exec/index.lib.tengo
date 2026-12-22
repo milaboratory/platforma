@@ -1278,7 +1278,8 @@ _makeBuilder := func(st) {
 					if !is_undefined(fb) { _assertValidCpuRequest(fb, ctx + " cpu fallback"); st.cpuFormulaFallback = fb }
 					st.cpuRequest = undefined
 				} else {
-					_assertValidCpuRequest(v, ctx + " cpu")
+					// An omitted CPU resets any previous request to the queue default.
+					if !is_undefined(v) { _assertValidCpuRequest(v, ctx + " cpu") }
 					st.cpuRequest = v
 					st.cpuFormulaAst = undefined
 					delete(st.formulaSources, "cpu")
@@ -1386,9 +1387,7 @@ _makeBuilder := func(st) {
 				setScratchFrom(g, "resources.onGPU")
 			} else {
 				c := spec.onCPU
-				if !is_undefined(c.cpu) {
-					setCpu(c.cpu, "resources.onCPU")
-				}
+				setCpu(c.cpu, "resources.onCPU")
 				setRam(c.ram, "resources.onCPU")
 				setScratchFrom(c, "resources.onCPU")
 				// CPU-only mode: clear any GPU/VRAM state left from a prior .gpuMemory()
@@ -2335,6 +2334,10 @@ _makeBuilder := func(st) {
 		// the RAM request as given: a static one, or the static fallback of a RAM formula
 		_ramRequest: func() {
 			return is_undefined(st.ramRequest) ? st.memFormulaFallback : st.ramRequest
+		},
+
+		_requestsCpu: func() {
+			return !is_undefined(st.cpuRequest) || !is_undefined(st.cpuFormulaAst)
 		},
 
 		_requestsGpu: func() {

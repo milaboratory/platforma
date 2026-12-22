@@ -1,5 +1,6 @@
 ll := import(":ll")
 maps := import(":maps")
+objects := import(":objects")
 strings := import(":strings")
 text := import("text")
 times := import("times")
@@ -351,6 +352,18 @@ xsvFileBuilder := func(xsvType) {
 
 
     self = {
+        _exportOps: func() {
+            return objects.deleteUndefined({
+                cpu: cpu,
+                mem: mem,
+                memFloor: memFloor,
+                memSlope: memSlope,
+                memIntercept: memIntercept,
+                queue: queue,
+                inputCache: inputCache
+            })
+        },
+
         /**
          * Execute command in the 'heavy' queue.
          */
@@ -742,30 +755,7 @@ xsvFileBuilder := func(xsvType) {
 
             pFrame := _constructPFrameAndDistillSpecs().pFrame
 
-            ops := {}
-            if !is_undefined(cpu) {
-                ops.cpu = cpu
-            }
-            if !is_undefined(mem) {
-                ops.mem = mem
-            }
-            if !is_undefined(memFloor) {
-                ops.memFloor = memFloor
-            }
-            if !is_undefined(memSlope) {
-                ops.memSlope = memSlope
-            }
-            if !is_undefined(memIntercept) {
-                ops.memIntercept = memIntercept
-            }
-            if !is_undefined(queue) {
-                ops.queue = queue
-            }
-            if !is_undefined(inputCache) {
-                ops.inputCache = inputCache
-            }
-
-            return xsv.exportFrame(pFrame, xsvType, currentExportParams, ops)
+            return xsv.exportFrame(pFrame, xsvType, currentExportParams, self._exportOps())
         },
 
         /**
@@ -803,30 +793,7 @@ xsvFileBuilder := func(xsvType) {
             pFrame := buildOutput.pFrame
             uniqueAxes := buildOutput.uniqueAxes
 
-            ops := {}
-            if !is_undefined(cpu) {
-                ops.cpu = cpu
-            }
-            if !is_undefined(mem) {
-                ops.mem = mem
-            }
-            if !is_undefined(memFloor) {
-                ops.memFloor = memFloor
-            }
-            if !is_undefined(memSlope) {
-                ops.memSlope = memSlope
-            }
-            if !is_undefined(memIntercept) {
-                ops.memIntercept = memIntercept
-            }
-            if !is_undefined(queue) {
-                ops.queue = queue
-            }
-            if !is_undefined(inputCache) {
-                ops.inputCache = inputCache
-            }
-
-            tableResource := xsv.exportFrame(pFrame, xsvType, finalExportParams, ops)
+            tableResource := xsv.exportFrame(pFrame, xsvType, finalExportParams, self._exportOps())
 
             schema := []
 

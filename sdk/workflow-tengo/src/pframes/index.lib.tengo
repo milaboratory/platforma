@@ -659,11 +659,7 @@ processColumn := func(input, bodyTpl, outputs, ...opts) {
 	if !is_undefined(opts.mem) {
 		processTemplateParams.mem = opts.mem
 	}
-	for key in ["memFloor", "memSlope", "memIntercept"] {
-		if !is_undefined(opts[key]) {
-			processTemplateParams[key] = opts[key]
-		}
-	}
+	pUtil.copyPtRamSizing(processTemplateParams, opts)
 	if !is_undefined(opts.queue) {
 		processTemplateParams.queue = opts.queue
 	}
