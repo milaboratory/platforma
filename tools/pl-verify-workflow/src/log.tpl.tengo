@@ -1,0 +1,32 @@
+// log runs a job that prints one line of its input every half second, so its log can be read while
+// it runs (INS-CMP-02).
+//
+// Inputs: text, the lines the job prints.
+// Outputs: log, the live log of the job; output, all it printed, set when it ends.
+
+self := import("@platforma-sdk/workflow-tengo:tpl")
+assets := import("@platforma-sdk/workflow-tengo:assets")
+exec := import("@platforma-sdk/workflow-tengo:exec")
+
+readWithSleep := assets.importSoftware("@platforma-open/milaboratories.software-test-utils:read-file-to-stdout-with-sleep")
+
+self.defineOutputs(["log", "output"])
+
+self.body(func(inputs) {
+	run := exec.builder().
+		software(readWithSleep).
+		arg("in.txt").
+		arg("progress: ").
+		arg("500").
+		arg("60000").
+		writeFile("in.txt", inputs.text).
+		cpu(1).ram("50Mi").
+		saveStdoutStream().
+		saveStdoutContent().
+		run()
+
+	return {
+		log: run.getStdoutStream(),
+		output: run.getStdoutContent()
+	}
+})

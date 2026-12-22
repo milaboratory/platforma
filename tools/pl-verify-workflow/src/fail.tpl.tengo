@@ -1,0 +1,25 @@
+// fail runs a command that fails on purpose (INS-CMP-05): sleep with an argument that is not a
+// number exits with code 1 and the message "Invalid number of seconds".
+//
+// Outputs: done, which resolves to the error of the command.
+
+self := import("@platforma-sdk/workflow-tengo:tpl")
+assets := import("@platforma-sdk/workflow-tengo:assets")
+exec := import("@platforma-sdk/workflow-tengo:exec")
+
+sleep := assets.importSoftware("@platforma-open/milaboratories.software-test-utils:sleep")
+
+self.defineOutputs(["done"])
+
+self.body(func(inputs) {
+	run := exec.builder().
+		software(sleep).
+		arg("not-a-number").
+		cpu(1).ram("50Mi").
+		saveStdoutContent().
+		run()
+
+	return {
+		done: run.getStdoutContent()
+	}
+})

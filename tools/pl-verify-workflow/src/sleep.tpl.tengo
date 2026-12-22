@@ -1,0 +1,26 @@
+// sleep runs a job that waits, so verify can cancel it while it runs (INS-CMP-04).
+//
+// Inputs: seconds, how long the job waits; queue, the queue of the job.
+// Outputs: done, set only when the job ends.
+
+self := import("@platforma-sdk/workflow-tengo:tpl")
+assets := import("@platforma-sdk/workflow-tengo:assets")
+exec := import("@platforma-sdk/workflow-tengo:exec")
+
+sleep := assets.importSoftware("@platforma-open/milaboratories.software-test-utils:sleep")
+
+self.defineOutputs(["done"])
+
+self.body(func(inputs) {
+	run := exec.builder().
+		software(sleep).
+		arg(string(inputs.seconds)).
+		setQueue(inputs.queue).
+		cpu(1).ram("50Mi").
+		saveStdoutContent().
+		run()
+
+	return {
+		done: run.getStdoutContent()
+	}
+})
