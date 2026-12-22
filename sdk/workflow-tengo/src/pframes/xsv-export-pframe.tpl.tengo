@@ -78,6 +78,7 @@ self.body(func(inputs) {
 	if !is_undefined(mem) {
 		wf.mem(mem)
 	}
+	util.applyPtRamSizing(wf, inputs)
 	if !is_undefined(inputCache) {
 		wf.cacheInputs(inputCache)
 	}

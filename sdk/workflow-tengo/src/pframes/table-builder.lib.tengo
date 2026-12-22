@@ -34,6 +34,8 @@ maps := import(":maps")
 pSpec := import(":pframes.spec")
 bquery := import(":workflow.bquery")
 discoveredColumn := import(":pframes.discovered-column")
+pUtil := import(":pframes.util")
+sizing := import(":pt.sizing")
 
 buildTableTpl := assets.importTemplate(":pframes.build-table")
 
@@ -196,7 +198,8 @@ holdsRef := func(value, isRef) {
  *                automatically; call pframes.tableBuilder(format) directly only when
  *                all inputs are pre-resolved.
  * @return TableBuilder with .addPrimary / .addColumn / .addColumns / .setJoinMode /
- *         .setColumnJoin / .setAxisHeader / .cpu / .mem / .cacheInputs / .build
+ *         .setColumnJoin / .setAxisHeader / .cpu / .mem / .memFloor / .memSlope /
+ *         .memIntercept / .cacheInputs / .build
  */
 tableBuilderWith := func(q, format, ...ctxArg) {
 	// a query API whose refs carry no marker (bquery.forFamily(2)) says what a ref is
@@ -223,11 +226,21 @@ tableBuilderWith := func(q, format, ...ctxArg) {
 	_axisHeaders := []
 	_cpu := undefined
 	_mem := undefined
+	_ramSizing := {}
 	_cacheInputs := undefined
 	_hasUnresolved := false
 
 	self := undefined
 	self = {
+		_metaInputs: func() {
+			metaInputs := {}
+			if !is_undefined(_cpu) { metaInputs.cpu = _cpu }
+			if !is_undefined(_mem) { metaInputs.mem = _mem }
+			pUtil.copyPtRamSizing(metaInputs, _ramSizing)
+			if !is_undefined(_cacheInputs) { metaInputs.cacheInputs = _cacheInputs }
+			return metaInputs
+		},
+
 		/**
 		 * Adds a named primary anchor. The `name` identifies the primary for
 		 * column axis references like `{ anchor: "<name>", name: "pl7.app/sampleId" }`.
@@ -427,6 +440,42 @@ tableBuilderWith := func(q, format, ...ctxArg) {
 		 */
 		mem: func(size) {
 			_mem = size
+			return self
+		},
+
+		/**
+		 * Sets the floor of the auto-sized RAM request of the pt execution. See
+		 * pt.workflow().memFloor(). `mem()` wins over it.
+		 *
+		 * @param amount: int - bytes, greater than 0
+		 */
+		memFloor: func(amount) {
+			sizing.assertRamFloor(amount)
+			_ramSizing.memFloor = amount
+			return self
+		},
+
+		/**
+		 * Sets the slope of the auto-sized RAM request of the pt execution, in GiB of RAM per
+		 * GiB of input. See pt.workflow().memSlope(). `mem()` wins over it.
+		 *
+		 * @param slope: number - at least 0
+		 */
+		memSlope: func(slope) {
+			sizing.assertRamSlope(slope)
+			_ramSizing.memSlope = slope
+			return self
+		},
+
+		/**
+		 * Sets the intercept of the auto-sized RAM request of the pt execution. See
+		 * pt.workflow().memIntercept(). `mem()` wins over it.
+		 *
+		 * @param amount: int - bytes, at least 2 GiB
+		 */
+		memIntercept: func(amount) {
+			sizing.assertRamIntercept(amount)
+			_ramSizing.memIntercept = amount
 			return self
 		},
 
@@ -686,12 +735,7 @@ tableBuilderWith := func(q, format, ...ctxArg) {
 				columns: columnsMap
 			}
 
-			metaInputs := {}
-			if !is_undefined(_cpu) { metaInputs.cpu = _cpu }
-			if !is_undefined(_mem) { metaInputs.mem = _mem }
-			if !is_undefined(_cacheInputs) { metaInputs.cacheInputs = _cacheInputs }
-
-			run := render.createEphemeral(buildTableTpl, tplInputs, { metaInputs: metaInputs })
+			run := render.createEphemeral(buildTableTpl, tplInputs, { metaInputs: self._metaInputs() })
 			return run.output("result")
 		}
 	}

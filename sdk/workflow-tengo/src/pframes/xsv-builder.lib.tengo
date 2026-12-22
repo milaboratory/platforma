@@ -1,5 +1,6 @@
 ll := import(":ll")
 maps := import(":maps")
+objects := import(":objects")
 strings := import(":strings")
 text := import("text")
 times := import("times")
@@ -26,6 +27,9 @@ xsvFileBuilder := func(xsvType) {
 
     cpu := undefined
     mem := undefined
+    memFloor := undefined
+    memSlope := undefined
+    memIntercept := undefined
     queue := undefined
     inputCache := undefined
 
@@ -348,6 +352,18 @@ xsvFileBuilder := func(xsvType) {
 
 
     self = {
+        _exportOps: func() {
+            return objects.deleteUndefined({
+                cpu: cpu,
+                mem: mem,
+                memFloor: memFloor,
+                memSlope: memSlope,
+                memIntercept: memIntercept,
+                queue: queue,
+                inputCache: inputCache
+            })
+        },
+
         /**
          * Execute command in the 'heavy' queue.
          */
@@ -472,6 +488,40 @@ xsvFileBuilder := func(xsvType) {
          */
         mem: func(amount) {
             mem = amount
+            return self
+        },
+
+        /**
+         * Sets the floor of the auto-sized RAM request. See pt.workflow().memFloor().
+         *
+         * @param amount: int - bytes, greater than 0. Another value fails the export.
+         * @return builder
+         */
+        memFloor: func(amount) {
+            memFloor = amount
+            return self
+        },
+
+        /**
+         * Sets the slope of the auto-sized RAM request. See pt.workflow().memSlope().
+         *
+         * @param slope: number - GiB of RAM per GiB of input, at least 0; three decimals,
+         *                        rounded up. A negative value fails the export.
+         * @return builder
+         */
+        memSlope: func(slope) {
+            memSlope = slope
+            return self
+        },
+
+        /**
+         * Sets the intercept of the auto-sized RAM request. See pt.workflow().memIntercept().
+         *
+         * @param amount: int - bytes, at least 2 GiB. Another value fails the export.
+         * @return builder
+         */
+        memIntercept: func(amount) {
+            memIntercept = amount
             return self
         },
 
@@ -705,21 +755,7 @@ xsvFileBuilder := func(xsvType) {
 
             pFrame := _constructPFrameAndDistillSpecs().pFrame
 
-            ops := {}
-            if !is_undefined(cpu) {
-                ops.cpu = cpu
-            }
-            if !is_undefined(mem) {
-                ops.mem = mem
-            }
-            if !is_undefined(queue) {
-                ops.queue = queue
-            }
-            if !is_undefined(inputCache) {
-                ops.inputCache = inputCache
-            }
-
-            return xsv.exportFrame(pFrame, xsvType, currentExportParams, ops)
+            return xsv.exportFrame(pFrame, xsvType, currentExportParams, self._exportOps())
         },
 
         /**
@@ -757,21 +793,7 @@ xsvFileBuilder := func(xsvType) {
             pFrame := buildOutput.pFrame
             uniqueAxes := buildOutput.uniqueAxes
 
-            ops := {}
-            if !is_undefined(cpu) {
-                ops.cpu = cpu
-            }
-            if !is_undefined(mem) {
-                ops.mem = mem
-            }
-            if !is_undefined(queue) {
-                ops.queue = queue
-            }
-            if !is_undefined(inputCache) {
-                ops.inputCache = inputCache
-            }
-
-            tableResource := xsv.exportFrame(pFrame, xsvType, finalExportParams, ops)
+            tableResource := xsv.exportFrame(pFrame, xsvType, finalExportParams, self._exportOps())
 
             schema := []
 

@@ -465,6 +465,9 @@ __primitiveValueTypes := { "Int": true, "Long": true, "Float": true, "Double": t
  *                        settings: object,     // Xsv conversion specification
  *                        cpu: number,          // Override CPU for this output
  *                        mem: number | string, // Override MEM for this output
+ *                        memFloor, memSlope, memIntercept: number,
+ *                                              // Override the auto-sized RAM request of this
+ *                                              // output's import; as in xsv.importFile
  *                        queue: string         // Override queue for this output
  *                      }
  *                    | {
@@ -576,6 +579,9 @@ __primitiveValueTypes := { "Int": true, "Long": true, "Float": true, "Double": t
  *                                              // as pure resource
  *                      cpu: number,            // Global CPU setting for XSV imports
  *                      mem: number | string,   // Global MEM setting for XSV imports
+ *                      memFloor, memSlope, memIntercept: number,
+ *                                              // Global auto-sized RAM request for XSV imports;
+ *                                              // as in xsv.importFile. Not in batch mode
  *                      queue: string           // Global queue setting for XSV imports
  *                    }
  *
@@ -653,6 +659,7 @@ processColumn := func(input, bodyTpl, outputs, ...opts) {
 	if !is_undefined(opts.mem) {
 		processTemplateParams.mem = opts.mem
 	}
+	pUtil.copyPtRamSizing(processTemplateParams, opts)
 	if !is_undefined(opts.queue) {
 		processTemplateParams.queue = opts.queue
 	}

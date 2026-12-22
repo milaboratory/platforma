@@ -6,6 +6,8 @@ objects := import(":objects")
 util := import(":pframes.util")
 constants := import(":pframes.constants")
 execConstants := import(":exec.constants")
+limits := import(":exec.limits")
+sizing := import(":pt.sizing")
 xsvImportPt := import(":pframes.xsv-import-pt")
 
 transposeXsvSw := assets.importSoftware("@platforma-open/milaboratories.software-small-binaries:table-converter")
@@ -51,6 +53,64 @@ getColumnSpec := func(axesSpec, col) {
 }
 
 /**
+ * The auto-sized RAM request of the pfconv import, as pt.workflow() computes it for the
+ * Parquet path: max(memIntercept + memSlope * input size, memFloor), with the defaults of
+ * pt.sizing.ramFormula, and an OOM retry where the queue supports it.
+ *
+ * @param ops: map - the import options
+ * @return { ram: formula, oomRetry: bool } | undefined - undefined when `mem` is set or none
+ *         of memSlope, memIntercept and memFloor is
+ */
+pfconvAutoRam := func(ops) {
+	if !is_undefined(ops.mem) {
+		return undefined
+	}
+	if is_undefined(ops.memSlope) && is_undefined(ops.memIntercept) && is_undefined(ops.memFloor) {
+		return undefined
+	}
+	canRetry := limits.oomFallbacksSupported(ops.queue)
+	return {
+		ram: sizing.ramFormula({ floor: ops.memFloor, slope: ops.memSlope, intercept: ops.memIntercept, canRetry: canRetry }),
+		oomRetry: canRetry
+	}
+}
+
+/**
+ * Sets the requests of the pfconv import on its exec builder.
+ *
+ * @param pfconv: builder
+ * @param ops: map - the import options
+ * @return builder
+ */
+setPfconvRequests := func(pfconv, ops) {
+	autoRam := pfconvAutoRam(ops)
+
+	if ops.queue != undefined {
+		pfconv.setQueue(ops.queue)
+	}
+	if is_undefined(autoRam) && ops.cpu != undefined {
+		pfconv.cpu(ops.cpu)
+	}
+	// the caller's requests, else the queue's defaults, as before requests became mandatory
+	if ops.cpu == undefined || (ops.mem == undefined && is_undefined(autoRam)) {
+		pfconv._queueDefaultRequests()
+	}
+	if ops.mem != undefined {
+		pfconv.mem(ops.mem)
+	}
+	if !is_undefined(autoRam) {
+		pfconv.resources({ onCPU: { cpu: ops.cpu, ram: autoRam.ram } })
+		if autoRam.oomRetry {
+			pfconv.oomRetry()
+		}
+	}
+	if ops.inputCache != undefined && ops.inputCache > 0 {
+		pfconv.cacheInputs(ops.inputCache)
+	}
+	return pfconv
+}
+
+/**
  * Actual implementation of xsv.importFile() (without allowNullInput)
  * Imports xsv data into p-frame. The resulting map resource contains all columns specified in the params (column identifiers as
  * provided by the spec used as map keys). Resulting p-columns will be always single-partitioned at most.
@@ -77,6 +137,8 @@ getColumnSpec := func(axesSpec, col) {
  *                            }
  *                 cpu: number - (optional) number of cores requested for command.
  *                 mem: number | string - (optional) amount of RAM in bytes or string with size suffix
+ *                 memFloor, memSlope, memIntercept - (optional) the auto-sized RAM request of the
+ *                                 import, as in xsv.importFile; not applied to the transpose step
  *                 queue: string - (optional) the name of the queue. Defaults to the light queue.
  *                 inputCache: duration - (optional) cache duration for execution inputs.
  *               }
@@ -193,24 +255,7 @@ importFile := func(xsvFile, xsvType, spec, ...ops) {
 		writeFile("spec.json", pureSpec).
 		processWorkdir("pf", importDirTpl, pureSpec)
 
-	if ops.queue != undefined {
-		pfconv.setQueue(ops.queue)
-	}
-	if ops.cpu != undefined {
-		pfconv.cpu(ops.cpu)
-	}
-	// the caller's requests, else the queue's defaults, as before requests became mandatory
-	if ops.cpu == undefined || ops.mem == undefined {
-		pfconv._queueDefaultRequests()
-	}
-	if ops.mem != undefined {
-		pfconv.mem(ops.mem)
-	}
-	if ops.inputCache != undefined && ops.inputCache > 0 {
-		pfconv.cacheInputs(ops.inputCache)
-	}
-
-	pfconv = pfconv.run()
+	pfconv = setPfconvRequests(pfconv, ops).run()
 
 	// p-columns data
 	pf := pfconv.getProcessorResult("pf")
@@ -240,5 +285,9 @@ importFile := func(xsvFile, xsvType, spec, ...ops) {
 }
 
 export ll.toStrict({
-	importFile: importFile
+	importFile: importFile,
+
+	// exported for the unit tests
+	_pfconvAutoRam: pfconvAutoRam,
+	_setPfconvRequests: setPfconvRequests
 })

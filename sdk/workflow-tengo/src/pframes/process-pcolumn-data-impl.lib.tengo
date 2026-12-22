@@ -38,6 +38,32 @@ getColumnId := func(column) {
 }
 
 /**
+ * The xsv.importFile options of an Xsv output: each request setting of the output, else the
+ * same setting of the call. An unset setting adds no key.
+ *
+ * @param output: map - the Xsv output
+ * @param params: map - the processColumn template params
+ * @param resultMightBeNull: bool
+ * @return map
+ */
+xsvImportOps := func(output, params, resultMightBeNull) {
+	importOps := { dataOnly: true, allowNullInput: resultMightBeNull }
+
+	for key in ["cpu", "mem", "memFloor", "memSlope", "memIntercept", "queue"] {
+		if !is_undefined(output[key]) { // Per-output override
+			importOps[key] = output[key]
+		} else if !is_undefined(params[key]) { // Global setting
+			importOps[key] = params[key]
+		}
+	}
+
+	if !is_undefined(params.inputCache) && params.inputCache > 0 {
+		importOps.inputCache = params.inputCache
+	}
+	return importOps
+}
+
+/**
  * @param inputs     the template inputs (params unmarshalled)
  * @param rawInputs  the template raw inputs (self.rawInputs())
  * @return map of output name to result
@@ -433,31 +459,7 @@ process := func(inputs, rawInputs) {
 				resultMightBeNull := optionalOutputs[output.name]
 
 				if output.type == "Xsv" {
-					importOps := { dataOnly: true, allowNullInput: resultMightBeNull }
-
-					// Per-output override
-					if !is_undefined(output.cpu) {
-						importOps.cpu = output.cpu
-					} else if !is_undefined(params.cpu) { // Global setting
-						importOps.cpu = params.cpu
-					}
-
-					if !is_undefined(output.mem) {
-						importOps.mem = output.mem
-					} else if !is_undefined(params.mem) {
-						importOps.mem = params.mem
-					}
-
-					if !is_undefined(output.queue) {
-						importOps.queue = output.queue
-					} else if !is_undefined(params.queue) {
-						importOps.queue = params.queue
-					}
-
-					if !is_undefined(params.inputCache) && params.inputCache > 0 {
-						importOps.inputCache = params.inputCache
-					}
-
+					importOps := xsvImportOps(output, params, resultMightBeNull)
 					pf := xsv.importFile(ref, output.xsvType, output.settings, importOps)
 					for col in output.settings.columns {
 						id := pUtil.xsvColumnId(col)
@@ -609,5 +611,8 @@ process := func(inputs, rawInputs) {
 }
 
 export ll.toStrict({
-	process: process
+	process: process,
+
+	// exported for the unit tests
+	_xsvImportOps: xsvImportOps
 })

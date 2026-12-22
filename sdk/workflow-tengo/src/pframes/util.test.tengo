@@ -1,5 +1,6 @@
 test := import(":test")
 pUtil := import(":pframes.util")
+pt := import(":pt")
 json := import("json")
 
 TestDecomposePfconvCfg := func() {
@@ -106,4 +107,39 @@ TestEncodeJsonColumnData := func() {
 		`{"[\"a\"]":2,"[\"a!\"]":1,"[\"z\"]":4,"[\"é\"]":3}`)
 
 	test.isEqual(pUtil.encodeJsonColumnData({}), "{}")
+}
+
+TestCopyPtRamSizingUnsetAddsNoKeys := func() {
+	dst := pUtil.copyPtRamSizing({ mem: "8GiB" }, { cpu: 2 })
+	test.isEqual({ mem: "8GiB" }, dst)
+	test.isEqual({}, pUtil.copyPtRamSizing({}, undefined))
+}
+
+TestCopyPtRamSizingCopiesSetOptions := func() {
+	dst := pUtil.copyPtRamSizing({}, { memFloor: 100, memSlope: 0.5, cpu: 2 })
+	test.isEqual({ memFloor: 100, memSlope: 0.5 }, dst)
+}
+
+TestApplyPtRamSizingCallsSetters := func() {
+	calls := {}
+	record := func(name) {
+		return func(v) { calls[name] = v }
+	}
+	wf := {
+		memFloor: record("memFloor"),
+		memSlope: record("memSlope"),
+		memIntercept: record("memIntercept")
+	}
+
+	pUtil.applyPtRamSizing(wf, { mem: "8GiB" })
+	test.isEqual({}, calls, "no option set, no setter called")
+
+	pUtil.applyPtRamSizing(wf, { memFloor: 100, memIntercept: 200 })
+	test.isEqual({ memFloor: 100, memIntercept: 200 }, calls)
+}
+
+TestApplyPtRamSizingOnPtWorkflow := func() {
+	GiB := 1024 * 1024 * 1024
+	wf := pUtil.applyPtRamSizing(pt.workflow(), { memFloor: 8 * GiB, memSlope: 0.5, memIntercept: 3 * GiB })
+	test.isTrue(!is_undefined(wf.frame), "pt.workflow() takes the three setters")
 }

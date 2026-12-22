@@ -1,5 +1,6 @@
 test := import(":test")
 times := import("times")
+units := import(":units")
 json := import("json")
 tb := import(":pframes.table-builder")
 
@@ -49,6 +50,13 @@ TestChainingWorks := func() {
 		mem("16GiB").
 		cacheInputs(1 * times.minute)
 	test.isTrue(!is_undefined(result.build), "chaining should return builder")
+}
+
+TestTableBuilderRamSizingMetaInputs := func() {
+	b := tb.tableBuilder("tsv")
+	test.isEqual({}, b._metaInputs())
+	b.memFloor(8 * units.GiB).memSlope(0.5).memIntercept(2 * units.GiB)
+	test.isEqual({ memFloor: 8 * units.GiB, memSlope: 0.5, memIntercept: 2 * units.GiB }, b._metaInputs())
 }
 
 TestDetectsUnresolvedPlRef := func() {

@@ -1,0 +1,16 @@
+test := import(":test")
+units := import(":units")
+pframes := import(":pframes")
+
+TestXsvBuilderExportOps := func() {
+	for b in [pframes.csvFileBuilder(), pframes.tsvFileBuilder()] {
+		test.isEqual({}, b._exportOps())
+		b.memFloor(8 * units.GiB).memSlope(0.5).memIntercept(2 * units.GiB)
+		test.isEqual({ memFloor: 8 * units.GiB, memSlope: 0.5, memIntercept: 2 * units.GiB }, b._exportOps())
+		b.cpu(2).mem("16GiB").inLightQueue().cacheInputs(1000)
+		test.isEqual({
+			memFloor: 8 * units.GiB, memSlope: 0.5, memIntercept: 2 * units.GiB,
+			cpu: 2, mem: "16GiB", queue: "light", inputCache: 1000
+		}, b._exportOps())
+	}
+}

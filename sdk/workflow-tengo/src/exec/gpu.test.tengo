@@ -68,6 +68,16 @@ Test_resources_static_values := func() {
 	test.isTrue(ll.methodExists(b, "run"), "resources() with static cpu/ram should return a valid builder")
 }
 
+Test_resources_omitted_cpu_restores_queue_default := func() {
+	for cpu in [4, f.const(4).staticFallback(2)] {
+		b := exec.builder()._queueDefaultRequests().
+			resources({ onCPU: { cpu: cpu, ram: "2GiB" } })
+		test.isTrue(b._requestsCpu())
+		b.resources({ onCPU: { ram: "4GiB" } })
+		test.isFalse(b._requestsCpu())
+	}
+}
+
 Test_resources_adaptive := func() {
 	// onCPU + onGPU is adaptive at workflow render time; the chain stays valid on both
 	// GPU-capable and GPU-less backends (exec.hasGpu picks the block).

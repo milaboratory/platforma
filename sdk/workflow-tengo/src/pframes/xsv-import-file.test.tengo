@@ -1,0 +1,90 @@
+test := import(":test")
+exec := import(":exec")
+f := import(":exec.formula")
+limits := import(":exec.limits")
+units := import(":units")
+sizing := import(":pt.sizing")
+execConstants := import(":exec.constants")
+xsvIF := import(":pframes.xsv-import-file")
+
+// The pfconv import (storageFormat Binary or Json) takes the auto-sized RAM options of the
+// Parquet path. These tests check the requests it sets on its exec builder.
+
+GiB := units.GiB
+
+// importFile fills in the light queue when the caller gives none
+_ops := func(o) {
+	r := { queue: execConstants.LIGHT_QUEUE }
+	for k, v in o {
+		r[k] = v
+	}
+	return r
+}
+
+_pfconv := func(o) {
+	return xsvIF._setPfconvRequests(exec.builder().cmd("pfconv"), _ops(o))
+}
+
+_evalAt := func(formula, inputBytes) {
+	resolved := f.resolveAst(formula, {}, ["file.tsv"])
+	return f._internal.evaluate(resolved, {
+		size:      func(files) { return inputBytes },
+		lineCount: func(files) { return 0 }
+	})
+}
+
+_canRetry := limits.oomFallbacksSupported(execConstants.LIGHT_QUEUE)
+
+// The builder seams: _ramRequest() gives a static request as set, the int static fallback of
+// a RAM formula, or undefined for the queue default; _fallbackEntries() holds the OOM retry.
+// .plan() needs a backend, so the tests read these instead.
+
+TestPfconvNoSizingOptionsKeepsQueueDefaults := func() {
+	test.isTrue(is_undefined(xsvIF._pfconvAutoRam(_ops({}))), "no option, no formula")
+
+	b := _pfconv({})
+	test.isTrue(is_undefined(b._ramRequest()), "no RAM request or formula: the queue default")
+	test.isTrue(is_undefined(b._fallbackEntries()), "no OOM retry")
+}
+
+TestPfconvFixedMemUnchanged := func() {
+	b := _pfconv({ mem: "16GiB" })
+	test.isEqual("16GiB", b._ramRequest())
+	test.isTrue(is_undefined(b._fallbackEntries()), "no OOM retry")
+}
+
+TestPfconvSlopeOnly := func() {
+	auto := xsvIF._pfconvAutoRam(_ops({ memSlope: 20 }))
+	want := sizing.ramFormula({ slope: 20, canRetry: _canRetry })
+	test.isEqual(f.astOf(want), f.astOf(auto.ram))
+	test.isEqual(f.fallbackOf(want), f.fallbackOf(auto.ram))
+	test.isEqual(_canRetry, auto.oomRetry)
+
+	intercept := (_canRetry ? sizing.RAM_INTERCEPT_GIB : sizing.RAM_INTERCEPT_NO_RETRY_GIB) * GiB
+	test.isEqual(intercept + 20 * GiB, _evalAt(auto.ram, 1 * GiB))
+
+	// no cpu given: .resources() leaves cpu to the queue default instead of failing
+	b := _pfconv({ memSlope: 20 })
+	test.isEqual(f.fallbackOf(want), b._ramRequest(), "the RAM formula is set")
+	test.isEqual(_canRetry, !is_undefined(b._fallbackEntries()))
+}
+
+TestPfconvAllSizingOptions := func() {
+	auto := xsvIF._pfconvAutoRam(_ops({ memSlope: 0.5, memIntercept: 3 * GiB, memFloor: 6 * GiB }))
+	test.isEqual(6 * GiB, _evalAt(auto.ram, 2 * GiB))
+	test.isEqual(8 * GiB, _evalAt(auto.ram, 10 * GiB))
+	test.isEqual(6 * GiB, f.fallbackOf(auto.ram))
+}
+
+TestPfconvSlopeWithCpu := func() {
+	b := _pfconv({ memSlope: 20, cpu: 2 })
+	test.isEqual(f.fallbackOf(sizing.ramFormula({ slope: 20, canRetry: _canRetry })), b._ramRequest())
+}
+
+TestPfconvExplicitMemWinsOverSlope := func() {
+	test.isTrue(is_undefined(xsvIF._pfconvAutoRam(_ops({ mem: "16GiB", memSlope: 20 }))), "mem wins")
+
+	b := _pfconv({ mem: "16GiB", memSlope: 20, memFloor: 8 * GiB })
+	test.isEqual("16GiB", b._ramRequest())
+	test.isTrue(is_undefined(b._fallbackEntries()), "no OOM retry, as for an explicit pt mem()")
+}
