@@ -1,5 +1,12 @@
 # @milaboratories/pf-spec
 
+## 1.1.13
+
+### Patch Changes
+
+- Updated dependencies [2ac5e45]
+  - @milaboratories/pl-model-middle-layer@1.42.0
+
 ## 1.1.12
 
 ### Patch Changes

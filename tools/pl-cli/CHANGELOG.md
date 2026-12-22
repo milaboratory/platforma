@@ -1,5 +1,12 @@
 # @platforma-sdk/pl-cli
 
+## 0.15.3
+
+### Patch Changes
+
+- Updated dependencies [2ac5e45]
+  - @milaboratories/pl-middle-layer@2.16.0
+
 ## 0.15.2
 
 ### Patch Changes

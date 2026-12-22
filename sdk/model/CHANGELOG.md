@@ -1,5 +1,12 @@
 # @platforma-sdk/model
 
+## 1.99.1
+
+### Patch Changes
+
+- Updated dependencies [2ac5e45]
+  - @milaboratories/pl-model-middle-layer@1.42.0
+
 ## 1.99.0
 
 ### Minor Changes
