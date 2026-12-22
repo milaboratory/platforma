@@ -65,6 +65,7 @@ import { ProjectLastModifiedTimestamp, ProjectMetaKey } from "../model/project_m
 import type { MiddleLayerEnvironment } from "./middle_layer";
 import type { TreeAndComputableU } from "./types";
 import { projectListEntries } from "./project_list";
+import type { ProjectListTree } from "./project_list";
 import type { TemplateId, TemplateListEntry } from "./template_list";
 import { TemplateLabelKey, templateListEntries } from "./template_list";
 import { renameTemplate } from "../mutator/template";
@@ -152,13 +153,13 @@ export const foldersFieldFilter: Filter = treeFilter.resourceTypeEq(FoldersResou
 export async function createFolderList(
   pl: PlClient,
   rid: SignedResourceId,
-  projectsTreeP: Promise<SynchronizedTreeState>,
+  projectsListP: Promise<Pick<ProjectListTree, "tree" | "tracksBlocksStatuses">>,
   templatesTreeP: Promise<SynchronizedTreeState>,
   openedProjects: WatchableValue<ProjectId[]>,
   env: MiddleLayerEnvironment,
 ): Promise<TreeAndComputableU<FoldersListing>> {
   // The other two trees are promises so the folder tree loads alongside them, not after them.
-  const [tree, projectsTree, templatesTree] = await Promise.all([
+  const [tree, projectsList, templatesTree] = await Promise.all([
     SynchronizedTreeState.init(
       pl,
       rid,
@@ -169,9 +170,10 @@ export async function createFolderList(
       },
       env.logger,
     ),
-    projectsTreeP,
+    projectsListP,
     templatesTreeP,
   ]);
+  const { tree: projectsTree, tracksBlocksStatuses } = projectsList;
 
   const c = Computable.make((ctx) => {
     const projectsNode = ctx.accessor(projectsTree.entry()).node();
@@ -182,7 +184,9 @@ export async function createFolderList(
       return undefined;
     }
 
-    const entries = projectListEntries(projectsNode, openedProjects.getValue(ctx));
+    const entries = projectListEntries(projectsNode, openedProjects.getValue(ctx), {
+      tracksBlocksStatuses,
+    });
     const templates = templateListEntries(templatesNode);
     const result = foldersListing(foldersNode, entries, templates);
     if (result.status === "not-synced") {

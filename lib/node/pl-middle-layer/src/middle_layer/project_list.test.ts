@@ -9,11 +9,15 @@ import type { ResourceType } from "@milaboratories/pl-client";
 import { asSignedResourceId } from "@milaboratories/pl-client";
 import type { ProjectMeta } from "@milaboratories/pl-model-middle-layer";
 import {
+  BlockRenderingStateKey,
   ProjectCreatedTimestamp,
   ProjectLastModifiedTimestamp,
   ProjectMetaKey,
   ProjectResourceType,
+  ProjectStructureKey,
+  projectFieldName,
 } from "../model/project_model";
+import type { ProjectRenderingState, ProjectStructure } from "../model/project_model";
 import type { ProjectId } from "../model/project_model";
 import { projectListEntries } from "./project_list";
 
@@ -27,6 +31,27 @@ interface Entry {
   readonly kv?: Record<string, unknown>;
   /** A field whose value has not resolved yet — `traverse` returns undefined. */
   readonly unresolved?: boolean;
+  /** The project's own fields the reader reads production results from, by field name. */
+  readonly results?: Record<string, ResultField>;
+}
+
+/** A production result as the reader sees it: whether it is settled, and whether it failed. */
+interface ResultNode {
+  readonly ready: boolean;
+  readonly error?: boolean;
+}
+
+/** A project field holding a production result: its value, its error, or both. */
+interface ResultField {
+  readonly value?: ResultNode;
+  readonly error?: ResultNode;
+}
+
+function resultNode(n: ResultNode) {
+  return {
+    getIsReadyOrError: () => n.ready || n.error === true,
+    getError: () => (n.error === true ? {} : undefined),
+  };
 }
 
 /** A project field with the metadata a synced project carries. */
@@ -54,6 +79,16 @@ function projectsNode(...entries: Entry[]) {
         id: asSignedResourceId(`0x${(entry.id ?? 0).toString(16)}|ab`),
         resourceType: entry.type ?? ProjectResourceType,
         getKeyValueAsJson: <T>(key: string) => (entry.kv ?? {})[key] as T | undefined,
+        getField: (step: { field: string }) => {
+          const f = entry.results?.[step.field];
+          if (f === undefined) {
+            return undefined;
+          }
+          return {
+            value: f.value === undefined ? undefined : resultNode(f.value),
+            error: f.error === undefined ? undefined : resultNode(f.error),
+          };
+        },
       };
     },
   };
@@ -179,5 +214,129 @@ describe("opened flag", () => {
     const entries = projectListEntries(node, opened);
 
     expect(entries.filter((e) => e.opened).map((e) => e.meta.label)).toStrictEqual(["A"]);
+  });
+});
+
+// ── Blocks statuses ─────────────────────────────────────────────────────────
+
+const Ready: ResultField = { value: { ready: true } };
+const NotReady: ResultField = { value: { ready: false } };
+
+/** A project of the given blocks, each with the production results it has, if any. */
+function projectWithBlocks(
+  blocks: Record<string, { output?: ResultField; uiCtx?: ResultField }>,
+  limbo: string[] = [],
+) {
+  const results: Record<string, ResultField> = {};
+  for (const [id, { output, uiCtx }] of Object.entries(blocks)) {
+    if (output !== undefined) {
+      results[projectFieldName(id, "prodOutput")] = output;
+    }
+    if (uiCtx !== undefined) {
+      results[projectFieldName(id, "prodUiCtx")] = uiCtx;
+    }
+  }
+  const base = project("uuid-a", 1, "A", 1, 1);
+  return {
+    ...base,
+    kv: {
+      ...base.kv,
+      [ProjectStructureKey]: {
+        groups: [
+          {
+            id: "default",
+            label: "Default",
+            blocks: Object.keys(blocks).map((id) => ({
+              id,
+              label: id,
+              renderingMode: "Heavy" as const,
+            })),
+          },
+        ],
+      } satisfies ProjectStructure,
+      [BlockRenderingStateKey]: {
+        stagingRefreshTimestamp: 0,
+        blocksInLimbo: limbo,
+      } satisfies ProjectRenderingState,
+    },
+    results,
+  } satisfies Entry;
+}
+
+describe("blocks statuses", () => {
+  it("counts a block running while either production result is not ready", () => {
+    const [entry] = projectListEntries(
+      projectsNode(
+        projectWithBlocks({
+          outputPending: { output: NotReady, uiCtx: Ready },
+          uiCtxPending: { output: Ready, uiCtx: NotReady },
+          valueNotSynced: { output: {}, uiCtx: Ready },
+          done: { output: Ready, uiCtx: Ready },
+        }),
+      ),
+      NoneOpened,
+      { tracksBlocksStatuses: true },
+    );
+
+    expect(entry.blocksStatuses).toStrictEqual({ running: 3, failed: 0 });
+  });
+
+  it("counts a block failed when a settled result carries an error, in its field or itself", () => {
+    const [entry] = projectListEntries(
+      projectsNode(
+        projectWithBlocks({
+          fieldError: { output: { error: { ready: true } }, uiCtx: Ready },
+          resourceError: { output: { value: { ready: true, error: true } }, uiCtx: Ready },
+          uiCtxError: { output: Ready, uiCtx: { error: { ready: true } } },
+          done: { output: Ready, uiCtx: Ready },
+        }),
+      ),
+      NoneOpened,
+      { tracksBlocksStatuses: true },
+    );
+
+    expect(entry.blocksStatuses).toStrictEqual({ running: 0, failed: 3 });
+  });
+
+  it("counts a block still running even when the result it has so far failed", () => {
+    const [entry] = projectListEntries(
+      projectsNode(
+        projectWithBlocks({
+          b: { output: { error: { ready: true } }, uiCtx: NotReady },
+        }),
+      ),
+      NoneOpened,
+      { tracksBlocksStatuses: true },
+    );
+
+    expect(entry.blocksStatuses).toStrictEqual({ running: 1, failed: 0 });
+  });
+
+  it("leaves out blocks never run and blocks in limbo", () => {
+    const [entry] = projectListEntries(
+      projectsNode(
+        projectWithBlocks(
+          {
+            neverRun: {},
+            limboRunning: { output: NotReady, uiCtx: NotReady },
+            limboFailed: { output: { error: { ready: true } }, uiCtx: Ready },
+          },
+          ["limboRunning", "limboFailed"],
+        ),
+      ),
+      NoneOpened,
+      { tracksBlocksStatuses: true },
+    );
+
+    expect(entry.blocksStatuses).toStrictEqual({ running: 0, failed: 0 });
+  });
+
+  it("leaves the blocks statuses out of every entry when the list does not track it", () => {
+    const [entry] = projectListEntries(
+      projectsNode(projectWithBlocks({ b: { output: NotReady, uiCtx: NotReady } })),
+      NoneOpened,
+    );
+
+    expect(entry).not.toHaveProperty("blocksStatuses");
   });
 });
