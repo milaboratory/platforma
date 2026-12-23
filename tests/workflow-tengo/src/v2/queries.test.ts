@@ -9,6 +9,7 @@ import {
   renderWorkflowV2,
   resultFileContent,
   resultJson,
+  upstreamRef,
   type V2Render,
 } from "./render-v2";
 
@@ -16,11 +17,14 @@ const TIMEOUT = 15 * TEST_TIMEOUT;
 vi.setConfig({ testTimeout: 4 * TIMEOUT });
 
 /** A ref to a value a v2 block's main workflow exports. */
-const ref = (block: string, name: string) => ({ block, workflow: "main", name });
+const ref = (block: string, name: string) => upstreamRef(block, [name]);
 
 /** The render failure of a single lookup that finds nothing, and of one that finds more than one. */
 const MISSING = /single resolve has 0 results/;
 const AMBIGUOUS = /single resolve has 2 or more results/;
+
+/** The refusal of a value that does not have the shape of a ref. */
+const REF_SHAPE = /a ref is \{workflow: \{block, workflow\}, path: \[name, \.\.\.\]\}/;
 
 /** What v2.describe reports for one decoded item. */
 type Described = {
@@ -36,7 +40,7 @@ const json = async <T>(render: V2Render, name: string, testCancel: AbortSignal):
 const sortedKeys = (d: Described) => [...d.keys].sort();
 
 const byRefName = (items: Described[]) =>
-  [...items].sort((a, b) => String(a.ref?.name).localeCompare(String(b.ref?.name)));
+  [...items].sort((a, b) => String(a.ref?.path).localeCompare(String(b.ref?.path)));
 
 /** Renders the pool producer (v2.pool) as block `block`. */
 const renderPool = (
@@ -141,7 +145,7 @@ tplTest.concurrent(
 );
 
 tplTest.concurrent(
-  "wf.query finds every value a producer exports, each ref decoded as {block, workflow, name}, with data where the producer has data",
+  "wf.query finds every value a producer exports, each ref decoded as {workflow: {block, workflow}, path}, with data where the producer has data",
   async ({ helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
@@ -346,7 +350,7 @@ tplTest.concurrent(
     expect(decoded.pending.data).toStrictEqual({ state: "field", isSet: false });
 
     // through query (choice)
-    const choice = Object.fromEntries(decoded.choice.map((d) => [String(d.ref?.name), d]));
+    const choice = Object.fromEntries(decoded.choice.map((d) => [String(d.ref?.path), d]));
     expect(Object.keys(choice).sort()).toStrictEqual([
       "humanCounts",
       "label",
@@ -611,7 +615,7 @@ const renderCalls = (
 ) => renderWorkflowV2(helper, "v2.query", { blockId, args: { calls }, upstream: [pool] });
 
 tplTest.concurrent(
-  "a decoded ref is exactly {block, workflow, name} through query and resolve, and it resolves again to the same value",
+  "a decoded ref is exactly {workflow: {block, workflow}, path} through query and resolve, and it resolves again to the same value",
   async ({ helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
@@ -626,9 +630,9 @@ tplTest.concurrent(
       "decoded",
       testCancel,
     );
-    expect(decoded.resolved.ref).toStrictEqual({ block, workflow: "main", name: "numbers" });
+    expect(decoded.resolved.ref).toStrictEqual(ref(block, "numbers"));
     expect(decoded.queried).toHaveLength(1);
-    expect(decoded.queried[0].ref).toStrictEqual({ block, workflow: "main", name: "numbers" });
+    expect(decoded.queried[0].ref).toStrictEqual(ref(block, "numbers"));
 
     const again = await renderWorkflowV2(helper, "v2.resolve-again", {
       blockId: "exactref-again",
@@ -636,13 +640,9 @@ tplTest.concurrent(
       upstream: [pool],
     });
     expect(await json(again, "hitCount", testCancel)).eq(1);
-    expect(await json(again, "hitRef", testCancel)).toStrictEqual({
-      block,
-      workflow: "main",
-      name: "numbers",
-    });
+    expect(await json(again, "hitRef", testCancel)).toStrictEqual(ref(block, "numbers"));
     const againDecoded = await json<{ again: Described }>(again, "decoded", testCancel);
-    expect(againDecoded.again.ref).toStrictEqual({ block, workflow: "main", name: "numbers" });
+    expect(againDecoded.again.ref).toStrictEqual(ref(block, "numbers"));
     expect(againDecoded.again.data).toStrictEqual({ state: "value", value: [21, 22] });
   },
 );
@@ -683,11 +683,7 @@ tplTest.concurrent(
       upstream,
     });
     const decoded = await json<{ one: Described }>(one, "decoded", testCancel);
-    expect(decoded.one.ref).toStrictEqual({
-      block: "single-pool-a",
-      workflow: "main",
-      name: "numbers",
-    });
+    expect(decoded.one.ref).toStrictEqual(ref("single-pool-a", "numbers"));
     expect(decoded.one.data).toStrictEqual({ state: "value", value: [24] });
 
     const zero = await renderWorkflowV2(helper, "v2.query", {
@@ -771,22 +767,61 @@ tplTest.concurrent.for([
 );
 
 tplTest.concurrent.for([
-  { kind: "extraKey", malformed: { block: "b", workflow: "main", name: "numbers", extra: "x" } },
-  { kind: "missingField", malformed: { block: "b", name: "numbers" } },
-  { kind: "slashInBlock", malformed: { block: "b/c", workflow: "main", name: "numbers" } },
-  { kind: "slashInWorkflow", malformed: { block: "b", workflow: "main/x", name: "numbers" } },
+  {
+    kind: "block, workflow and name as its own fields",
+    malformed: { block: "b", workflow: "main", name: "numbers" },
+    message: REF_SHAPE,
+  },
+  { kind: "an extra field", malformed: { ...ref("b", "numbers"), extra: "x" }, message: REF_SHAPE },
+  {
+    kind: "an extra field in its workflow",
+    malformed: { ...ref("b", "numbers"), workflow: { block: "b", workflow: "main", extra: "x" } },
+    message: REF_SHAPE,
+  },
+  {
+    kind: "no path",
+    malformed: { workflow: { block: "b", workflow: "main" } },
+    message: REF_SHAPE,
+  },
+  { kind: "an empty path", malformed: upstreamRef("b", []), message: REF_SHAPE },
+  {
+    kind: "a name that is not a string",
+    malformed: { ...ref("b", "numbers"), path: ["numbers", 1] },
+    message: REF_SHAPE,
+  },
+  {
+    kind: 'a block that holds "/"',
+    malformed: ref("b/c", "numbers"),
+    message: /block "b\/c" .*"\/"/,
+  },
+  {
+    kind: 'a workflow that holds "/"',
+    malformed: upstreamRef("b", ["numbers"], "main/x"),
+    message: /workflow "main\/x" .*"\/"/,
+  },
+  { kind: "an empty block", malformed: ref("", "numbers"), message: /block is empty/ },
+  { kind: "an empty name", malformed: upstreamRef("b", ["a", ""]), message: /name .*is empty/ },
+  {
+    kind: 'a "." in a folder name',
+    malformed: upstreamRef("b", ["a.b", "c"]),
+    message: /name "a\.b" .*"\."/,
+  },
+  { kind: 'a name that holds "."', malformed: ref("b", "a.b"), message: /name "a\.b" .*"\."/ },
+  {
+    kind: "a name the backend reserves",
+    malformed: ref("b", "resourceError"),
+    message: /name "resourceError" is reserved by the backend/,
+  },
 ])(
   "wf.resolve of a ref with $kind fails the render",
-  async ({ kind, malformed }, { helper, pl, expect, skip, testCancel }) => {
+  async ({ malformed, message }, { helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
 
     const render = await renderWorkflowV2(helper, "v2.query", {
-      blockId: `malformed-${kind}`,
+      blockId: "malformed-ref",
       args: { calls: { x: { resolve: malformed } } },
     });
-    await expect(json(render, "decoded", testCancel)).rejects.toThrow(
-      /a ref is \{block, workflow, name\}/,
-    );
+    await expect(json(render, "decoded", testCancel)).rejects.toThrow(message);
   },
 );
 
@@ -827,7 +862,7 @@ tplTest.concurrent(
 
     const block = "otherwf-pool";
     const pool = { block, workflow: "preview", render: await renderPool(helper, block, [31]) };
-    const numbers = { block, workflow: "preview", name: "numbers" };
+    const numbers = upstreamRef(block, ["numbers"], "preview");
     const consumer = await renderWorkflowV2(helper, "v2.query", {
       blockId: "otherwf-consumer",
       args: { calls: { resolved: { resolve: numbers }, queried: { query: numbersQuery(block) } } },
@@ -841,6 +876,37 @@ tplTest.concurrent(
     expect(decoded.resolved.ref).toStrictEqual(numbers);
     expect(decoded.resolved.data).toStrictEqual({ state: "value", value: [31] });
     expect(decoded.queried.map((d) => d.ref)).toStrictEqual([numbers]);
+  },
+);
+
+tplTest.concurrent(
+  "an item in nested folders resolves by the names from the root, and decodes with the same path in its ref",
+  async ({ helper, pl, expect, skip, testCancel }) => {
+    if (!hasValuesTree(pl)) skip("the backend has no BContext/2 family");
+
+    const block = "nested-pool";
+    const pool = {
+      block,
+      render: await renderWorkflowV2(helper, "v2.ui-tree", { blockId: block, args: {} }),
+    };
+    const nested = upstreamRef(block, ["deeper", "b", "y"]);
+    const consumer = await renderWorkflowV2(helper, "v2.query", {
+      blockId: "nested-consumer",
+      args: {
+        calls: {
+          resolved: { resolve: nested },
+          queried: { query: { type: "Name", name: "pl7.app/test/y" } },
+        },
+      },
+      upstream: [pool],
+    });
+    const decoded = await json<{ resolved: Described; queried: Described[] }>(
+      consumer,
+      "decoded",
+      testCancel,
+    );
+    expect(decoded.resolved.ref).toStrictEqual(nested);
+    expect(decoded.queried.map((d) => d.ref)).toStrictEqual([nested]);
   },
 );
 

@@ -10,7 +10,7 @@ wf.prepare(func(args) {
 wf.body(func(args, effect) {
 	withData := []
 	for hit in args.hits {
-		withData = append(withData, { name: hit.ref.name, hasData: maps.containsKey(hit, "data") })
+		withData = append(withData, { name: hit.ref.path[len(hit.ref.path) - 1], hasData: maps.containsKey(hit, "data") })
 	}
 	return { outputs: { hits: withData }, exports: ex.collection({}) }
 })

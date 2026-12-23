@@ -1,0 +1,13 @@
+// Exports a collection of args.items, each {spec, data?} with the spec as JSON text, stored as it is.
+wf := import("@platforma-sdk/workflow-tengo:v2.workflow")
+ex := import("@platforma-sdk/workflow-tengo:v2.exports")
+smart := import("@platforma-sdk/workflow-tengo:smart")
+constants := import("@platforma-sdk/workflow-tengo:constants")
+
+wf.body(func(args, effect) {
+	items := {}
+	for name, item in args.items {
+		items[name] = { spec: smart.createValueResource(constants.RTYPE_BOBJECT_SPEC, bytes(item.spec)), data: item.data }
+	}
+	return { outputs: {}, exports: ex.collection(items) }
+})

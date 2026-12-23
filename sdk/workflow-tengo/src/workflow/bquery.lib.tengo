@@ -8,6 +8,7 @@ assets := import(":assets")
 render := import(":render")
 validation := import(":validation")
 model := import(":workflow.model")
+rules := import(":v2.node-rules")
 
 queryAnchoredTpl := assets.importTemplate(":workflow.query-anchored")
 
@@ -211,8 +212,10 @@ create := func(spec, ctx, ...options) {
  *    workflow passed a query result on). A `data` key holding a field
  *    reference still means the data is pending, and no `data` key with `ops.data` false means the
  *    data was not requested;
- *  - every ref is a family-2 ref `{block, workflow, name}` (see `forFamily`), so a ref a query
- *    returned can be passed to `resolve` again.
+ *  - every ref is a family-2 ref (see `forFamily`), so a ref a query returned can be passed to
+ *    `resolve` again. `getResultRef` of an anchored query gives, for a single result, the backend's
+ *    address instead: a field with the JSON `{blockId: "<block>/<workflow>", name: "<names joined
+ *    with ".">"}`. A result of several values has no such field; each decoded item has its `ref`.
  */
 resultUnmarshaller := func() {
 	return  {
@@ -236,14 +239,19 @@ resultUnmarshaller := func() {
 					field.getValue().checkResourceType(constants.RTYPE_BRESOLVE_NO_RESULT)
 			}
 
-			// the backend's address {blockId: "<block>/<workflow>", name}; neither part contains "/"
+			// the backend's address {blockId: "<block>/<workflow>", name: "<path names joined with ".">"}
 			decodeRef := func(address) {
 				if !isFamily2 {
 					return address
 				}
-				parts := text.split_n(address.blockId, "/", 2)
-				ll.assert(len(parts) == 2, "unexpected address of a family-2 value: %v", address)
-				return { block: parts[0], workflow: parts[1], name: address.name }
+				parts := text.split(address.blockId, "/")
+				path := text.split(address.name, ".")
+				valid := len(parts) == 2 && parts[0] != "" && parts[1] != ""
+				for name in path {
+					valid = valid && name != ""
+				}
+				ll.assert(valid, "unexpected address of a family-2 value: %v", address)
+				return { workflow: { block: parts[0], workflow: parts[1] }, path: path }
 			}
 
 			/**
@@ -350,25 +358,59 @@ resultUnmarshaller := func() {
  * @param ctx: results pool (context) to query
  * @return result: a {ref: spec: data:} object
  */
-_FAMILY2_REF_FIELDS := ["block", "workflow", "name"]
+_FAMILY2_REF_FIELDS := ["workflow", "path"]
+_FAMILY2_WORKFLOW_FIELDS := ["block", "workflow"]
 
-// Whether value is a family-2 ref: a map with exactly the fields block, workflow and name, each a
-// non-empty string, block and workflow without "/".
-_isFamily2Ref := func(value) {
-	if !ll.isMap(value) || smart.isReference(value) || len(value) != len(_FAMILY2_REF_FIELDS) {
+// Whether value is a map, not a reference, with exactly these fields.
+_hasExactly := func(value, fields) {
+	if !ll.isMap(value) || smart.isReference(value) || len(value) != len(fields) {
 		return false
 	}
-	for f in _FAMILY2_REF_FIELDS {
-		if !maps.containsKey(value, f) || !is_string(value[f]) || value[f] == "" {
+	for f in fields {
+		if !maps.containsKey(value, f) {
 			return false
 		}
 	}
-	return !text.contains(value.block, "/") && !text.contains(value.workflow, "/")
+	return true
 }
 
+// Whether value has the shape of a family-2 ref (see `forFamily`): a map with exactly the fields
+// `workflow`, a map with exactly the string fields `block` and `workflow`, and `path`, a list of at
+// least one string. A ref whose names the backend cannot address still has this shape.
+_isFamily2Ref := func(value) {
+	if !_hasExactly(value, _FAMILY2_REF_FIELDS) || !_hasExactly(value.workflow, _FAMILY2_WORKFLOW_FIELDS) {
+		return false
+	}
+	path := value.path
+	if !is_string(value.workflow.block) || !is_string(value.workflow.workflow) ||
+		!(is_array(path) || is_immutable_array(path)) || len(path) == 0 {
+		return false
+	}
+	for name in path {
+		if !is_string(name) {
+			return false
+		}
+	}
+	return true
+}
+
+// Panics unless ref is a family-2 ref the backend can address without mistaking it for another: the
+// backend joins block and workflow with "/" and the names of the path with ".".
 _assertFamily2Ref := func(ref) {
 	if !_isFamily2Ref(ref) {
-		ll.panic("a ref is {block, workflow, name}: three non-empty strings, block and workflow without \"/\"; got %v", ref)
+		ll.panic("a ref is {workflow: {block, workflow}, path: [name, ...]}; got %v", ref)
+	}
+	for field in _FAMILY2_WORKFLOW_FIELDS {
+		value := ref.workflow[field]
+		if value == "" {
+			ll.panic("a ref's %s is empty: %v", field, ref)
+		}
+		if text.contains(value, "/") {
+			ll.panic("a ref's %s %q contains \"/\", which joins block and workflow in an address: %v", field, value, ref)
+		}
+	}
+	for name in ref.path {
+		rules.assertName(name, "a ref's path name")
 	}
 }
 
@@ -403,8 +445,8 @@ _resolve := func(family, ref, ctx, options) {
 		_assertFamily2Ref(ref)
 		spec = {
 			type: "Direct",
-			block_id: ref.block + "/" + ref.workflow,
-			output_name: ref.name
+			block_id: ref.workflow.block + "/" + ref.workflow.workflow,
+			output_name: text.join(ref.path, ".")
 		}
 	} else {
 		spec = {
@@ -596,10 +638,11 @@ anchoredQuery := func(ctx, anchors, queryMap, ...opts) {
  * an option named `family`.
  *
  * Family 2 differs from family 1 in what it takes:
- *  - a ref is `{block, workflow, name}`: exactly these three fields, non-empty strings, `block` and
- *    `workflow` without "/" — the block id, the name of the block's workflow that exports the value,
- *    and the value's path in that workflow's exported tree joined with "."; decoded results carry
- *    refs in this form, and `isRef(value)` tells whether a value is one;
+ *  - a ref is `{workflow: {block, workflow}, path: [name, ...]}`, the reference form of the block ABI:
+ *    the id of the block and the name of its workflow that exports the value, and the names from the
+ *    root of that workflow's exported tree to the value. `block` and `workflow` are non-empty and
+ *    without "/"; each name follows the rules of names in an exported tree (see `:v2.node-rules`).
+ *    Decoded results carry refs in this form, and `isRef(value)` tells whether a value has its shape;
  *  - the options of `create` and `resolve` are checked: only `spec`, `data` (fetch the spec or the
  *    data; both by default) and, for `create`, `single`, each a boolean; anything else panics
  *    (`anchoredQuery` keeps its own options);
