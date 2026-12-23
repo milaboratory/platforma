@@ -47,6 +47,7 @@ TestChainingWorks := func() {
 		setAxisHeader("id", "ID").
 		cpu(4).
 		mem("16GiB").
+		oomRetry().
 		cacheInputs(1 * times.minute)
 	test.isTrue(!is_undefined(result.build), "chaining should return builder")
 }

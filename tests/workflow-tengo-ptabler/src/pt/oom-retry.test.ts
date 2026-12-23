@@ -24,15 +24,31 @@ tplTest.concurrent.for([
   { name: "auto-sized", settings: {} },
   { name: "auto-sized, given floor", settings: { memFloor: 3 * 1024 ** 3 } },
   { name: "given mem", settings: { mem: "2GiB" } },
+  { name: "given mem with retries", settings: { mem: "1GiB", oomRetry: true } },
 ])(
   "pt.workflow() gives the same table whatever the memory settings ($name)",
-  async ({ settings }, { helper, expect, driverKit }) => {
+  { timeout: LONG_TEST_TIMEOUT },
+  async ({ name, settings }, { helper, expect, driverKit }) => {
     const result = await helper.renderTemplate(false, "pt.oom_retry", ["out"], (tx) => ({
-      tsv: tx.createValue(Pl.JsonObject, JSON.stringify(input)),
+      // Distinct unused values prevent a cached result from hiding a different resource plan.
+      tsv: tx.createValue(Pl.JsonObject, JSON.stringify(input.replace("X", name))),
       settings: tx.createValue(Pl.JsonObject, JSON.stringify(settings)),
     }));
     const out = await getFileContent(result, "out", driverKit);
     expect(normalize(out)).toEqual(normalize(expected));
   },
-  LONG_TEST_TIMEOUT,
+);
+
+tplTest.concurrent(
+  "fixed-memory imports and exports preserve the table with OOM retries enabled",
+  { timeout: LONG_TEST_TIMEOUT },
+  async ({ helper, expect, driverKit }) => {
+    const outputs = ["direct", "xsv", "table"];
+    const result = await helper.renderTemplate(false, "pt.oom_retry_xsv", outputs, (tx) => ({
+      tsv: tx.createValue(Pl.JsonObject, JSON.stringify(input)),
+    }));
+    for (const name of outputs) {
+      expect(normalize(await getFileContent(result, name, driverKit))).toEqual(normalize(input));
+    }
+  },
 );

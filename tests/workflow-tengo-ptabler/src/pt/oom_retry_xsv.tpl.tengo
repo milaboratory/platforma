@@ -1,0 +1,31 @@
+self := import("@platforma-sdk/workflow-tengo:tpl")
+pt := import("@platforma-sdk/workflow-tengo:pt")
+file := import("@platforma-sdk/workflow-tengo:file")
+pframes := import("@platforma-sdk/workflow-tengo:pframes")
+xsv := import("@platforma-sdk/workflow-tengo:pframes.xsv")
+
+self.defineOutputs("direct", "xsv", "table")
+self.body(func(inputs) {
+	wf := pt.workflow().mem("1GiB").oomRetry()
+	wf.frame(inputs.tsv, { xsvType: "tsv" }).save("input.tsv")
+	pf := xsv.importFile(wf.run().getFile("input.tsv"), "tsv", {
+		axes: [{
+			column: "a",
+			spec: { name: "a", type: "String", annotations: { "pl7.app/label": "a" } }
+		}],
+		columns: [{
+			column: "b", id: "b",
+			spec: { name: "b", valueType: "String", annotations: { "pl7.app/label": "b" } }
+		}],
+		storageFormat: "Parquet",
+		partitionKeyLength: 0
+	}, { mem: "1GiB", oomRetry: true, splitDataAndSpec: true })
+
+	tsv := pframes.tsvFileBuilder().mem("768MiB").oomRetry().add(pf.b, { header: "b" })
+	table := pframes.tableBuilder("tsv").mem("896MiB").oomRetry().addPrimary("b", pf.b, { header: "b" })
+	return {
+		direct: file.exportFile(xsv.exportFrame(pf, "tsv", {}, { mem: "1GiB", oomRetry: true })),
+		xsv: file.exportFile(tsv.build()),
+		table: file.exportFile(table.build())
+	}
+})

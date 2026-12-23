@@ -107,3 +107,11 @@ TestEncodeJsonColumnData := func() {
 
 	test.isEqual(pUtil.encodeJsonColumnData({}), "{}")
 }
+
+TestXsvImportHints := func() {
+	ops := { dataOnly: true }
+	pUtil.applyImportHints(ops, { mem: "1GiB", cpu: 1, oomRetry: true }, {
+		name: "output", mem: undefined, cpu: 2, oomRetry: false
+	})
+	test.isEqual({ dataOnly: true, mem: "1GiB", cpu: 2, oomRetry: false }, ops)
+}

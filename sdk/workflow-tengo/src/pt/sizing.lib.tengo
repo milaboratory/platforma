@@ -172,6 +172,12 @@ assertRamFloor := func(floor) {
 		"pt.sizing: memory floor must be a positive integer number of bytes, got %v", floor)
 }
 
+// A queue without OOM reporting or RunCommand v3 could start with the largest
+// retry. Keep the original grant there, even when the caller opts in.
+shouldRetryOom := func(mem, optIn, supported) {
+	return supported && (is_undefined(mem) || optIn == true)
+}
+
 /**
  * The auto-sized RAM formula: max(intercept + slope * size, floor).
  *
@@ -364,6 +370,7 @@ countFrameSteps := func(steps) {
 }
 
 export {
+	shouldRetryOom: shouldRetryOom,
 	ramFormula: ramFormula,
 	assertRamSlope: assertRamSlope,
 	assertRamIntercept: assertRamIntercept,

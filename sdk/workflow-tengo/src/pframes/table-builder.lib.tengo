@@ -196,7 +196,7 @@ holdsRef := func(value, isRef) {
  *                automatically; call pframes.tableBuilder(format) directly only when
  *                all inputs are pre-resolved.
  * @return TableBuilder with .addPrimary / .addColumn / .addColumns / .setJoinMode /
- *         .setColumnJoin / .setAxisHeader / .cpu / .mem / .cacheInputs / .build
+ *         .setColumnJoin / .setAxisHeader / .cpu / .mem / .oomRetry / .cacheInputs / .build
  */
 tableBuilderWith := func(q, format, ...ctxArg) {
 	// a query API whose refs carry no marker (bquery.forFamily(2)) says what a ref is
@@ -223,6 +223,7 @@ tableBuilderWith := func(q, format, ...ctxArg) {
 	_axisHeaders := []
 	_cpu := undefined
 	_mem := undefined
+	_oomRetry := false
 	_cacheInputs := undefined
 	_hasUnresolved := false
 
@@ -427,6 +428,15 @@ tableBuilderWith := func(q, format, ...ctxArg) {
 		 */
 		mem: func(size) {
 			_mem = size
+			return self
+		},
+
+		/**
+		 * Allow two OOM retries at 2x then 4x the initial .mem() on supported queues.
+		 * Auto-sized exports already retry.
+		 */
+		oomRetry: func() {
+			_oomRetry = true
 			return self
 		},
 
@@ -689,6 +699,7 @@ tableBuilderWith := func(q, format, ...ctxArg) {
 			metaInputs := {}
 			if !is_undefined(_cpu) { metaInputs.cpu = _cpu }
 			if !is_undefined(_mem) { metaInputs.mem = _mem }
+			if _oomRetry { metaInputs.oomRetry = true }
 			if !is_undefined(_cacheInputs) { metaInputs.cacheInputs = _cacheInputs }
 
 			run := render.createEphemeral(buildTableTpl, tplInputs, { metaInputs: metaInputs })

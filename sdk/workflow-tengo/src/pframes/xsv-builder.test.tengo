@@ -1,0 +1,10 @@
+test := import(":test")
+xsvBuilder := import(":pframes.xsv-builder")
+
+TestXsvOomRetryChaining := func() {
+	for format in ["csv", "tsv", "parquet"] {
+		b := xsvBuilder.xsvFileBuilder(format).cpu(1).mem("1GiB").oomRetry()
+		test.isTrue(is_callable(b.build))
+		test.isTrue(is_callable(b.buildForPT))
+	}
+}

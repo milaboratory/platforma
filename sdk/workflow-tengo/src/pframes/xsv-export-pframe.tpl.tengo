@@ -78,6 +78,9 @@ self.body(func(inputs) {
 	if !is_undefined(mem) {
 		wf.mem(mem)
 	}
+	if inputs.oomRetry == true {
+		wf.oomRetry()
+	}
 	if !is_undefined(inputCache) {
 		wf.cacheInputs(inputCache)
 	}

@@ -26,8 +26,19 @@ xsvFileBuilder := func(xsvType) {
 
     cpu := undefined
     mem := undefined
+    oomRetry := false
     queue := undefined
     inputCache := undefined
+
+    exportOps := func() {
+        ops := {}
+        if !is_undefined(cpu) { ops.cpu = cpu }
+        if !is_undefined(mem) { ops.mem = mem }
+        if oomRetry { ops.oomRetry = true }
+        if !is_undefined(queue) { ops.queue = queue }
+        if !is_undefined(inputCache) { ops.inputCache = inputCache }
+        return ops
+    }
 
     getSpecDistiller := func() {
         if is_undefined(distiller) {
@@ -476,6 +487,15 @@ xsvFileBuilder := func(xsvType) {
         },
 
         /**
+         * Allow two OOM retries at 2x then 4x the initial .mem() on supported queues.
+         * Auto-sized exports already retry.
+         */
+        oomRetry: func() {
+            oomRetry = true
+            return self
+        },
+
+        /**
          * Adds one or more columns to the XSV table being built.
          *
          * This method is highly flexible and accepts columns in several formats:
@@ -705,21 +725,7 @@ xsvFileBuilder := func(xsvType) {
 
             pFrame := _constructPFrameAndDistillSpecs().pFrame
 
-            ops := {}
-            if !is_undefined(cpu) {
-                ops.cpu = cpu
-            }
-            if !is_undefined(mem) {
-                ops.mem = mem
-            }
-            if !is_undefined(queue) {
-                ops.queue = queue
-            }
-            if !is_undefined(inputCache) {
-                ops.inputCache = inputCache
-            }
-
-            return xsv.exportFrame(pFrame, xsvType, currentExportParams, ops)
+            return xsv.exportFrame(pFrame, xsvType, currentExportParams, exportOps())
         },
 
         /**
@@ -757,21 +763,7 @@ xsvFileBuilder := func(xsvType) {
             pFrame := buildOutput.pFrame
             uniqueAxes := buildOutput.uniqueAxes
 
-            ops := {}
-            if !is_undefined(cpu) {
-                ops.cpu = cpu
-            }
-            if !is_undefined(mem) {
-                ops.mem = mem
-            }
-            if !is_undefined(queue) {
-                ops.queue = queue
-            }
-            if !is_undefined(inputCache) {
-                ops.inputCache = inputCache
-            }
-
-            tableResource := xsv.exportFrame(pFrame, xsvType, finalExportParams, ops)
+            tableResource := xsv.exportFrame(pFrame, xsvType, finalExportParams, exportOps())
 
             schema := []
 

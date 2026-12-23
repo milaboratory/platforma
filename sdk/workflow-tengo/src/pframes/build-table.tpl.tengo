@@ -309,6 +309,7 @@ self.body(func(inputs) {
 	wf := pt.workflow()
 	if !is_undefined(inputs.cpu) { wf.cpu(inputs.cpu) }
 	if !is_undefined(inputs.mem) { wf.mem(inputs.mem) }
+	if inputs.oomRetry == true { wf.oomRetry() }
 	if !is_undefined(inputs.cacheInputs) { wf.cacheInputs(inputs.cacheInputs) }
 
 	// read_frame output is already sorted by axes (PFrame PTable contract).

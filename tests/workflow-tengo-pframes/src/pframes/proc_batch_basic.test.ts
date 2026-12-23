@@ -25,6 +25,7 @@ eTplTest.concurrent(
         params: jsonParams(tx, {
           primaryEntries: [{ spec: singleAxisSpec, dataInputName: "data1", header: "heavyChain" }],
           primaryJoin: "full",
+          opts: { mem: "512MiB", oomRetry: true },
           outputs: [{ type: "Xsv", name: "tsv", xsvType: "tsv", settings: xsvSettings }],
           batch: { size: 2, keyColumns: ["key"], format: "tsv", passContent: true },
         }),
