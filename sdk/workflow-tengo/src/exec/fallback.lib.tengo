@@ -212,19 +212,23 @@ _SIZE_UNITS := {
 }
 
 /**
- * The bytes of a RAM request, to compare requests: a number of bytes, or a size string ("64GiB").
+ * The bytes of a RAM request, to compare and scale requests: a number of bytes, or a size string
+ * ("64GiB", "1.5GiB"). A fraction of a byte is rounded to the nearest byte.
  *
- * @param v: int | string | undefined - the request
+ * @param v: int | float | string | undefined - the request
  * @return int | undefined - undefined when the request is unset or not understood
  */
 ramBytes := func(v) {
 	if is_int(v) {
 		return v
 	}
+	if is_float(v) {
+		return int(v + 0.5)
+	}
 	if !is_string(v) {
 		return undefined
 	}
-	m := regexp.compile("^\\s*([0-9]+)\\s*([a-zA-Z]*)\\s*$").find(v)
+	m := regexp.compile("^\\s*([0-9]+(?:\\.[0-9]+)?)\\s*([a-zA-Z]*)\\s*$").find(v)
 	if is_undefined(m) {
 		return undefined
 	}
@@ -232,7 +236,9 @@ ramBytes := func(v) {
 	if is_undefined(unit) {
 		return undefined
 	}
-	return int(m[0][1].text) * unit
+	amount := m[0][1].text
+	// whole amounts stay in integers, exact at any size
+	return text.contains(amount, ".") ? int(float(amount) * unit + 0.5) : int(amount) * unit
 }
 
 // x as num / den: a decimal kept to 3 places
@@ -258,7 +264,7 @@ multiplierOk := func(x) {
  * A RAM request times x, for .oomRetry(): a formula AST scales as a formula, a size as bytes. A
  * decimal x keeps 3 places and rounds up, as exec.formula's times() does.
  *
- * @param v: map | int | string - a RAM formula AST, or a request ramBytes() understands
+ * @param v: map | int | float | string - a RAM formula AST, or a request ramBytes() understands
  * @param x: int | float - the multiplier
  * @return map | string
  */
@@ -279,7 +285,7 @@ scaled := func(v, x) {
  * The OOM plan with the most RAM, for a backend without RunCommand v3: there no failure is seen,
  * so the plan most likely to fit runs instead of the root.
  *
- * @param candidates: [{ key: string, ram: int | string | undefined }] - the OOM plans reachable
+ * @param candidates: [{ key: string, ram: int | float | string | undefined }] - the OOM plans reachable
  *        from the root through OOM handlers only, depth first
  * @return string | undefined - the plan key; the later one on a tie, the last one when no RAM is
  *         known, undefined without candidates

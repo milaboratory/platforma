@@ -30,3 +30,15 @@ TestConverterQueueDefaults := func() {
 	test.isTrue(is_undefined(cmd._ramRequest()), "keep the queue's RAM default")
 	test.isTrue(is_undefined(cmd._fallbackEntries()), "no explicit RAM to double")
 }
+
+TestConverterRetriesDecimalMem := func() {
+	for mem in ["1.5GiB", 1.5 * units.GiB] {
+		cmd := exec.builder().cmd("converter")
+		xsv._configureConverter(cmd, { mem: mem, oomRetry: true }, func(queue) { return true })
+		for mib in [1536, 3072, 6144] {
+			test.isEqual(mib * units.MiB, fallback.ramBytes(cmd._ramRequest()))
+			entries := cmd._fallbackEntries()
+			if !is_undefined(entries) { cmd = entries.OOM[0].builder }
+		}
+	}
+}

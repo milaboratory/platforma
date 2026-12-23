@@ -220,7 +220,12 @@ Test_ramBytes := func() {
 	test.isEqual(50 * 1048576, fallback.ramBytes("50Mi"))
 	test.isEqual(4096, fallback.ramBytes("4096b"))
 	test.isEqual(4096, fallback.ramBytes(4096))
-	test.isEqual(undefined, fallback.ramBytes("1.5GiB"))
+	test.isEqual(1536 * 1048576, fallback.ramBytes("1.5GiB"))
+	test.isEqual(512 * 1048576, fallback.ramBytes("0.5 gi"))
+	test.isEqual(1100000000, fallback.ramBytes("1.1G"))
+	test.isEqual(0, fallback.ramBytes("0.0GiB"))
+	test.isEqual(1536 * 1048576, fallback.ramBytes(1.5 * 1073741824))
+	test.isEqual(undefined, fallback.ramBytes("1.2.3GiB"))
 	test.isEqual(undefined, fallback.ramBytes("64XiB"))
 	test.isEqual(undefined, fallback.ramBytes(undefined))
 }
@@ -230,6 +235,7 @@ Test_biggestOomPlan := func() {
 	test.isEqual("most", fallback.biggestOomPlan([
 		{ key: "more", ram: "8GiB" }, { key: "most", ram: "32GiB" }, { key: "less", ram: 1073741824 }
 	]))
+	test.isEqual("decimal", fallback.biggestOomPlan([{ key: "decimal", ram: "1.5GiB" }, { key: "whole", ram: "1GiB" }]))
 	// a tie goes to the later, deeper plan
 	test.isEqual("deeper", fallback.biggestOomPlan([{ key: "first", ram: "8GiB" }, { key: "deeper", ram: "8Gi" }]))
 	// an unknown request never beats a known one
@@ -370,6 +376,9 @@ Test_oomRetry_doublesFormula := func() {
 Test_scaled := func() {
 	test.isEqual(string(4 * 1073741824) + "b", fallback.scaled("2GiB", 2))
 	test.isEqual("2048b", fallback.scaled(1024, 2))
+	// decimal sizes and float byte counts, as .mem() accepts them
+	test.isEqual(string(3 * 1073741824) + "b", fallback.scaled("1.5GiB", 2))
+	test.isEqual(string(3 * 1073741824) + "b", fallback.scaled(1.5 * 1073741824, 2))
 	// a decimal keeps 3 places and rounds the bytes up
 	test.isEqual("1536b", fallback.scaled(1024, 1.5))
 	test.isEqual("3b", fallback.scaled(2, 1.25))

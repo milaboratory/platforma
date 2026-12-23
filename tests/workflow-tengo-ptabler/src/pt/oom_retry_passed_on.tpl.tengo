@@ -1,0 +1,100 @@
+/**
+ * Runs one import or export with a RAM request that oomRetry cannot scale, so the render fails
+ * with the oomRetry error only when the option reached the exec.
+ *
+ * inputs.tsv: string - the input table
+ * inputs.path: string - the path to run; "supported" runs none
+ * outputs.out: file, or for "supported" bool - whether the queues in use retry after an OOM
+ */
+
+self := import("@platforma-sdk/workflow-tengo:tpl")
+ll := import("@platforma-sdk/workflow-tengo:ll")
+assets := import("@platforma-sdk/workflow-tengo:assets")
+file := import("@platforma-sdk/workflow-tengo:file")
+limits := import("@platforma-sdk/workflow-tengo:exec.limits")
+pcolumn := import("@platforma-sdk/workflow-tengo:pframes.pcolumn")
+pframes := import("@platforma-sdk/workflow-tengo:pframes")
+pt := import("@platforma-sdk/workflow-tengo:pt")
+xsv := import("@platforma-sdk/workflow-tengo:pframes.xsv")
+
+bodyTpl := assets.importTemplate(":pt.oom_retry_passed_on_body")
+
+MEM := "1xb"
+OPS := { mem: MEM, oomRetry: true }
+
+self.defineOutputs("out")
+self.body(func(inputs) {
+	if inputs.path == "supported" {
+		return { out: limits.oomFallbacksSupported("light") && limits.oomFallbacksSupported("medium") }
+	}
+
+	wf := pt.workflow().cpu(1).mem("1GiB")
+	wf.frame(inputs.tsv, { xsvType: "tsv" }).save("input.tsv")
+	tsv := wf.run().getFile("input.tsv")
+
+	sampleAxis := { name: "s", type: "String", annotations: { "pl7.app/label": "s" } }
+	axes := [{ column: "a", spec: { name: "a", type: "String", annotations: { "pl7.app/label": "a" } } }]
+	columns := [{ column: "b", id: "b", spec: { name: "b", valueType: "String", annotations: { "pl7.app/label": "b" } } }]
+	settings := func(storageFormat) {
+		return { axes: axes, columns: columns, storageFormat: storageFormat, partitionKeyLength: 0 }
+	}
+	exported := func(pf) {
+		return file.exportFile(xsv.exportFrame(pf, "tsv", {}, { mem: "1GiB" }))
+	}
+	imported := func(storageFormat, ops) {
+		ops.splitDataAndSpec = true
+		return xsv.importFile(tsv, "tsv", settings(storageFormat), ops)
+	}
+	fileMap := func() {
+		return pcolumn.resourceMapBuilder(1).add(["s"], tsv).build()
+	}
+	output := func(xsvSettings) {
+		return [{ type: "Xsv", name: "tsv", xsvType: "tsv", settings: xsvSettings }]
+	}
+
+	paths := {
+		importParquet: func() { return exported(imported("Parquet", OPS)) },
+		importJson: func() { return exported(imported("Json", OPS)) },
+		importMap: func() {
+			return exported(xsv.importFileMap(fileMap(), "tsv", settings("Parquet"), {
+				mem: MEM,
+				oomRetry: true,
+				splitDataAndSpec: true,
+				additionalAxesSpec: [sampleAxis]
+			}))
+		},
+		exportFrame: func() {
+			return file.exportFile(xsv.exportFrame(imported("Parquet", { mem: "1GiB" }), "tsv", {}, OPS))
+		},
+		fileBuilder: func() {
+			pf := imported("Parquet", { mem: "1GiB" })
+			return file.exportFile(pframes.tsvFileBuilder().mem(MEM).oomRetry().add(pf.b, { header: "b" }).build())
+		},
+		tableBuilder: func() {
+			pf := imported("Parquet", { mem: "1GiB" })
+			return file.exportFile(pframes.tableBuilder("tsv").mem(MEM).oomRetry().addPrimary("b", pf.b, { header: "b" }).build())
+		},
+		processColumn: func() {
+			result := pframes.processColumn({
+				spec: { kind: "PColumn", name: "file", valueType: "File", axesSpec: [sampleAxis] },
+				data: fileMap()
+			}, bodyTpl, output(settings("Parquet")), OPS)
+			return exported({ b: result.output("tsv", "b") })
+		},
+		processColumnBatch: func() {
+			pf := imported("Parquet", { mem: "1GiB" })
+			// Json storage: the merged batches equal the input table, so a Parquet import would
+			// reuse the 1GiB one above.
+			result := pframes.processColumn({
+				primary: [{ src: pf.b, header: "b" }]
+			}, bodyTpl, output({ batchKeyColumns: ["a"], columns: columns, storageFormat: "Json" }), {
+				batch: { size: 2, keyColumns: ["a"], format: "tsv" },
+				mem: MEM,
+				oomRetry: true
+			})
+			return exported({ b: result.output("tsv", "b") })
+		}
+	}
+	ll.assert(!is_undefined(paths[inputs.path]), "unknown path %v", inputs.path)
+	return { out: paths[inputs.path]() }
+})
