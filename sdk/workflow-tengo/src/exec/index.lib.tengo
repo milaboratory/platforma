@@ -83,30 +83,32 @@ _assertValidScratchRequest := func(amount, ctx) {
 	ll.assert(is_string(amount) || amount == 0 || amount >= 16 * units.MiB, ctx + ": scratch space in bytes should be at least 16MiB, or exactly 0 to ask only for a temporary directory (did you pass bytes instead of GiB?)")
 }
 
-// Builder ids, one per builder and per copy(): the identity the cycle check of verify() keys on.
-_lastBuilderId := 0
-
-// Run ids, one per run(), for the output metrics of its result: two runs may save files of one
-// name (two builders, or one builder run twice), and each future field of an output is a new
-// resource, so the label of an output carries the id of its run to keep one label one output.
-// The counter is kept in the execution context: each import(":exec") may be a module instance of
-// its own (ll.moduleVars), and two counters would give two runs one id.
-_nextRunId := func() {
-	vars := ll.moduleVars("exec.runIds")
+// Each import(":exec") may have its own module instance. Keep both counters in the
+// execution context so ids are unique across imports, with runs numbered independently.
+_nextId := func(counter) {
+	vars := ll.moduleVars(counter)
 	id := vars.get("last")
 	id = is_undefined(id) ? 1 : id + 1
 	vars.set("last", id)
 	return id
 }
 
+// Verification uses builder ids to detect cycles and reuse checks for shared handlers.
+_nextBuilderId := func() {
+	return _nextId("exec.builderIds")
+}
+
+// Two runs may save files of the same name. Give each run its own output metric labels.
+_nextRunId := func() {
+	return _nextId("exec.runIds")
+}
+
 /**
  * The whole state of one builder, in one map, so copy() is a clone of it.
  */
 _newState := func() {
-	_lastBuilderId += 1
-
 	return {
-		id: _lastBuilderId,
+		id: _nextBuilderId(),
 
 		soft: undefined,
 		cmd: undefined,
@@ -1999,8 +2001,7 @@ _makeBuilder := func(st) {
 		 */
 		copy: func() {
 			c := _cloneState(st)
-			_lastBuilderId += 1
-			c.id = _lastBuilderId
+			c.id = _nextBuilderId()
 			return _makeBuilder(c)
 		},
 
@@ -2360,8 +2361,7 @@ _makeBuilder := func(st) {
 			// a GPU request made after oomRetry()
 			ll.assert(!self._requestsGpu(), "exec.builder: oomRetry() cannot be used on an exec that requests a GPU: more RAM does not help a GPU out of memory")
 			r := _cloneState(st)
-			_lastBuilderId += 1
-			r.id = _lastBuilderId
+			r.id = _nextBuilderId()
 			r.oomRetries.remaining -= 1
 			r.oomRetries.count += 1
 			for k in ["ramRequest", "memFormulaFallback", "memFormulaAst"] {

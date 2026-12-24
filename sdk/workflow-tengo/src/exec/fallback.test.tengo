@@ -101,6 +101,31 @@ Test_verify_acceptsSameShape := func() {
 	test.isEqual([], root._verifyErrors())
 }
 
+Test_verify_distinctBuildersAcrossImports := func() {
+	// On runtimes with separate module instances, both handlers would be builder 1
+	// with an import-local counter. Create the root second to avoid an ancestor match.
+	otherExec := import(":exec")
+	valid := _shell("valid")
+	root := _shell("root")
+	missing := otherExec.builder().cmd("sh").cpu(1).mem("64MiB").saveStdoutStream()
+	root.fallbacks({ OOM: valid, SoftwareError: missing })
+
+	test.isEqual(["root → SoftwareError[0]: saveFile: missing [\"out.tsv\"]"], root._verifyErrors())
+}
+
+Test_verify_sharedInvalidFallback := func() {
+	root := _shell("root")
+	shared := _shell("shared").saveFile("extra.tsv")
+	shared.fallbacks({ OOM: root })
+	root.fallbacks({ OOM: shared, SoftwareError: shared })
+
+	test.isEqual([
+		"root → OOM[0]: saveFile: not in the root [\"extra.tsv\"]",
+		"root → OOM[0] → OOM[0]: the handler is its own ancestor (a cycle)",
+		"root → SoftwareError[0]: saveFile: not in the root [\"extra.tsv\"]"
+	], root._verifyErrors())
+}
+
 Test_verify_refusesCyclesAndShapes := func() {
 	root := _shell("root")
 	handler := _shell("h").saveFile("extra.tsv")
