@@ -3,7 +3,7 @@
  *
  * inputs.tsv: string - the input table
  * inputs.settings: map - setter name to its argument, applied as given: mem, memFloor, memSlope,
- *        memIntercept. Absent keys are not called.
+ *        memIntercept, oomRetry. Absent keys are not called.
  */
 
 self := import("@platforma-sdk/workflow-tengo:tpl")
@@ -20,6 +20,9 @@ self.body(func(inputs) {
 	s := inputs.settings
 	if !is_undefined(s.mem) {
 		wf.mem(s.mem)
+	}
+	if s.oomRetry == true {
+		wf.oomRetry()
 	}
 	if !is_undefined(s.memFloor) {
 		wf.memFloor(s.memFloor)

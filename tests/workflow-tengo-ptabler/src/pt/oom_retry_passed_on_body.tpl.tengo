@@ -1,0 +1,9 @@
+/** processColumn body: hands its input file back unchanged. */
+
+self := import("@platforma-sdk/workflow-tengo:tpl")
+pConstants := import("@platforma-sdk/workflow-tengo:pframes.constants")
+
+self.defineOutputs("tsv")
+self.body(func(inputs) {
+	return { tsv: inputs[pConstants.VALUE_FIELD_NAME] }
+})

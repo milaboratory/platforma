@@ -349,6 +349,7 @@ self.body(func(inputs) {
 		splitMetaInputs := {
 			globalCpu: inputs.globalCpu,
 			globalMem: inputs.globalMem,
+			globalOomRetry: inputs.globalOomRetry,
 			globalQueue: inputs.globalQueue,
 			stepCache: inputs.stepCache
 		}

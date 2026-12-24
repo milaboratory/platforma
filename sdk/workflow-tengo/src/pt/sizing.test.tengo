@@ -372,6 +372,19 @@ TestCountFrameStepsCountsEachKind := func() {
 
 // ---- ram with OOM retry: lower intercept, floor and slope ----------------------
 
+TestOomRetryPolicy := func() {
+	for supported in [true, false] {
+		for optIn in [undefined, false, true] {
+			test.isEqual(supported, sizing.shouldRetryOom(undefined, optIn, supported))
+		}
+		for mem in [256 * units.MiB, "16GiB"] {
+			test.isEqual(false, sizing.shouldRetryOom(mem, undefined, supported))
+			test.isEqual(false, sizing.shouldRetryOom(mem, false, supported))
+			test.isEqual(supported, sizing.shouldRetryOom(mem, true, supported))
+		}
+	}
+}
+
 // A step that retries after an OOM starts at 2 GiB + 7 x input, floor 2 GiB. The retries
 // (exec.builder().oomRetry()) ask 2x and 4x of it.
 TestRetryLowersTheDefaults := func() {

@@ -435,24 +435,7 @@ process := func(inputs, rawInputs) {
 				if output.type == "Xsv" {
 					importOps := { dataOnly: true, allowNullInput: resultMightBeNull }
 
-					// Per-output override
-					if !is_undefined(output.cpu) {
-						importOps.cpu = output.cpu
-					} else if !is_undefined(params.cpu) { // Global setting
-						importOps.cpu = params.cpu
-					}
-
-					if !is_undefined(output.mem) {
-						importOps.mem = output.mem
-					} else if !is_undefined(params.mem) {
-						importOps.mem = params.mem
-					}
-
-					if !is_undefined(output.queue) {
-						importOps.queue = output.queue
-					} else if !is_undefined(params.queue) {
-						importOps.queue = params.queue
-					}
+					pUtil.applyImportHints(importOps, params, output)
 
 					if !is_undefined(params.inputCache) && params.inputCache > 0 {
 						importOps.inputCache = params.inputCache

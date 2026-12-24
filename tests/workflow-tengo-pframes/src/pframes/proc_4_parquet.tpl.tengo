@@ -23,6 +23,8 @@ self.body(func(inputs) {
 			name: "parquet",
 			type: "Xsv",
 			xsvType: "parquet",
+			mem: "1GiB",
+			oomRetry: true,
 			settings: params.xsvSettings
 		}]
 	)

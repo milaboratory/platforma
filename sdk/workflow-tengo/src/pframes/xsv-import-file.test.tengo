@@ -1,0 +1,32 @@
+test := import(":test")
+exec := import(":exec")
+fallback := import(":exec.fallback")
+units := import(":units")
+xsv := import(":pframes.xsv-import-file")
+
+TestConverterRetries := func() {
+	for supported in [false, true] {
+		for enabled in [undefined, false, true] {
+			cmd := exec.builder().cmd("converter")
+			xsv._configureConverter(cmd, {
+				queue: "medium", mem: "512MiB", oomRetry: enabled
+			}, func(queue) {
+				test.isEqual("medium", queue)
+				return supported
+			})
+			amounts := supported && enabled == true ? [512, 1024, 2048] : [512]
+			for i, mib in amounts {
+				if i > 0 { cmd = cmd._fallbackEntries().OOM[0].builder }
+				test.isEqual(mib * units.MiB, fallback.ramBytes(cmd._ramRequest()))
+			}
+			test.isTrue(is_undefined(cmd._fallbackEntries()), "no additional attempts")
+		}
+	}
+}
+
+TestConverterQueueDefaults := func() {
+	cmd := exec.builder().cmd("converter")
+	xsv._configureConverter(cmd, { cpu: 1, oomRetry: true }, func(queue) { return true })
+	test.isTrue(is_undefined(cmd._ramRequest()), "keep the queue's RAM default")
+	test.isTrue(is_undefined(cmd._fallbackEntries()), "no explicit RAM to double")
+}

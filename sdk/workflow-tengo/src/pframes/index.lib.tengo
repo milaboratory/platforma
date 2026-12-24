@@ -465,6 +465,7 @@ __primitiveValueTypes := { "Int": true, "Long": true, "Float": true, "Double": t
  *                        settings: object,     // Xsv conversion specification
  *                        cpu: number,          // Override CPU for this output
  *                        mem: number | string, // Override MEM for this output
+ *                        oomRetry?: boolean,   // Override global oomRetry for this Xsv output, with explicit mem
  *                        queue: string         // Override queue for this output
  *                      }
  *                    | {
@@ -576,6 +577,9 @@ __primitiveValueTypes := { "Int": true, "Long": true, "Float": true, "Double": t
  *                                              // as pure resource
  *                      cpu: number,            // Global CPU setting for XSV imports
  *                      mem: number | string,   // Global MEM setting for XSV imports
+ *                      oomRetry?: boolean,     // Retry Xsv imports with explicit mem at 2x and 4x on supported queues.
+ *                                              // Without mem, Parquet keeps automatic retries and pfconv runs once.
+ *                                              // With retries on, changing mem reruns finished pfconv imports.
  *                      queue: string           // Global queue setting for XSV imports
  *                    }
  *
@@ -647,15 +651,7 @@ processColumn := func(input, bodyTpl, outputs, ...opts) {
 		processTemplateParams.maxGroupsPerShard = opts.maxGroupsPerShard
 	}
 
-	if !is_undefined(opts.cpu) {
-		processTemplateParams.cpu = opts.cpu
-	}
-	if !is_undefined(opts.mem) {
-		processTemplateParams.mem = opts.mem
-	}
-	if !is_undefined(opts.queue) {
-		processTemplateParams.queue = opts.queue
-	}
+	pUtil.applyImportHints(processTemplateParams, opts)
 
 	// Infer if data is likely partitioned based on valueType
 	// Primitive types are assumed to use partitioned storage (Json/Binary)

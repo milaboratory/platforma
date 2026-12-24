@@ -20,6 +20,7 @@
  */
 
 ll := import(":ll")
+math := import("math")
 text := import("text")
 fmt := import("fmt")
 maps := import(":maps")
@@ -212,7 +213,8 @@ _SIZE_UNITS := {
 }
 
 /**
- * The bytes of a RAM request, to compare requests: a number of bytes, or a size string ("64GiB").
+ * The bytes of a RAM request, to compare requests: a number of bytes, or a size string ("4.5GiB").
+ * Round a fractional byte up before comparing or scaling requests.
  *
  * @param v: int | string | undefined - the request
  * @return int | undefined - undefined when the request is unset or not understood
@@ -224,7 +226,7 @@ ramBytes := func(v) {
 	if !is_string(v) {
 		return undefined
 	}
-	m := regexp.compile("^\\s*([0-9]+)\\s*([a-zA-Z]*)\\s*$").find(v)
+	m := regexp.compile("^\\s*([0-9]+(?:[.][0-9]+)?)\\s*([a-zA-Z]*)\\s*$").find(v)
 	if is_undefined(m) {
 		return undefined
 	}
@@ -232,7 +234,7 @@ ramBytes := func(v) {
 	if is_undefined(unit) {
 		return undefined
 	}
-	return int(m[0][1].text) * unit
+	return int(math.ceil(float(m[0][1].text) * unit))
 }
 
 // x as num / den: a decimal kept to 3 places

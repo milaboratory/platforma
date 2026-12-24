@@ -853,7 +853,20 @@ validateXsvType := func(xsvType) {
 		"xsvType must be one of [csv, tsv, parquet], found: %v", xsvType)
 }
 
+// Apply defaults first, then per-output hints. A false oomRetry explicitly
+// overrides a true default. Leave omitted fields out so queue defaults survive.
+applyImportHints := func(target, ...sources) {
+	for source in sources {
+		for key in ["cpu", "mem", "oomRetry", "queue"] {
+			if !is_undefined(source[key]) {
+				target[key] = source[key]
+			}
+		}
+	}
+}
+
 export ll.toStrict({
+	applyImportHints: applyImportHints,
 	PFCONV_IMPORT_CFG_SCHEMA: PFCONV_IMPORT_CFG_SCHEMA,
 	PFCONV_EXPORT_CFG_SCHEMA: PFCONV_EXPORT_CFG_SCHEMA,
 	EMPTY_JSON_KEY: EMPTY_JSON_KEY,

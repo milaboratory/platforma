@@ -1,6 +1,7 @@
 ll := import(":ll")
 assets := import(":assets")
 exec := import(":exec")
+limits := import(":exec.limits")
 validation := import(":validation")
 objects := import(":objects")
 util := import(":pframes.util")
@@ -50,6 +51,31 @@ getColumnSpec := func(axesSpec, col) {
 	return objects.deleteUndefined(spec)
 }
 
+// Transpose and pfconv share the import's requests. Queue defaults do not
+// supply a RAM value that exec can double, so they keep a single attempt.
+configureConverter := func(cmd, ops, supportsOOM) {
+	if !is_undefined(ops.queue) {
+		cmd.setQueue(ops.queue)
+	}
+	if !is_undefined(ops.cpu) {
+		cmd.cpu(ops.cpu)
+	}
+	if is_undefined(ops.cpu) || is_undefined(ops.mem) {
+		cmd._queueDefaultRequests()
+	}
+	if !is_undefined(ops.mem) {
+		cmd.mem(ops.mem)
+		// renderOps defaults to light. An explicitly undefined queue leaves exec on heavy.
+		queue := is_undefined(ops.queue) ? execConstants.HEAVY_QUEUE : ops.queue
+		if ops.oomRetry == true && supportsOOM(queue) {
+			cmd.oomRetry()
+		}
+	}
+	if !is_undefined(ops.inputCache) && ops.inputCache > 0 {
+		cmd.cacheInputs(ops.inputCache)
+	}
+}
+
 /**
  * Actual implementation of xsv.importFile() (without allowNullInput)
  * Imports xsv data into p-frame. The resulting map resource contains all columns specified in the params (column identifiers as
@@ -77,6 +103,8 @@ getColumnSpec := func(axesSpec, col) {
  *                            }
  *                 cpu: number - (optional) number of cores requested for command.
  *                 mem: number | string - (optional) amount of RAM in bytes or string with size suffix
+ *                 oomRetry: bool - opt in to two OOM retries at 2x and 4x explicit mem on supported queues.
+ *                                  Without mem, Parquet keeps automatic retries and pfconv and transpose run once.
  *                 queue: string - (optional) the name of the queue. Defaults to the light queue.
  *                 inputCache: duration - (optional) cache duration for execution inputs.
  *               }
@@ -104,6 +132,7 @@ importFile := func(xsvFile, xsvType, spec, ...ops) {
 
 	ops := renderOps({ dataOnly: false, splitDataAndSpec: false, queue: execConstants.LIGHT_QUEUE, inputCache: undefined }, ops...)
 
+	ll.assert(is_undefined(ops.oomRetry) || is_bool(ops.oomRetry), "xsv.importFile: oomRetry must be a boolean")
 	if ops.transpose != undefined {
 		ll.assert(xsvType != "parquet",
 			"transpose is not supported with xsvType 'parquet', please use 'csv' or 'tsv' instead")
@@ -117,22 +146,7 @@ importFile := func(xsvFile, xsvType, spec, ...ops) {
 			software(transposeXsvSw).
 			printErrStreamToStdout()
 
-		if ops.queue != undefined {
-			transposeXsv.setQueue(ops.queue)
-		}
-		if ops.cpu != undefined {
-			transposeXsv.cpu(ops.cpu)
-		}
-		// the caller's requests, else the queue's defaults, as before requests became mandatory
-		if ops.cpu == undefined || ops.mem == undefined {
-			transposeXsv._queueDefaultRequests()
-		}
-		if ops.mem != undefined {
-			transposeXsv.mem(ops.mem)
-		}
-		if ops.inputCache != undefined && ops.inputCache > 0 {
-			transposeXsv.cacheInputs(ops.inputCache)
-		}
+		configureConverter(transposeXsv, ops, limits.oomFallbacksSupported)
 
 		if (tops.separator != undefined) {
 			transposeXsv = transposeXsv.arg("-input-separator").arg(tops.separator)
@@ -193,22 +207,7 @@ importFile := func(xsvFile, xsvType, spec, ...ops) {
 		writeFile("spec.json", pureSpec).
 		processWorkdir("pf", importDirTpl, pureSpec)
 
-	if ops.queue != undefined {
-		pfconv.setQueue(ops.queue)
-	}
-	if ops.cpu != undefined {
-		pfconv.cpu(ops.cpu)
-	}
-	// the caller's requests, else the queue's defaults, as before requests became mandatory
-	if ops.cpu == undefined || ops.mem == undefined {
-		pfconv._queueDefaultRequests()
-	}
-	if ops.mem != undefined {
-		pfconv.mem(ops.mem)
-	}
-	if ops.inputCache != undefined && ops.inputCache > 0 {
-		pfconv.cacheInputs(ops.inputCache)
-	}
+	configureConverter(pfconv, ops, limits.oomFallbacksSupported)
 
 	pfconv = pfconv.run()
 
@@ -240,5 +239,6 @@ importFile := func(xsvFile, xsvType, spec, ...ops) {
 }
 
 export ll.toStrict({
-	importFile: importFile
+	importFile: importFile,
+	_configureConverter: configureConverter
 })

@@ -69,10 +69,7 @@ self.body(func(inputs) {
     // The total input volume sets the cpu, mem and scratchFreeSpace requests. An explicit
     // request from the block always wins. :pt.sizing holds the formulas, the measured
     // slopes and the thread limit.
-    // An auto-sized step retries after an OOM where the backend and the queue support it
-    // (exec.builder().oomRetry(): 2x, then 4x), and then starts from a lower request. An
-    // explicit .mem() runs once, as given.
-    oomRetry := is_undefined(mem) && limits.oomFallbacksSupported(queue)
+    oomRetry := sizing.shouldRetryOom(mem, inputs.oomRetry, limits.oomFallbacksSupported(queue))
     ramReq := mem
     if is_undefined(ramReq) {
         ramReq = sizing.ramFormula({ floor: memFloor, slope: memSlope, intercept: memIntercept, canRetry: oomRetry })

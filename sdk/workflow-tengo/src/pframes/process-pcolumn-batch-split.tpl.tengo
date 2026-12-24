@@ -334,20 +334,14 @@ self.body(func(inputs) {
 				mergedFile = ptResult.getFile(mergedName)
 			}
 
-			// Single xsv.importFile on the merged file. Per-output cpu/mem/queue
-			// take precedence; opts.cpu/mem/queue act as fallbacks (same convention
-			// as standard processColumn).
+			// Per-output settings override the global Xsv import defaults, as in processColumn.
 			importOps := { dataOnly: true }
-			_applyHint := func(opsKey, perOutput, global) {
-				if !is_undefined(perOutput) {
-					importOps[opsKey] = perOutput
-				} else if !is_undefined(global) {
-					importOps[opsKey] = global
-				}
-			}
-			_applyHint("cpu", output.cpu, inputs.globalCpu)
-			_applyHint("mem", output.mem, inputs.globalMem)
-			_applyHint("queue", output.queue, inputs.globalQueue)
+			pUtil.applyImportHints(importOps, {
+				cpu: inputs.globalCpu,
+				mem: inputs.globalMem,
+				oomRetry: inputs.globalOomRetry,
+				queue: inputs.globalQueue
+			}, output)
 
 			pf := xsv.importFile(mergedFile, xsvType, output.settings, importOps)
 

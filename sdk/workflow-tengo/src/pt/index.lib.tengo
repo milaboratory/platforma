@@ -417,6 +417,7 @@ workflow := func() {
 	cpuSlope := undefined
 	cpuCeiling := undefined
 	mem := undefined
+	retryFixedMem := undefined
 	memFloor := undefined
 	memSlope := undefined
 	memIntercept := undefined
@@ -1047,8 +1048,8 @@ workflow := func() {
 		 *     with retry:     intercept 2 GiB, slope 7,  floor 2 GiB
 		 *     without retry:  intercept 4 GiB, slope 10, floor 4 GiB
 		 *
-		 * A step runs without retry where the backend or the queue does not support it, and
-		 * when `.mem()` is set.
+		 * An explicit request runs once unless you also call `.oomRetry()`. Queues without
+		 * OOM reporting or RunCommand v3 always run once with the original request.
 		 *
 		 * The request has no upper limit. `.memIntercept()`, `.memSlope()` and `.memFloor()`
 		 * change the defaults. An explicit value replaces the formula and ignores those setters.
@@ -1057,6 +1058,18 @@ workflow := func() {
 		 */
 		mem: func(amount) {
 			mem = amount
+			return self
+		},
+
+		/**
+		 * Allow two OOM retries for a fixed memory request on supported queues.
+		 * For example, `.mem("1GiB").oomRetry()` requests 1, 2, then 4 GiB.
+		 * Automatic sizing already enables retries where supported.
+		 *
+		 * @return builder
+		 */
+		oomRetry: func() {
+			retryFixedMem = true
 			return self
 		},
 
@@ -1276,6 +1289,7 @@ workflow := func() {
 				cpuSlope: cpuSlope,
 				cpuCeiling: cpuCeiling,
 				mem: mem,
+				oomRetry: retryFixedMem,
 				memFloor: memFloor,
 				memSlope: memSlope,
 				memIntercept: memIntercept,

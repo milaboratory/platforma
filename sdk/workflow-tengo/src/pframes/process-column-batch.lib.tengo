@@ -48,7 +48,7 @@ __VALID_BATCH_FORMATS := sets.fromSlice(["tsv", "csv", "ndjson", "parquet"])
  * @param input    { primary, columns?, primaryJoin? } — see processColumn docs
  * @param bodyTpl  per-batch body template (receives one batch file + extras)
  * @param outputs  array of output configs (ResourceMap or Xsv)
- * @param opts     processColumn opts including `batch`, `cpu`/`mem`/`queue`,
+ * @param opts     processColumn opts including `batch`, `cpu`/`mem`/`oomRetry`/`queue`,
  *                 `traceSteps`/`overrideTrace`, `extra`/`metaExtra`,
  *                 `isEphemeral`, `stepCache`
  * @returns processColumn result object (same shape as standard mode)
@@ -383,6 +383,7 @@ processColumnBatch := func(input, bodyTpl, outputs, opts) {
 	renderMetaInputs := {
 		globalCpu: opts.cpu,
 		globalMem: opts.mem,
+		globalOomRetry: opts.oomRetry,
 		globalQueue: opts.queue,
 		stepCache: opts.stepCache,
 		cacheInputs: opts.cacheInputs

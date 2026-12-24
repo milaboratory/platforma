@@ -113,6 +113,7 @@ _buildResult := func(pf, spec, ops) {
  *                 splitDataAndSpec: bool - (optional) return as { data, spec } instead of flat map
  *                 cpu: number - (optional) number of cores requested for command
  *                 mem: number | string - (optional) amount of RAM in bytes or string with size suffix
+ *                 oomRetry: bool - enable OOM retries with explicit mem on supported queues.
  *                 memFloor: number - (optional) floor of the auto-sized RAM request, in bytes
  *                 memSlope: number - (optional) slope of the auto-sized RAM request, GiB per GiB of input;
  *                           at least 0, three decimals, rounded up
@@ -166,6 +167,9 @@ importFileParquet := func(xsvFile, xsvType, spec, ops) {
 	}
 	if !is_undefined(ops.mem) {
 		wf.mem(ops.mem)
+		if ops.oomRetry == true {
+			wf.oomRetry()
+		}
 	}
 	if !is_undefined(ops.memFloor) {
 		wf.memFloor(ops.memFloor)
