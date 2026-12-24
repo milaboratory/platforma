@@ -256,12 +256,8 @@ exportFrame := func(pf, xsvType, params, ...ops) {
 	// Older callers put scheduling options in params. Preserve their precedence.
 	runMetaInputs := {}
 	for key in ["queue", "cpu", "mem", "oomRetry", "inputCache"] {
-		if !is_undefined(params[key]) {
-			runMetaInputs[key] = params[key]
-			delete(params, key)
-		} else if !is_undefined(ops[key]) {
-			runMetaInputs[key] = ops[key]
-		}
+		runMetaInputs[key] = is_undefined(params[key]) ? ops[key] : params[key]
+		delete(params, key)
 	}
 	ll.assert(is_undefined(runMetaInputs.oomRetry) || is_bool(runMetaInputs.oomRetry),
 		"xsv.exportFrame: oomRetry must be a boolean")
@@ -302,7 +298,7 @@ exportFrame := func(pf, xsvType, params, ...ops) {
 		xsvType: xsvType,
 		params: partialParams
 	}, {
-		metaInputs: runMetaInputs
+		metaInputs: objects.deleteUndefined(runMetaInputs)
 	})
 
 	return r.output("result")

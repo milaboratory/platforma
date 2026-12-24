@@ -3,15 +3,14 @@
  * with the oomRetry error only when the option reached the exec.
  *
  * inputs.tsv: string - the input table
- * inputs.path: string - the path to run; "supported" runs none
- * outputs.out: file, or for "supported" bool - whether the queues in use retry after an OOM
+ * inputs.path: string - the path to run
+ * outputs.out: file
  */
 
 self := import("@platforma-sdk/workflow-tengo:tpl")
 ll := import("@platforma-sdk/workflow-tengo:ll")
 assets := import("@platforma-sdk/workflow-tengo:assets")
 file := import("@platforma-sdk/workflow-tengo:file")
-limits := import("@platforma-sdk/workflow-tengo:exec.limits")
 pcolumn := import("@platforma-sdk/workflow-tengo:pframes.pcolumn")
 pframes := import("@platforma-sdk/workflow-tengo:pframes")
 pt := import("@platforma-sdk/workflow-tengo:pt")
@@ -24,10 +23,6 @@ OPS := { mem: MEM, oomRetry: true }
 
 self.defineOutputs("out")
 self.body(func(inputs) {
-	if inputs.path == "supported" {
-		return { out: limits.oomFallbacksSupported("light") && limits.oomFallbacksSupported("medium") }
-	}
-
 	wf := pt.workflow().cpu(1).mem("1GiB")
 	wf.frame(inputs.tsv, { xsvType: "tsv" }).save("input.tsv")
 	tsv := wf.run().getFile("input.tsv")

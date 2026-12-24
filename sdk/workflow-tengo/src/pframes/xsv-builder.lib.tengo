@@ -26,18 +26,12 @@ xsvFileBuilder := func(xsvType) {
 
     cpu := undefined
     mem := undefined
-    oomRetry := false
+    oomRetry := undefined
     queue := undefined
     inputCache := undefined
 
     exportOps := func() {
-        ops := {}
-        if !is_undefined(cpu) { ops.cpu = cpu }
-        if !is_undefined(mem) { ops.mem = mem }
-        if oomRetry { ops.oomRetry = true }
-        if !is_undefined(queue) { ops.queue = queue }
-        if !is_undefined(inputCache) { ops.inputCache = inputCache }
-        return ops
+        return { cpu: cpu, mem: mem, oomRetry: oomRetry, queue: queue, inputCache: inputCache }
     }
 
     getSpecDistiller := func() {

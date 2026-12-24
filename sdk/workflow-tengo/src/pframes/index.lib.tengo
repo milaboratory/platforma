@@ -465,7 +465,7 @@ __primitiveValueTypes := { "Int": true, "Long": true, "Float": true, "Double": t
  *                        settings: object,     // Xsv conversion specification
  *                        cpu: number,          // Override CPU for this output
  *                        mem: number | string, // Override MEM for this output
- *                        oomRetry?: boolean,   // Override global oomRetry for this Xsv output
+ *                        oomRetry?: boolean,   // Override global oomRetry for this Xsv output, with explicit mem
  *                        queue: string         // Override queue for this output
  *                      }
  *                    | {
@@ -579,6 +579,7 @@ __primitiveValueTypes := { "Int": true, "Long": true, "Float": true, "Double": t
  *                      mem: number | string,   // Global MEM setting for XSV imports
  *                      oomRetry?: boolean,     // Retry Xsv imports with explicit mem at 2x and 4x on supported queues.
  *                                              // Without mem, Parquet keeps automatic retries and pfconv runs once.
+ *                                              // With retries on, changing mem reruns finished pfconv imports.
  *                      queue: string           // Global queue setting for XSV imports
  *                    }
  *

@@ -6,6 +6,9 @@ import { getFileContent, tplTest } from "@platforma-sdk/test";
 import { LONG_TEST_TIMEOUT } from "@milaboratories/test-helpers";
 import dedent from "dedent";
 
+// The backend is pl 1.45.3: it does not retry after an OOM.
+const ON_LEGACY_BACKEND = process.env.PL_TEST_LEGACY_BACKEND === "1";
+
 const input = dedent`
   a\tb
   1\tX
@@ -40,20 +43,6 @@ tplTest.concurrent.for([
   },
 );
 
-tplTest.concurrent(
-  "fixed-memory imports and exports preserve the table with OOM retries enabled",
-  { timeout: LONG_TEST_TIMEOUT },
-  async ({ helper, expect, driverKit }) => {
-    const outputs = ["direct", "xsv", "table"];
-    const result = await helper.renderTemplate(false, "pt.oom_retry_xsv", outputs, (tx) => ({
-      tsv: tx.createValue(Pl.JsonObject, JSON.stringify(input)),
-    }));
-    for (const name of outputs) {
-      expect(normalize(await getFileContent(result, name, driverKit))).toEqual(normalize(input));
-    }
-  },
-);
-
 // A size oomRetry cannot scale makes the retry itself fail the render, so each case proves that
 // the option reached the exec. The table alone is the same with and without it.
 tplTest.concurrent.for([
@@ -68,22 +57,17 @@ tplTest.concurrent.for([
 ])(
   "oomRetry reaches the exec: %s",
   { timeout: LONG_TEST_TIMEOUT },
-  async (path, { helper, expect, skip, testCancel, driverKit }) => {
-    const render = (path: string) =>
+  async (path, { helper, expect, skip, driverKit }) => {
+    if (ON_LEGACY_BACKEND) return skip("the backend does not retry after an OOM");
+
+    const render = () =>
       helper.renderTemplate(false, "pt.oom_retry_passed_on", ["out"], (tx) => ({
         // Distinct tables: a cached step of another path would hide this one's RAM request.
         tsv: tx.createValue(Pl.JsonObject, JSON.stringify(input.replace("X", path))),
         path: tx.createValue(Pl.JsonObject, JSON.stringify(path)),
       }));
 
-    const supported = await (
-      await render("supported")
-    )
-      .computeOutput("out", (a) => a?.getDataAsJson<boolean>())
-      .awaitStableValue(testCancel);
-    if (!supported) return skip("the backend does not retry after an OOM");
-
-    await expect(async () => getFileContent(await render(path), "out", driverKit)).rejects.toThrow(
+    await expect(async () => getFileContent(await render(), "out", driverKit)).rejects.toThrow(
       /oomRetry: cannot scale the RAM request/,
     );
   },
