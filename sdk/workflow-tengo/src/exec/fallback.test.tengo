@@ -101,6 +101,31 @@ Test_verify_acceptsSameShape := func() {
 	test.isEqual([], root._verifyErrors())
 }
 
+Test_verify_distinctBuildersAcrossImports := func() {
+	// On runtimes with separate module instances, both handlers would be builder 1
+	// with an import-local counter. Create the root second to avoid an ancestor match.
+	otherExec := import(":exec")
+	valid := _shell("valid")
+	root := _shell("root")
+	missing := otherExec.builder().cmd("sh").cpu(1).mem("64MiB").saveStdoutStream()
+	root.fallbacks({ OOM: valid, SoftwareError: missing })
+
+	test.isEqual(["root → SoftwareError[0]: saveFile: missing [\"out.tsv\"]"], root._verifyErrors())
+}
+
+Test_verify_sharedInvalidFallback := func() {
+	root := _shell("root")
+	shared := _shell("shared").saveFile("extra.tsv")
+	shared.fallbacks({ OOM: root })
+	root.fallbacks({ OOM: shared, SoftwareError: shared })
+
+	test.isEqual([
+		"root → OOM[0]: saveFile: not in the root [\"extra.tsv\"]",
+		"root → OOM[0] → OOM[0]: the handler is its own ancestor (a cycle)",
+		"root → SoftwareError[0]: saveFile: not in the root [\"extra.tsv\"]"
+	], root._verifyErrors())
+}
+
 Test_verify_refusesCyclesAndShapes := func() {
 	root := _shell("root")
 	handler := _shell("h").saveFile("extra.tsv")
@@ -262,6 +287,14 @@ Test_oomRetry_doublesStaticRam := func() {
 	// without oomFailReason or RunCommand v3 the biggest retry runs as the root
 	test.isEqual("oomRetry2", root._biggestOomFallback().plan)
 	test.isEqual([], root._verifyErrors())
+}
+
+// One retry builder handles OOM and every memory error. Walking it once per handler exceeds
+// the tester's allocation limit here.
+Test_oomRetry_verifiesManyExecs := func() {
+	for i := 0; i < 1000; i++ {
+		test.isEqual([], _shell("x").oomRetry()._verifyErrors())
+	}
 }
 
 // The handlers of other reasons stay on every retry.
