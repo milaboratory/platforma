@@ -2112,6 +2112,10 @@ _makeBuilder := func(st) {
 				if is_undefined(entries) {
 					return
 				}
+				// builder id -> its shape differences. One builder may handle several reasons (the
+				// retry of oomRetry() handles six): a shape difference is reported for each of
+				// them, the builder's own fallbacks are walked once.
+				seen := {}
 				for reason in maps.getKeys(entries) {
 					for i, e in entries[reason] {
 						key := fallback.planKey(reason, i, e)
@@ -2121,8 +2125,15 @@ _makeBuilder := func(st) {
 							errors = append(errors, fmt.sprintf("%s: the handler is its own ancestor (a cycle)", where))
 							continue
 						}
-						for d in _shapeDiff(rootShape, e.builder._outputShape()) {
+						walked := !is_undefined(seen[id])
+						if !walked {
+							seen[id] = _shapeDiff(rootShape, e.builder._outputShape())
+						}
+						for d in seen[id] {
 							errors = append(errors, fmt.sprintf("%s: %s", where, d))
+						}
+						if walked {
+							continue
 						}
 						a := copy(ancestors)
 						a[id] = true
