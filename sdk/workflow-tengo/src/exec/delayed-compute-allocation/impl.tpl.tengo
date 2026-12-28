@@ -26,6 +26,9 @@ self.body(func(inputs) {
 	if !is_undefined(request.timeLimit) {
 		qb.timeLimit(request.timeLimit)
 	}
+	if !is_undefined(request.formulaEvaluation) {
+		qb.formulaEvaluation(request.formulaEvaluation)
+	}
 	quotaRef := qb.build()
 
 	computeRequestRef := limits.computeRequestBuilder().

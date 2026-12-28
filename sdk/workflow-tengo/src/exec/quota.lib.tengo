@@ -67,7 +67,41 @@ customResolver := func(customMetricsMap, formulas, onFail) {
 }
 
 // applyFormulas evaluates the formulas { ram?, cpu?, gpu?, scratch? } into `quota`, in place.
+// It adds the formulas and the metric values they read to quota.formulaEvaluation
+// ({ metrics: { <metric key>: <int> }, formula: { <dim>: <exported formula> } }), which the backend
+// copies into the run record: exec-impl adds those of the formulas that read custom metrics to
+// those exec.tpl evaluated.
 applyFormulas := func(quota, formulas, resolver, onFail) {
+	if len(formulas) == 0 { return }
+	evaluation := { metrics: {}, formula: {} }
+	if !is_undefined(quota.formulaEvaluation) {
+		evaluation.metrics = maps.clone(quota.formulaEvaluation.metrics)
+		evaluation.formula = maps.clone(quota.formulaEvaluation.formula)
+	}
+	// A metric reference keeps its metricKey unless another reference already holds a different
+	// value there (one output name read from two execs, a custom metric over two file sets); it
+	// then takes "<key>#2", "#3", ..., and its exported node names that key as `id`. Equal
+	// references (equal nodes) share one key, and so do references whose values agree.
+	keyed := []
+	keyOf := func(node) {
+		for e in keyed {
+			if e.node == node { return e.key }
+		}
+		return undefined
+	}
+	record := func(node, value) {
+		if !is_undefined(keyOf(node)) { return }
+		base := execFormula.metricKey(node)
+		key := base
+		for n := 2; !is_undefined(evaluation.metrics[key]) && evaluation.metrics[key] != value; n++ {
+			key = base + "#" + string(n)
+		}
+		keyed = append(keyed, { node: node, key: key })
+		evaluation.metrics[key] = value
+	}
+	recording := { record: record }
+	for k, v in resolver { recording[k] = v }
+	resolver = recording
 	if !is_undefined(formulas.ram) {
 		quota.ram = string(execFormula.evaluateResource(formulas.ram, resolver, "ram", onFail)) + "b"
 	}
@@ -82,6 +116,10 @@ applyFormulas := func(quota, formulas, resolver, onFail) {
 	if !is_undefined(formulas.scratch) {
 		quota.scratchFreeSpace = string(execFormula.evaluateScratch(formulas.scratch, resolver, onFail)) + "b"
 	}
+	for dim, formula in formulas {
+		evaluation.formula[dim] = execFormula.exportFormula(formula, keyOf)
+	}
+	quota.formulaEvaluation = evaluation
 }
 
 /**

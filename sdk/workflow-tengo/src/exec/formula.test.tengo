@@ -195,7 +195,7 @@ TestResolveTagsToFiles := func() {
 	allFiles := ["r1.fastq.gz", "r2.fastq.gz", "ref.fasta"]
 
 	resolved := f.resolveAst(f.size("reads"), tagMap, allFiles)
-	test.isEqual({ op: "metricSum", metric: "size", files: ["r1.fastq.gz", "r2.fastq.gz"] }, resolved)
+	test.isEqual({ op: "metricSum", metric: "size", files: ["r1.fastq.gz", "r2.fastq.gz"], tag: "reads" }, resolved)
 
 	all := f.resolveAst(f.size(), tagMap, allFiles)
 	test.isEqual(["r1.fastq.gz", "r2.fastq.gz", "ref.fasta"], all.files)
@@ -224,13 +224,14 @@ TestResolveManyFiles := func() {
 
 TestResolveDefaultSubstitution := func() {
 	resolved := f.resolveAst(f.size("missing", { default: 0 }), {}, [])
-	test.isEqual({ op: "const", value: 0 }, resolved)
+	// the metric stays named: the run record shows that its default sized the request
+	test.isEqual({ op: "const", value: 0, metric: "size", tag: "missing", defaulted: true }, resolved)
 }
 
 TestResolveDefaultNotCarriedWhenTagHasFiles := func() {
 	tagMap := { "reads": ["r1.fastq"] }
 	resolved := f.resolveAst(f.size("reads", { default: 7 }), tagMap, ["r1.fastq"])
-	test.isEqual({ op: "metricSum", metric: "size", files: ["r1.fastq"] }, resolved)
+	test.isEqual({ op: "metricSum", metric: "size", files: ["r1.fastq"], tag: "reads" }, resolved)
 }
 
 TestResolveRecursesInPlace := func() {
@@ -302,22 +303,22 @@ TestReferencedMetricFilesDedupesRepeatedFile := func() {
 
 TestResolveLineCountCompressionAccepted := func() {
 	resolved := f.resolveAst(f.lineCount("reads"), { "reads": ["r1.fastq.gz"] }, ["r1.fastq.gz"])
-	test.isEqual({ op: "metricSum", metric: "lineCount", files: ["r1.fastq.gz"] }, resolved)
+	test.isEqual({ op: "metricSum", metric: "lineCount", files: ["r1.fastq.gz"], tag: "reads" }, resolved)
 }
 
 TestResolveLineCountUppercaseAccepted := func() {
 	upper := f.resolveAst(f.lineCount("reads"), { "reads": ["READS.FASTQ"] }, ["READS.FASTQ"])
-	test.isEqual({ op: "metricSum", metric: "lineCount", files: ["READS.FASTQ"] }, upper)
+	test.isEqual({ op: "metricSum", metric: "lineCount", files: ["READS.FASTQ"], tag: "reads" }, upper)
 
 	gz := f.resolveAst(f.lineCount("reads"), { "reads": ["reads.fastq.GZ"] }, ["reads.fastq.GZ"])
-	test.isEqual({ op: "metricSum", metric: "lineCount", files: ["reads.fastq.GZ"] }, gz)
+	test.isEqual({ op: "metricSum", metric: "lineCount", files: ["reads.fastq.GZ"], tag: "reads" }, gz)
 }
 
 TestResolveLineCountBz2AndZstAccepted := func() {
 	bz2 := f.resolveAst(f.lineCount("reads"), { "reads": ["r1.fastq.bz2"] }, ["r1.fastq.bz2"])
-	test.isEqual({ op: "metricSum", metric: "lineCount", files: ["r1.fastq.bz2"] }, bz2)
+	test.isEqual({ op: "metricSum", metric: "lineCount", files: ["r1.fastq.bz2"], tag: "reads" }, bz2)
 	zst := f.resolveAst(f.lineCount("reads"), { "reads": ["reads.fasta.Zst"] }, ["reads.fasta.Zst"])
-	test.isEqual({ op: "metricSum", metric: "lineCount", files: ["reads.fasta.Zst"] }, zst)
+	test.isEqual({ op: "metricSum", metric: "lineCount", files: ["reads.fasta.Zst"], tag: "reads" }, zst)
 }
 
 // ---- wrapper introspection --------------------------------------------------
@@ -452,7 +453,7 @@ TestCustomMetricResolvesFilesByTagAllAndExplicit := func() {
 	allFiles := ["r1.fq", "r2.fq", "preset.json"]
 
 	byTag := f.resolveAst(f.customMetric("reads", "reads", _statsTpl), tagMap, allFiles)
-	test.isEqual({ op: "custom", source: "101|tag:reads", name: "reads", files: ["r1.fq", "r2.fq"] }, byTag)
+	test.isEqual({ op: "custom", source: "101|tag:reads", name: "reads", files: ["r1.fq", "r2.fq"], tag: "reads" }, byTag)
 
 	all := f.resolveAst(f.customMetric("reads", undefined, _statsTpl), tagMap, allFiles)
 	test.isEqual(["preset.json", "r1.fq", "r2.fq"], all.files)
@@ -463,7 +464,7 @@ TestCustomMetricResolvesFilesByTagAllAndExplicit := func() {
 
 	// no files: the default stands in, as for a built-in metric
 	none := f.resolveAst(f.customMetric("reads", "missing", _statsTpl, { default: 5 }), tagMap, allFiles)
-	test.isEqual({ op: "const", value: 5 }, none)
+	test.isEqual({ op: "const", value: 5, metric: "custom", name: "reads", tag: "missing", defaulted: true }, none)
 }
 
 TestReferencedSources := func() {
@@ -526,7 +527,7 @@ TestBindBuiltinMetricsKeepsCustomMetrics := func() {
 	test.isTrue(f.hasCustomMetrics(resolved))
 	test.isFalse(f.hasCustomMetrics(f.resolveAst(f.size("reads").times(2), { "reads": ["r1.fq"] }, ["r1.fq"])))
 	bound := f.bindBuiltinMetrics(resolved, { size: func(files) { return 100 } })
-	test.isEqual({ op: "const", value: 100 }, bound.a.a)
+	test.isEqual({ op: "const", value: 100, metric: "size", tag: "reads" }, bound.a.a)
 	test.isEqual("custom", bound.a.b.op)
 	// what exec-impl then evaluates: only the custom metric is left to read
 	test.isEqual(2 * (100 + 7), f._internal.evaluate(bound, { custom: func(node) { return 7 } }))
@@ -628,4 +629,55 @@ TestPlanMetricsJoinsCustomAndOutputMetrics := func() {
 	test.isEqual(2, len(plan.jobs))
 	test.isEqual(["a.fq"], plan.jobs[maps.getKeys(f.sourcesOf(reads))[0]].files)
 	test.isEqual([], plan.jobs["output:align.json"].files)
+}
+
+// ---- run record --------------------------------------------------------------
+
+TestMetricKeyUsesOnlyTheNamesTheAuthorChose := func() {
+	resolved := f.resolveAst(f.size("reads").plus(f.lineCount()), { "reads": ["r1.fq"] }, ["r1.fq"])
+	test.isEqual("size:reads", f.metricKey(resolved.a))
+	test.isEqual("lineCount:*", f.metricKey(resolved.b))
+	byTag := f.resolveAst(f.customMetric("longestRead", "reads", _statsTpl), { "reads": ["r1.fq"] }, ["r1.fq"])
+	test.isEqual("custom:longestRead:reads", f.metricKey(byTag))
+	// files given by the block: the source key holds file names, the metric key does not
+	byFiles := f.resolveAst(f.customMetric("reads", { "sample7_R1.fq": 1 }, _statsTpl), {}, [])
+	test.isEqual("custom:reads", f.metricKey(byFiles))
+	output := f.resolveAst(f._internal.outputMetric("clones", "run1/report.json", _content(7, "report.json")), {}, [])
+	test.isEqual("output:clones", f.metricKey(output))
+}
+
+TestExportFormulaHasNoFileNames := func() {
+	formula := f.size("reads").plus(f.customMetric("reads", { "sample7_R1.fq": 1 }, _statsTpl)).times(2)
+	resolved := f.resolveAst(formula, { "reads": ["sample7_R1.fq"] }, ["sample7_R1.fq"])
+	exported := f.exportFormula(resolved)
+	test.isEqual({ op: "times",
+		a: { op: "plus", a: { op: "metric", metric: "size", tag: "reads" }, b: { op: "metric", metric: "custom", name: "reads" } },
+		b: { op: "const", value: 2 } }, exported)
+	// a built-in metric bound before exec-impl exports as the metric it was
+	bound := f.bindBuiltinMetrics(resolved, { size: func(files) { return 100 } })
+	test.isEqual(exported, f.exportFormula(bound))
+}
+
+TestEvaluateRecordsTheMetricsItReads := func() {
+	formula := f.size("reads").plus(f.customMetric("reads", "reads", _statsTpl)).times(f.lineCount())
+	resolved := f.resolveAst(formula, { "reads": ["r1.fq"] }, ["r1.fq"])
+	recorded := {}
+	resolver := {
+		size: func(files) { return 10 },
+		lineCount: func(files) { return 4 },
+		custom: func(node) { return 3 },
+		record: func(node, value) { recorded[f.metricKey(node)] = value }
+	}
+	f._internal.evaluate(resolved, resolver)
+	test.isEqual({ "size:reads": 10, "custom:reads:reads": 3, "lineCount:*": 4 }, recorded)
+}
+
+TestExportFormulaNamesADefaultedMetric := func() {
+	resolved := f.resolveAst(f.size("optional", { default: 7 }).times(2), {}, [])
+	test.isEqual("size:optional", f.metricKey(resolved.a))
+	test.isEqual({ op: "metric", metric: "size", tag: "optional", defaulted: true }, f.exportFormula(resolved).a)
+
+	custom := f.resolveAst(f.customMetric("reads", "missing", _statsTpl, { default: 5 }), {}, [])
+	test.isEqual("custom:reads:missing", f.metricKey(custom))
+	test.isEqual({ op: "metric", metric: "custom", name: "reads", tag: "missing", defaulted: true }, f.exportFormula(custom))
 }

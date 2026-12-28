@@ -159,6 +159,7 @@ quotaBuilder := func() {
 	gpu_request := undefined
 	scratch_request := undefined
 	time_limit := undefined
+	formula_evaluation := undefined
 
 	self = ll.toStrict({
 		/**
@@ -268,6 +269,22 @@ quotaBuilder := func() {
 		},
 
 		/**
+		 * The resource formulas the request was sized with and the metric values they read
+		 * (exec.quota.applyFormulas). Telemetry only: the backend copies them into the run
+		 * record and sizes nothing by them; a backend that does not know them ignores them.
+		 *
+		 * @param value: map - { metrics: { <metric key>: <int> }, formula: { <dim>: <formula> } }
+		 * @return builder
+		 */
+		formulaEvaluation: func(value) {
+			validation.assertType(value, { "metrics,?": { any: "number" }, "formula,?": "any" },
+				"exec.quota.builder.formulaEvaluation: expected { metrics, formula }")
+			formula_evaluation = value
+
+			return self
+		},
+
+		/**
 		 * Create Quota resource.
 		 *
 		 * @return smart.resource - reference to the resulting value resource
@@ -293,6 +310,9 @@ quotaBuilder := func() {
 			if !is_undefined(time_limit) {
 				// whole seconds, a JSON integer: the backend reads it as such
 				data.timeLimitSeconds = time_limit
+			}
+			if !is_undefined(formula_evaluation) {
+				data.formulaEvaluation = formula_evaluation
 			}
 
 			return smart.ephemeralBuilder(_RTYPE_QUOTA, json.encode(data)).lockAndBuild()
