@@ -224,7 +224,8 @@ TestResolveManyFiles := func() {
 
 TestResolveDefaultSubstitution := func() {
 	resolved := f.resolveAst(f.size("missing", { default: 0 }), {}, [])
-	test.isEqual({ op: "const", value: 0 }, resolved)
+	// the metric stays named: the run record shows that its default sized the request
+	test.isEqual({ op: "const", value: 0, metric: "size", tag: "missing", defaulted: true }, resolved)
 }
 
 TestResolveDefaultNotCarriedWhenTagHasFiles := func() {
@@ -463,7 +464,7 @@ TestCustomMetricResolvesFilesByTagAllAndExplicit := func() {
 
 	// no files: the default stands in, as for a built-in metric
 	none := f.resolveAst(f.customMetric("reads", "missing", _statsTpl, { default: 5 }), tagMap, allFiles)
-	test.isEqual({ op: "const", value: 5 }, none)
+	test.isEqual({ op: "const", value: 5, metric: "custom", name: "reads", tag: "missing", defaulted: true }, none)
 }
 
 TestReferencedSources := func() {
@@ -665,8 +666,18 @@ TestEvaluateRecordsTheMetricsItReads := func() {
 		size: func(files) { return 10 },
 		lineCount: func(files) { return 4 },
 		custom: func(node) { return 3 },
-		record: func(key, value) { recorded[key] = value }
+		record: func(node, value) { recorded[f.metricKey(node)] = value }
 	}
 	f._internal.evaluate(resolved, resolver)
 	test.isEqual({ "size:reads": 10, "custom:reads:reads": 3, "lineCount:*": 4 }, recorded)
+}
+
+TestExportFormulaNamesADefaultedMetric := func() {
+	resolved := f.resolveAst(f.size("optional", { default: 7 }).times(2), {}, [])
+	test.isEqual("size:optional", f.metricKey(resolved.a))
+	test.isEqual({ op: "metric", metric: "size", tag: "optional", defaulted: true }, f.exportFormula(resolved).a)
+
+	custom := f.resolveAst(f.customMetric("reads", "missing", _statsTpl, { default: 5 }), {}, [])
+	test.isEqual("custom:reads:missing", f.metricKey(custom))
+	test.isEqual({ op: "metric", metric: "custom", name: "reads", tag: "missing", defaulted: true }, f.exportFormula(custom))
 }
