@@ -143,19 +143,63 @@ _staticValue := func(v) {
 	return v
 }
 
+// metricKey names a metric of a resolved formula in the run record's metrics: "size:<tag>" and
+// "lineCount:<tag>" for a built-in metric ("*" for all input files), "custom:<name>" for a custom
+// metric ("custom:<name>:<tag>" over a tag), "output:<name>" for an output metric. Only names the
+// block author chose: never the metric's source key, which can hold file names and resource ids.
+metricKey := func(node) {
+	if node.op == "custom" {
+		if node.output { return "output:" + node.name }
+		return is_undefined(node.tag) ? "custom:" + node.name : "custom:" + node.name + ":" + node.tag
+	}
+	return node.metric + ":" + (is_undefined(node.tag) ? "*" : node.tag)
+}
+
+// exportFormula is a resolved formula as the run record carries it: the formula the block author
+// wrote, without file names. A metric node keeps its kind, tag, name and JSON key; its files and
+// source key are dropped, and a built-in metric bindBuiltinMetrics bound is a metric node again.
+exportFormula := undefined
+exportFormula = func(resolvedNode) {
+	resolvedNode = _unwrap(resolvedNode)
+	if !is_map(resolvedNode) { return resolvedNode }
+	op := resolvedNode.op
+	if op == "metricSum" || (op == "const" && !is_undefined(resolvedNode.metric)) {
+		res := { op: "metric", metric: resolvedNode.metric }
+		if !is_undefined(resolvedNode.tag) { res.tag = resolvedNode.tag }
+		return res
+	}
+	if op == "custom" {
+		if resolvedNode.output { return { op: "metric", metric: "output", name: resolvedNode.name, key: resolvedNode.key } }
+		res := { op: "metric", metric: "custom", name: resolvedNode.name }
+		if !is_undefined(resolvedNode.tag) { res.tag = resolvedNode.tag }
+		return res
+	}
+	return maps.mapValues(resolvedNode, func(v) {
+		return is_map(v) && !is_undefined(v.op) ? exportFormula(v) : v
+	})
+}
+
 evaluate := undefined
 evaluate = func(node, resolver) {
 	node = _unwrap(node)
 	op := node.op
-	if op == "const" { return node.value }
+	if op == "const" {
+		// a built-in metric bindBuiltinMetrics bound: still a metric the formula read
+		if !is_undefined(node.metric) && !is_undefined(resolver.record) { resolver.record(metricKey(node), node.value) }
+		return node.value
+	}
 	if op == "metricSum" {
 		fn := resolver[node.metric]
 		ll.assert(!is_undefined(fn), "exec.formula.evaluate: no resolver for metric %q", node.metric)
-		return fn(node.files)
+		v := fn(node.files)
+		if !is_undefined(resolver.record) { resolver.record(metricKey(node), v) }
+		return v
 	}
 	if op == "custom" {
 		ll.assert(!is_undefined(resolver.custom), "exec.formula.evaluate: no resolver for custom metric %q", node.name)
-		return resolver.custom(node)
+		v := resolver.custom(node)
+		if !is_undefined(resolver.record) { resolver.record(metricKey(node), v) }
+		return v
 	}
 
 	if op == "plus"  { return evaluate(node.a, resolver) + evaluate(node.b, resolver) }
@@ -310,7 +354,10 @@ resolveAst = func(node, tagMap, allFiles) {
 				"exec.formula: custom metric %q has no files to read, and no { default: ... } was given", node.name)
 			return { op: "const", value: node.default }
 		}
-		return { op: "custom", source: node.source, name: node.name, files: slices.quickSort(files) }
+		res := { op: "custom", source: node.source, name: node.name, files: slices.quickSort(files) }
+		// the tag names the metric in the run record (metricKey); evaluation does not read it
+		if !is_undefined(node.tag) { res.tag = node.tag }
+		return res
 	}
 	if op == "metric" {
 		files := is_undefined(node.tag) ? allFiles : (is_undefined(tagMap[node.tag]) ? [] : tagMap[node.tag])
@@ -330,7 +377,10 @@ resolveAst = func(node, tagMap, allFiles) {
 		// above), and the resolver computes the metric from those files — so a
 		// carried { default } would be dead data. default is intentionally NOT
 		// placed on the metricSum. It only drives the no-files const substitution.
-		return { op: "metricSum", metric: node.metric, files: files }
+		res := { op: "metricSum", metric: node.metric, files: files }
+		// the tag names the metric in the run record (metricKey); evaluation does not read it
+		if !is_undefined(node.tag) { res.tag = node.tag }
+		return res
 	}
 	// Non-metric node: copy the map, recursing into any child-node field (a map
 	// carrying an `op`) and passing every other field through unchanged.
@@ -428,7 +478,10 @@ bindBuiltinMetrics = func(resolvedNode, resolver) {
 	if resolvedNode.op == "metricSum" {
 		fn := resolver[resolvedNode.metric]
 		ll.assert(!is_undefined(fn), "exec.formula.bindBuiltinMetrics: no resolver for metric %q", resolvedNode.metric)
-		return { op: "const", value: fn(resolvedNode.files) }
+		// metric and tag stay: the run record names the value by them (metricKey, exportFormula)
+		res := { op: "const", value: fn(resolvedNode.files), metric: resolvedNode.metric }
+		if !is_undefined(resolvedNode.tag) { res.tag = resolvedNode.tag }
+		return res
 	}
 	return maps.mapValues(resolvedNode, func(v) {
 		return is_map(v) && !is_undefined(v.op) ? bindBuiltinMetrics(v, resolver) : v
@@ -874,6 +927,8 @@ export {
 	referencedSources:     referencedSources,
 	parseMetricOutput:     parseMetricOutput,
 	bindBuiltinMetrics:    bindBuiltinMetrics,
+	metricKey:             metricKey,
+	exportFormula:         exportFormula,
 	hasCustomMetrics:      hasCustomMetrics,
 	evaluateWith:          evaluateWith,
 	parseOutputMetric:     parseOutputMetric,

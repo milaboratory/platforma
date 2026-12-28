@@ -14,7 +14,8 @@ tpl := assets.importTemplate(":exec.delayed-compute-allocation.impl")
  * which is a prerequisite for the computation itself.
  *
  * @param workdir reference to a workdir
- * @param req map with queue, cpu, ram, gpuMemory, scratchFreeSpace and timeLimit (whole seconds).
+ * @param req map with queue, cpu, ram, gpuMemory, scratchFreeSpace, timeLimit (whole seconds) and
+ *            formulaEvaluation (the resource formulas and their metric values, for the run record).
  *            Everything but queue is optional.
  * @return reference to a compute allocation
  */
@@ -25,7 +26,8 @@ create := func(workdir, req) {
 		"ram,?": ["or", "number", "string"],
 		"gpuMemory,?": "string",
 		"scratchFreeSpace,?": ["or", "number", "string"],
-		"timeLimit,?": "number"
+		"timeLimit,?": "number",
+		"formulaEvaluation,?": "any"
 	}, "request must be a valid request")
 
 	reqMap := { queue: req.queue }
@@ -43,6 +45,9 @@ create := func(workdir, req) {
 	}
 	if !is_undefined(req.timeLimit) {
 		reqMap.timeLimit = req.timeLimit
+	}
+	if !is_undefined(req.formulaEvaluation) {
+		reqMap.formulaEvaluation = req.formulaEvaluation
 	}
 
 	delayedComputeAllocation := render.createEphemeral(tpl, {

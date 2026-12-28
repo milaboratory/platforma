@@ -56,3 +56,36 @@ TestCustomResolverReadsEachOutputMetricWithItsOwnDefault := func() {
 	f.evaluateResource(withoutDefault, { custom: custom }, "ram", func(msg) {})
 	test.isFalse(is_undefined(failed))
 }
+
+TestApplyFormulasRecordsTheFormulaEvaluation := func() {
+	ram := f.resolveAst(f.size("input").times(2), { input: ["a.fq"] }, ["a.fq"])
+	cpu := f.resolveAst(f.const(4), {}, [])
+	q := { queue: "heavy" }
+	quota.applyFormulas(q, { ram: ram, cpu: cpu }, { size: func(files) { return 1000 } }, undefined)
+	test.isEqual("2000b", q.ram)
+	test.isEqual({ "size:input": 1000 }, q.formulaEvaluation.metrics)
+	test.isEqual({ op: "metric", metric: "size", tag: "input" }, q.formulaEvaluation.formula.ram.a)
+	test.isEqual({ op: "const", value: 4 }, q.formulaEvaluation.formula.cpu)
+
+	untouched := { queue: "heavy" }
+	quota.applyFormulas(untouched, {}, {}, undefined)
+	test.isTrue(is_undefined(untouched.formulaEvaluation))
+}
+
+TestApplyPendingFormulasAddsToTheEvaluation := func() {
+	// exec.tpl evaluated the RAM formula; the CPU one reads a custom metric and waits for exec-impl
+	q := { queue: "heavy" }
+	ram := f.resolveAst(f.size("input"), { input: ["a.fq"] }, ["a.fq"])
+	quota.applyFormulas(q, { ram: ram }, { size: func(files) { return 1000 } }, undefined)
+	cpu := f.bindBuiltinMetrics(
+		f.resolveAst(f.lineCount("input").plus(f.customMetric("reads", "input", _statsTpl)), { input: ["a.fq"] }, ["a.fq"]),
+		{ lineCount: func(files) { return 2 } })
+
+	res := quota.applyPendingFormulas(q, { cpu: cpu }, { "101|tag:input": _output(`{"reads": 5}`) })
+
+	test.isEqual(7, res.cpu)
+	test.isEqual({ "size:input": 1000, "lineCount:input": 2, "custom:reads:input": 5 }, res.formulaEvaluation.metrics)
+	test.isFalse(is_undefined(res.formulaEvaluation.formula.ram))
+	test.isFalse(is_undefined(res.formulaEvaluation.formula.cpu))
+	test.isEqual({ "size:input": 1000 }, q.formulaEvaluation.metrics, "the quota exec.tpl computed is left as it was")
+}

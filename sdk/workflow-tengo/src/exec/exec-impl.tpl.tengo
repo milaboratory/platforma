@@ -132,7 +132,9 @@ inputSchema := {
 		"ram,?": ["or", "number", "string"],
 		"gpuMemory,?": "string",
 		"scratchFreeSpace,?": ["or", "number", "string"],
-		"timeLimit,?": "number"
+		"timeLimit,?": "number",
+		// the resource formulas and their metric values, for the run record (exec.quota.applyFormulas)
+		"formulaEvaluation,?": "any"
 	}
 }
 
@@ -318,6 +320,9 @@ self.body(func(inputs) {
 	// Whole seconds, the plan's own: a TimeIsUp handler's plan carries the limit its builder set.
 	if !is_undefined(quota.timeLimit) {
 		computeRequest.timeLimit = quota.timeLimit
+	}
+	if !is_undefined(quota.formulaEvaluation) {
+		computeRequest.formulaEvaluation = quota.formulaEvaluation
 	}
 	computeAllocationRef := delayedCompAlloc.create(wdBefore, computeRequest)
 

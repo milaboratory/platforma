@@ -67,7 +67,23 @@ customResolver := func(customMetricsMap, formulas, onFail) {
 }
 
 // applyFormulas evaluates the formulas { ram?, cpu?, gpu?, scratch? } into `quota`, in place.
+// It adds the formulas and the metric values they read to quota.formulaEvaluation
+// ({ metrics: { <metric key>: <int> }, formula: { <dim>: <exported formula> } }), which the backend
+// copies into the run record: exec-impl adds those of the formulas that read custom metrics to
+// those exec.tpl evaluated.
 applyFormulas := func(quota, formulas, resolver, onFail) {
+	if len(formulas) == 0 { return }
+	evaluation := { metrics: {}, formula: {} }
+	if !is_undefined(quota.formulaEvaluation) {
+		evaluation.metrics = maps.clone(quota.formulaEvaluation.metrics)
+		evaluation.formula = maps.clone(quota.formulaEvaluation.formula)
+	}
+	recording := { record: func(key, value) { evaluation.metrics[key] = value } }
+	for k, v in resolver { recording[k] = v }
+	resolver = recording
+	for dim, formula in formulas {
+		evaluation.formula[dim] = execFormula.exportFormula(formula)
+	}
 	if !is_undefined(formulas.ram) {
 		quota.ram = string(execFormula.evaluateResource(formulas.ram, resolver, "ram", onFail)) + "b"
 	}
@@ -82,6 +98,7 @@ applyFormulas := func(quota, formulas, resolver, onFail) {
 	if !is_undefined(formulas.scratch) {
 		quota.scratchFreeSpace = string(execFormula.evaluateScratch(formulas.scratch, resolver, onFail)) + "b"
 	}
+	quota.formulaEvaluation = evaluation
 }
 
 /**
