@@ -18,7 +18,7 @@
  *  - Arguments and results are JSON values. A result of `undefined` or `null` is `undefined` in Tengo. A resource or a
  *    reference is no JSON value: a call with one fails the render.
  *  - An error that a function throws fails the render, with the error's name and message. So does a promise it returns,
- *    and a call of an export that is not a function.
+ *    a call of a name the file does not export, and a call of an export that is not a function.
  *  - Equal calls give equal results: the clock stands at zero, and `Math.random()` gives the same series in every call.
  *  - A module loads at its first call in a render, so an import alone costs nothing at run time. All calls through the
  *    library share that one loaded module. Do not keep state between calls; `newSandbox` gives a module of its own to
