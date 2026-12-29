@@ -1,0 +1,227 @@
+/*
+ * A run workflow's spec function: TypeScript code that gives the spec of everything the workflow exports. The block's
+ * model calls it before a run, to announce what the run will export. The workflow calls the same code here and exports
+ * its data under the specs it gives. So with equal inputs, a run exports exactly what the block announced.
+ *
+ * The author writes the spec function in a file that the model imports too, and beside it the file that gives it to the
+ * workflow, a library of TypeScript functions (`:js`):
+ *
+ *     // src/spec.ts: refs, specs and, when the args alone give some of the data, data
+ *     export const spec: SpecFunction<Args> = { ... };
+ *
+ *     // src/spec.sandbox.ts
+ *     import { specFunctionRegistry } from "@milaboratory/spec-function-core";
+ *     import { spec } from "./spec";
+ *     export const { refs, specs, data } = specFunctionRegistry(spec);
+ *
+ *     // src/main.tpl.tengo
+ *     wf := import("@platforma-sdk/workflow-tengo:v2.workflow")
+ *     specFunction := import("@platforma-sdk/workflow-tengo:v2.spec-function")
+ *     spec := import(":spec")
+ *
+ *     announced := specFunction.load(spec)
+ *
+ *     wf.body(func(args, effect) {
+ *         // spec.ts announces one column: abundance, in the folder clusters
+ *         abundance := runClustering(args, announced.specs().clusters.abundance) // the block's own code
+ *         return { outputs: {}, exports: announced.exports({ clusters: { abundance: abundance } }) }
+ *     })
+ *
+ * What the spec function gets: the args as the project saved them, the specs of the references its `refs` gives as the
+ * runs above exported them, and the block's id. A reference that no run above exports fails the render, and so does an
+ * error the spec function throws.
+ *
+ * Unstable: this module may change in any release.
+ */
+
+ll := import(":ll")
+maps := import(":maps")
+smart := import(":smart")
+constants := import(":constants")
+json := import("json")
+text := import("text")
+wf := import(":v2.workflow")
+bquery := import(":v2.bquery")
+valuesTree := import(":v2.exports")
+pConstants := import(":pframes.constants")
+prepareStep := import(":v2.prepare")
+tplutil := import(":tpl.util")
+// TypeScript of this package: it renames the fields of column specs (`spec-names.ts`), and makes what `data` gives into
+// what the run exports (`spec-data.ts`)
+specHelpers := import(":v2.spec-helpers")
+
+self := import(":tpl")
+
+// the prefix of the inputs this library prepares
+_PREFIX := "specFunction/"
+
+_loaded := false
+
+// The text of a JSON list of these items, each given as JSON text.
+_list := func(...items) {
+	return "[" + text.join(items, ",") + "]"
+}
+
+// The prepare part: the args' resource, the references the spec function asks for, and the spec of
+// each, resolved upstream. The args' resource is passed on because the base encodes the inputs anew
+// for the body's render, which changes integers of 2^63 or more.
+_prepare := func(spec) {
+	args := self.rawInputs().args.getValue()
+	refs := json.decode(spec.callJson("refs", _list(string(args.getData()))))
+	ll.assert(is_array(refs), "the spec function's refs gives %v, not a list of references", refs)
+	prepared := { args: args, refs: refs }
+	for i, ref in refs {
+		prepared["spec/" + string(i)] = bquery.resolve(ref, wf.getParentBCtx(), { data: false })
+	}
+	return prepared
+}
+
+// The announced tree and its data. In the tree each item is [the text of the spec the backend stores, a text of the
+// spec that Tengo's decoder reads without change]; in the data, at the same paths, each item that `data` gives data for
+// is ["column" or "json", the id `specHelpers` keeps it under]. Specs and data pass between the functions as text,
+// because Tengo's decoder changes integers of 2^63 or more.
+_announced := func(spec) {
+	inputs := self.inputs()
+	if !maps.containsKey(inputs, _PREFIX + "refs") {
+		ll.panic("the spec function gives its specs in the body of the workflow: call specs and exports inside wf.body")
+	}
+	refs := inputs[_PREFIX + "refs"]
+	prepared := self.rawInputs()[tplutil.PREPARE_MAP_FIELD_NAME].getValue()
+	argsText := string(prepared.get(_PREFIX + "args").getData())
+	stored := []
+	for i, _ in refs {
+		result := prepared.get(_PREFIX + "spec/" + string(i))
+		stored = append(stored, string(result.get("spec").getData()))
+	}
+
+	resolved := specHelpers.callJson("resolved", _list(string(json.encode(refs)), string(json.encode(stored))))
+	announcement := spec.callJson("specs",
+		_list(argsText, resolved, string(json.encode(wf.getBlockId()))))
+	data := spec.callJson("data", _list(argsText))
+	return {
+		tree: json.decode(specHelpers.callJson("stored", _list(announcement))),
+		data: json.decode(specHelpers.callJson("prepareData", _list(announcement, data))),
+		resources: {}
+	}
+}
+
+// The resource of an item's data that the spec function gives, made once: the helpers give each item once.
+_dataResource := func(announced, exported) {
+	id := exported[1]
+	if !maps.containsKey(announced.resources, id) {
+		content := bytes(specHelpers.callJson("exportedData", _list(string(json.encode(id)))))
+		resourceType := exported[0] == "column" ? pConstants.RTYPE_P_COLUMN_DATA_JSON : constants.RTYPE_JSON
+		announced.resources[id] = smart.createValueResource(resourceType, content)
+	}
+	return announced.resources[id]
+}
+
+// The specs of an announced tree, decoded anew, so that a change to them never reaches the exports.
+_specs := func(announced) {
+	if is_array(announced) {
+		return json.decode(announced[1])
+	}
+	specs := {}
+	for name, child in announced {
+		specs[name] = _specs(child)
+	}
+	return specs
+}
+
+// The exports node of a folder or collection of the announced tree, with the data the spec function gives
+// and the data the body gives at the same paths; the body may leave out a folder or a collection, but one it
+// gives must be a map. Messages join the names of a path with ".", which no name contains.
+_node := func(loaded, announced, promised, data, path) {
+	where := len(path) == 0 ? "the exports" : text.join(path, ".")
+	names := maps.getKeys(announced)
+	if !ll.isMap(data) || smart.isReference(data) {
+		ll.panic("%s: expected a map with the data of %v, got %v", where, names, data)
+	}
+	for name in maps.getKeys(data) {
+		if !maps.containsKey(announced, name) {
+			ll.panic("%s: the spec function gives no %q, only %v", where, name, names)
+		}
+	}
+
+	items := {}
+	folders := {}
+	for name in names {
+		child := append(path, name)
+		spec := announced[name]
+		given := maps.containsKey(data, name) ? data[name] : undefined
+		fromSpecFunction := maps.containsKey(promised, name) ? promised[name] : undefined
+		if !is_array(spec) {
+			folderData := maps.containsKey(data, name) ? given : {}
+			folders[name] = _node(loaded, spec, is_undefined(fromSpecFunction) ? {} : fromSpecFunction, folderData, child)
+			continue
+		}
+		specResource := smart.createValueResource(constants.RTYPE_BOBJECT_SPEC, bytes(spec[0]))
+		if !is_undefined(fromSpecFunction) {
+			if maps.containsKey(data, name) {
+				ll.panic("%s: the spec function gives its data, so the body gives none", text.join(child, "."))
+			}
+			items[name] = { spec: specResource, data: _dataResource(loaded, fromSpecFunction) }
+			continue
+		}
+		if is_undefined(given) {
+			ll.panic("%s has no data: give the data of everything the spec function gives", text.join(child, "."))
+		}
+		items[name] = { spec: specResource, data: given }
+	}
+	// a tree with no names is an empty collection
+	return len(folders) > 0 ? valuesTree.folder(folders) : valuesTree.collection(items)
+}
+
+/**
+ * Takes the workflow's spec function. Call it once, at the top level of the template, before `wf.body`. A second call
+ * fails the render, and so does a call in the body or in a `wf.prepare` callback.
+ *
+ * The body uses the returned object; outside the body, its functions fail the render:
+ *  - `specs()` gives the specs at their paths, with the field names Tengo code uses: `valueType`, `axesSpec` and
+ *    `parentAxes` where the spec function gives `type`, `axes` and `parents`. Each call gives a new copy, and a change
+ *    to it does not change what is exported. An integer too large for Tengo is a float of the same value.
+ *  - `exports(data)` gives the node the body returns as `exports`. `data` has a map for each folder and collection of
+ *    the specs, and the data of each item: a reference, or a JSON value other than `null`.
+ *
+ * Every item gets its data from exactly one side:
+ *  - from the spec function's `data`, which the workflow exports itself: a column's rows as one `PColumnData/Json`
+ *    resource, the value of a `Json` item as a JSON resource. The body gives nothing for such an item, not even
+ *    `undefined`, and may leave out a folder or collection that has only such items;
+ *  - or else from the body.
+ *
+ * The render fails when an item has no data or has it from both sides, when `data` names something the specs do not
+ * have, and when the spec function's `data` breaks the block ABI's rules on announced data. One item of that data may
+ * take 3 MiB as JSON text, both as `data` gives it and as the run exports it, and all of it together must fit a sandbox of 64 MiB: many short rows, or several large items
+ * of non-Latin text, can run out of memory first.
+ *
+ * Data passed on from an upstream item, such as `wf.resolve(ref).data`, is linked as it is. When that item is already
+ * known to have no data, the export has none either; when that is known only later, the export keeps a field for it.
+ *
+ * @param spec: map - the library of `spec.sandbox.ts`, with the functions `refs`, `specs` and `data`
+ * @return {specs: func() map, exports: func(data map) node}
+ */
+load := func(spec) {
+	for name in ["refs", "specs", "data"] {
+		ll.assert(ll.isMap(spec) && maps.containsKey(spec, name),
+			"load takes the library of a spec.sandbox.ts that exports refs, specs and data; %s is missing", name)
+	}
+	ll.assert(!_loaded, "load is called twice; a workflow has one spec function")
+	prepareStep.add("load of the spec function", _PREFIX, func() { return _prepare(spec) })
+	_loaded = true
+
+	announced := undefined
+	tree := func() {
+		if is_undefined(announced) {
+			announced = _announced(spec)
+		}
+		return announced
+	}
+	return ll.toStrict({
+		specs: func() { return _specs(tree().tree) },
+		exports: func(data) { return _node(tree(), tree().tree, tree().data, data, []) }
+	})
+}
+
+export ll.toStrict({
+	load: load
+})

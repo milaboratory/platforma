@@ -29,6 +29,11 @@ import { fullNameToString } from "./package";
 // (real wasm components compress to ~30-40 % of their raw size).
 export const MAX_WASM_FILE_BYTES = 2 * 1024 * 1024;
 
+// Cap on the source of a library compiled from TypeScript (its JavaScript as a Tengo string). The
+// backend keeps each library's source as base64 in one value resource, as it does a WASM, so this is
+// the same cap: 2 MiB of source is about 2.67 MiB of base64, under the 3 MiB per-value-resource cap.
+export const MAX_SANDBOX_LIBRARY_BYTES = 2 * 1024 * 1024;
+
 // 100 KiB below the backend's 3.5 MiB so blocks don't break on small
 // platform-side metadata overhead, or if pl tightens the limit slightly.
 export const MAX_TEMPLATE_PACK_BYTES_GZIPPED = 3.5 * 1024 * 1024 - 100 * 1024;
@@ -51,6 +56,20 @@ export function assertWasmFileSize(
       `The backend stores each WASM as a single value resource (3 MiB hard cap after base64+JSON ` +
       `marshal — see maxResourceDataSize in pl: platform/core/transaction/assertions.go). ` +
       `Strip debug info or run \`wasm-opt -Oz\` to shrink it.`,
+  );
+}
+
+export function assertSandboxLibrarySize(
+  file: string,
+  byteLength: number,
+  fullName: FullArtifactName,
+): void {
+  if (byteLength <= MAX_SANDBOX_LIBRARY_BYTES) return;
+  throw new Error(
+    `The JavaScript of ${fullNameToString(fullName)} from ${file} makes a library of ` +
+      `${byteLength} bytes, which exceeds tengo-builder's cap of ${MAX_SANDBOX_LIBRARY_BYTES} bytes: ` +
+      `the backend stores each library as a single value resource (3 MiB hard cap after base64). ` +
+      `Check which packages the file imports.`,
   );
 }
 

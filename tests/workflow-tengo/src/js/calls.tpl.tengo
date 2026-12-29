@@ -1,0 +1,42 @@
+self := import("@platforma-sdk/workflow-tengo:tpl")
+ll := import("@platforma-sdk/workflow-tengo:ll")
+probe := import(":js.probe")
+
+self.defineOutputs("result")
+
+self.body(func(inputs) {
+	if inputs.probe == "arguments" {
+		return { result: [
+			probe.collect(),
+			probe.collect("α", { rows: [[false, 0, 1.25], [], {}] }, -7, undefined),
+			is_undefined(probe.nothing()),
+			is_undefined(probe.absent()),
+			probe.nested()
+		] }
+	}
+	if inputs.probe == "maps" {
+		value := ll.toStrict({
+			weight: 1.25,
+			nested: { label: "plain" },
+			strict: ll.toStrict({ score: -2.5 }),
+			rows: [{ id: 1 }, ll.toStrict({ id: 2 })]
+		})
+		return { result: probe.collect(value, immutable({ rows: immutable([value]) })) }
+	}
+	if inputs.probe == "samples" {
+		return { result: [probe.samples(), probe.samples()] }
+	}
+	if inputs.probe == "state" {
+		return { result: [
+			probe.add(1, 2), probe.callJson("current", "[]"),
+			probe.callJson("add", "[4,5]"), probe.current()
+		] }
+	}
+	if inputs.probe == "json" {
+		return { result: probe.callJson("collect", "[9223372036854775808,{\"n\":100000000000000000000},null]") }
+	}
+	if inputs.probe == "memory" {
+		return { result: probe.allocate(40) }
+	}
+	return { result: "unknown probe" }
+})

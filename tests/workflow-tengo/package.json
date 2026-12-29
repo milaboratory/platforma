@@ -37,6 +37,7 @@
     "@milaboratories/ts-builder": "workspace:*",
     "@milaboratories/ts-configs": "workspace:*",
     "@milaboratories/ts-helpers": "workspace:*",
+    "@milaboratory/spec-function-core": "link:./spec-function-core-stand-in",
     "@platforma-open/milaboratories.software-test-utils": "catalog:",
     "@platforma-sdk/tengo-builder": "workspace:*",
     "@platforma-sdk/test": "workspace:*",

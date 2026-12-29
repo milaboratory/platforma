@@ -1,0 +1,104 @@
+/*
+ * TypeScript functions that Tengo code calls.
+ *
+ * A package exports them from a file `src/<name>.sandbox.ts`. The builder compiles the file, with everything it
+ * imports, into the library `<name>`, and the import of that library gives the functions:
+ *
+ *     // src/plan.sandbox.ts
+ *     export function chunks(samples: string[], size: number): string[][] { ... }
+ *
+ *     // src/main.tpl.tengo
+ *     plan := import(":plan")
+ *     chunks := plan.chunks(["a", "b", "c"], 2) // [["a", "b"], ["c"]]
+ *
+ * The functions run in QuickJS, a JavaScript engine in a WebAssembly sandbox. They compute values; they cannot start
+ * tools, create resources, read files or wait.
+ *
+ * Rules:
+ *  - Arguments and results are JSON values. `undefined` in Tengo is `null` in JavaScript; a result of `null` or
+ *    `undefined` is `undefined` in Tengo. The render fails when an argument is or holds anything else, such as a
+ *    resource, a reference, a function or bytes, and when a result does, such as `NaN` or a promise.
+ *  - An error that a function throws fails the render, with the error's name and message. So does a call of an export
+ *    that is not a function.
+ *  - The clock stands at zero, and `Math.random()` gives the same series in every call, so a function that uses only
+ *    its arguments gives equal results for equal calls. Write only such functions: all calls in a render share one
+ *    loaded module, and what a call leaves in it, the next one finds.
+ *  - The module loads at its first call in a render; an import alone costs nothing at run time.
+ *  - The module may use 64 MiB of memory, and a call one minute. Beyond that the render fails.
+ *
+ * Besides the exported functions, each library has `callJson(name, args)`, which calls the function `name` with JSON
+ * text: `args` is the text of the list of arguments, and the result is the text of the function's result. A name the
+ * file does not export, or text that is not a JSON list, fails the render. Use it where integers of 2^63 or more in
+ * magnitude matter: Tengo's JSON decoder turns each into the nearest one it holds.
+ *
+ * A template that imports such a library carries the engine, about 400 KB compressed, and runs only on a backend with
+ * the capability `wasm:v1`.
+ *
+ * Unstable: this module may change in any release.
+ */
+
+ll := import(":ll")
+assets := import(":assets")
+slices := import(":slices")
+smart := import(":smart")
+json := import("json")
+
+// A value made of plain maps and lists, as the JSON encoder needs it: a strict map it writes in a form of its own, and a
+// reference as a map. Panics for a value JSON has no form for.
+_plain := func(value, what) {
+	if smart.isReference(value) {
+		ll.panic("%s is or holds a reference, which is not a JSON value: %v", what, value)
+	}
+	if ll.isMap(value) {
+		plain := {}
+		for key, item in value {
+			plain[key] = _plain(item, what)
+		}
+		return plain
+	}
+	if is_array(value) || is_immutable_array(value) {
+		return slices.map(value, func(item) { return _plain(item, what) })
+	}
+	ll.assert(is_undefined(value) || is_bool(value) || is_int(value) || is_float(value) || is_string(value),
+		"%s is or holds a value that is not JSON: %v", what, value)
+	return value
+}
+
+/**
+ * Makes the library of one TypeScript file. The code the builder generates for a `.sandbox.ts` file calls it; a block
+ * imports the generated library instead.
+ *
+ * @param name: string - the library's full name, for messages
+ * @param exported: []string - the names the file exports
+ * @param code: string - the file compiled into one ES module
+ * @return map - a function for each exported name, and `callJson`
+ */
+module := func(name, exported, code) {
+	engine := undefined
+	callJson := func(function, args) {
+		ll.assert(slices.hasElement(exported, function), "%s exports no %q, only %v", name, function, exported)
+		if is_undefined(engine) {
+			// 64 MiB is the most the backend gives a sandbox
+			engine = assets.importWasm("@milaboratories/sandbox-runtimes:sandbox-js-1", { memoryLimit: "64MiB" })["milaboratories:sandbox/runtime"]
+			engine.load(code)
+		}
+		return engine.call(function, args)
+	}
+
+	exportedFunction := func(function) {
+		return func(...args) {
+			argsText := json.encode(_plain(args, "an argument of " + function))
+			ll.assert(!is_error(argsText), "the arguments of %s are not JSON: %v", function, argsText)
+			return json.decode(callJson(function, string(argsText)))
+		}
+	}
+	library := { callJson: callJson }
+	for function in exported {
+		library[function] = exportedFunction(function)
+	}
+	return ll.toStrict(library)
+}
+
+export ll.toStrict({
+	module: module
+})

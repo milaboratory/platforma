@@ -10,6 +10,7 @@ import { getSha256 } from "./source";
 import type { CompileMode, FullArtifactName } from "./package";
 import { fullNameToString, typedArtifactNameToString } from "./package";
 import { ArtifactSource, parseSourceFile } from "./source";
+import { sandboxLibrary, srcSandboxSuffix } from "./sandbox";
 import { newTemplateFromContent, templateToSource } from "./template";
 import type winston from "winston";
 import { tryResolve, tryResolveOrError } from "@milaboratories/resolve-helper";
@@ -68,7 +69,13 @@ const srcTplSuffix = ".tpl.tengo";
 const srcLibSuffix = ".lib.tengo";
 const srcSoftwareSuffix = ".sw.json";
 const srcAssetSuffix = ".as.json";
-const compilableSuffixes = [srcLibSuffix, srcTplSuffix, srcSoftwareSuffix, srcAssetSuffix];
+const compilableSuffixes = [
+  srcLibSuffix,
+  srcTplSuffix,
+  srcSoftwareSuffix,
+  srcAssetSuffix,
+  srcSandboxSuffix,
+];
 
 /**
  * Resolves path to package.json file of the given dependency package.
@@ -115,7 +122,9 @@ function resolvePackageJsonPackage(root: string, depPackageName: string): string
 
 function findInNodeModules(root: string, depPackageName: string): string | undefined {
   const candidate = path.join(root, "node_modules", depPackageName, "package.json");
-  if (pathType(candidate) === "file") return candidate;
+  // the real path: pnpm links a package from node_modules into its store, where the package's own
+  // dependencies are its neighbours
+  if (pathType(candidate) === "file") return fs.realpathSync(candidate);
   const parent = path.dirname(root);
   if (parent === root) return undefined;
   return findInNodeModules(parent, depPackageName);
@@ -518,6 +527,43 @@ export function parseSources(
   root: string,
   subdir: string,
 ): ArtifactSource[] {
+  const sources = collectSources(logger, packageId, mode, root, subdir);
+  assertSandboxIdsUnique(sources);
+  return sources;
+}
+
+/**
+ * Fails when a library compiled from TypeScript has an id that another source gives too: the compiler keeps only one of
+ * two libraries of one name, without saying so.
+ */
+function assertSandboxIdsUnique(sources: readonly ArtifactSource[]): void {
+  const byId = new Map<string, ArtifactSource>();
+  for (const source of sources) {
+    if (source.fullName.type !== "library") continue;
+    const other = byId.get(source.fullName.id);
+    if (
+      other !== undefined &&
+      [source, other].some((s) => isSandboxSource(path.basename(s.srcName)))
+    )
+      throw new Error(
+        `two sources give the library ${source.fullName.id}: ${other.srcName} and ${source.srcName}`,
+      );
+    byId.set(source.fullName.id, source);
+  }
+}
+
+/** Whether a file, by its own name, holds TypeScript functions: `plan.sandbox.ts` does, `qc/sandbox.ts` does not. */
+function isSandboxSource(fileName: string): boolean {
+  return fileName.endsWith(srcSandboxSuffix);
+}
+
+function collectSources(
+  logger: winston.Logger,
+  packageId: PackageId,
+  mode: CompileMode,
+  root: string,
+  subdir: string,
+): ArtifactSource[] {
   const sources: ArtifactSource[] = [];
 
   for (const f of fs.readdirSync(path.join(root, subdir))) {
@@ -525,7 +571,7 @@ export function parseSources(
     const fullPath = path.join(root, inRootPath); // full path to item from CWD (or abs path, if <root> is abs path)
 
     if (pathType(fullPath) === "dir") {
-      const nested = parseSources(logger, packageId, mode, root, inRootPath);
+      const nested = collectSources(logger, packageId, mode, root, inRootPath);
       sources.push(...nested);
       continue;
     }
@@ -534,7 +580,11 @@ export function parseSources(
     const artifactName =
       f === "index.lib.tengo" ? `${path.dirname(inRootPath)}.lib.tengo` : inRootPath;
 
-    const fullName = fullNameFromFileName(packageId, artifactName.replaceAll(path.sep, "."));
+    const dottedName = artifactName.replaceAll(path.sep, ".");
+    const isSandbox = isSandboxSource(f);
+    const fullName = isSandbox
+      ? sandboxFullName(packageId, dottedName)
+      : fullNameFromFileName(packageId, dottedName);
     if (!fullName) {
       logger.info(`Skipping unknown file type: ${artifactName}`);
       continue; // skip unknown file types
@@ -548,7 +598,9 @@ export function parseSources(
 
     const file = path.resolve(root, inRootPath);
     logger.debug(`Parsing ${fullNameToString(fullName)} from ${file}`);
-    const newSrc = parseSourceFile(logger, mode, file, fullName, true);
+    const newSrc = isSandbox
+      ? sandboxLibrary(logger, mode, file, path.dirname(path.resolve(root)), fullName)
+      : parseSourceFile(logger, mode, file, fullName, true);
     if (newSrc.dependencies.length > 0) {
       logger.debug("Detected dependencies:");
       for (const dep of newSrc.dependencies) logger.debug(`  - ${typedArtifactNameToString(dep)}`);
@@ -619,6 +671,20 @@ export function fullNameFromFileName(
   }
 
   return null;
+}
+
+/**
+ * The name of the library a `.sandbox.ts` file gives: its path without the suffix.
+ * @param packageId The package being built.
+ * @param artifactName The file's path in `src`, with dots between the directories.
+ */
+function sandboxFullName(packageId: PackageId, artifactName: string): FullArtifactName {
+  return {
+    pkg: packageId.name,
+    version: packageId.version,
+    id: artifactName.substring(0, artifactName.length - srcSandboxSuffix.length),
+    type: "library",
+  };
 }
 
 export function compile(

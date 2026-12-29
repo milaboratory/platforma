@@ -1,0 +1,37 @@
+self := import("@platforma-sdk/workflow-tengo:tpl")
+ll := import("@platforma-sdk/workflow-tengo:ll")
+probe := import(":js.probe")
+
+self.defineOutputs("result")
+
+self.body(func(inputs) {
+	value := undefined
+	if inputs.probe == "throw" {
+		value = probe.fail()
+	} else if inputs.probe == "promise" {
+		value = probe.pending()
+	} else if inputs.probe == "nan" {
+		value = probe.notANumber()
+	} else if inputs.probe == "constant" {
+		value = probe.constant()
+	} else if inputs.probe == "missingJson" {
+		value = probe.callJson("noSuchFunction", "[]")
+	} else if inputs.probe == "function" {
+		value = probe.collect(func() { return 1 })
+	} else if inputs.probe == "bytes" {
+		value = probe.collect(bytes("sample"))
+	} else if inputs.probe == "resource" {
+		value = probe.collect(self.rawInputs().probe.getValue())
+	} else if inputs.probe == "field" {
+		value = probe.collect(self.rawInputs().probe)
+	} else if inputs.probe == "nested" {
+		value = probe.collect({ rows: [self.rawInputs().probe] })
+	} else if inputs.probe == "nestedBytes" {
+		value = probe.collect(ll.toStrict({ rows: immutable([{ data: bytes("sample") }]) }))
+	} else if inputs.probe == "memory" {
+		value = probe.allocate(65)
+	} else if inputs.probe == "deadline" {
+		value = probe.longCall()
+	}
+	return { result: is_undefined(value) }
+})

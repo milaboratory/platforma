@@ -1,0 +1,73 @@
+/*
+ * The prepare step of a v2 workflow, shared by `:v2.workflow` and the v2 libraries that need resources
+ * resolved before the body runs. Internal to this package: a block uses `wf.prepare` (`:v2.workflow`).
+ *
+ * The template base runs one prepare callback per template, so each user adds its part here, and
+ * `:v2.workflow` registers one callback that runs them all when the body is defined. A library keeps
+ * one state for every module that imports it in a render, so every part is added to the same step.
+ */
+
+ll := import(":ll")
+maps := import(":maps")
+smart := import(":smart")
+
+self := import(":tpl")
+
+// the parts in the order they were added: {prefix, run}
+_parts := []
+
+// whether the body is defined, after which nothing can be prepared
+_bodyDefined := false
+
+// whether the parts are running
+_running := false
+
+/**
+ * Adds a part of the prepare step. `run()` returns a map of names to references or plain values; the
+ * body gets each as the template input `<prefix><name>`, once it is resolved.
+ *
+ * @param caller: string - who adds the part, as messages name it, e.g. "wf.prepare"
+ * @param prefix: string - the prefix of the part's input names
+ * @param run: func() map
+ */
+add := func(caller, prefix, run) {
+	if _running {
+		ll.panic("%s is called inside a prepare callback; call it at the top level of the template", caller)
+	}
+	if _bodyDefined {
+		ll.panic("%s is called after wf.body is defined; call it at the top level of the template, before wf.body", caller)
+	}
+	_parts = append(_parts, { prefix: prefix, run: run })
+}
+
+/**
+ * Registers the parts as the template's prepare step, if there are any, and closes the step: `add`
+ * panics from now on. `:v2.workflow` calls it when the body is defined.
+ */
+close := func() {
+	_bodyDefined = true
+	if len(_parts) == 0 {
+		return
+	}
+	self.prepare(func(_) {
+		_running = true
+		entries := {}
+		for part in _parts {
+			added := part.run()
+			ll.assert(ll.isMap(added) && !smart.isReference(added),
+				"a prepare callback returns a map of names to references, got %v", added)
+			for name, value in added {
+				key := part.prefix + name
+				ll.assert(!maps.containsKey(entries, key), "two prepare callbacks return the name %q; give each its own names", name)
+				entries[key] = value
+			}
+		}
+		_running = false
+		return entries
+	})
+}
+
+export ll.toStrict({
+	add: add,
+	close: close
+})

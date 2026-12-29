@@ -1,0 +1,36 @@
+// A workflow whose exports its spec function gives (echo-spec.sandbox.ts). The data is args.data, with each
+// {$ref: n} in it the data of args.refs[n]. Its result has the specs the library gives for Tengo code; with
+// args.change, the body first changes the name of that item's spec in one copy of them.
+wf := import("@platforma-sdk/workflow-tengo:v2.workflow")
+specFunction := import("@platforma-sdk/workflow-tengo:v2.spec-function")
+echoSpec := import(":v2.echo-spec")
+maps := import("@platforma-sdk/workflow-tengo:maps")
+ll := import("@platforma-sdk/workflow-tengo:ll")
+smart := import("@platforma-sdk/workflow-tengo:smart")
+
+announced := specFunction.load(echoSpec)
+
+linked := func(value, refs) {
+	if !ll.isMap(value) || smart.isReference(value) {
+		return value
+	}
+	if maps.containsKey(value, "$ref") {
+		return wf.resolve(refs[value["$ref"]]).data
+	}
+	result := {}
+	for name, child in value {
+		result[name] = linked(child, refs)
+	}
+	return result
+}
+
+wf.body(func(args, effect) {
+	if args.change {
+		changed := announced.specs()
+		changed[args.change].name = "changed"
+	}
+	return {
+		outputs: { specs: announced.specs() },
+		exports: announced.exports(linked(args.data, args.refs))
+	}
+})

@@ -1,0 +1,24 @@
+// Calls of wf.prepare where args.mode says: "two", two calls with names of their own; "sameName", two calls that
+// return one name; "nested", a call inside a prepare callback; "late", a call in the body.
+wf := import("@platforma-sdk/workflow-tengo:v2.workflow")
+ex := import("@platforma-sdk/workflow-tengo:v2.exports")
+
+// not wf.args(): at the top level of the body's render, the prepared inputs may not be ready yet
+mode := wf.rawInputs().args.getValueAsJson().mode
+
+wf.prepare(func(args) {
+	if mode == "nested" {
+		wf.prepare(func(_) { return {} })
+	}
+	return { first: { of: "first" } }
+})
+if mode != "late" {
+	wf.prepare(func(_) { return mode == "sameName" ? { first: 2 } : { second: [1, 2] } })
+}
+
+wf.body(func(args, effect) {
+	if mode == "late" {
+		wf.prepare(func(_) { return {} })
+	}
+	return { outputs: { prepared: [args.first, args.second] }, exports: ex.collection({}) }
+})

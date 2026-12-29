@@ -32,6 +32,31 @@ CI reports the problem instead of making a change nobody reviewed.
 A source the parser cannot read is reported and kept as it is. The other
 sources are still cleaned, and the command exits with an error.
 
+# TypeScript functions
+
+`src/<name>.sandbox.ts` holds TypeScript functions that Tengo code calls. The file exports them, and the builder makes it the library `<name>`, with a dot for each directory (`src/qc/plan.sandbox.ts` gives `qc.plan`):
+
+```ts
+// src/plan.sandbox.ts
+export function chunks(samples: string[], size: number): string[][] { ... }
+```
+
+```go
+// src/main.tpl.tengo
+plan := import(":plan")
+chunks := plan.chunks(["a", "b", "c"], 2)
+```
+
+The comment at the top of `@platforma-sdk/workflow-tengo:js` says how the functions run and what they may do. The package needs `@platforma-sdk/workflow-tengo` in its dependencies.
+
+The builder compiles the file and everything it imports, npm packages included, into one ES module that imports nothing. The build fails, with a message that names the file, when:
+
+- the code imports a Node built-in, even one it never uses, `sandbox:sys`, the engine's own module, or a module that cannot be found;
+- it calls `import()` or `require()` for something the builder cannot compile in;
+- the file exports nothing, or exports the name `callJson`, which the library uses itself;
+- another source gives a library of the same name;
+- the library would be larger than 2 MiB.
+
 <!--
 # Example config & file layout
 

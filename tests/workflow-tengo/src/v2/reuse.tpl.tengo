@@ -1,7 +1,7 @@
 // Refs a query returned, used again. prepare() queries the "numbers" values and the "score" values;
 // the body resolves the first numbers hit's ref, and builds a table with the first score hit's ref
 // as the primary, and another with a resolved column made from the hit, {spec, data, ref}, whose
-// ref is a ref {block, workflow, name}.
+// ref is a ref {workflow: {block, workflow}, path: [name, ...]}.
 wf := import("@platforma-sdk/workflow-tengo:v2.workflow")
 ex := import("@platforma-sdk/workflow-tengo:v2.exports")
 file := import("@platforma-sdk/workflow-tengo:file")

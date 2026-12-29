@@ -7,6 +7,7 @@ import {
   renderUiExport,
   renderWorkflowV2,
   resultJson,
+  upstreamRef,
 } from "./render-v2";
 import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 
@@ -55,7 +56,7 @@ tplTest.concurrent(
       blockId: "reexport-producer",
       args: { collectionRoot: true },
     });
-    const ref = (name: string) => ({ block: "reexport-producer", workflow: "main", name });
+    const ref = (name: string) => upstreamRef("reexport-producer", [name]);
     const consumer = await renderWorkflowV2(helper, "v2.reexport", {
       blockId: "reexport-consumer",
       args: { x: ref("x"), y: ref("y") },
@@ -83,8 +84,8 @@ tplTest.concurrent(
       blockId: "passon-producer",
       args: { collectionRoot: true },
     });
-    const y = { block: "passon-producer", workflow: "main", name: "y" };
-    const x = { block: "passon-producer", workflow: "main", name: "x" };
+    const y = upstreamRef("passon-producer", ["y"]);
+    const x = upstreamRef("passon-producer", ["x"]);
     const passOn = await renderWorkflowV2(helper, "v2.reexport", {
       blockId: "passon-reexport",
       args: { x, y },

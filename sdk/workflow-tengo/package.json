@@ -16,9 +16,10 @@
     "./dist/**/*"
   ],
   "scripts": {
-    "types:check": "pl-tengo imports && pl-tengo check",
+    "types:check": "pl-tengo imports && pl-tengo check && ts-builder type-check --target node -p ./tsconfig.json",
     "build": "shx rm -rf dist && pl-tengo build",
     "test": "pl-tengo test",
+    "fmt": "ts-builder format",
     "format": "/usr/bin/env emacs --quick --script ./scripts/format.el",
     "format-stdin": "/usr/bin/env emacs --quick --script ./scripts/format-stdin.el",
     "vscode-tags": "cd ../../ && bash ./sdk/workflow-tengo/scripts/create_tags.sh .tags false",
@@ -27,12 +28,15 @@
   },
   "dependencies": {
     "@milaboratories/pframes-rs-wasip2": "catalog:",
+    "@milaboratories/sandbox-runtimes": "catalog:",
     "@milaboratories/software-pframes-conv": "catalog:",
     "@platforma-open/milaboratories.software-small-binaries": "catalog:",
     "@platforma-open/milaboratories.software-ptabler": "workspace:*",
     "@platforma-open/milaboratories.software-ptexter": "workspace:*"
   },
   "devDependencies": {
+    "@milaboratories/sandbox-js-1-guest": "catalog:",
+    "@milaboratories/ts-builder": "workspace:*",
     "@platforma-sdk/tengo-builder": "workspace:*",
     "shx": "catalog:"
   }
