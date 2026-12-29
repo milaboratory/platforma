@@ -1,16 +1,23 @@
 /*
- * A run workflow's spec function: the TypeScript pair of functions, `refs` and `specs`, that gives the spec of
- * everything the workflow exports. The block's model calls it to announce what a run will export; here the
- * workflow calls the same code, in a QuickJS sandbox, and exports its data under the specs it gives. So when
- * their inputs are equal, the block announces exactly what its run exports.
+ * A run workflow's spec function: TypeScript code that gives the spec of everything the workflow exports. The block's
+ * model calls it before a run, to announce what the run will export. The workflow calls the same code here and exports
+ * its data under the specs it gives. So with equal inputs, a run exports exactly what the block announced.
  *
- * The spec function is in `src/spec.ts` of the workflow package, which exports it as `spec`. The builder
- * compiles that file into the library `:spec`. The run workflow loads it and exports the data of what it
- * announces:
+ * The author writes the spec function in a file that the model imports too, and beside it the file that gives it to the
+ * workflow, a library of TypeScript functions (`:js`):
  *
+ *     // src/spec.ts: refs, specs and, when the args alone give some of the data, data
+ *     export const spec: SpecFunction<Args> = { ... };
+ *
+ *     // src/spec.sandbox.ts
+ *     import { specFunctionRegistry } from "@milaboratory/spec-function-core";
+ *     import { spec } from "./spec";
+ *     export const { refs, specs, data } = specFunctionRegistry(spec);
+ *
+ *     // src/main.tpl.tengo
  *     wf := import("@platforma-sdk/workflow-tengo:v2.workflow")
  *     specFunction := import("@platforma-sdk/workflow-tengo:v2.spec-function")
- *     spec := import(":spec") // the spec function from spec.ts
+ *     spec := import(":spec")
  *
  *     announced := specFunction.load(spec)
  *
@@ -20,16 +27,9 @@
  *         return { outputs: {}, exports: announced.exports({ clusters: { abundance: abundance } }) }
  *     })
  *
- * An item whose data the spec function's `data` gives, such as a column of values a person typed, needs no data from
- * the body: the workflow exports that data, a column as one `PColumnData/Json` resource, a `Json` item as a JSON one.
- *
- * Assign the import to a name, as in `spec := import(":spec")`: the builder does not see an import inside a
- * call, such as `load(import(":spec"))`. The spec function gets the args as the project saved them, the specs of the references its `refs` gives as the
- * runs above exported them, and the block's id. It fails the render when it throws, and so does a reference
- * it gives that no run above exports.
- *
- * A template that imports this library carries the QuickJS component, about 400 KB compressed, and runs only on
- * a backend with the capability `wasm:v1`.
+ * What the spec function gets: the args as the project saved them, the specs of the references its `refs` gives as the
+ * runs above exported them, and the block's id. A reference that no run above exports fails the render, and so does an
+ * error the spec function throws.
  *
  * Unstable: this module may change in any release.
  */
@@ -189,29 +189,30 @@ _node := func(loaded, announced, promised, data, path) {
 }
 
 /**
- * Loads the workflow's spec function. Call it once, at the top level of the template, before `wf.body`.
+ * Takes the workflow's spec function. Call it once, at the top level of the template, before `wf.body`.
  *
- * The returned object is used in the body:
- *  - `specs()` gives the specs the spec function gives, at their paths. A column's fields come in the names
- *    Tengo code uses: the spec function gives `type`, `axes` and `parents`, and `specs()` gives them as
- *    `valueType`, `axesSpec` and `parentAxes`, e.g. for a tool that writes the column. Each call decodes a new
- *    copy; an integer too large for Tengo comes as a float of the same value. A change to the copy does not
- *    change the exported specs.
- *  - `exports(data)` gives the node the body returns as `exports`. `data` has the shape of the tree the spec
- *    function gives: a map for each folder and collection, and the data of each item, a reference or a JSON
- *    value. Every item needs its data, except one whose data the spec function's `data` gives: the workflow
- *    exports that data, and data the body gives for it, `null` included, fails the render. A folder or a
- *    collection whose items all have their data from the spec function may be left out. Data under a name the
- *    spec function does not give, or anything but a map where it gives a folder or a collection, fails the
- *    render, and so does data from `data` that breaks the block ABI's rules or takes more than 3 MiB. The data of
- *    all items passes at once through a sandbox of 64 MiB, so data well within the limits can still fail the
- *    render when the sandbox runs out of memory: many short rows, or several items near 3 MiB of text in which
- *    each string holds a character beyond Latin-1, such as a Chinese one: the sandbox then keeps that whole
- *    string in UTF-16, two bytes for most characters and four for some, such as an emoji. Data passed on from an upstream item is linked as
- *    it is: if the item is already known to have no data, the export leaves it out; if that is known only later,
- *    the export still holds a field for it.
+ * The body uses the returned object:
+ *  - `specs()` gives the specs at their paths, with the field names Tengo code uses: `valueType`, `axesSpec` and
+ *    `parentAxes` where the spec function gives `type`, `axes` and `parents`. Each call gives a new copy, and a change
+ *    to it does not change what is exported. An integer too large for Tengo is a float of the same value.
+ *  - `exports(data)` gives the node the body returns as `exports`. `data` has a map for each folder and collection of
+ *    the specs, and the data of each item, a reference or a JSON value.
  *
- * @param spec: string - the spec function from `src/spec.ts`, as `import(":spec")` gives it
+ * Every item gets its data from exactly one side:
+ *  - from the spec function's `data`, which the workflow exports itself: a column's rows as one `PColumnData/Json`
+ *    resource, the value of a `Json` item as a JSON resource. The body gives nothing for such an item, not even `null`,
+ *    and may leave out a folder or collection that has only such items;
+ *  - or else from the body.
+ *
+ * The render fails when an item has no data or has it from both sides, when `data` names something the specs do not
+ * have, and when the spec function's `data` breaks the block ABI's rules on announced data. One item of it may take
+ * 3 MiB, and all of it together must fit a sandbox of 64 MiB: many short rows, or several large items of non-Latin text,
+ * can run out of memory first.
+ *
+ * An item whose upstream data is known to be absent is exported without data. When that is known only later, the export
+ * keeps a data field for it.
+ *
+ * @param spec: map - the library of `spec.sandbox.ts`, with the functions `refs`, `specs` and `data`
  * @return {specs: func() map, exports: func(data map) node}
  */
 load := func(spec) {

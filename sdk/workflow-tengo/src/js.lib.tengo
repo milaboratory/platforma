@@ -1,0 +1,59 @@
+/*
+ * TypeScript functions that Tengo code calls.
+ *
+ * A package exports them from a file `src/<name>.sandbox.ts`. The builder compiles the file, with everything it
+ * imports, into the library `<name>`, and the import of that library gives the functions:
+ *
+ *     // src/plan.sandbox.ts
+ *     export function chunks(samples: string[], size: number): string[][] { ... }
+ *
+ *     // src/main.tpl.tengo
+ *     plan := import(":plan")
+ *     chunks := plan.chunks(["a", "b", "c"], 2) // [["a", "b"], ["c"]]
+ *
+ * The functions run in QuickJS, a JavaScript engine in a WebAssembly sandbox. They compute values; they cannot start
+ * tools, create resources, read files or wait.
+ *
+ * Rules:
+ *  - Arguments and results are JSON values. A result of `undefined` or `null` is `undefined` in Tengo. A resource or a
+ *    reference is no JSON value: a call with one fails the render.
+ *  - An error that a function throws fails the render, with the error's name and message. So does a promise it returns,
+ *    and a call of an export that is not a function.
+ *  - Equal calls give equal results: the clock stands at zero, and `Math.random()` gives the same series in every call.
+ *  - A module loads at its first call in a render, so an import alone costs nothing at run time. All calls through the
+ *    library share that one loaded module. Do not keep state between calls; `newSandbox` gives a module of its own to
+ *    code that must.
+ *  - A module may use 64 MiB of memory, and a call one minute.
+ *  - Tengo's JSON decoder turns an integer of 2^63 or more into the largest one it holds. Where such integers matter,
+ *    use `callJson` of `newSandbox`, which passes JSON text.
+ *
+ * Besides the exported functions, each library has:
+ *  - `newSandbox()`: loads the module again, apart from every other one, and returns
+ *     - `call(name, args...)`: calls the exported function `name`;
+ *     - `callJson(name, args)`: the same with JSON text: `args` is the text of the list of arguments, and the result is
+ *       the text of the function's result.
+ *
+ * A template that imports such a library carries the engine, about 400 KB compressed, and runs only on a backend with
+ * the capability `wasm:v1`.
+ *
+ * Unstable: this module may change in any release.
+ */
+
+ll := import(":ll")
+
+/**
+ * Makes the library of one TypeScript file. The code the builder generates for a `.sandbox.ts` file calls it; a block
+ * imports the generated library instead.
+ *
+ * @param name: string - the library's full name, for messages
+ * @param exported: []string - the names the file exports
+ * @param code: string - the file compiled into one ES module
+ * @return map - a function for each exported name, and `newSandbox`
+ */
+module := func(name, exported, code) {
+	ll.panic("not implemented")
+}
+
+export ll.toStrict({
+	module: module
+})
