@@ -201,11 +201,11 @@ catalogs:
       specifier: 1.3.1
       version: 1.3.1
     '@milaboratories/sandbox-js-1-guest':
-      specifier: 0.4.2
-      version: 0.4.2
+      specifier: 0.5.0
+      version: 0.5.0
     '@milaboratories/sandbox-runtimes':
-      specifier: 0.4.3
-      version: 0.4.3
+      specifier: 0.5.0
+      version: 0.5.0
     '@milaboratories/software-pframes-conv':
       specifier: 2.2.9
       version: 2.2.9
@@ -4246,7 +4246,7 @@ importers:
         version: 1.3.1
       '@milaboratories/sandbox-runtimes':
         specifier: 'catalog:'
-        version: 0.4.3
+        version: 0.5.0
       '@milaboratories/software-pframes-conv':
         specifier: 'catalog:'
         version: 2.2.9
@@ -4262,7 +4262,7 @@ importers:
     devDependencies:
       '@milaboratories/sandbox-js-1-guest':
         specifier: 'catalog:'
-        version: 0.4.2
+        version: 0.5.0
       '@milaboratories/ts-builder':
         specifier: workspace:*
         version: link:../../tools/ts-builder
@@ -6130,16 +6130,16 @@ packages:
   '@milaboratories/pframes-rs-wasip2@1.3.1':
     resolution: {integrity: sha512-GWS1kYf6LidplEc5I4kb4b86zjHUPi1Vq4LolHM+3tSPj+3Jwk85BUuqjkEeNR7e9dXfs3n9cVYwN5OU9HLoHA==}
 
-  '@milaboratories/sandbox-contract@0.4.3':
-    resolution: {integrity: sha512-mRTVOVODW1zPLo5A7vpKb0v4O/d9n//VKkKwom17+N5lM/vtq+Dvz6CbjSMTeOWJagXAf+vqdixfD7bvS50vbw==}
+  '@milaboratories/sandbox-contract@0.5.0':
+    resolution: {integrity: sha512-uORpLTI8SjcuA77t5UlPSUkqCkdeVkk2gRcZ2NUl6DuNSEBtOLhbPzixIzz7jTcWAdGeM6j7+SxaoYI+RPyGkA==}
     engines: {node: '>=22'}
 
-  '@milaboratories/sandbox-js-1-guest@0.4.2':
-    resolution: {integrity: sha512-en+N0Na93Z4JKN9tsR86tp0L8cdWP2dZmvBP51efElpicBqhqkyI/li5eulqjhhIYHGU/9gTrobib55uGlNFYQ==}
+  '@milaboratories/sandbox-js-1-guest@0.5.0':
+    resolution: {integrity: sha512-LFyQhldPkOkBP8Gt/DjbjVWQDF0ysj+bAt3flh8IPtY2lEunDtL2XuEIRPlwoebybwNMSnOIspNKz5HeuX+crA==}
     engines: {node: '>=22'}
 
-  '@milaboratories/sandbox-runtimes@0.4.3':
-    resolution: {integrity: sha512-wgGsjOie9rDBtFdMvfMBF5vbvT1BwEr1QxKr16N0mBTRIszMfV1fwJ9Os2IdrB4HfsFrMHOQMW7tsHK8VW2s2Q==}
+  '@milaboratories/sandbox-runtimes@0.5.0':
+    resolution: {integrity: sha512-fplYJm6WLaux7dTD4ZYcoYxD5W3zJUzv0MbRhSJh4d4XBANVK5xQNf55Riz3S5+sd+2I6FhUo0s6peglEdvuOQ==}
     engines: {node: '>=22'}
 
   '@milaboratories/software-pframes-conv@2.2.9':
@@ -11209,13 +11209,13 @@ snapshots:
 
   '@milaboratories/pframes-rs-wasip2@1.3.1': {}
 
-  '@milaboratories/sandbox-contract@0.4.3': {}
+  '@milaboratories/sandbox-contract@0.5.0': {}
 
-  '@milaboratories/sandbox-js-1-guest@0.4.2': {}
+  '@milaboratories/sandbox-js-1-guest@0.5.0': {}
 
-  '@milaboratories/sandbox-runtimes@0.4.3':
+  '@milaboratories/sandbox-runtimes@0.5.0':
     dependencies:
-      '@milaboratories/sandbox-contract': 0.4.3
+      '@milaboratories/sandbox-contract': 0.5.0
 
   '@milaboratories/software-pframes-conv@2.2.9': {}
 
