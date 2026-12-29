@@ -46,9 +46,9 @@ valuesTree := import(":v2.exports")
 pConstants := import(":pframes.constants")
 prepareStep := import(":v2.prepare")
 tplutil := import(":tpl.util")
-// the SDK's own JavaScript for the sandbox: it renames the fields of column specs (`spec-names.ts`), and makes
-// what `data` gives into what the run exports (`spec-data.ts`)
-specNames := import(":v2.spec-names")
+// TypeScript of this package: it renames the fields of column specs (`spec-names.ts`), and makes what `data` gives into
+// what the run exports (`spec-data.ts`)
+specHelpers := import(":v2.spec-helpers")
 
 self := import(":tpl")
 
@@ -67,7 +67,7 @@ _list := func(...items) {
 // for the body's render, which changes integers of 2^63 or more.
 _prepare := func(spec) {
 	args := self.rawInputs().args.getValue()
-	refs := json.decode(spec.newSandbox().callJson("refs", _list(string(args.getData()))))
+	refs := json.decode(spec.callJson("refs", _list(string(args.getData()))))
 	ll.assert(is_array(refs), "the spec function's refs gives %v, not a list of references", refs)
 	prepared := { args: args, refs: refs }
 	for i, ref in refs {
@@ -76,11 +76,10 @@ _prepare := func(spec) {
 	return prepared
 }
 
-// The announced tree, its data and the sandbox of the SDK's helpers that keeps the data until it is exported. In
-// the tree each item is [the text of the spec the backend stores, a text of the spec that Tengo's decoder reads
-// without change]; in the data, at the same paths, each item that `data` gives data for is ["column" or "json",
-// its id in the helpers' sandbox]. No spec and no data passes through Tengo's decoder on the way, which turns
-// every integer of 2^63 or more into the largest one it holds.
+// The announced tree and its data. In the tree each item is [the text of the spec the backend stores, a text of the
+// spec that Tengo's decoder reads without change]; in the data, at the same paths, each item that `data` gives data for
+// is ["column" or "json", the id `specHelpers` keeps it under]. Specs and data pass between the functions as text,
+// because Tengo's decoder changes integers of 2^63 or more.
 _announced := func(spec) {
 	inputs := self.inputs()
 	if !maps.containsKey(inputs, _PREFIX + "refs") {
@@ -95,26 +94,22 @@ _announced := func(spec) {
 		stored = append(stored, string(result.get("spec").getData()))
 	}
 
-	helpers := specNames.newSandbox()
-	resolved := helpers.callJson("resolved", _list(string(json.encode(refs)), string(json.encode(stored))))
-	specFunction := spec.newSandbox()
-	announcement := specFunction.callJson("specs",
+	resolved := specHelpers.callJson("resolved", _list(string(json.encode(refs)), string(json.encode(stored))))
+	announcement := spec.callJson("specs",
 		_list(argsText, resolved, string(json.encode(wf.getBlockId()))))
-	data := specFunction.callJson("data", _list(argsText))
+	data := spec.callJson("data", _list(argsText))
 	return {
-		tree: json.decode(helpers.callJson("stored", _list(announcement))),
-		data: json.decode(helpers.callJson("prepareData", _list(announcement, data))),
-		helpers: helpers,
+		tree: json.decode(specHelpers.callJson("stored", _list(announcement))),
+		data: json.decode(specHelpers.callJson("prepareData", _list(announcement, data))),
 		resources: {}
 	}
 }
 
-// The resource of an item's data that the spec function gives, made once: ["column" or "json", its id in the
-// helpers' sandbox], which makes the text of one item per call, so no answer holds them all.
+// The resource of an item's data that the spec function gives, made once: the helpers give each item once.
 _dataResource := func(announced, exported) {
 	id := exported[1]
 	if !maps.containsKey(announced.resources, id) {
-		content := bytes(json.decode(announced.helpers.callJson("dataText", _list(string(json.encode(id))))))
+		content := bytes(specHelpers.callJson("exportedData", _list(string(json.encode(id)))))
 		resourceType := exported[0] == "column" ? pConstants.RTYPE_P_COLUMN_DATA_JSON : constants.RTYPE_JSON
 		announced.resources[id] = smart.createValueResource(resourceType, content)
 	}
@@ -185,21 +180,21 @@ _node := func(loaded, announced, promised, data, path) {
  *    `parentAxes` where the spec function gives `type`, `axes` and `parents`. Each call gives a new copy, and a change
  *    to it does not change what is exported. An integer too large for Tengo is a float of the same value.
  *  - `exports(data)` gives the node the body returns as `exports`. `data` has a map for each folder and collection of
- *    the specs, and the data of each item, a reference or a JSON value.
+ *    the specs, and the data of each item: a reference, or a JSON value other than `null`.
  *
  * Every item gets its data from exactly one side:
  *  - from the spec function's `data`, which the workflow exports itself: a column's rows as one `PColumnData/Json`
- *    resource, the value of a `Json` item as a JSON resource. The body gives nothing for such an item, not even `null`,
+ *    resource, the value of a `Json` item as a JSON resource. The body gives nothing for such an item, not even `undefined`,
  *    and may leave out a folder or collection that has only such items;
  *  - or else from the body.
  *
  * The render fails when an item has no data or has it from both sides, when `data` names something the specs do not
- * have, and when the spec function's `data` breaks the block ABI's rules on announced data. One item of it may take
- * 3 MiB, and all of it together must fit a sandbox of 64 MiB: many short rows, or several large items of non-Latin text,
- * can run out of memory first.
+ * have, and when the spec function's `data` breaks the block ABI's rules on announced data. One item of that data may
+ * take 3 MiB as JSON text, and all of it together must fit a sandbox of 64 MiB: many short rows, or several large items
+ * of non-Latin text, can run out of memory first.
  *
- * An item whose upstream data is known to be absent is exported without data. When that is known only later, the export
- * keeps a data field for it.
+ * Data passed on from an upstream item, such as `wf.resolve(ref).data`, is linked as it is. When that item is already
+ * known to have no data, the export has none either; when that is known only later, the export keeps a field for it.
  *
  * @param spec: map - the library of `spec.sandbox.ts`, with the functions `refs`, `specs` and `data`
  * @return {specs: func() map, exports: func(data map) node}

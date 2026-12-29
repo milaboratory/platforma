@@ -8,7 +8,6 @@ assets := import(":assets")
 render := import(":render")
 validation := import(":validation")
 model := import(":workflow.model")
-rules := import(":v2.node-rules")
 
 queryAnchoredTpl := assets.importTemplate(":workflow.query-anchored")
 
@@ -410,7 +409,9 @@ _assertFamily2Ref := func(ref) {
 		}
 	}
 	for name in ref.path {
-		rules.assertName(name, "a ref's path name")
+		if name == "" || text.contains(name, ".") {
+			ll.panic("a ref's path name %q is empty or contains \".\", which joins the names of a path in an address: %v", name, ref)
+		}
 	}
 }
 
@@ -641,7 +642,7 @@ anchoredQuery := func(ctx, anchors, queryMap, ...opts) {
  *  - a ref is `{workflow: {block, workflow}, path: [name, ...]}`, the reference form of the block ABI:
  *    the id of the block and the name of its workflow that exports the value, and the names from the
  *    root of that workflow's exported tree to the value. `block` and `workflow` are non-empty and
- *    without "/"; each name follows the rules of names in an exported tree (see `:v2.node-rules`).
+ *    without "/", and each name is non-empty and without ".".
  *    Decoded results carry refs in this form, and `isRef(value)` tells whether a value has its shape;
  *  - the options of `create` and `resolve` are checked: only `spec`, `data` (fetch the spec or the
  *    data; both by default) and, for `create`, `single`, each a boolean; anything else panics

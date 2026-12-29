@@ -16,19 +16,13 @@ export const srcSandboxSuffix = ".sandbox.ts";
 /** The library that runs the functions; every library made here is one call of its `module`. */
 const JS_LIBRARY = "@platforma-sdk/workflow-tengo:js";
 
-/** The one module compiled code may import at run time: the engine supplies it. */
-const SANDBOX_MODULE = "sandbox:sys";
-
 /** The name a library has beside the exported functions. */
-const RESERVED_EXPORT = "newSandbox";
+const RESERVED_EXPORT = "callJson";
 
 /**
  * The Tengo library of a file with TypeScript functions: the file compiled into one ES module, given to the `:js`
  * library with the names it exports.
  *
- * The literal with the code holds no `/` and no `(`. The source parser drops lines that start with a comment and takes
- * `name := import(` and `assets.importX(` for imports also inside a string, and a package that depends on this one
- * parses the library again from its dist.
  * @param logger The logger of the build.
  * @param mode The build mode.
  * @param file The path of the TypeScript file.
@@ -43,11 +37,10 @@ export function sandboxLibrary(
   fullName: FullArtifactName,
 ): ArtifactSource {
   const { code, exported } = compile(file, packageRoot, fullName);
-  const literal = JSON.stringify(code).replaceAll("/", "\\u002f").replaceAll("(", "\\u0028");
   const name = JSON.stringify(`${fullName.pkg}:${fullName.id}`);
   const source = [
     `js := import("${JS_LIBRARY}")`,
-    `export js.module(${name}, ${JSON.stringify(exported)}, ${literal})`,
+    `export js.module(${name}, ${escaped(exported)}, ${escaped(code)})`,
     "",
   ].join("\n");
   assertSandboxLibrarySize(file, Buffer.byteLength(source), fullName);
@@ -61,6 +54,15 @@ export function sandboxLibrary(
     parsed.dependencies,
     parsed.compilerOptions,
   );
+}
+
+/**
+ * A value as a literal without `/` and `(`. The source parser drops lines that start with a comment and takes
+ * `name := import(` and `assets.importX(` for imports also inside a string, and a package that depends on this one
+ * parses the library again from its dist.
+ */
+function escaped(value: string | string[]): string {
+  return JSON.stringify(value).replaceAll("/", "\\u002f").replaceAll("(", "\\u0028");
 }
 
 /**
@@ -94,7 +96,7 @@ function compile(
       format: "esm",
       platform: "neutral",
       target: "es2023",
-      external: [SANDBOX_MODULE, "node:*", ...builtinModules],
+      external: ["node:*", ...builtinModules],
       mainFields: ["module", "main"],
       legalComments: "none",
       minifyWhitespace: true,
@@ -129,15 +131,14 @@ function buildProblem(error: unknown): string {
 }
 
 /**
- * Why the compiled code may not keep one of its imports; undefined when it keeps only import statements of
- * `sandbox:sys`. Looks at every import esbuild records, also in code it later drops as unused.
+ * Why the code cannot be one module without imports; undefined when it can. Looks at every import esbuild records, also
+ * in code it later drops as unused.
  */
 function importProblem({ inputs }: Metafile): string | undefined {
   for (const { path: name, kind } of Object.values(inputs)
     .flatMap((input) => input.imports)
     // `<runtime>` is esbuild's own helper code, which the module holds
     .filter((used) => used.external === true && used.path !== "<runtime>")) {
-    if (name === SANDBOX_MODULE && kind === "import-statement") continue;
     if (name.startsWith("node:") || builtinModules.includes(name))
       return `it imports the Node built-in ${name}, which the sandbox does not have`;
     if (kind === "require-call" || kind === "require-resolve")

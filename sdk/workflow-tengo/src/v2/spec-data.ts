@@ -1,15 +1,12 @@
 /**
  * The data a spec function's `data` gives, made into what a run exports, by the block ABI's rules on announced data
  * (platforma2's `AnnouncedItem`, `ColumnValues` and `JsonColumnData`): each item the data names, at its path in the
- * announcement that `specs` gave, a column's rows as the text of one `JsonColumnData` and a `Json` item's data as its
- * JSON text.
+ * announcement that `specs` gave, a column's rows as one `JsonColumnData` and a `Json` item's data as it is.
  *
- * `:v2.spec-function` runs it in the sandbox of the SDK's own helpers, on the JSON text of both trees, so no value
- * passes through Tengo's JSON decoder. {@link prepareData} checks all the data and keeps each item until it is
- * exported; {@link dataText} then makes the text of one item per call, so neither an answer nor the sandbox holds
- * all the texts at once.
+ * {@link prepareData} checks all the data and keeps each item; {@link exportedData} then gives one item per call, so
+ * that no answer holds them all.
  */
-import type { Json, JsonObject } from "./spec-names";
+import { isObject, isSpec, type Json, type JsonObject } from "./spec-names";
 
 /** An item's data as the run exports it: a column's `JsonColumnData` or a `Json` item's value, and the item's id. */
 export type ExportedData = readonly [kind: "column" | "json", id: string];
@@ -51,12 +48,12 @@ const COLUMN_TYPES: ReadonlySet<string> = new Set(["Int", "Long", "Float", "Doub
 /** The axis types a key part may have. */
 const AXIS_TYPES: ReadonlySet<string> = new Set(["Int", "Long", "String"]);
 
-/** The items whose text {@link dataText} has not given yet, by id. */
+/** The items that {@link exportedData} has not given yet, by id. */
 const kept = new Map<string, Kept>();
 
 /**
  * The data `data` gave, joined with the announcement `specs` gave and checked, as a tree of what the run exports; each
- * item is kept for {@link dataText}. Throws, which fails the render, when the data does not fit the announcement,
+ * item is kept for {@link exportedData}. Throws, which fails the render, when the data does not fit the announcement,
  * breaks the block ABI's rules on announced data, or holds an item over 3 MiB as announced or as exported.
  * @param announcement What `specs` gave, each spec with the fields the spec function gives (`type`, `axes`).
  * @param data What `data` gave: `{}` when the spec function gives no data.
@@ -68,15 +65,15 @@ export function prepareData(announcement: JsonObject, data: Json): DataTree {
 }
 
 /**
- * The text of one item's exported data, made again from the item {@link prepareData} kept, which is then let go: each
- * item is given once.
+ * One item's data as the run exports it, from the item {@link prepareData} kept, which is then let go: each item is
+ * given once.
  * @param id The id the tree holds for the item.
  */
-export function dataText(id: string): string {
+export function exportedData(id: string): Json {
   const item = kept.get(id);
   if (item === undefined) throw new Error(`no data is kept under ${id}`);
   kept.delete(id);
-  return exportedText(item.spec, item.value, item.where);
+  return exportedValue(item.spec, item.value, item.where);
 }
 
 /**
@@ -108,8 +105,7 @@ function node(announcement: JsonObject, data: Json | undefined, path: readonly s
 }
 
 /**
- * One item's data as the run exports it, checked, and the item kept under the id the answer holds. Its text is made
- * here only to be measured and is let go; {@link dataText} makes it again, so the sandbox holds one text at a time.
+ * One item's data checked, and the item kept under the id the answer holds.
  * @param spec The item's spec.
  * @param value Its data.
  * @param path The names from the root to it.
@@ -124,7 +120,7 @@ function item(spec: JsonObject, value: Json, path: readonly string[]): ExportedD
     throw new Error(
       `${where} takes ${announcedBytes} bytes as announced, over the limit of ${LIMIT_BYTES}`,
     );
-  const bytes = utf8Length(exportedText(spec, value, where));
+  const bytes = utf8Length(JSON.stringify(exportedValue(spec, value, where)));
   if (bytes > LIMIT_BYTES)
     throw new Error(
       `${where} takes ${bytes} bytes as exported, over the backend's limit of ${LIMIT_BYTES}`,
@@ -135,13 +131,13 @@ function item(spec: JsonObject, value: Json, path: readonly string[]): ExportedD
 }
 
 /**
- * The text of an item's data as the run exports it: a column's `JsonColumnData`, a `Json` item's value.
+ * An item's data as the run exports it: a column's `JsonColumnData`, a `Json` item's value.
  * @param spec The item's spec, of kind `PColumn` or `Json`.
  * @param value Its data.
  * @param where Whose data it is, for messages.
  */
-function exportedText(spec: JsonObject, value: Json, where: string): string {
-  return JSON.stringify(spec["kind"] === "PColumn" ? columnData(spec, value, where) : value);
+function exportedValue(spec: JsonObject, value: Json, where: string): Json {
+  return spec["kind"] === "PColumn" ? columnData(spec, value, where) : value;
 }
 
 /**
@@ -323,14 +319,4 @@ function setOwn<Value>(target: { [key: string]: Value }, key: string, value: Val
     writable: true,
     configurable: true,
   });
-}
-
-/** Whether a JSON value is an object. */
-function isObject(value: Json | undefined): value is JsonObject {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/** Whether a node of an announcement is a spec: a spec has a string `kind` and a string `name`, a folder never has. */
-function isSpec(node: JsonObject): boolean {
-  return typeof node["kind"] === "string" && typeof node["name"] === "string";
 }

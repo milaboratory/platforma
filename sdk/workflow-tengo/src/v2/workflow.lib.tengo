@@ -20,8 +20,8 @@
  *
  * with exactly these fields: `path` holds the names of the folders from the root of that workflow's
  * exported tree to the value, then the value's name. This is the form the block's model gives refs in.
- * A block or workflow name that is empty or contains "/", or a path name that an exported tree cannot
- * have (see `:v2.node-rules`), fails the render. `resolve`, the anchors of `anchoredQuery`, the bundle
+ * A block or workflow name that is empty or contains "/", or a path name that is empty or contains ".",
+ * fails the render. `resolve`, the anchors of `anchoredQuery`, the bundle
  * collector's refs and the table builder's ref inputs take refs in this form, and query results carry
  * them in this form.
  *

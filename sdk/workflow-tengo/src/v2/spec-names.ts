@@ -2,9 +2,6 @@
  * The names of a column spec's fields, between the two forms they have: a spec function gives and gets a column with
  * the fields `type`, `axes` and `parents`, and each axis with `parents`; the backend stores them as `valueType`,
  * `axesSpec` and `parentAxes`, and each axis's as `parentAxes`. Nothing else of a spec changes.
- *
- * `:v2.spec-function` runs these functions in a QuickJS sandbox of their own, on the JSON text of the specs, so no spec
- * passes through Tengo's JSON decoder, which turns every integer of 2^63 or more into the largest one it holds.
  */
 
 /** A JSON value. */
@@ -56,8 +53,8 @@ export function resolved(
 }
 
 /**
- * What a spec function's `specs` gave, with each spec as the JSON text the backend stores it as, its fields under the
- * backend's names; the backend sorts the keys of what it stores, so equal specs give equal bytes. Throws for a tree
+ * What a spec function's `specs` gave, each spec as JSON text with its fields under the backend's names, in the order
+ * they were given. Throws for a tree
  * that is not a folder or a collection, which a checked announcement never is, and for a column or an axis that already
  * has a field under a backend name: it would come back under the other name, so the export would not be what the block
  * announced.
@@ -182,11 +179,11 @@ function forTengo(value: Json): string {
 }
 
 /** Whether a JSON value is an object. */
-function isObject(value: Json): value is JsonObject {
+export function isObject(value: Json | undefined): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** Whether a node of an announcement is a spec: a spec has a string `kind` and a string `name`, a folder never has. */
-function isSpec(node: JsonObject): boolean {
+export function isSpec(node: JsonObject): boolean {
   return typeof node["kind"] === "string" && typeof node["name"] === "string";
 }

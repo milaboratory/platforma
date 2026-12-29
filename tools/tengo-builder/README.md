@@ -49,11 +49,11 @@ chunks := plan.chunks(["a", "b", "c"], 2)
 
 The comment at the top of `@platforma-sdk/workflow-tengo:js` says how the functions run and what they may do. The package needs `@platforma-sdk/workflow-tengo` in its dependencies.
 
-The builder compiles the file and everything it imports, npm packages included, into one ES module. That module may import nothing but `sandbox:sys`, the engine's own module. The build fails, with a message that names the file, when:
+The builder compiles the file and everything it imports, npm packages included, into one ES module that imports nothing. The build fails, with a message that names the file, when:
 
-- the code imports a Node built-in, even one it never uses, or a module that cannot be found;
+- the code imports a Node built-in, even one it never uses, `sandbox:sys`, the engine's own module, or a module that cannot be found;
 - it calls `import()` or `require()` for something the builder cannot compile in;
-- the file exports nothing, or exports the name `newSandbox`, which the library uses itself;
+- the file exports nothing, or exports the name `callJson`, which the library uses itself;
 - another source gives a library of the same name;
 - the library would be larger than 2 MiB.
 

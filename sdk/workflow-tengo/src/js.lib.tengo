@@ -15,23 +15,20 @@
  * tools, create resources, read files or wait.
  *
  * Rules:
- *  - Arguments and results are JSON values. A result of `undefined` or `null` is `undefined` in Tengo. A resource or a
- *    reference is no JSON value: a call with one fails the render.
- *  - An error that a function throws fails the render, with the error's name and message. So does a promise it returns,
- *    a call of a name the file does not export, and a call of an export that is not a function.
- *  - Equal calls give equal results: the clock stands at zero, and `Math.random()` gives the same series in every call.
- *  - A module loads at its first call in a render, so an import alone costs nothing at run time. All calls through the
- *    library share that one loaded module. Do not keep state between calls; `newSandbox` gives a module of its own to
- *    code that must.
- *  - A module may use 64 MiB of memory, and a call one minute.
- *  - Tengo's JSON decoder turns an integer of 2^63 or more into the largest one it holds. Where such integers matter,
- *    use `callJson` of `newSandbox`, which passes JSON text.
+ *  - Arguments and results are JSON values. `undefined` in Tengo is `null` in JavaScript; a result of `null` or
+ *    `undefined` is `undefined` in Tengo. The render fails when an argument is or holds anything else, such as a
+ *    resource, a reference, a function or bytes, and when a result does, such as `NaN` or a promise.
+ *  - An error that a function throws fails the render, with the error's name and message. So does a call of an export
+ *    that is not a function.
+ *  - The clock stands at zero, and `Math.random()` gives the same series in every call, so a function that uses only
+ *    its arguments gives equal results for equal calls. Write only such functions: all calls in a render share one
+ *    loaded module, and what a call leaves in it, the next one finds.
+ *  - The module loads at its first call in a render; an import alone costs nothing at run time.
+ *  - The module may use 64 MiB of memory, and a call one minute. Beyond that the render fails.
  *
- * Besides the exported functions, each library has:
- *  - `newSandbox()`: loads the module again, apart from every other one, and returns
- *     - `call(name, args...)`: calls the exported function `name`;
- *     - `callJson(name, args)`: the same with JSON text: `args` is the text of the list of arguments, and the result is
- *       the text of the function's result.
+ * Besides the exported functions, each library has `callJson(name, args)`, which calls the function `name` with JSON
+ * text: `args` is the text of the list of arguments, and the result is the text of the function's result. Use it where
+ * integers of 2^63 or more in magnitude matter: Tengo's JSON decoder cuts them to the largest one it holds.
  *
  * A template that imports such a library carries the engine, about 400 KB compressed, and runs only on a backend with
  * the capability `wasm:v1`.
@@ -45,39 +42,25 @@ slices := import(":slices")
 smart := import(":smart")
 json := import("json")
 
-// The most memory the backend gives a sandbox.
-_MEMORY_LIMIT := "64MiB"
-
-// Panics when a value holds something JSON has no form for; the encoder itself writes a reference as a map.
-_assertJson := func(value, what) {
-	if smart.isReference(value) || is_callable(value) || is_bytes(value) {
-		ll.panic("%s is not a JSON value: it is or holds a reference, a function or bytes: %v", what, value)
+// A value made of plain maps and lists, as the JSON encoder needs it: a strict map it writes in a form of its own, and a
+// reference as a map. Panics for a value JSON has no form for.
+_plain := func(value, what) {
+	if smart.isReference(value) {
+		ll.panic("%s is or holds a reference, which is not a JSON value: %v", what, value)
 	}
-	if ll.isMap(value) || is_array(value) || is_immutable_array(value) {
-		for _, item in value {
-			_assertJson(item, what)
+	if ll.isMap(value) {
+		plain := {}
+		for key, item in value {
+			plain[key] = _plain(item, what)
 		}
+		return plain
 	}
-}
-
-// A module in an engine of its own, with the functions `newSandbox` returns.
-_newSandbox := func(name, exported, code) {
-	engine := assets.importWasm("@milaboratories/sandbox-runtimes:sandbox-js-1", { memoryLimit: _MEMORY_LIMIT })["milaboratories:sandbox/runtime"]
-	engine.load(code)
-
-	callJson := func(function, args) {
-		ll.assert(slices.hasElement(exported, function), "%s exports no %q, only %v", name, function, exported)
-		return engine.call(function, args)
+	if is_array(value) || is_immutable_array(value) {
+		return slices.map(value, func(item) { return _plain(item, what) })
 	}
-	return ll.toStrict({
-		call: func(function, ...args) {
-			for i, arg in args {
-				_assertJson(arg, "argument " + string(i + 1) + " of " + function)
-			}
-			return json.decode(callJson(function, string(json.encode(args))))
-		},
-		callJson: callJson
-	})
+	ll.assert(is_undefined(value) || is_bool(value) || is_int(value) || is_float(value) || is_string(value),
+		"%s is or holds a value that is not JSON: %v", what, value)
+	return value
 }
 
 /**
@@ -87,19 +70,28 @@ _newSandbox := func(name, exported, code) {
  * @param name: string - the library's full name, for messages
  * @param exported: []string - the names the file exports
  * @param code: string - the file compiled into one ES module
- * @return map - a function for each exported name, and `newSandbox`
+ * @return map - a function for each exported name, and `callJson`
  */
 module := func(name, exported, code) {
-	shared := undefined
+	engine := undefined
+	callJson := func(function, args) {
+		ll.assert(slices.hasElement(exported, function), "%s exports no %q, only %v", name, function, exported)
+		if is_undefined(engine) {
+			// 64 MiB is the most the backend gives a sandbox
+			engine = assets.importWasm("@milaboratories/sandbox-runtimes:sandbox-js-1", { memoryLimit: "64MiB" })["milaboratories:sandbox/runtime"]
+			engine.load(code)
+		}
+		return engine.call(function, args)
+	}
+
 	exportedFunction := func(function) {
 		return func(...args) {
-			if is_undefined(shared) {
-				shared = _newSandbox(name, exported, code)
-			}
-			return shared.call(function, args...)
+			argsText := json.encode(_plain(args, "an argument of " + function))
+			ll.assert(!is_error(argsText), "the arguments of %s are not JSON: %v", function, argsText)
+			return json.decode(callJson(function, string(argsText)))
 		}
 	}
-	library := { newSandbox: func() { return _newSandbox(name, exported, code) } }
+	library := { callJson: callJson }
 	for function in exported {
 		library[function] = exportedFunction(function)
 	}
