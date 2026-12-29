@@ -1,7 +1,7 @@
 /**
  * A spec function like the one in the example of platforma2's `@milaboratory/spec-function`: the column this block
  * announces is keyed by the sample axis of the abundance column a person chose and by a cluster axis.
- * tengo-builder compiles this file into the library `:v2.clustering.spec`.
+ * `spec.sandbox.ts` beside it gives it to the workflow, as the library `:v2.clustering.spec`.
  */
 
 /** A reference to an item that a run above exports. */

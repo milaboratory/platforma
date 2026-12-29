@@ -9,8 +9,6 @@
  * column with one row whose key is that many backslashes; with `args.dataThrows`, it throws an error with that
  * message.
  */
-import { register } from "@milaboratories/sandbox-js-1-guest";
-
 /** A JSON value. */
 type Json = null | boolean | number | string | readonly Json[] | { readonly [name: string]: Json };
 
@@ -54,13 +52,13 @@ type Resolved = {
   readonly spec: Json;
 };
 
-register("refs", (args: Args) => {
+export function refs(args: Args) {
   checkBig(args, "refs");
   if (args.refsThrow !== undefined) throw new Error(args.refsThrow);
   return args.refs ?? [];
-});
+}
 
-register("specs", (args: Args, resolved: readonly Resolved[], blockId: string) => {
+export function specs(args: Args, resolved: readonly Resolved[], blockId: string) {
   if (args.throws !== undefined) throw new Error(args.throws);
   checkBig(args, "specs");
   const texts = new Map([
@@ -79,9 +77,9 @@ register("specs", (args: Args, resolved: readonly Resolved[], blockId: string) =
     return { ...Object(resolved[$spec]?.spec), ...fields };
   };
   return filled(args.tree);
-});
+}
 
-register("data", (args: Args) => {
+export function data(args: Args) {
   if (args.dataThrows !== undefined) throw new Error(args.dataThrows);
   if (args.escapedKey !== undefined)
     return { samples: { labels: [{ key: ["\\".repeat(args.escapedKey)], value: "x" }] } };
@@ -92,4 +90,4 @@ register("data", (args: Args) => {
     value: args.longLabels === undefined ? `Sample ${index}` : "x".repeat(100),
   }));
   return { samples: { labels } };
-});
+}

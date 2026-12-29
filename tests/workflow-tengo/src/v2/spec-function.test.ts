@@ -1,8 +1,8 @@
 /**
  * Acceptance of `:v2.spec-function` on a live backend: a workflow exports what its spec function gives, each item with
  * its data and with its spec as the backend stores it. Most tests use `echo-spec.sandbox.ts`, whose args say what it
- * gives, so each test states the function's answer beside the export it expects. One uses `clustering/spec.ts`, which
- * tengo-builder compiles with the stand-in `registerSpecFunction`. The last ones test `wf.prepare` alone.
+ * gives, so each test states the function's answer beside the export it expects. One uses `clustering/spec.ts`, given
+ * to the workflow through the stand-in `specFunctionRegistry`. The last ones test `wf.prepare` alone.
  */
 import { TEST_TIMEOUT } from "@milaboratories/test-helpers";
 import { tplTest } from "@platforma-sdk/test";
@@ -172,7 +172,7 @@ tplTest.concurrent(
 );
 
 tplTest.concurrent(
-  "a spec.ts that tengo-builder compiles runs as the workflow's spec function: its specs get the upstream spec by its reference",
+  "a spec function given through specFunctionRegistry gets the upstream spec by its reference",
   async ({ helper, pl, expect, skip, testCancel }) => {
     if (!hasValuesTree(pl) || !pl.hasCapability(WASM)) skip("the backend lacks a capability");
 
