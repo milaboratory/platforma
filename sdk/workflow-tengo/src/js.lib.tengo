@@ -41,29 +41,42 @@
 
 ll := import(":ll")
 assets := import(":assets")
+slices := import(":slices")
+smart := import(":smart")
 json := import("json")
-text := import("text")
 
 // The most memory the backend gives a sandbox.
 _MEMORY_LIMIT := "64MiB"
 
+// Panics when a value holds something JSON has no form for; the encoder itself writes a reference as a map.
+_assertJson := func(value, what) {
+	if smart.isReference(value) || is_callable(value) || is_bytes(value) {
+		ll.panic("%s is not a JSON value: it is or holds a reference, a function or bytes: %v", what, value)
+	}
+	if ll.isMap(value) || is_array(value) || is_immutable_array(value) {
+		for _, item in value {
+			_assertJson(item, what)
+		}
+	}
+}
+
 // A module in an engine of its own, with the functions `newSandbox` returns.
-_newSandbox := func(name, code) {
+_newSandbox := func(name, exported, code) {
 	engine := assets.importWasm("@milaboratories/sandbox-runtimes:sandbox-js-1", { memoryLimit: _MEMORY_LIMIT })["milaboratories:sandbox/runtime"]
 	engine.load(code)
 
-	call := func(function, ...args) {
-		encoded := []
-		for i, arg in args {
-			argText := json.encode(arg)
-			ll.assert(!is_error(argText), "%s: argument %d of %s is not a JSON value: %v", name, i + 1, function, argText)
-			encoded = append(encoded, string(argText))
-		}
-		return json.decode(engine.call(function, "[" + text.join(encoded, ",") + "]"))
+	callJson := func(function, args) {
+		ll.assert(slices.hasElement(exported, function), "%s exports no %q, only %v", name, function, exported)
+		return engine.call(function, args)
 	}
 	return ll.toStrict({
-		call: call,
-		callJson: func(function, args) { return engine.call(function, args) }
+		call: func(function, ...args) {
+			for i, arg in args {
+				_assertJson(arg, "argument " + string(i + 1) + " of " + function)
+			}
+			return json.decode(callJson(function, string(json.encode(args))))
+		},
+		callJson: callJson
 	})
 }
 
@@ -81,12 +94,12 @@ module := func(name, exported, code) {
 	exportedFunction := func(function) {
 		return func(...args) {
 			if is_undefined(shared) {
-				shared = _newSandbox(name, code)
+				shared = _newSandbox(name, exported, code)
 			}
 			return shared.call(function, args...)
 		}
 	}
-	library := { newSandbox: func() { return _newSandbox(name, code) } }
+	library := { newSandbox: func() { return _newSandbox(name, exported, code) } }
 	for function in exported {
 		library[function] = exportedFunction(function)
 	}
