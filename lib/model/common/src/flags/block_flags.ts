@@ -22,6 +22,12 @@ export type BlockCodeKnownFeatureFlags = {
   readonly supportsColumnLinks?: boolean;
   readonly requiresModelAPIVersion?: number;
   readonly requiresUIAPIVersion?: number;
+  /**
+   * Version of the host's `createPTable` the block needs:
+   * - `2`: the host offers `createPTableV2`.
+   * - `3`: `createPTableV2` loads only the partitions that the slices of a split column read,
+   *   except for slices above a join.
+   */
   readonly requiresCreatePTable?: number;
   readonly requiresPFramesVersion?: number;
   /**

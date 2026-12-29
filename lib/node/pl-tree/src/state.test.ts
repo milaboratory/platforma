@@ -794,6 +794,23 @@ describe("a resource becoming final settles readers of an unresolved field", () 
   });
 });
 
+describe("stableIfNotResolved", () => {
+  test("reads an unresolved field without a marker; a plain read still marks it", () => {
+    const t = treeWith(res(R1, "UserProject", {}, [dField("x")]));
+    const reader = w();
+    const markers: string[] = [];
+    const ve = t
+      .get(w(), R1)
+      .getField(reader, { field: "x", stableIfNotResolved: true }, (m) => markers.push(m));
+    expect(ve).toEqual({});
+    expect(markers).toEqual([]);
+
+    const plain: string[] = [];
+    t.get(w(), R1).getField(w(), "x", (m) => plain.push(m));
+    expect(plain).toEqual(["field_not_resolved:x"]);
+  });
+});
+
 describe("a lock alone settles an asserted absence", () => {
   for (const [assertFieldType, lock] of [
     ["Output", { inputsLocked: true, resourceReady: true, outputsLocked: true }],

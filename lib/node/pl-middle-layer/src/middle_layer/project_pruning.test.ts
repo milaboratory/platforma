@@ -4,6 +4,8 @@
  *
  * §4.1 — pruning parity: projectTreePruning ⇄ projectTreeFieldFilter
  *         and ProjectsListTreePruningFunction ⇄ projectsListFieldFilter
+ * §4.1b — pruning parity with blocks statuses: pruneProjectsListWithBlocksStatuses ⇄
+ *          PROJECTS_LIST_WITH_BLOCKS_STATUSES_FIELD_FILTER
  * §4.2 — stop-rule isolation coverage for projectTreeTraverseStopRules
  * §4.3 — final-predicate parity: DefaultFinalResourceDataPredicate ⇄ projectTreeTraverseStopRules
  */
@@ -14,7 +16,12 @@ import {
   projectTreePruning,
   projectTreeTraverseStopRules,
 } from "./project";
-import { projectsListFieldFilter, ProjectsListTreePruningFunction } from "./project_list";
+import {
+  projectsListFieldFilter,
+  ProjectsListTreePruningFunction,
+  PROJECTS_LIST_WITH_BLOCKS_STATUSES_FIELD_FILTER,
+  pruneProjectsListWithBlocksStatuses,
+} from "./project_list";
 import { ProjectStatusFieldNames, ProjectStatusFieldPattern } from "../model/project_model";
 import type { Filter } from "@milaboratories/pl-client";
 import {
@@ -331,6 +338,68 @@ describe("§4.1 projects-list pruning parity", () => {
     it(`${c.name} — BFS keeps [${c.expected.join(",")}]`, () => {
       const resource = makeResource(c.typeName, c.fields);
       const kept = ProjectsListTreePruningFunction(resource).map((f) => f.name);
+      expect(kept).toEqual(c.expected);
+    });
+
+    it(`${c.name} — fieldFilter keeps [${c.expected.join(",")}]`, () => {
+      const resource = makeResource(c.typeName, c.fields);
+      const kept = evaluateFieldFilter(filter, resource);
+      expect(kept).toEqual(c.expected);
+    });
+  }
+});
+
+// ── §4.1b — Pruning parity with blocks statuses: pruneProjectsListWithBlocksStatuses ⇄
+//            PROJECTS_LIST_WITH_BLOCKS_STATUSES_FIELD_FILTER
+
+const projectsListWithBlocksStatusesCases: Array<{
+  name: string;
+  typeName: string;
+  fields: string[];
+  expected: string[];
+}> = [
+  {
+    name: "Projects root — all fields kept",
+    typeName: "Projects",
+    fields: ["project-1", "project-2"],
+    expected: ["project-1", "project-2"],
+  },
+  {
+    name: "UserProject — only the production results",
+    typeName: "UserProject",
+    fields: [
+      "b1-prodOutput",
+      "b1-prodUiCtx",
+      "b1-prodOutputPrevious",
+      "b1-prodUiCtxPrevious",
+      "b1-prodCtx",
+      "b1-stagingOutput",
+      "b1-blockPack",
+      "b1-prodActionContext",
+    ],
+    expected: ["b1-prodOutput", "b1-prodUiCtx"],
+  },
+  {
+    name: "a production result (StdMap) — not descended into",
+    typeName: "StdMap",
+    fields: ["numbers", "sum"],
+    expected: [],
+  },
+  {
+    name: "a production context (BContext) — not descended into",
+    typeName: "BContext",
+    fields: ["parent/001", "values"],
+    expected: [],
+  },
+];
+
+describe("§4.1b projects-list pruning parity with blocks statuses", () => {
+  const filter = PROJECTS_LIST_WITH_BLOCKS_STATUSES_FIELD_FILTER;
+
+  for (const c of projectsListWithBlocksStatusesCases) {
+    it(`${c.name} — BFS keeps [${c.expected.join(",")}]`, () => {
+      const resource = makeResource(c.typeName, c.fields);
+      const kept = pruneProjectsListWithBlocksStatuses(resource).map((f) => f.name);
       expect(kept).toEqual(c.expected);
     });
 

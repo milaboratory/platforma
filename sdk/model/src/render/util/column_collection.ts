@@ -16,7 +16,6 @@ import type {
 } from "@milaboratories/pl-model-common";
 import {
   Annotation,
-  canonicalizeAxisId,
   deriveNativeId,
   entriesToDataInfo,
   getAxisId,
@@ -28,6 +27,7 @@ import {
   LinkerMap,
   matchAxisId,
   resolveAnchors,
+  splitTraceEntry,
 } from "@milaboratories/pl-model-common";
 import canonicalize from "canonicalize";
 import type { Optional } from "utility-types";
@@ -126,12 +126,7 @@ type IntermediateDirectEntry = {
 type IntermediateColumnEntry = IntermediateSplitEntry | IntermediateDirectEntry;
 
 function splitFiltersToExtraTrace(splitFilters?: AxisFilterInfo[]) {
-  if (splitFilters === undefined) return undefined;
-  return splitFilters.map((filter) => ({
-    type: `split:${canonicalizeAxisId(filter.axisId)}`,
-    label: filter.label,
-    importance: 1_000_000, // High importance for split filters in labels
-  }));
+  return splitFilters?.map((filter) => splitTraceEntry(filter.axisId, filter.label));
 }
 
 function splitFiltersToAxisFilter(splitFilters?: AxisFilterInfo[]): AxisFilterByIdx[] | undefined {

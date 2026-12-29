@@ -2,7 +2,8 @@ import type { SpecQuery } from "../query";
 import { mapSpecQueryColumns } from "../query";
 import type { PObjectId } from "../../../pool";
 import { isColumnDiscoveredKey } from "./discovered_column";
-import { isColumnFilteredKey, type AxisFilterByIdx } from "./filtered_column";
+import type { AxisFilterByIdx } from "./filtered_column";
+import { isColumnFilteredKey } from "./filtered_column";
 import {
   extractPObjectId,
   parseColumnIdSafely,
@@ -12,6 +13,8 @@ import {
 import { isColumnOverriddenKey, type SpecOverrides } from "./overridden";
 import type { SingleAxisSelector } from "./selectors";
 import type { AxisSpec, PColumnSpec } from "./spec";
+import type { ColumnSplitAxis } from "./split_column";
+import { isColumnSplitKey, splitAxisFilters, splitColumnDomain } from "./split_column";
 
 /**
  * The rules by which a column id stands for a query: one function per layer of an id, each
@@ -63,6 +66,34 @@ export function filteredColumnQuery(
       return { axisSelector: axisSelectorOf(axis), constant };
     }),
   };
+}
+
+/**
+ * The query of the split column `id`: its source sliced, with the fixed values in the domain. It
+ * carries no trace, which would repeat the source's trace for every column: the host adds the
+ * `split:` trace entries when it resolves the column by `id`.
+ */
+export function splitColumnQuery({
+  source,
+  sourceId,
+  id,
+  sourceSpec,
+  axes,
+}: {
+  source: SpecQuery;
+  sourceId: ColumnUniversalId;
+  id: ColumnUniversalId;
+  sourceSpec: PColumnSpec;
+  axes: readonly ColumnSplitAxis[];
+}): SpecQuery {
+  const sliced = filteredColumnQuery(
+    source,
+    sourceId,
+    id,
+    () => sourceSpec,
+    splitAxisFilters(axes),
+  );
+  return overriddenColumnQuery(sliced, id, id, { domain: splitColumnDomain(sourceSpec, axes) });
 }
 
 /** The query of an overridden column `id`: the query of its source patched by `override`. */
@@ -117,6 +148,7 @@ export type LeafSpecOf = (leaf: PObjectId) => PColumnSpec | undefined;
  * columns it reads from `specOf`:
  * - a leaf (local or global id) is the column itself;
  * - a filtered id slices the axes of its source ({@link filteredColumnQuery});
+ * - a split id slices them and adds the fixed values to its domain ({@link splitColumnQuery});
  * - an overridden id patches the spec of its source ({@link overriddenColumnQuery});
  * - a discovered id is its hit, joined through each linker of its `path`
  *   ({@link discoveredColumnQuery}).
@@ -133,6 +165,14 @@ export function columnIdQuery(id: ColumnUniversalId, specOf: LeafSpecOf): SpecQu
       () => specOfId(key.source, specOf),
       key.axisFilters,
     );
+  if (isColumnSplitKey(key))
+    return splitColumnQuery({
+      source: columnIdQuery(key.source, specOf),
+      sourceId: key.source,
+      id,
+      sourceSpec: specOfId(key.source, specOf),
+      axes: key.axes,
+    });
   if (isColumnOverriddenKey(key))
     return overriddenColumnQuery(
       columnIdQuery(key.source, specOf),

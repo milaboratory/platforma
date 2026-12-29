@@ -837,8 +837,9 @@ workflow := func() {
 			for column in columns {
 				decoded := json.decode(column)
 				aliases = append(aliases, exp.col(column))
+				slice := pframesSpec.sliceOfColumnId(decoded)
 
-				if (is_undefined(decoded.axisFilters)) {
+				if is_undefined(slice) {
 					entry := p.column(column, bundle.getColumn(decoded))
 					entries = append(entries, entry)
 				} else {
@@ -848,7 +849,7 @@ workflow := func() {
 							keepColumns: true,
 							ignoreNonPartitioned: true
 						}),
-						slices.map(decoded.axisFilters, func(axisFilter) {
+						slices.map(slice.axisFilters, func(axisFilter) {
 							return {
 								axisIndex: axisFilter[0],
 								constant: axisFilter[1]

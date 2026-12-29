@@ -4,7 +4,7 @@
 // map); a single entry's data is then its value or the no-result marker.
 //
 // Inputs:  bundle  — the bundle
-//          request — { singles: {label: key or ref}, multis: {label: key} }
+//          request — { singles: {label: key or ref}, multis: {label: key}, specs: {label: id} }
 // Outputs: out     — JSON { <label>: description | [description...] }
 self := import("@platforma-sdk/workflow-tengo:tpl")
 smart := import("@platforma-sdk/workflow-tengo:smart")
@@ -22,6 +22,10 @@ self.body(func(inputs) {
 	}
 	for label, key in inputs.request.multis {
 		out[label] = describe.value(bundle.getColumns(key))
+	}
+	for label, key in inputs.request.specs {
+		spec := bundle.getSpec(key)
+		out[label] = { specName: spec.name, axes: len(spec.axesSpec), domain: spec.domain }
 	}
 	return { out: smart.createJsonResource(out) }
 })

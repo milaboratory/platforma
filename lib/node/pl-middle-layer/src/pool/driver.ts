@@ -346,9 +346,16 @@ export async function createPFrameDriver(params: {
 
     return isDataInfo(data)
       ? data.type === "ParquetPartitioned"
-        ? mapDataInfo(data, (a) => traverseParquetChunkResource(a))
-        : mapDataInfo(data, (a) => makeLocalBlobRef(a))
+        ? mapDataInfo(data, (accessor) => traverseParquetChunkResource(accessor))
+        : mapDataInfo(data, (accessor) => makeLocalBlobRef(accessor))
       : makeJsonDataInfo(spec, data);
+  };
+
+  const resolveDataKey = (data: PColumnDataUniversal<PlTreeNodeAccessor>) => {
+    if (!isPlTreeNodeAccessor(data)) {
+      return undefined;
+    }
+    return data.id;
   };
 
   return new AbstractPFrameDriver({
@@ -358,5 +365,6 @@ export async function createPFrameDriver(params: {
     spillPath: resolvedSpillPath,
     options: params.options,
     resolveDataInfo,
+    resolveDataKey,
   });
 }

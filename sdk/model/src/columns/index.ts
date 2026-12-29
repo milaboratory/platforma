@@ -1,6 +1,7 @@
 export * from "./column_providers";
 export * from "./split_by_axes";
 export * from "./derive_axis_values_labels";
+export * from "./split_trace_labels";
 export * from "./columns_collection";
 export * from "./data_column";
 export * from "./column_recipes";

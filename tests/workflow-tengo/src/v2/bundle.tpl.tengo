@@ -4,6 +4,7 @@
 // args.ref     — a ref added on its own
 // args.single  — an anchored query expected to find one value, under the key "single"
 // args.multi   — an anchored query that may find several, under the key "multi"
+// args.splits  — split column ids by label, each added on its own; only their specs are read
 wf := import("@platforma-sdk/workflow-tengo:v2.workflow")
 ex := import("@platforma-sdk/workflow-tengo:v2.exports")
 assets := import("@platforma-sdk/workflow-tengo:assets")
@@ -15,6 +16,7 @@ wf.body(func(args, effect) {
 	b := wf.createPBundleBuilder()
 	singles := {}
 	multis := {}
+	specs := {}
 	if !is_undefined(args.anchor) {
 		b.addAnchor("main", args.anchor)
 		singles.anchor = "main"
@@ -31,10 +33,16 @@ wf.body(func(args, effect) {
 		b.addMulti(args.multi, "multi")
 		multis.multi = "multi"
 	}
+	if !is_undefined(args.splits) {
+		for label, id in args.splits {
+			b.addSingle(id)
+			specs[label] = id
+		}
+	}
 
 	decoded := render.createEphemeral(decodeTpl, {
 		bundle: b.build(),
-		request: { singles: singles, multis: multis }
+		request: { singles: singles, multis: multis, specs: specs }
 	})
 
 	return {

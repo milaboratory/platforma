@@ -55,7 +55,6 @@ export function useGrid({
       sortingOrder: ["desc", "asc", null],
       cellRendererSelector,
     },
-    maintainColumnOrder: true,
     localeText: {
       loadingError: "...",
     },

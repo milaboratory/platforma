@@ -63,6 +63,22 @@ type SourceContribution<A extends AccessorLike<A>> =
 interface CollectionState<A extends AccessorLike<A>> {
   readonly contributions: ReadonlyArray<SourceContribution<A>>;
   refs: number;
+  /** The columns of a final collection, read once for all its queries through one host. */
+  columns?: CachedColumns;
+}
+
+/** The columns of a final collection as the engine sees them, and their spec frame once built. */
+interface CachedColumns {
+  /** The host they were read through; a query through another host reads them again. */
+  readonly host: object;
+  readonly specs: ReadonlyMap<ColumnUniversalId, PColumnSpec>;
+  frame?: { readonly driver: PFrameSpecDriver; readonly entry: PoolEntry<SpecFrameHandle> };
+}
+
+/** The columns of a collection for one query; `cache` is present only for a final collection. */
+interface CollectionColumns {
+  readonly specs: ReadonlyMap<ColumnUniversalId, PColumnSpec>;
+  readonly cache?: CachedColumns;
 }
 
 /**
@@ -136,13 +152,21 @@ export class ColumnsCollectionDriverImpl<A extends AccessorLike<A> = AccessorLik
    * decides which id is canonical).
    */
   getColumns(handle: CollectionHandle, host: ColumnsCollectionDriverHost<A>): ColumnUniversalId[] {
+    return this.columnSpecs(handle, host).map(({ id }) => id);
+  }
+
+  /** The columns of {@link getColumns}, each with its spec as the engine must see it. */
+  private columnSpecs(
+    handle: CollectionHandle,
+    host: ColumnsCollectionDriverHost<A>,
+  ): { id: ColumnUniversalId; spec: PColumnSpec }[] {
     const state = this.requireState(handle);
-    const all = state.contributions.flatMap((c) => {
-      switch (c.type) {
+    const all = state.contributions.flatMap((contribution) => {
+      switch (contribution.type) {
         case "provider":
-          return Array.from(c.provider.getPObjectEntries().keys());
+          return contribution.provider.getPObjectEntries().keys().toArray();
         case "ids":
-          return [...c.ids];
+          return contribution.ids;
       }
     });
     const columns = all
@@ -158,7 +182,7 @@ export class ColumnsCollectionDriverImpl<A extends AccessorLike<A> = AccessorLik
       columns,
       ({ id }) => id,
       ({ spec }) => spec,
-    ).map(({ id }) => id);
+    );
   }
 
   addSource(
@@ -195,18 +219,24 @@ export class ColumnsCollectionDriverImpl<A extends AccessorLike<A> = AccessorLik
     options: DiscoverRootsOptions,
     host: ColumnsCollectionDriverHost<A>,
   ): DiscoveredRootIds[] {
-    const ids = this.getColumns(handle, host);
-    if (ids.length === 0) return [];
+    const columns = this.readColumns(handle, host);
+    if (columns.specs.size === 0) {
+      return [];
+    }
 
     const specDriver = host.getSpecDriver();
-    const specMap = effectiveSpecs(ids, host);
+    const specMap = columns.specs;
     // Leaves resolve like anchors; their position stands in for an anchor's
     // name in error messages.
-    const named = Object.fromEntries(options.leaves.map((leaf, i) => [`leaves[${i}]`, leaf]));
+    const named = Object.fromEntries(
+      options.leaves.map((leaf, index) => [`leaves[${index}]`, leaf]),
+    );
     const leaves = Object.values(resolveAnchors(named, specMap, specDriver));
-    if (leaves.length === 0) return [];
+    if (leaves.length === 0) {
+      return [];
+    }
 
-    using specFrame = specDriver.createSpecFrame(Object.fromEntries(specMap.entries()));
+    using specFrame = specFrameOf(columns, specDriver);
 
     const response = specDriver.discoverRoots(specFrame.key, {
       columns: leaves,
@@ -223,6 +253,7 @@ export class ColumnsCollectionDriverImpl<A extends AccessorLike<A> = AccessorLik
     return mapRootHits(response, specMap);
   }
 
+  /** Drops all collections. Their cached spec frames stay with the spec driver, which disposes them. */
   async dispose(): Promise<void> {
     this.registry.clear();
   }
@@ -277,7 +308,10 @@ export class ColumnsCollectionDriverImpl<A extends AccessorLike<A> = AccessorLik
       if (released) return;
       released = true;
       state.refs--;
-      if (state.refs <= 0) this.registry.delete(key);
+      // After `dispose` the registry no longer holds the handle, and the frame is the spec driver's.
+      if (state.refs <= 0 && this.registry.delete(key)) {
+        state.columns?.frame?.entry.unref();
+      }
     };
 
     return {
@@ -298,19 +332,40 @@ export class ColumnsCollectionDriverImpl<A extends AccessorLike<A> = AccessorLik
     return state;
   }
 
+  /**
+   * The columns of `handle`, read once per host for a final collection and on every call
+   * otherwise. One host stands for one render, which resolves each id to one spec.
+   */
+  private readColumns(
+    handle: CollectionHandle,
+    host: ColumnsCollectionDriverHost<A>,
+  ): CollectionColumns {
+    const state = this.requireState(handle);
+    if (state.columns?.host === host) {
+      return { specs: state.columns.specs, cache: state.columns };
+    }
+    const specs = new Map(this.columnSpecs(handle, host).map(({ id, spec }) => [id, spec]));
+    if (!this.isFinal(handle)) {
+      return { specs };
+    }
+    state.columns?.frame?.entry.unref();
+    state.columns = { host, specs };
+    return { specs, cache: state.columns };
+  }
+
   private runDiscovery(
     handle: CollectionHandle,
     options: DiscoverColumnsOptions,
     host: ColumnsCollectionDriverHost<A>,
   ): PoolEntry<CollectionHandle> {
-    const sourceIsFinal = this.isFinal(handle);
-    const ids = this.getColumns(handle, host);
-    if (ids.length === 0) {
+    const columns = this.readColumns(handle, host);
+    const sourceIsFinal = columns.cache !== undefined;
+    if (columns.specs.size === 0) {
       return this.mint([{ type: "ids", ids: [], isFinal: sourceIsFinal }]);
     }
 
     const specDriver = host.getSpecDriver();
-    const specMap = effectiveSpecs(ids, host);
+    const specMap = columns.specs;
 
     const anchors = options.anchors;
     const hasAnchors = anchors !== undefined && Object.keys(anchors).length > 0;
@@ -322,7 +377,7 @@ export class ColumnsCollectionDriverImpl<A extends AccessorLike<A> = AccessorLik
       return this.mint([{ type: "ids", ids: [], isFinal: sourceIsFinal }]);
     }
 
-    using specFrame = specDriver.createSpecFrame(Object.fromEntries(specMap.entries()));
+    using specFrame = specFrameOf(columns, specDriver);
 
     const response = specDriver.discoverColumns(specFrame.key, {
       includeColumns: options.include
@@ -349,18 +404,24 @@ export class ColumnsCollectionDriverImpl<A extends AccessorLike<A> = AccessorLik
   }
 }
 
-/** Specs of the collection's columns as the engine must see them, keyed by collection id. */
-function effectiveSpecs<A extends AccessorLike<A>>(
-  ids: ReadonlyArray<ColumnUniversalId>,
-  host: ColumnsCollectionDriverHost<A>,
-): Map<ColumnUniversalId, PColumnSpec> {
-  const specMap = new Map<ColumnUniversalId, PColumnSpec>();
-  for (const id of ids) {
-    const spec = host.resolveSpec(extractPObjectId(id));
-    if (spec === undefined || !isPColumnSpec(spec)) continue;
-    specMap.set(id, reconstructSpecFromId(spec, id));
+/**
+ * The spec frame of `columns` in `specDriver`. The frame of a final collection's columns stays
+ * with them until the collection is released or a query comes through another host, so the
+ * queries of one render share one frame; any other frame is released after the query.
+ */
+function specFrameOf(
+  { specs, cache }: CollectionColumns,
+  specDriver: PFrameSpecDriver,
+): { readonly key: SpecFrameHandle } & Disposable {
+  if (cache === undefined) {
+    return specDriver.createSpecFrame(Object.fromEntries(specs.entries()));
   }
-  return specMap;
+  if (cache.frame?.driver !== specDriver) {
+    const entry = specDriver.createSpecFrame(Object.fromEntries(specs.entries()));
+    cache.frame?.entry.unref();
+    cache.frame = { driver: specDriver, entry };
+  }
+  return { key: cache.frame.entry.key, [Symbol.dispose]: () => {} };
 }
 
 /**

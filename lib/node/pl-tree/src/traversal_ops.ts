@@ -22,6 +22,13 @@ export type CommonFieldTraverseOps = {
   stableIfNotFound?: boolean;
 
   /**
+   * Will not mark current context as unstable, if the field exists but holds neither a value nor
+   * an error yet: for a reader that reports the field's state itself, an unresolved field is an
+   * answer, not a value still loading.
+   */
+  stableIfNotResolved?: boolean;
+
+  /**
    * If encounter field with error and no value, will silently terminate the
    * traversal and return undefined.
    * */

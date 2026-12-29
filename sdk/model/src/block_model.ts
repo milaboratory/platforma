@@ -173,7 +173,7 @@ export class BlockModelV3<
     supportsColumnLinks: true,
     requiresUIAPIVersion: 3,
     requiresModelAPIVersion: BLOCK_STORAGE_FACADE_VERSION,
-    requiresCreatePTable: 2,
+    requiresCreatePTable: 3,
     requiresPFramesVersion: REQUIRES_PFRAMES_VERSION,
     requiresArgsIssues: true,
     ...BLOCK_SERVICE_FLAGS,

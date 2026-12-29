@@ -23,7 +23,7 @@ export interface ExportOptions {
    * header labels the UI shows — the ones the spec's intrinsic `pl7.app/label`
    * may not carry — so the export reproduces exactly what the user sees.
    */
-  columnsMeta?: PlDataTableColumnsMeta;
+  columnsMeta?: PlDataTableColumnsMeta<string>;
 }
 
 /** Save-dialog file-type filters for the native `exportPTable` path. */
@@ -183,7 +183,7 @@ export function collectVisibleColumns(
   gridApi: GridApi,
   specs: PTableColumnSpec[],
   pframeSpec: PFrameSpecDriver,
-  columnsMeta: PlDataTableColumnsMeta | undefined,
+  columnsMeta: PlDataTableColumnsMeta<string> | undefined,
 ): Nil | [number, string][] {
   const columnDefs = gridApi.getColumnDefs();
   if (isNil(columnDefs)) {

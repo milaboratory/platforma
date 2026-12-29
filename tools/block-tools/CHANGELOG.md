@@ -1,5 +1,30 @@
 # @platforma-sdk/block-tools
 
+## 2.25.2
+
+### Patch Changes
+
+- Updated dependencies [2ac5e45]
+  - @milaboratories/pl-model-middle-layer@1.42.0
+
+## 2.25.1
+
+### Patch Changes
+
+- Updated dependencies [1b694d3]
+- Updated dependencies [91c209e]
+- Updated dependencies [5b20b58]
+- Updated dependencies [6f19e97]
+  - @milaboratories/pl-model-common@1.63.0
+  - @milaboratories/pl-model-middle-layer@1.41.10
+  - @milaboratories/pl-model-backend@1.4.67
+
+## 2.25.0
+
+### Minor Changes
+
+- eed7897: `structure refresh` keeps the docker relayer setting of a block: the new `.structure` option `"dockerRelayer": "chunkah"` adds `PL_DOCKER_RELAYER` to the build workflow, and a setting already present in the workflow is picked up automatically.
+
 ## 2.24.8
 
 ### Patch Changes

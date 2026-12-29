@@ -46,6 +46,18 @@ wf.body(func(args) {
 		},
 		data: smart.createNullResource()
 	}
+	exports["e4"] = {
+		spec: {
+			kind: "PColumn",
+			name: "pl7.app/test/splitSource",
+			valueType: "Int",
+			axesSpec: [
+				{ name: "pl7.app/test/sample", type: "String" },
+				{ name: "pl7.app/test/index", type: "Int" }
+			]
+		},
+		data: [1]
+	}
 	exports["e3"] = {
 		spec: {
 			kind: "PColumn",

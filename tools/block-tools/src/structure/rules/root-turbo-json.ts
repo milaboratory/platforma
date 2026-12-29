@@ -30,6 +30,7 @@ const ENGINE_TASKS: Record<string, unknown> = {
       "PL_BUILD_VARIANT",
       "PL_BUILD_LOCATION",
       "PL_BUILD_USE_PUBLISHED",
+      "PL_DOCKER_RELAYER",
       "PL_DEV_DOCKER_PUSH_URL",
       "PL_DEV_DOCKER_PULL_URL",
       "PL_DEV_BINARY_UPLOAD_URL",

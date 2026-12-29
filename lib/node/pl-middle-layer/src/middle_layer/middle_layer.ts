@@ -242,6 +242,9 @@ export class MiddleLayer {
     public readonly blockRegistryProvider: V2RegistryProvider,
     /** Contains a reactive list of projects along with their meta information. */
     public readonly projectList: ComputableStableDefined<ProjectListEntry[]>,
+    /** Whether the entries of {@link projectList} and {@link folders} carry
+     *  {@link ProjectListEntry.blocksStatuses}: true on a backend whose trees poll by delta. */
+    public readonly projectListTracksBlocksStatuses: boolean,
     /** Contains a reactive list of stored templates along with their labels and provenance. */
     public readonly templateList: ComputableStableDefined<TemplateListEntry[]>,
     /** The folder tree and the project list, already joined. The desktop reads this and never
@@ -2062,13 +2065,13 @@ export class MiddleLayer {
         fieldName: string,
         type: { name: string; version: string },
       ): Promise<Singleton> => {
-        const f = field(tx.clientRoot, fieldName);
-        tx.createField(f, "Dynamic");
-        const fData = await tx.getField(f);
+        const rootField = field(tx.clientRoot, fieldName);
+        tx.createField(rootField, "Dynamic");
+        const fData = await tx.getField(rootField);
         if (isNullSignedResourceId(fData.value)) {
           const ref = tx.createEphemeral(type);
           tx.lock(ref);
-          tx.setField(f, ref);
+          tx.setField(rootField, ref);
           return { ref };
         }
         return { existing: fData.value };
@@ -2089,7 +2092,8 @@ export class MiddleLayer {
 
       await tx.commit();
 
-      const idOf = async (r: Singleton) => ("existing" in r ? r.existing : await r.ref.globalId);
+      const idOf = async (singleton: Singleton) =>
+        "existing" in singleton ? singleton.existing : await singleton.ref.globalId;
       const [projects, templates, sharingState, sharingOutbox, folders] = await Promise.all([
         idOf(projectsR),
         idOf(templatesR),
@@ -2130,6 +2134,7 @@ export class MiddleLayer {
     runtimeCapabilities.addSupportedRequirement("requiresModelAPIVersion", 1);
     runtimeCapabilities.addSupportedRequirement("requiresModelAPIVersion", 2);
     runtimeCapabilities.addSupportedRequirement("requiresCreatePTable", 2);
+    runtimeCapabilities.addSupportedRequirement("requiresCreatePTable", 3);
     runtimeCapabilities.addSupportedRequirement("requiresPFramesVersion", REQUIRES_PFRAMES_VERSION);
     // The project overview and production rendering refuse to run args argsIssues found errors in
     runtimeCapabilities.addSupportedRequirement("requiresArgsIssues");
@@ -2207,7 +2212,7 @@ export class MiddleLayer {
       createFolderList(
         pl,
         folders,
-        projectListP.then((tc) => tc.tree),
+        projectListP,
         templateListP.then((tc) => tc.tree),
         openedProjects,
         env,
@@ -2241,6 +2246,7 @@ export class MiddleLayer {
       availableSharesTree,
       v2RegistryProvider,
       projectListTC.computable,
+      projectListTC.tracksBlocksStatuses,
       templateListTC.computable,
       foldersTC.computable,
       outgoingTC.computable,

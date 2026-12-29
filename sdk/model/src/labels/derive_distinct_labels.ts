@@ -1,18 +1,17 @@
 import {
   Annotation,
-  parseJson,
   readAnnotation,
+  readAnnotationJson,
   type AxisQualification,
   type MatchQualifications,
   type PColumnSpec,
   type PObjectId,
   type PObjectSpec,
-  type StringifiedJson,
   type Trace,
 } from "@milaboratories/pl-model-common";
 import { throwError } from "@milaboratories/helpers";
 import { isFunction, isNil } from "es-toolkit";
-import { derivePostfixes, type LinkerFormatter } from "./linked_column_postfix";
+import { derivePostfixTexts, type LinkerFormatter } from "./linked_column_postfix";
 
 export type { Trace, TraceEntry } from "@milaboratories/pl-model-common";
 
@@ -21,6 +20,7 @@ const LABEL_TYPE = "__LABEL__";
 const LABEL_TYPE_FULL = "__LABEL__@1";
 const HIT_QUAL_TYPE = "__HIT_QUAL__";
 const ANCHOR_QUAL_TYPE_PREFIX = "__ANCHOR_QUAL__:";
+const UNLABELED = "Unlabeled";
 
 function isAnchorQualType(t: string): boolean {
   return t.startsWith(ANCHOR_QUAL_TYPE_PREFIX);
@@ -49,6 +49,9 @@ export type Entry =
       spec: PObjectSpec;
       /** Extra trace entries merged with the base trace from annotations. */
       extraTrace?: ExtendedTraceEntry[];
+      /** Labels that replace those of the trace entries of these types, such as the label of a
+       *  value that the trace names raw. */
+      traceLabels?: ReadonlyMap<string, string>;
       /** Linker steps (`[0]` source-most) traversed to reach this column; rendered as a "via …"
        *  postfix only when needed for uniqueness — see {@link derivePostfixes}. */
       linkerPath?: LinkerStep[];
@@ -97,20 +100,63 @@ export type DeriveLabelsOptions = {
   formatters?: DeriveLabelsFormatters;
 };
 
+/** A part of a derived label, by what its text is. */
+export type DerivedLabelPart =
+  /** The column's own label. */
+  | { kind: "native"; text: string }
+  /** The label of a trace entry of the type `traceType`. */
+  | { kind: "trace"; text: string; traceType: string }
+  /** A tag of axis qualifications. */
+  | { kind: "qualification"; text: string }
+  /** The "via …" postfix that tells linked columns apart. */
+  | { kind: "linker"; text: string }
+  /** The text between two parts. */
+  | { kind: "separator"; text: string }
+  /** The text of a column that has nothing to show. */
+  | { kind: "placeholder"; text: string };
+
+/** The text of a derived label: the texts of its parts, joined in order. */
+export function derivedLabelText(parts: readonly DerivedLabelPart[]): string {
+  return parts.map(({ text }) => text).join("");
+}
+
+/** Distinct labels for a set of columns, as text. See {@link deriveDistinctLabelParts}. */
+export function deriveDistinctLabels(values: Entry[], options: DeriveLabelsOptions = {}): string[] {
+  return deriveLabels(values, options).map(({ text }) => text);
+}
+
+/**
+ * The labels of {@link deriveDistinctLabels}, each as the parts it is made of;
+ * {@link derivedLabelText} gives the text of one. Use it to treat a part of a label on its own,
+ * such as to show the label of a value that a trace entry names raw.
+ */
+export function deriveDistinctLabelParts(
+  values: Entry[],
+  options: DeriveLabelsOptions = {},
+): DerivedLabelPart[][] {
+  return deriveLabels(values, options).map(({ parts }) => parts);
+}
+
+/** A label as the search for distinct labels made it, and the parts that its text shows. */
+type LabelWithParts = {
+  text: string;
+  parts: DerivedLabelPart[];
+};
+
 /**
  * Distinct labels for a set of columns. Two phases:
  *  1. {@link deriveStems} — treats each column as a single entity (native label + trace + hit/anchor
  *     qualifications) and produces the minimal distinguishing "stem".
- *  2. {@link derivePostfixes} — for columns still colliding on their stem, appends a "via …" postfix
- *     describing the difference between their linker sources (root axis, then linker chain).
+ *  2. {@link derivePostfixTexts} — for columns still colliding on their stem, appends a "via …"
+ *     postfix describing the difference between their linker sources (root axis, then linker chain).
  */
-export function deriveDistinctLabels(values: Entry[], options: DeriveLabelsOptions = {}): string[] {
+function deriveLabels(values: Entry[], options: DeriveLabelsOptions): LabelWithParts[] {
   const stems = deriveStems(values, options);
-  return derivePostfixes(
+  const postfixes = derivePostfixTexts(
     values.map((v, i) => {
       const { spec, linkerPath, marker } = extractEntryParts(v);
       return {
-        stem: stems[i],
+        stem: stems[i].text,
         marker,
         // Hit columns are PColumns; the postfix reads their axesSpec to orient linkers.
         hit: spec as PColumnSpec,
@@ -119,10 +165,18 @@ export function deriveDistinctLabels(values: Entry[], options: DeriveLabelsOptio
     }),
     options.formatters?.linker,
   );
+  return stems.map((stem, i): LabelWithParts => {
+    const postfix = postfixes[i];
+    if (postfix === undefined) return stem;
+    return {
+      text: `${stem.text} ${postfix}`,
+      parts: [...stem.parts, { kind: "separator", text: " " }, { kind: "linker", text: postfix }],
+    };
+  });
 }
 
 /** Phase 1: minimal per-column stem — native label + trace + hit/anchor qualifications, no linkers. */
-function deriveStems(values: Entry[], options: DeriveLabelsOptions): string[] {
+function deriveStems(values: Entry[], options: DeriveLabelsOptions): LabelWithParts[] {
   const forceTraceElements =
     options.forceTraceElements !== undefined && options.forceTraceElements.length > 0
       ? new Set(options.forceTraceElements)
@@ -144,16 +198,33 @@ function deriveStems(values: Entry[], options: DeriveLabelsOptions): string[] {
 
   const build = (typeSet: Set<string>, force: boolean) =>
     buildLabels(records, typeSet, forceTraceElements, separator, force);
-  const finalize = (minimized: Set<string>, rendered: string[]) =>
-    repairBareLabels(rendered, minimized, records, stats, forceTraceElements, separator);
+  // The search below works on label texts. The parts of each label are made once, at the end,
+  // from the trace types its text shows.
+  const withParts = (labels: string[], shownTypes: Set<string>[]) =>
+    records.map((record, i): LabelWithParts => ({
+      text: labels[i],
+      parts: renderRecordParts(record, shownTypes[i], forceTraceElements, separator),
+    }));
+  const finalize = (minimized: Set<string>, rendered: string[]) => {
+    const repaired = repairBareLabels(
+      rendered,
+      minimized,
+      records,
+      stats,
+      forceTraceElements,
+      separator,
+    );
+    return withParts(repaired.labels, repaired.shownTypes);
+  };
 
   if (mainTypes.length === 0) {
     if (secondaryTypes.length !== 0)
       throw new Error("Non-empty secondary types list while main types list is empty.");
 
-    return (
-      build(new Set([LABEL_TYPE_FULL]), true) ??
-      throwError("Failed to derive labels using native column labels")
+    const labelOnly = new Set([LABEL_TYPE_FULL]);
+    return withParts(
+      build(labelOnly, true) ?? throwError("Failed to derive labels using native column labels"),
+      records.map(() => labelOnly),
     );
   }
 
@@ -212,6 +283,7 @@ type EnrichedRecord = {
 function extractEntryParts(entry: Entry): {
   spec: PObjectSpec;
   extraTrace: ExtendedTraceEntry[] | undefined;
+  traceLabels?: ReadonlyMap<string, string>;
   linkerPath: LinkerStep[] | undefined;
   qualifications: MatchQualifications | undefined;
   marker: string | undefined;
@@ -229,6 +301,7 @@ function extractEntryParts(entry: Entry): {
   return {
     spec: entry.spec,
     extraTrace: entry.extraTrace,
+    ...(entry.traceLabels !== undefined && { traceLabels: entry.traceLabels }),
     linkerPath: entry.linkerPath,
     qualifications: entry.qualifications,
     marker: entry.marker,
@@ -267,16 +340,20 @@ function buildFullTrace(trace: ExtendedTraceEntry[]): FullTraceEntry[] {
 }
 
 function enrichRecord(value: Entry, index: number, options: DeriveLabelsOptions): EnrichedRecord {
-  const { spec, extraTrace, qualifications } = extractEntryParts(value);
+  const { spec, extraTrace, traceLabels, qualifications } = extractEntryParts(value);
   const formatters = options.formatters;
 
   const rawLabel = readAnnotation(spec, Annotation.Label);
-  const traceStr = readAnnotation(spec, Annotation.Trace);
-  const baseTrace = traceStr
-    ? (parseJson(traceStr as StringifiedJson<ExtendedTraceEntry[]>) ?? [])
-    : [];
-  const prefixExtra = extraTrace?.filter((e) => e.position === "prefix") ?? [];
-  const suffixExtra = extraTrace?.filter((e) => e.position !== "prefix") ?? [];
+  const storedTrace = readAnnotationJson(spec, Annotation.Trace) ?? [];
+  const baseTrace =
+    traceLabels === undefined
+      ? storedTrace
+      : storedTrace.map((entry) => {
+          const label = traceLabels.get(entry.type);
+          return label === undefined ? entry : { ...entry, label };
+        });
+  const prefixExtra = extraTrace?.filter((entry) => entry.position === "prefix") ?? [];
+  const suffixExtra = extraTrace?.filter((entry) => entry.position !== "prefix") ?? [];
   const trace: ExtendedTraceEntry[] = [...prefixExtra, ...baseTrace, ...suffixExtra];
 
   if (!isNil(rawLabel)) {
@@ -391,6 +468,46 @@ function renderRecordLabel(
   return label;
 }
 
+/** The parts of the label that {@link renderRecordLabel} gives for the same arguments. */
+function renderRecordParts(
+  record: EnrichedRecord,
+  includedTypes: Set<string>,
+  forceTraceElements: Set<string> | undefined,
+  separator: string,
+): DerivedLabelPart[] {
+  const traceParts: DerivedLabelPart[] = [];
+  const anchorParts: DerivedLabelPart[] = [];
+  let hitPart: DerivedLabelPart | undefined;
+
+  for (const ft of record.fullTrace) {
+    if (!(includedTypes.has(ft.fullType) || forceTraceElements?.has(ft.type))) continue;
+    if (ft.type === HIT_QUAL_TYPE) hitPart = { kind: "qualification", text: ft.label };
+    else if (isAnchorQualType(ft.type)) anchorParts.push({ kind: "qualification", text: ft.label });
+    else if (ft.type === LABEL_TYPE) traceParts.push({ kind: "native", text: ft.label });
+    else traceParts.push({ kind: "trace", text: ft.label, traceType: ft.type });
+  }
+
+  const tags = hitPart === undefined ? anchorParts : [...anchorParts, hitPart];
+  if (traceParts.length === 0 && tags.length === 0) {
+    return [{ kind: "placeholder", text: UNLABELED }];
+  }
+
+  const parts = traceParts.flatMap((part, i): DerivedLabelPart[] =>
+    i === 0 ? [part] : [{ kind: "separator", text: separator }, part],
+  );
+  let length = parts.reduce((sum, part) => sum + part.text.length, 0);
+  for (const tag of tags) {
+    // As in renderRecordLabel: a space goes before a tag only after some text.
+    if (length > 0) {
+      parts.push({ kind: "separator", text: " " });
+      length += 1;
+    }
+    parts.push(tag);
+    length += tag.text.length;
+  }
+  return parts;
+}
+
 function buildLabels(
   records: EnrichedRecord[],
   includedTypes: Set<string>,
@@ -404,7 +521,7 @@ function buildLabels(
     const rendered = renderRecordLabel(r, includedTypes, forceTraceElements, separator);
     if (rendered === undefined) {
       if (!force) return undefined;
-      result.push("Unlabeled");
+      result.push(UNLABELED);
       continue;
     }
     result.push(rendered);
@@ -453,6 +570,8 @@ function minimizeTypeSet(
  * member is bare when its shown parts are a strict subset of a peer's. The group is re-labelled
  * from parts all members carry, or bare members add a hidden part (group-wide when labels stay
  * unique), whichever keeps the more important distinction; labels stay unique across the list.
+ *
+ * Gives the labels, and for each the trace types it shows.
  */
 function repairBareLabels(
   labels: string[],
@@ -461,7 +580,7 @@ function repairBareLabels(
   stats: TypeStats,
   forceTraceElements: Set<string> | undefined,
   separator: string,
-): string[] {
+): { labels: string[]; shownTypes: Set<string>[] } {
   const traces = records.map((r) => new Map(r.fullTrace.map((ft) => [ft.fullType, ft.label])));
   const isQualification = (t: string) => isSyntheticType(t.split("@")[0]);
   // Trace steps from the end of each column's trace, used to match parts of the same kind; the
@@ -494,17 +613,22 @@ function repairBareLabels(
   });
 
   const patched = [...labels];
+  // The types that the label of each column shows; kept in step with `patched`.
+  const patchedTypes = records.map(() => minimized);
   const counts = new Map<string, number>();
   const addCount = (l: string, d: number) => counts.set(l, (counts.get(l) ?? 0) + d);
   for (const l of patched) addCount(l, 1);
 
   // Applies new labels to some columns unless one clashes with a label elsewhere.
-  const tryApply = (members: number[], next: string[]): boolean => {
+  const tryApply = (members: number[], next: string[], nextTypes: Set<string>[]): boolean => {
     if (new Set(next).size !== members.length) return false;
     for (const i of members) addCount(patched[i], -1);
     const clashes = next.some((l) => (counts.get(l) ?? 0) > 0);
     members.forEach((i, k) => {
-      if (!clashes) patched[i] = next[k];
+      if (!clashes) {
+        patched[i] = next[k];
+        patchedTypes[i] = nextTypes[k];
+      }
       addCount(patched[i], 1);
     });
     return !clashes;
@@ -572,6 +696,7 @@ function repairBareLabels(
     // Shared re-labelling, only when the base is a shown label so its text identifies the group.
     // Parts are chosen without tags, so tags alone never stand in for a shared distinction.
     let sharedLabels: string[] | undefined;
+    let sharedTypes: Set<string>[] = [];
     let sharedMax = Number.NEGATIVE_INFINITY;
     if (labelShown && key !== "") {
       const shared = [...typeCount]
@@ -598,8 +723,10 @@ function repairBareLabels(
         count === group.length &&
         complete.length === group.length &&
         new Set(complete).size === group.length
-      )
+      ) {
         sharedLabels = complete;
+        sharedTypes = group.map(() => withTags);
+      }
     }
 
     // Bare fix: each bare member picks a hidden part that differs from at least one peer making it
@@ -650,7 +777,7 @@ function repairBareLabels(
         return depthsSet;
       };
 
-      const picks = new Map<number, { type: string; label: string }>();
+      const picks = new Map<number, { type: string; label: string; types: Set<string> }>();
       group.forEach((i, k) => {
         if (!bare[k]) return;
         const peers = supersetSets[sigOf[k]];
@@ -661,9 +788,10 @@ function repairBareLabels(
           .filter((u) => peers.some((t) => someDiffers(t, u, traces[i].get(u))))
           .sort((a, b) => sameKind(b) - sameKind(a) || byImportance(a, b));
         for (const u of candidates) {
-          const label = render(i, new Set([...shownTypes(k), u]));
+          const types = new Set([...shownTypes(k), u]);
+          const label = render(i, types);
           if (label !== undefined && isFree(label)) {
-            picks.set(i, { type: u, label });
+            picks.set(i, { type: u, label, types });
             break;
           }
         }
@@ -674,9 +802,10 @@ function repairBareLabels(
       // shown-label group; without one the group spans unrelated columns.
       if (labelShown && key !== "") {
         const picked = [...new Set([...picks.values()].map((p) => p.type))];
-        const consistent = group.map((i, k) => render(i, new Set([...shownTypes(k), ...picked])));
+        const consistentTypes = group.map((_, k) => new Set([...shownTypes(k), ...picked]));
+        const consistent = group.map((i, k) => render(i, consistentTypes[k]));
         const full = consistent.filter((l): l is string => l !== undefined);
-        if (full.length === group.length && tryApply(group, full)) return true;
+        if (full.length === group.length && tryApply(group, full, consistentTypes)) return true;
       }
 
       // Otherwise only bare members change. They may share a new label only if they shared the old
@@ -695,16 +824,21 @@ function repairBareLabels(
       }
       for (const i of bareMembers) addCount(patched[i], -1);
       for (const i of bareMembers) {
-        patched[i] = proposed.get(i) ?? patched[i];
+        const pick = proposed.has(i) ? picks.get(i) : undefined;
+        if (pick !== undefined) {
+          patched[i] = pick.label;
+          patchedTypes[i] = pick.types;
+        }
         addCount(patched[i], 1);
       }
       return proposed.size > 0;
     };
 
-    if (sharedLabels && sharedMax >= unevenMax && tryApply(group, sharedLabels)) continue;
+    if (sharedLabels && sharedMax >= unevenMax && tryApply(group, sharedLabels, sharedTypes))
+      continue;
     if (applyBareFix()) continue;
-    if (sharedLabels && sharedMax < unevenMax) tryApply(group, sharedLabels);
+    if (sharedLabels && sharedMax < unevenMax) tryApply(group, sharedLabels, sharedTypes);
   }
 
-  return patched;
+  return { labels: patched, shownTypes: patchedTypes };
 }

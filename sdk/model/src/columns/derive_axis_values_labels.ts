@@ -1,5 +1,6 @@
 import type { AxisId } from "@milaboratories/pl-model-common";
 import { canonicalizeAxisId, getAxisId, PColumnName } from "@milaboratories/pl-model-common";
+import type { ColumnRecipe } from "./column_recipes";
 import type { ColumnsSource } from "./column_providers";
 import { ColumnsCollection, isColumnsCollection } from "./columns_collection";
 import type { GlobalCfgRenderCtx } from "../render/internal";
@@ -8,6 +9,49 @@ import { hasReachableData } from "./utils";
 
 const RT_JSON = "PColumnData/Json";
 const RT_JSON_PARTITIONED = "PColumnData/JsonPartitioned";
+
+type LabelColumnsSource = ColumnsCollection | (ColumnsCollection | ColumnsSource)[];
+
+/** The `pl7.app/label` columns of the source that label one axis. Reads specs only. */
+function axisLabelColumns(
+  source: undefined | LabelColumnsSource,
+  opts: undefined | { ctx?: GlobalCfgRenderCtx },
+): ColumnRecipe[] {
+  const collection =
+    source === undefined
+      ? ColumnsCollection(undefined, opts)
+      : isColumnsCollection(source)
+        ? source
+        : ColumnsCollection(source, opts);
+
+  return collection
+    .filter({ include: { name: [{ type: "exact", value: PColumnName.Label }] } })
+    .getColumns()
+    .filter((column) => column.getSpec().axesSpec.length === 1);
+}
+
+/**
+ * Finds the `pl7.app/label` columns of the given source and gives the one that labels an axis.
+ *
+ * Reads no data, so it finds a label column however its data is stored. Use it where the labels
+ * are read later by a party that reads column data, such as the table UI through the PFrame
+ * driver. {@link deriveAxisValuesLabels} reads the labels in the model and gets them only from
+ * columns stored as inline JSON.
+ *
+ * Defaults to the ambient render ctx: current block outputs and the result pool.
+ */
+export function findAxisLabelColumns(
+  source?: LabelColumnsSource,
+  opts?: { ctx?: GlobalCfgRenderCtx },
+): (axisId: AxisId) => ColumnRecipe | undefined {
+  const byAxis = new Map(
+    axisLabelColumns(source, opts).map((column) => [
+      canonicalizeAxisId(getAxisId(column.getSpec().axesSpec[0])),
+      column,
+    ]),
+  );
+  return (axisId) => byAxis.get(canonicalizeAxisId(axisId));
+}
 
 /**
  * Build an `axisValuesLabels` callback by discovering `pl7.app/label` columns
@@ -28,24 +72,14 @@ const RT_JSON_PARTITIONED = "PColumnData/JsonPartitioned";
  *    `PColumnData/JsonPartitioned`.
  */
 export function deriveAxisValuesLabels(
-  source?: ColumnsCollection | (ColumnsCollection | ColumnsSource)[],
+  source?: LabelColumnsSource,
   opts?: { ctx?: GlobalCfgRenderCtx },
 ): (axisId: AxisId) => Record<string | number, string> | undefined {
-  const collection =
-    source === undefined
-      ? ColumnsCollection(undefined, opts)
-      : isColumnsCollection(source)
-        ? source
-        : ColumnsCollection(source, opts);
-
-  const labelCols = collection
-    .filter({ include: { name: [{ type: "exact", value: PColumnName.Label }] } })
-    .getColumns();
+  const labelCols = axisLabelColumns(source, opts);
 
   const byAxis = labelCols.reduce<Map<string, Record<string | number, string>>>((map, col) => {
     if (!hasReachableData(col)) return map;
     const spec = col.getSpec();
-    if (spec.axesSpec.length !== 1) return map;
 
     const data = col.getData();
     if (!(data instanceof TreeNodeAccessor)) return map;

@@ -48,8 +48,9 @@ export function isFilteredPColumn(id: unknown): id is FilteredPColumn {
 
 /**
  * `source` is either a leaf {@link PObjectId} or a {@link ColumnDiscoveredId}.
- * Filtered never nests inside Filtered (flat-merge invariant), and Filtered is
- * never the outer wrapper around Overridden — Overridden is always outermost.
+ * Filtered wraps a split column (`ColumnSplitKey`) or a non-filtered column; plain filters
+ * merge (flat-merge invariant). Filtered is never the outer wrapper around Overridden —
+ * Overridden is always outermost.
  */
 export interface ColumnFilteredKey {
   __isFiltered: true;
@@ -74,21 +75,22 @@ export function isColumnFilteredId(id: unknown): id is ColumnFilteredId {
   return isColumnFilteredKey(parseJsonSafely(id));
 }
 
-export function createColumnFilteredId(props: {
-  source: ColumnUniversalId;
-  axisFilters: AxisFilterByIdx[];
-}): ColumnFilteredId {
+/** The canonical id of a {@link ColumnFilteredKey}. */
+export function createColumnFilteredId(
+  props: Omit<ColumnFilteredKey, "__isFiltered">,
+): ColumnFilteredId {
   return stringifyColumnFilteredId(props);
 }
 
-export function createColumnFilteredKey(props: {
-  source: ColumnUniversalId;
-  axisFilters: AxisFilterByIdx[];
-}): ColumnFilteredKey {
-  // `axisFilters` must be ordered by axis index so logically
-  // identical filtered columns produce one canonical id.
-  const axisFilters = props.axisFilters.toSorted((a, b) => a[0] - b[0]);
-  return { __isFiltered: true, source: props.source, axisFilters };
+/** A {@link ColumnFilteredKey} with its filters in axis order, so equal columns get one id. */
+export function createColumnFilteredKey(
+  props: Omit<ColumnFilteredKey, "__isFiltered">,
+): ColumnFilteredKey {
+  return {
+    __isFiltered: true,
+    source: props.source,
+    axisFilters: props.axisFilters.toSorted(([left], [right]) => left - right),
+  };
 }
 
 /**

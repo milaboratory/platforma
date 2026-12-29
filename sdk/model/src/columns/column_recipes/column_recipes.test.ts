@@ -1,36 +1,49 @@
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { throwError } from "@milaboratories/helpers";
+import type {
+  ColumnDiscoveredKey,
+  ColumnUniversalId,
+  LeafSpecOf,
+  PColumnSpec,
+  PObjectId,
+  SpecOverrides,
+  SpecQuery,
+} from "@milaboratories/pl-model-common";
 import {
+  Annotation,
+  columnIdQuery,
+  createColumnDiscoveredId,
   createColumnDiscoveredKey,
+  createColumnFilteredId,
   createColumnFilteredKey,
   createColumnOverriddenId,
   createColumnOverriddenKey,
   createGlobalPObjectId,
   createLocalPObjectId,
-  isFilteredPColumn,
-  isColumnOverriddenKey,
+  getAxisId,
   isColumnDiscoveredKey,
+  isColumnOverriddenKey,
+  isFilteredPColumn,
   parseColumnIdSafely,
   parseColumnOverriddenId,
+  reconstructSpecFromId,
+  splitTraceEntry,
   stringifyColumnDiscoveredId,
   stringifyColumnFilteredId,
-  type ColumnDiscoveredKey,
-  type PColumnSpec,
-  type PObjectId,
-  type SpecOverrides,
-  type SpecQuery,
-  type ColumnUniversalId,
-  columnIdQuery,
-  createColumnDiscoveredId,
-  createColumnFilteredId,
-  type LeafSpecOf,
+  stringifyColumnSplitId,
 } from "@milaboratories/pl-model-common";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { TreeNodeAccessor } from "../../render/accessor";
+import type { AccessorHandle } from "../../render/internal";
+import type { ResourceType } from "../../render/traversal_ops";
+import { RT_JSON_PARTITIONED } from "../../render/util/pcolumn_data";
+import { installStubRegistry } from "../__test_helpers__/stub_registry";
+import { DataColumnImpl } from "../data_column";
+import { splitByAxes } from "../split_by_axes";
 import { ColumnDiscoveredRecipe } from "./column_discovered_recipe";
-import { ColumnOverriddenRecipe } from "./column_overrided_recipe";
 import { ColumnFilteredRecipe } from "./column_filtered_recipe";
+import { ColumnOverriddenRecipe } from "./column_overrided_recipe";
 import { ColumnRecipe } from "./index";
 import type { ColumnFieldStatus } from "./types";
-import { installStubRegistry } from "../__test_helpers__/stub_registry";
-import { throwError } from "@milaboratories/helpers";
 
 // ── ctx mock ────────────────────────────────────────────────────────────────
 // Recipe constructors pull `getCfgRenderCtx()` from globalThis. A minimal
@@ -684,6 +697,28 @@ describe("ColumnDiscoveredRecipe.getQuery (local assembly)", () => {
 // The query of a recipe built from an id is the query the host builds from that id
 // ════════════════════════════════════════════════════════════════════════════
 
+/** A JsonPartitioned data resource with the given partition keys, read without a render ctx. */
+class JsonPartitionedData extends TreeNodeAccessor {
+  readonly #keys: readonly (string | number)[][];
+
+  constructor(keys: readonly (string | number)[][]) {
+    super("json-partitioned-data" as AccessorHandle, []);
+    this.#keys = keys;
+  }
+
+  override get resourceType(): ResourceType {
+    return { name: RT_JSON_PARTITIONED, version: "1" };
+  }
+
+  override getDataAsString(): string {
+    return JSON.stringify({ partitionKeyLength: this.#keys[0].length });
+  }
+
+  override listInputFields(): string[] {
+    return this.#keys.map((key) => JSON.stringify(key));
+  }
+}
+
 describe("ColumnRecipe(id).getQuery() equals columnIdQuery of the recipe's id", () => {
   const hit = createGlobalPObjectId("blk", "hit");
   const local = createLocalPObjectId(["main", "out"], "local");
@@ -719,6 +754,13 @@ describe("ColumnRecipe(id).getQuery() equals columnIdQuery of the recipe's id", 
     axisFilters: [
       [0, "s1"],
       [2, "IGH"],
+    ],
+  });
+  const split = stringifyColumnSplitId({
+    source: hit,
+    axes: [
+      { idx: 0, value: "s1" },
+      { idx: 2, value: "IGH" },
     ],
   });
   const overridden = createColumnOverriddenId({
@@ -763,6 +805,15 @@ describe("ColumnRecipe(id).getQuery() equals columnIdQuery of the recipe's id", 
     "local leaf": local,
     filtered,
     "filtered on two axes": twoFilters,
+    "split on two axes": split,
+    "filtered over split": createColumnFilteredId({
+      source: stringifyColumnSplitId({ source: hit, axes: [{ idx: 0, value: "s1" }] }),
+      axisFilters: [[1, "IGH"]],
+    }),
+    "overridden over split": createColumnOverriddenId({
+      source: split,
+      specOverrides: overrides({ domain: { "pl7.app/variant": "x" } }),
+    }),
     overridden,
     "filtered over overridden": filteredOverridden,
     "overridden over filtered": overriddenFiltered,
@@ -795,6 +846,44 @@ describe("ColumnRecipe(id).getQuery() equals columnIdQuery of the recipe's id", 
     const recipe = ColumnRecipe(id) ?? throwError(`no recipe for ${id}`);
     expect(recipe.id).toBe(id);
     expect(recipe.getQuery()).toEqual(columnIdQuery(recipe.id, specOf));
+  });
+
+  test("a split column slices its axes and names the fixed values in its domain", () => {
+    setupCtx(specs);
+    const source = DataColumnImpl.fromColumn({
+      id: hit,
+      spec: specs[hit],
+      data: new JsonPartitionedData([["s1", "c1", "IGH"]]),
+    });
+    const [splitRecipe] = splitByAxes([source], [{ idx: 0 }, { idx: 2 }]) ?? throwError("no split");
+    const recipe = ColumnRecipe(split) ?? throwError(`no recipe for ${split}`);
+    const [sampleId, , chain] = specs[hit].axesSpec.map(getAxisId);
+    const domain = { sampleId: "s1", chain: "IGH" };
+    const expectedSpec: PColumnSpec = {
+      ...specs[hit],
+      axesSpec: axes("clonotypeKey"),
+      domain,
+      annotations: {
+        [Annotation.Trace]: JSON.stringify([
+          splitTraceEntry(sampleId, "s1"),
+          splitTraceEntry(chain, "IGH"),
+        ]),
+      },
+    };
+
+    expect(splitRecipe.id).toBe(split);
+    expect(splitRecipe.getSpec()).toEqual(expectedSpec);
+    expect(recipe.getSpec()).toEqual(expectedSpec);
+    expect(reconstructSpecFromId(specs[hit], split)).toEqual(expectedSpec);
+
+    const query = columnIdQuery(split, specOf);
+    expect(query).toEqual({
+      type: "specOverride",
+      input: { ...columnIdQuery(twoFilters, specOf), input: { type: "column", column: split } },
+      override: { domain },
+    });
+    expect(recipe.getQuery()).toEqual(query);
+    expect(splitRecipe.getQuery()).toEqual(query);
   });
 
   test("a recipe wrapped with filters out of axis order slices in the order given", () => {

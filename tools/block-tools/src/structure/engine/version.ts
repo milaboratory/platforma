@@ -21,7 +21,12 @@ export type StructureMeta = {
    *  (the shared CI's `npm-own-registry-scopes`). Absent = yes, the default.
    *  `false` keeps the block on npmjs (opt-out, set by hand). */
   ownNpmRegistry?: boolean;
+  /** Tool the block's CI re-layers docker images with before the push (the
+   *  build's `PL_DOCKER_RELAYER`). Absent = images are pushed as built. */
+  dockerRelayer?: DockerRelayer;
 };
+
+export type DockerRelayer = "chunkah";
 
 /** Read `.structure`. Missing file or invalid payload → version 0. */
 export function readStructureMeta(fs: FileSystem): StructureMeta {
@@ -32,6 +37,7 @@ export function readStructureMeta(fs: FileSystem): StructureMeta {
       version: typeof parsed?.version === "number" ? parsed.version : 0,
     };
     if (typeof parsed?.ownNpmRegistry === "boolean") meta.ownNpmRegistry = parsed.ownNpmRegistry;
+    if (parsed?.dockerRelayer === "chunkah") meta.dockerRelayer = parsed.dockerRelayer;
     return meta;
   } catch {
     return { version: 0 };
@@ -64,10 +70,11 @@ export class StructureVersionFloorError extends Error {
 /** Write `.structure`. Writes a fresh payload rather than merging. Only the
  *  opt-out (`ownNpmRegistry: false`) is written: `true` is the default, so a
  *  block on the default keeps `{"version":N}` (an explicit `true` from the
- *  opt-in period is dropped). */
+ *  opt-in period is dropped). `dockerRelayer` is written when set. */
 export function writeStructureMeta(fs: FileSystem, meta: StructureMeta): void {
   const payload: StructureMeta = { version: meta.version };
   if (meta.ownNpmRegistry === false) payload.ownNpmRegistry = false;
+  if (meta.dockerRelayer !== undefined) payload.dockerRelayer = meta.dockerRelayer;
   // Compact, single-line — this is a tiny machine file, no pretty-print.
   fs.write(STRUCTURE_META_FILE, JSON.stringify(payload));
 }

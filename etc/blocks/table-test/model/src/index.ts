@@ -129,7 +129,7 @@ export const platforma = BlockModelV3.create({ dataModel: blockDataModel, kind }
 
   // Same `value`/`name` anchor as tableV3, but with extra columns produced by
   // splitting the `count` (group, name) column on its `group` axis: each group
-  // value becomes its own ColumnOverriddenRecipe in `columns`, joining onto the
+  // value becomes its own recipe in `columns`, joining onto the
   // primary on the shared `name` axis.
   .outputWithStatus("tableSplitV3", (ctx) => {
     const valueAnchor = { name: "value", axes: [{ name: "name" }] };
@@ -153,11 +153,11 @@ export const platforma = BlockModelV3.create({ dataModel: blockDataModel, kind }
     const splitRecipes = splitByAxes(countLeaves, [{ idx: 0 }]);
     if (splitRecipes === undefined) return undefined;
 
-    const primaryIds = new Set<ColumnUniversalId>(primary.map((c) => c.id));
+    const primaryIds = new Set<ColumnUniversalId>(primary.map((column) => column.id));
     const secondary = ColumnsCollection()
       .discover({ anchors: { main: valueAnchor }, mode: "enrichment", maxHops: 4 })
       .getColumns()
-      .filter((c) => !primaryIds.has(c.id));
+      .filter((column) => !primaryIds.has(column.id));
 
     return createPlDataTableV3(ctx, {
       primaryColumns: primary,
@@ -167,7 +167,7 @@ export const platforma = BlockModelV3.create({ dataModel: blockDataModel, kind }
       labelsOptions: {
         formatters: {
           linker: ({ root, linkers }) =>
-            `[${[root?.text, ...linkers.map((l) => l.text)].filter(Boolean).join(" > ")}]`,
+            `[${[root?.text, ...linkers.map((linker) => linker.text)].filter(Boolean).join(" > ")}]`,
         },
       },
     });

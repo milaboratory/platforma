@@ -289,13 +289,13 @@ function resolveGroup(
 }
 
 /**
- * Full label per entry: `stem` plus, where stems collide, a minimal postfix distinguishing the
- * linked columns by the difference between their sources.
+ * The postfix of each entry: where stems collide, a minimal text distinguishing the linked columns
+ * by the difference between their sources. `undefined` for an entry that needs none.
  */
-export function derivePostfixes(
+export function derivePostfixTexts(
   entries: PostfixEntry[],
   format: LinkerFormatter = defaultLinkerFormatter,
-): string[] {
+): (string | undefined)[] {
   const groups = entries.reduce<Map<string, number[]>>((acc, e, idx) => {
     const key = `${e.stem}\u0000${e.marker ?? ""}`;
     return acc.set(key, [...(acc.get(key) ?? []), idx]);
@@ -311,8 +311,20 @@ export function derivePostfixes(
     return idxs.reduce((m, i, k) => m.set(i, resolved[k]), acc);
   }, new Map());
 
-  return entries.map((e, i) => {
+  return entries.map((_, i) => {
     const p = postfix.get(i);
-    return p ? `${e.stem} ${p}` : e.stem;
+    return p ? p : undefined;
+  });
+}
+
+/** Full label per entry: `stem` plus its postfix, see {@link derivePostfixTexts}. */
+export function derivePostfixes(
+  entries: PostfixEntry[],
+  format: LinkerFormatter = defaultLinkerFormatter,
+): string[] {
+  const postfixes = derivePostfixTexts(entries, format);
+  return entries.map((e, i) => {
+    const p = postfixes[i];
+    return p === undefined ? e.stem : `${e.stem} ${p}`;
   });
 }
