@@ -10,8 +10,7 @@ import { getSha256 } from "./source";
 import type { CompileMode, FullArtifactName } from "./package";
 import { fullNameToString, typedArtifactNameToString } from "./package";
 import { ArtifactSource, parseSourceFile } from "./source";
-import type { SandboxSourceKind } from "./sandbox";
-import { sandboxLibrary, specFunctionFile, srcSandboxSuffix } from "./sandbox";
+import { sandboxLibrary, srcSandboxSuffix } from "./sandbox";
 import { newTemplateFromContent, templateToSource } from "./template";
 import type winston from "winston";
 import { tryResolve, tryResolveOrError } from "@milaboratories/resolve-helper";
@@ -544,7 +543,7 @@ function assertSandboxIdsUnique(sources: readonly ArtifactSource[]): void {
     const other = byId.get(source.fullName.id);
     if (
       other !== undefined &&
-      [source, other].some((s) => sandboxSourceKind(path.basename(s.srcName)) !== undefined)
+      [source, other].some((s) => isSandboxSource(path.basename(s.srcName)))
     )
       throw new Error(
         `two sources give the library ${source.fullName.id}: ${other.srcName} and ${source.srcName}`,
@@ -553,16 +552,9 @@ function assertSandboxIdsUnique(sources: readonly ArtifactSource[]): void {
   }
 }
 
-/**
- * What a TypeScript source holds, from the name of its file: `spec.ts` a block's spec function, `<name>.sandbox.ts`
- * code that registers its own functions; `undefined` for any other file, such as `sandbox.ts` itself, so `src/qc/sandbox.ts`
- * is no code for the sandbox.
- * @param fileName The name of the source's file, without its directory.
- */
-function sandboxSourceKind(fileName: string): SandboxSourceKind | undefined {
-  if (fileName === specFunctionFile) return "spec function";
-  if (fileName.endsWith(srcSandboxSuffix)) return "sandbox code";
-  return undefined;
+/** Whether a file, by its own name, holds TypeScript functions: `plan.sandbox.ts` does, `qc/sandbox.ts` does not. */
+function isSandboxSource(fileName: string): boolean {
+  return fileName.endsWith(srcSandboxSuffix);
 }
 
 function collectSources(
@@ -589,12 +581,10 @@ function collectSources(
       f === "index.lib.tengo" ? `${path.dirname(inRootPath)}.lib.tengo` : inRootPath;
 
     const dottedName = artifactName.replaceAll(path.sep, ".");
-    // a TypeScript source is known by the name of its own file, so `qc/sandbox.ts` is none
-    const kind = sandboxSourceKind(f);
-    const fullName =
-      kind !== undefined
-        ? sandboxFullName(packageId, dottedName, kind)
-        : fullNameFromFileName(packageId, dottedName);
+    const isSandbox = isSandboxSource(f);
+    const fullName = isSandbox
+      ? sandboxFullName(packageId, dottedName)
+      : fullNameFromFileName(packageId, dottedName);
     if (!fullName) {
       logger.info(`Skipping unknown file type: ${artifactName}`);
       continue; // skip unknown file types
@@ -608,10 +598,9 @@ function collectSources(
 
     const file = path.resolve(root, inRootPath);
     logger.debug(`Parsing ${fullNameToString(fullName)} from ${file}`);
-    const newSrc =
-      kind !== undefined
-        ? sandboxLibrary(logger, mode, file, path.dirname(path.resolve(root)), fullName, kind)
-        : parseSourceFile(logger, mode, file, fullName, true);
+    const newSrc = isSandbox
+      ? sandboxLibrary(logger, mode, file, path.dirname(path.resolve(root)), fullName)
+      : parseSourceFile(logger, mode, file, fullName, true);
     if (newSrc.dependencies.length > 0) {
       logger.debug("Detected dependencies:");
       for (const dep of newSrc.dependencies) logger.debug(`  - ${typedArtifactNameToString(dep)}`);
@@ -685,22 +674,15 @@ export function fullNameFromFileName(
 }
 
 /**
- * The name of the library a TypeScript source gives: a spec function, `spec.ts` in any directory, gives its path without
- * `.ts` (`src/qc/spec.ts` gives `qc.spec`); `<name>.sandbox.ts` gives `<name>`.
+ * The name of the library a `.sandbox.ts` file gives: its path without the suffix.
  * @param packageId The package being built.
  * @param artifactName The file's path in `src`, with dots between the directories.
- * @param kind What the source holds.
  */
-export function sandboxFullName(
-  packageId: PackageId,
-  artifactName: string,
-  kind: SandboxSourceKind,
-): FullArtifactName {
-  const suffix = kind === "spec function" ? ".ts" : srcSandboxSuffix;
+function sandboxFullName(packageId: PackageId, artifactName: string): FullArtifactName {
   return {
     pkg: packageId.name,
     version: packageId.version,
-    id: artifactName.substring(0, artifactName.length - suffix.length),
+    id: artifactName.substring(0, artifactName.length - srcSandboxSuffix.length),
     type: "library",
   };
 }
@@ -719,7 +701,6 @@ export function compile(
     for (const suffix of compilableSuffixes) {
       lookFor.push(`*${suffix}`);
     }
-    lookFor.push(specFunctionFile);
 
     logger.error(`Nothing to compile. Looked for ${lookFor.join(", ")}`);
     process.exit(1);
