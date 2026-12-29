@@ -40,6 +40,32 @@
  */
 
 ll := import(":ll")
+assets := import(":assets")
+json := import("json")
+text := import("text")
+
+// The most memory the backend gives a sandbox.
+_MEMORY_LIMIT := "64MiB"
+
+// A module in an engine of its own, with the functions `newSandbox` returns.
+_newSandbox := func(name, code) {
+	engine := assets.importWasm("@milaboratories/sandbox-runtimes:sandbox-js-1", { memoryLimit: _MEMORY_LIMIT })["milaboratories:sandbox/runtime"]
+	engine.load(code)
+
+	call := func(function, ...args) {
+		encoded := []
+		for i, arg in args {
+			argText := json.encode(arg)
+			ll.assert(!is_error(argText), "%s: argument %d of %s is not a JSON value: %v", name, i + 1, function, argText)
+			encoded = append(encoded, string(argText))
+		}
+		return json.decode(engine.call(function, "[" + text.join(encoded, ",") + "]"))
+	}
+	return ll.toStrict({
+		call: call,
+		callJson: func(function, args) { return engine.call(function, args) }
+	})
+}
 
 /**
  * Makes the library of one TypeScript file. The code the builder generates for a `.sandbox.ts` file calls it; a block
@@ -51,7 +77,20 @@ ll := import(":ll")
  * @return map - a function for each exported name, and `newSandbox`
  */
 module := func(name, exported, code) {
-	ll.panic("not implemented")
+	shared := undefined
+	exportedFunction := func(function) {
+		return func(...args) {
+			if is_undefined(shared) {
+				shared = _newSandbox(name, code)
+			}
+			return shared.call(function, args...)
+		}
+	}
+	library := { newSandbox: func() { return _newSandbox(name, code) } }
+	for function in exported {
+		library[function] = exportedFunction(function)
+	}
+	return ll.toStrict(library)
 }
 
 export ll.toStrict({

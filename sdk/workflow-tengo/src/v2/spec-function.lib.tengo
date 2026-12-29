@@ -37,7 +37,6 @@
 ll := import(":ll")
 maps := import(":maps")
 smart := import(":smart")
-assets := import(":assets")
 constants := import(":constants")
 json := import("json")
 text := import("text")
@@ -58,16 +57,6 @@ _PREFIX := "specFunction/"
 
 _loaded := false
 
-// A new sandbox with this JavaScript loaded. The QuickJS component calls the functions the code registers,
-// with their arguments as the JSON text of a list and the answer as JSON text; an error a function
-// throws fails the render with its message. It may use the most memory the backend gives a sandbox, 64 MiB:
-// an item's data of up to 3 MiB takes several times that as values, texts and their copies.
-_sandbox := func(code) {
-	sandbox := assets.importWasm("@milaboratories/sandbox-runtimes:sandbox-js-1", { memoryLimit: "64MiB" })["milaboratories:sandbox/runtime"]
-	sandbox.load(code)
-	return sandbox
-}
-
 // The text of a JSON list of these items, each given as JSON text.
 _list := func(...items) {
 	return "[" + text.join(items, ",") + "]"
@@ -76,9 +65,9 @@ _list := func(...items) {
 // The prepare part: the args' resource, the references the spec function asks for, and the spec of
 // each, resolved upstream. The args' resource is passed on because the base encodes the inputs anew
 // for the body's render, which changes integers of 2^63 or more.
-_prepare := func(code) {
+_prepare := func(spec) {
 	args := self.rawInputs().args.getValue()
-	refs := json.decode(_sandbox(code).call("refs", _list(string(args.getData()))))
+	refs := json.decode(spec.newSandbox().callJson("refs", _list(string(args.getData()))))
 	ll.assert(is_array(refs), "the spec function's refs gives %v, not a list of references", refs)
 	prepared := { args: args, refs: refs }
 	for i, ref in refs {
@@ -92,7 +81,7 @@ _prepare := func(code) {
 // without change]; in the data, at the same paths, each item that `data` gives data for is ["column" or "json",
 // its id in the helpers' sandbox]. No spec and no data passes through Tengo's decoder on the way, which turns
 // every integer of 2^63 or more into the largest one it holds.
-_announced := func(code) {
+_announced := func(spec) {
 	inputs := self.inputs()
 	if !maps.containsKey(inputs, _PREFIX + "refs") {
 		ll.panic("the spec function gives its specs in the body of the workflow: call specs and exports inside wf.body")
@@ -106,16 +95,16 @@ _announced := func(code) {
 		stored = append(stored, string(result.get("spec").getData()))
 	}
 
-	names := _sandbox(specNames)
-	resolved := names.call("resolved", _list(string(json.encode(refs)), string(json.encode(stored))))
-	specFunction := _sandbox(code)
-	announcement := specFunction.call("specs",
+	helpers := specNames.newSandbox()
+	resolved := helpers.callJson("resolved", _list(string(json.encode(refs)), string(json.encode(stored))))
+	specFunction := spec.newSandbox()
+	announcement := specFunction.callJson("specs",
 		_list(argsText, resolved, string(json.encode(wf.getBlockId()))))
-	data := specFunction.call("data", _list(argsText))
+	data := specFunction.callJson("data", _list(argsText))
 	return {
-		tree: json.decode(names.call("stored", _list(announcement))),
-		data: json.decode(names.call("prepareData", _list(announcement, data))),
-		helpers: names,
+		tree: json.decode(helpers.callJson("stored", _list(announcement))),
+		data: json.decode(helpers.callJson("prepareData", _list(announcement, data))),
+		helpers: helpers,
 		resources: {}
 	}
 }
@@ -125,7 +114,7 @@ _announced := func(code) {
 _dataResource := func(announced, exported) {
 	id := exported[1]
 	if !maps.containsKey(announced.resources, id) {
-		content := bytes(json.decode(announced.helpers.call("dataText", _list(string(json.encode(id))))))
+		content := bytes(json.decode(announced.helpers.callJson("dataText", _list(string(json.encode(id))))))
 		resourceType := exported[0] == "column" ? pConstants.RTYPE_P_COLUMN_DATA_JSON : constants.RTYPE_JSON
 		announced.resources[id] = smart.createValueResource(resourceType, content)
 	}
@@ -216,8 +205,10 @@ _node := func(loaded, announced, promised, data, path) {
  * @return {specs: func() map, exports: func(data map) node}
  */
 load := func(spec) {
-	ll.assert(is_string(spec) && len(spec) > 0,
-		"load takes the spec function from spec.ts, as import(\":spec\") gives it, got %v", spec)
+	for name in ["refs", "specs", "data"] {
+		ll.assert(ll.isMap(spec) && maps.containsKey(spec, name),
+			"load takes the library of a spec.sandbox.ts that exports refs, specs and data; %s is missing", name)
+	}
 	ll.assert(!_loaded, "load is called twice; a workflow has one spec function")
 	prepareStep.add("load of the spec function", _PREFIX, func() { return _prepare(spec) })
 	_loaded = true
