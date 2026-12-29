@@ -132,13 +132,6 @@ test.each([
   expect(call(library, "load")).toBe(1);
 });
 
-test("sandbox:sys may remain an ES module import", () => {
-  const [library] = sourcesOf({
-    "src/x.sandbox.ts": 'import * as sys from "sandbox:sys"; export const get = () => sys;',
-  });
-  expect(readLibrary(library).code).toMatch(/from\s*["']sandbox:sys["']/);
-});
-
 test("a package declaring no side effects may be imported for side effects", () => {
   const [library] = sourcesOf({ ...dependency, "src/x.sandbox.ts": `import "dep"; ${ONE}` });
   expect(call(library, "one")).toBe(1);
@@ -171,6 +164,17 @@ test("import-like text survives both compilation and reloading from dist", () =>
   }
 });
 
+test("an export name resembling a Tengo import adds no dependency, even after reloading", () => {
+  const name = 'x := import("other:lib")';
+  const [library] = sourcesOf({
+    "src/x.sandbox.ts": `const one = () => 1; export { one as ${JSON.stringify(name)} };`,
+  });
+  const loaded = parseSource(createLogger("error"), "dist", library.src, library.fullName, true);
+  for (const source of [library, loaded]) {
+    expect(readLibrary(source).names).toEqual([name]);
+  }
+});
+
 test("classes with the same name in different modules keep that name", () => {
   const [library] = sourcesOf({
     "src/labels.sandbox.ts": `
@@ -200,10 +204,16 @@ test.each([
   ["a computed require", "export const load = (name: string) => require(name);"],
   ["a missing optional import", 'void import("missing").catch(() => {});'],
   ["a missing optional require", 'try { require("missing"); } catch {}'],
+  [
+    "an ES import of sandbox:sys",
+    'import * as sys from "sandbox:sys"; export const get = () => sys;',
+  ],
+  ["an unused sandbox:sys import", 'import { read } from "sandbox:sys";'],
+  ["a dynamic import of sandbox:sys", 'export const load = () => import("sandbox:sys");'],
   ["a CommonJS require of sandbox:sys", 'export const sys = () => require("sandbox:sys");'],
   ["a syntax error", "const = 1;"],
-  ["the reserved export", "export function newSandbox() {}"],
-  ["an alias of the reserved name", "export { one as newSandbox };"],
+  ["the reserved export", "export function callJson() {}"],
+  ["an alias of the reserved name", "export { one as callJson };"],
 ])("the build names the file containing %s", (_, code) => {
   const files = { "src/broken.sandbox.ts": `${ONE} ${code}` };
   expect(() => sourcesOf(files)).toThrow("broken.sandbox.ts");

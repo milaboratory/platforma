@@ -33,7 +33,6 @@
     "@milaboratories/pl-drivers": "workspace:*",
     "@milaboratories/pl-middle-layer": "workspace:*",
     "@milaboratories/pl-tree": "workspace:*",
-    "@milaboratories/sandbox-js-1-guest": "catalog:",
     "@milaboratories/test-helpers": "workspace:*",
     "@milaboratories/ts-builder": "workspace:*",
     "@milaboratories/ts-configs": "workspace:*",

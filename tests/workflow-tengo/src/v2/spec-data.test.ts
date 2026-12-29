@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import {
-  dataText,
+  exportedData,
   prepareData,
   type DataTree,
   type ExportedData,
@@ -19,11 +19,11 @@ const column = (type: string, axes: Json = [sample]) => ({
 const row = (value: Json, key: Json = ["s"]) => ({ key, value });
 const isItem = (value: DataTree | ExportedData): value is ExportedData => Array.isArray(value);
 
-function texts(tree: DataTree): JsonObject {
+function exportTree(tree: DataTree): JsonObject {
   return Object.fromEntries(
     Object.entries(tree).map(([name, child]): [string, Json] => [
       name,
-      isItem(child) ? [child[0], dataText(child[1])] : texts(child),
+      isItem(child) ? [child[0], exportedData(child[1])] : exportTree(child),
     ]),
   );
 }
@@ -36,60 +36,65 @@ test("only supplied items and their ancestors remain, including null and prototy
   };
   expect(prepareData(specs, {})).toStrictEqual({});
   const tree = prepareData(specs, { empty: {}, constructor: { ["__proto__"]: null, x: [] } });
-  expect(texts(tree)).toEqual({
+  expect(exportTree(tree)).toEqual({
     constructor: {
-      ["__proto__"]: ["json", "null"],
-      x: ["column", '{"keyLength":1,"data":{}}'],
+      ["__proto__"]: ["json", null],
+      x: ["column", { keyLength: 1, data: {} }],
     },
   });
 });
 
-test("dataText gives each item once, in the order requested", () => {
+test("exportedData gives each item once, in the order requested", () => {
   const data = { a: false, b: { n: 1e20, list: [null, "β"] } };
   const { a, b } = prepareData({ a: note, b: note }, data);
   if (!isItem(a) || !isItem(b)) throw new Error("expected two items");
-  expect(dataText(b[1])).toBe('{"n":100000000000000000000,"list":[null,"β"]}');
-  expect(() => dataText(b[1])).toThrow(/no data/);
-  expect(dataText(a[1])).toBe("false");
+  expect(exportedData(b[1])).toStrictEqual(data.b);
+  expect(() => exportedData(b[1])).toThrow(/no data/);
+  expect(exportedData(a[1])).toBe(false);
 });
 
-const valid: [string, JsonObject, Json, string][] = [
-  ["scalar", column("Int", []), [row(0, [])], '{"keyLength":0,"data":{"[]":0}}'],
+const valid: [string, JsonObject, Json, JsonObject][] = [
+  ["scalar", column("Int", []), [row(0, [])], { keyLength: 0, data: { "[]": 0 } }],
   [
     "String and null",
     column("String"),
     [row("β"), row(null, ["t"])],
-    String.raw`{"keyLength":1,"data":{"[\"s\"]":"β","[\"t\"]":null}}`,
+    { keyLength: 1, data: { '["s"]': "β", '["t"]': null } },
   ],
   [
     "Int limits",
     column("Int", [{ name: "id", type: "Int" }]),
     [row(2147483647, [-2147483648]), row(-2147483648, [2147483647])],
-    '{"keyLength":1,"data":{"[-2147483648]":2147483647,"[2147483647]":-2147483648}}',
+    { keyLength: 1, data: { "[-2147483648]": 2147483647, "[2147483647]": -2147483648 } },
   ],
   [
     "Long keys and values become integers",
     column("Long", [sample, { ...lane, parents: [0] }]),
     [row("-9007199254740991", ["x", "9007199254740991"]), row(9007199254740991, ["y", -2])],
-    String.raw`{"keyLength":2,"data":{"[\"x\",9007199254740991]":-9007199254740991,"[\"y\",-2]":9007199254740991}}`,
+    {
+      keyLength: 2,
+      data: { '["x",9007199254740991]': -9007199254740991, '["y",-2]': 9007199254740991 },
+    },
   ],
   [
     "Float retains its digits through the binary32 boundary",
     column("Float", []),
     [row(3.4028234663852886e38, [])],
-    '{"keyLength":0,"data":{"[]":3.4028234663852886e+38}}',
+    { keyLength: 0, data: { "[]": 3.4028234663852886e38 } },
   ],
-  ["Long zero", column("Long", []), [row("0", [])], '{"keyLength":0,"data":{"[]":0}}'],
+  ["Long zero", column("Long", []), [row("0", [])], { keyLength: 0, data: { "[]": 0 } }],
   [
     "Double",
     column("Double", []),
     [row(-1.25e200, [])],
-    '{"keyLength":0,"data":{"[]":-1.25e+200}}',
+    { keyLength: 0, data: { "[]": -1.25e200 } },
   ],
 ];
 
-test.each(valid)("exports %s", (_, spec, rows, text) => {
-  expect(texts(prepareData({ x: spec }, { x: rows }))).toStrictEqual({ x: ["column", text] });
+test.each(valid)("exports %s", (_, spec, rows, expected) => {
+  expect(exportTree(prepareData({ x: spec }, { x: rows }))).toStrictEqual({
+    x: ["column", expected],
+  });
 });
 
 const invalidTrees: [string, Json, RegExp][] = [
@@ -198,8 +203,8 @@ test("type, domains and parents distinguish axes with the same name", () => {
     { ...sample, contextDomain: { a: "x" } },
     { ...sample, parents: [1, 0] },
   ];
-  expect(texts(prepareData({ x: column("Int", axes) }, { x: [] }))).toStrictEqual({
-    x: ["column", '{"keyLength":5,"data":{}}'],
+  expect(exportTree(prepareData({ x: column("Int", axes) }, { x: [] }))).toStrictEqual({
+    x: ["column", { keyLength: 5, data: {} }],
   });
 });
 
@@ -208,7 +213,7 @@ const limit = 3 * 1024 * 1024;
 test("the 3 MiB limit counts UTF-8 bytes per item including the quotes", () => {
   const value = "😀".repeat(limit / 4 - 1) + "é";
   const tree = prepareData({ a: note, b: note }, { a: value, b: true });
-  expect(texts(tree)).toStrictEqual({ a: ["json", `"${value}"`], b: ["json", "true"] });
+  expect(exportTree(tree)).toStrictEqual({ a: ["json", value], b: ["json", true] });
   expect(() => prepareData({ a: note }, { a: value + "x" })).toThrow(/3145729 bytes as announced/);
 });
 

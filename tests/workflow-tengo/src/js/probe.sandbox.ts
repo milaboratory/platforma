@@ -17,6 +17,7 @@ export function fail() {
 }
 
 export const pending = () => Promise.resolve(7);
+export const notANumber = () => NaN;
 export const constant = 7;
 
 export function allocate(mib: number) {

@@ -807,11 +807,6 @@ tplTest.concurrent.for([
     message: /name "a\.b" .*"\."/,
   },
   { kind: 'a name that holds "."', malformed: ref("b", "a.b"), message: /name "a\.b" .*"\."/ },
-  {
-    kind: "a name the backend reserves",
-    malformed: ref("b", "resourceError"),
-    message: /name "resourceError" is reserved by the backend/,
-  },
 ])(
   "wf.resolve of a ref with $kind fails the render",
   async ({ malformed, message }, { helper, pl, expect, skip, testCancel }) => {

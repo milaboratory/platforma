@@ -16,22 +16,34 @@ async function render(
   return result.computeOutput("result", (node) => node?.getDataAsJson()).awaitStableValue(signal);
 }
 
+const mapValue = {
+  weight: 1.25,
+  nested: { label: "plain" },
+  strict: { score: -2.5 },
+  rows: [{ id: 1 }, { id: 2 }],
+};
+
 tplTest.concurrent.for([
   {
     name: "ordered arguments, nested JSON and null and undefined results",
     probe: "arguments",
     expected: [
       { args: [] },
-      { args: ["α", { rows: [[false, 0, 1.25], [], {}] }, -7] },
+      { args: ["α", { rows: [[false, 0, 1.25], [], {}] }, -7, null] },
       true,
       true,
       { values: [null, { ok: true }] },
     ],
   },
   {
-    name: "library exports share state and call and callJson share state within each sandbox",
+    name: "strict maps preserve nested maps and floats, including inside immutable maps and lists",
+    probe: "maps",
+    expected: { args: [mapValue, { rows: [mapValue] }] },
+  },
+  {
+    name: "direct calls and callJson share module state in both directions within a render",
     probe: "state",
-    expected: [3, 5, 0, "14", 13, 3, 14, "13"],
+    expected: [3, "3", "12", 12],
   },
   { name: "a module can allocate more than the default 32 MiB", probe: "memory", expected: 42 },
   {
@@ -71,14 +83,15 @@ tplTest.concurrent(
 tplTest.concurrent.for([
   { probe: "throw", reason: /(?=.*RangeError)(?=.*outside the sample range)/s },
   { probe: "promise", reason: /SandboxValueError|wire contract|promise/i },
+  { probe: "nan", reason: /SandboxValueError|wire contract|NaN|finite|json/i },
   { probe: "constant", reason: /function|callable/i },
-  { probe: "missing", reason: /noSuchFunction/ },
   { probe: "missingJson", reason: /noSuchFunction/ },
   { probe: "function", reason: /function|callable|json/i },
   { probe: "bytes", reason: /bytes|json/i },
   { probe: "resource", reason: /resource|reference|json/i },
   { probe: "field", reason: /field|reference|json/i },
   { probe: "nested", reason: /field|reference|json/i },
+  { probe: "nestedBytes", reason: /bytes|json/i },
   { probe: "memory", reason: /memory|allocation|wasm trap/i },
 ])("rejects $probe", async ({ probe, reason }, { helper, pl, skip, expect, testCancel }) => {
   if (!pl.hasCapability("wasm:v1")) skip("the backend lacks wasm:v1");

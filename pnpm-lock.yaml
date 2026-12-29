@@ -4645,9 +4645,6 @@ importers:
       '@milaboratories/pl-tree':
         specifier: workspace:*
         version: link:../../lib/node/pl-tree
-      '@milaboratories/sandbox-js-1-guest':
-        specifier: 'catalog:'
-        version: 0.4.2
       '@milaboratories/test-helpers':
         specifier: workspace:*
         version: link:../../lib/util/test-helpers
