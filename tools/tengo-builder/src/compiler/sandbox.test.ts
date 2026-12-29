@@ -2,308 +2,158 @@ import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { expect, test } from "vitest";
+import { afterEach, expect, test } from "vitest";
+import { TengoTemplateCompiler } from "./compiler";
 import { parseSources } from "./main";
-import { parseSource } from "./source";
-import type { ArtifactSource } from "./source";
+import { artifactNameToString, fullNameToString } from "./package";
+import { parseSource, type ArtifactSource } from "./source";
 import { createLogger } from "./util";
 
 const PACKAGE = { name: "@test/workflow", version: "1.0.0" };
+const SDK = "@platforma-sdk/workflow-tengo";
+const ONE = "export const one = () => 1;";
+const roots: string[] = [];
 
-/** A package directory holding the given files, by their paths from its root. */
-function packageDir(files: Record<string, string>): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tengo-sandbox-"));
+afterEach(() => {
+  for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
+});
+
+function sourcesOf(files: Record<string, string>, subdir = ""): ArtifactSource[] {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tengo-sandbox-"));
+  roots.push(root);
   for (const [name, text] of Object.entries(files)) {
-    const file = path.join(dir, name);
+    const file = path.join(root, name);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, text);
   }
-  return dir;
+  return parseSources(createLogger("error"), PACKAGE, "dist", path.join(root, subdir, "src"), "");
 }
 
-/** The sources of a package with these files, as a build parses them. */
-const sourcesOf = (files: Record<string, string>): ArtifactSource[] =>
-  parseSources(createLogger("error"), PACKAGE, "dist", path.join(packageDir(files), "src"), "");
-
-/** The text a library exports, whose source is `export` and one string literal. */
-function exportedText(library: ArtifactSource): string {
-  const match = /^export ("(?:[^"\\\n]|\\.)*")\s*$/.exec(library.src);
-  if (!match) throw new Error(`not one exported string literal: ${library.src.slice(0, 80)}`);
-  return JSON.parse(match[1]);
+function readLibrary(library: ArtifactSource) {
+  const [first, second, ...rest] = library.src.trimEnd().split("\n");
+  expect(first).toBe(`js := import("${SDK}:js")`);
+  expect(rest).toEqual([]);
+  expect(library.dependencies).toEqual([{ type: "library", pkg: SDK, id: "js" }]);
+  const match = /^export js\.module\(("[^"]+"),\s*(\[.*?\]),\s*(".*")\)$/.exec(second);
+  if (!match) throw new Error(`expected js.module, got ${second?.slice(0, 80)}`);
+  const { fullName } = library;
+  const name = JSON.parse(match[1]);
+  expect([artifactNameToString(fullName), fullNameToString(fullName)]).toContain(name);
+  expect(match[3]).not.toMatch(/[/(]/);
+  const names: string[] = JSON.parse(match[2]);
+  const code: string = JSON.parse(match[3]);
+  return { names, code };
 }
 
-/**
- * Runs compiled code in Node and calls the function it registers under `name` with `args`. `sandbox:sys` is a stub of
- * the runtime's module: the code hands it one object of functions. An error the code throws, as it loads or in the
- * call, is thrown here with its own message only.
- */
-function callCompiled(text: string, name: string, args: unknown[] = []): unknown {
-  const dir = packageDir({
-    "compiled.mjs": text.replaceAll('"sandbox:sys"', '"./sys.mjs"'),
-    "sys.mjs": "export let registry; export function register(given) { registry = given; }",
-    "main.mjs": `const [name, args] = JSON.parse(process.argv[2]);
-      let answer;
-      try {
-        await import("./compiled.mjs");
-        const { registry } = await import("./sys.mjs");
-        answer = { value: registry[name](...args) };
-      } catch (error) {
-        answer = { error: error instanceof Error ? error.message : String(error) };
-      }
-      process.stdout.write(JSON.stringify(answer));`,
+// A data URL gives the module no package directory to resolve leftover imports from.
+function call(library: ArtifactSource, name: string, ...args: unknown[]): unknown {
+  const { names, code } = readLibrary(library);
+  expect(names).toContain(name);
+  const script = `
+    const mod = await import("data:text/javascript;base64,${Buffer.from(code).toString("base64")}");
+    const result = await mod[${JSON.stringify(name)}](...${JSON.stringify(args)});
+    process.stdout.write(JSON.stringify(result));
+  `;
+  const output = execFileSync(process.execPath, ["--input-type=module"], {
+    input: script,
+    encoding: "utf8",
   });
-  const answer: { value?: unknown; error?: string } = JSON.parse(
-    execFileSync(process.execPath, [path.join(dir, "main.mjs"), JSON.stringify([name, args])], {
-      encoding: "utf8",
-    }),
-  );
-  if (answer.error !== undefined) throw new Error(answer.error);
-  return answer.value;
+  return JSON.parse(output);
 }
 
-const REGISTER = `import { register } from "sandbox:sys";`;
+test("each directory adds a dot to the library name", () => {
+  const [library, ...rest] = sourcesOf({ "src/qc/sub/plan.sandbox.ts": ONE });
+  expect(rest).toEqual([]);
+  expect(library.fullName).toEqual({
+    pkg: PACKAGE.name,
+    version: PACKAGE.version,
+    id: "qc.sub.plan",
+    type: "library",
+  });
+  expect(readLibrary(library).names).toEqual(["one"]);
+});
 
-/** Code for the sandbox that registers one function. */
-const REGISTERING = `${REGISTER} register({ one: () => 1 });`;
+test("sandbox.ts alone gives no library", () => {
+  expect(sourcesOf({ "src/qc/sandbox.ts": ONE })).toEqual([]);
+});
 
-/**
- * A stand-in for `@milaboratory/spec-function-core` in the package's dependencies: its `registerSpecFunction` hands the
- * sandbox the spec function's `refs` and `specs`.
- */
-const SPEC_FUNCTION_CORE = {
-  "node_modules/@milaboratory/spec-function-core/package.json": JSON.stringify({
-    name: "@milaboratory/spec-function-core",
+test("the package needs the workflow SDK to resolve its generated library", () => {
+  const sources = sourcesOf({ "src/plan.sandbox.ts": ONE });
+  const compiler = new TengoTemplateCompiler("dist");
+  compiler.compileAndAdd(sources);
+  expect(() => compiler.checkLibs()).toThrow(`${SDK}:js`);
+});
+
+test("the library exposes runtime exports including aliases and re-exports", () => {
+  const [library, ...rest] = sourcesOf({
+    "src/plan.sandbox.ts": `
+      export type Count = number;
+      const privateValue = 5;
+      const add = (n: Count) => n + privateValue;
+      export { add as offset };
+      export { twice } from "./math";
+      export const label = "plan";`,
+    "src/math.ts": "export const twice = (n: number) => n * 2;",
+  });
+  expect(rest).toEqual([]);
+  expect(library.fullName.id).toBe("plan");
+  expect(readLibrary(library).names.sort()).toEqual(["label", "offset", "twice"]);
+  expect(call(library, "offset", 4)).toBe(9);
+  expect(call(library, "twice", 21)).toBe(42);
+});
+
+const dependency = {
+  "node_modules/dep/package.json": JSON.stringify({
+    name: "dep",
     type: "module",
-    exports: { "./guest": "./guest.js" },
+    main: "./index.js",
+    sideEffects: false,
   }),
-  "node_modules/@milaboratory/spec-function-core/guest.js": `${REGISTER}
-    export function registerSpecFunction(spec) {
-      register({ refs: (args) => spec.refs(args), specs: (args, resolved, blockId) => spec.specs(args, resolved, blockId) });
-    }`,
+  "node_modules/dep/index.js": ONE,
 };
 
-/** A spec function: `refs` gives the args' references, `specs` one column named by the block's id. */
-const SPEC_TS = `export const spec = {
-  refs: (args: { refs: unknown[] }) => args.refs,
-  specs: (args: unknown, resolved: unknown, blockId: string) => ({ column: { kind: "PColumn", name: blockId } }),
-};`;
-
-test("a .sandbox.ts file becomes a library, named by its path without the suffix, that exports one module with the code it imports", () => {
-  const [library, ...rest] = sourcesOf({
-    "src/nested/twice.sandbox.ts": `${REGISTER} import { twice } from "../twice"; register({ twice });`,
-    "src/twice.ts": "export const twice = (n: number): number => n * 2;",
-  });
-  expect(rest).toEqual([]);
-  expect(library.fullName).toEqual({
-    pkg: PACKAGE.name,
-    version: PACKAGE.version,
-    id: "nested.twice",
-    type: "library",
-  });
-  expect(library.dependencies).toEqual([]);
-  const text = exportedText(library);
-  expect([...text.matchAll(/from\s*"([^"]+)"/g)].map((m) => m[1])).toEqual(["sandbox:sys"]);
-  expect(callCompiled(text, "twice", [21])).toBe(42);
-});
-
-test("spec.ts becomes the library spec, which registers the spec function the file exports as spec", () => {
-  const [library, ...rest] = sourcesOf({ ...SPEC_FUNCTION_CORE, "src/spec.ts": SPEC_TS });
-  expect(rest).toEqual([]);
-  expect(library.fullName).toEqual({
-    pkg: PACKAGE.name,
-    version: PACKAGE.version,
-    id: "spec",
-    type: "library",
-  });
-  expect(library.dependencies).toEqual([]);
-  const text = exportedText(library);
-  expect([...text.matchAll(/from\s*"([^"]+)"/g)].map((m) => m[1])).toEqual(["sandbox:sys"]);
-  expect(callCompiled(text, "refs", [{ refs: ["a", "b"] }])).toEqual(["a", "b"]);
-  expect(callCompiled(text, "specs", [{}, [], "block-1"])).toEqual({
-    column: { kind: "PColumn", name: "block-1" },
-  });
-});
-
-test("spec.ts in a directory gives the library named by the directory and spec", () => {
-  const [library] = sourcesOf({ ...SPEC_FUNCTION_CORE, "src/qc/spec.ts": SPEC_TS });
-  expect(library.fullName.id).toBe("qc.spec");
-  expect(callCompiled(exportedText(library), "refs", [{ refs: [1] }])).toEqual([1]);
-});
-
-test("a file whose name only ends in spec.ts is not a spec function", () => {
-  expect(
-    sourcesOf({ ...SPEC_FUNCTION_CORE, "src/qc.spec.ts": SPEC_TS, "src/myspec.ts": SPEC_TS }),
-  ).toEqual([]);
-});
-
-test("a spec.ts without the export spec fails the build, saying what it must export", () => {
-  const files = { ...SPEC_FUNCTION_CORE, "src/spec.ts": "export const other = {};" };
-  expect(() => sourcesOf(files)).toThrow(
-    /cannot compile the spec function library:@test\/workflow:spec:1\.0\.0 \(src\/spec\.ts\) for the sandbox: src\/spec\.ts must export the spec function as `spec`/,
-  );
-});
-
-test("a spec.ts that declares spec but does not export it fails the build, saying what it must export", () => {
-  const files = {
-    ...SPEC_FUNCTION_CORE,
-    "src/spec.ts": SPEC_TS.replace("export const spec", "const spec"),
-  };
-  expect(() => sourcesOf(files)).toThrow(/src\/spec\.ts must export the spec function as `spec`/);
-});
-
-test("a file named sandbox.ts in a directory is not code for the sandbox, so it neither compiles nor takes an id", () => {
-  const sources = sourcesOf({ "src/qc/sandbox.ts": REGISTER, "src/qc.lib.tengo": "export 1\n" });
-  expect(sources.map((s) => [s.fullName.id, path.basename(s.srcName)])).toEqual([
-    ["qc", "qc.lib.tengo"],
-  ]);
-});
-
-test("a .sandbox.ts file in a package marked as free of side effects fails the build instead of losing its code", () => {
-  const files = {
-    "package.json": JSON.stringify({ name: "@test/workflow", sideEffects: false }),
-    "src/x.sandbox.ts": `${REGISTER} register({ one: () => 1 });`,
-  };
-  expect(() => sourcesOf(files)).toThrow(
-    /its package marks it as having no side effects \(sideEffects in package\.json\)/,
-  );
-});
-
-test("a spec.ts with an installed @milaboratory/spec-function-core that esbuild cannot load fails the build, saying so", () => {
-  const files = {
-    ...SPEC_FUNCTION_CORE,
-    "node_modules/@milaboratory/spec-function-core/package.json": JSON.stringify({
-      name: "@milaboratory/spec-function-core",
-      type: "module",
-      exports: { "./guest": "./missing.js" },
-    }),
-    "src/spec.ts": SPEC_TS,
-  };
-  expect(() => sourcesOf(files)).toThrow(
-    /esbuild cannot load registerSpecFunction from the installed @milaboratory\/spec-function-core/,
-  );
-});
-
-test("a spec.ts with a @milaboratory/spec-function-core that does not export registerSpecFunction fails the build, saying so", () => {
-  const files = {
-    ...SPEC_FUNCTION_CORE,
-    "node_modules/@milaboratory/spec-function-core/guest.js": "export function other() {}",
-    "src/spec.ts": SPEC_TS,
-  };
-  expect(() => sourcesOf(files)).toThrow(
-    /the installed @milaboratory\/spec-function-core does not give registerSpecFunction as a function/,
-  );
-});
-
-test("a spec.ts in a package without @milaboratory/spec-function-core fails the build, naming the package", () => {
-  expect(() => sourcesOf({ "src/spec.ts": SPEC_TS })).toThrow(
-    /cannot compile the spec function library:@test\/workflow:spec:1\.0\.0 \(src\/spec\.ts\) for the sandbox: @milaboratory\/spec-function-core must be installed in the package; devDependencies is enough/,
-  );
-});
-
-test("a spec.ts that imports a Node built-in fails the build", () => {
-  const files = {
-    ...SPEC_FUNCTION_CORE,
-    "src/spec.ts": `import { readFileSync } from "node:fs"; ${SPEC_TS} void readFileSync;`,
-  };
-  expect(() => sourcesOf(files)).toThrow(
-    /cannot compile the spec function library:@test\/workflow:spec:1\.0\.0 \(src\/spec\.ts\) for the sandbox: it imports the Node built-in node:fs/,
-  );
-});
-
-test("code may import a package for its side effects even when that package declares none", () => {
+test("the ES module bundles npm packages imported through local TypeScript", () => {
   const [library] = sourcesOf({
-    "node_modules/quiet/package.json": JSON.stringify({
-      name: "quiet",
-      type: "module",
-      main: "./index.js",
-      sideEffects: false,
-    }),
-    "node_modules/quiet/index.js": "export const unused = 1;",
-    "src/x.sandbox.ts": `${REGISTER} import "quiet"; register({ one: () => 1 });`,
+    ...dependency,
+    "src/plan.sandbox.ts": 'import { next } from "./math"; export const count = () => next(41);',
+    "src/math.ts": 'import { one } from "dep"; export const next = (n: number) => n + one();',
   });
-  expect(callCompiled(exportedText(library), "one")).toBe(1);
+  expect(call(library, "count")).toBe(42);
 });
 
-test("code may look for a name a module does not export", () => {
+test.each([
+  ["require", '() => require("./math").one()'],
+  ["import", 'async () => (await import("./math")).one()'],
+])("a literal %s that can be bundled succeeds", (_, load) => {
+  const [library] = sourcesOf({
+    "src/x.sandbox.ts": `export const load = ${load};`,
+    "src/math.ts": ONE,
+  });
+  expect(call(library, "load")).toBe(1);
+});
+
+test("sandbox:sys may remain an ES module import", () => {
+  const [library] = sourcesOf({
+    "src/x.sandbox.ts": 'import * as sys from "sandbox:sys"; export const get = () => sys;',
+  });
+  expect(readLibrary(library).code).toMatch(/from\s*["']sandbox:sys["']/);
+});
+
+test("a package declaring no side effects may be imported for side effects", () => {
+  const [library] = sourcesOf({ ...dependency, "src/x.sandbox.ts": `import "dep"; ${ONE}` });
+  expect(call(library, "one")).toBe(1);
+});
+
+test("code may look up an optional name absent from a namespace", () => {
   const [library] = sourcesOf({
     "src/helper.ts": "export const present = 2;",
-    "src/x.sandbox.ts": `${REGISTER} import * as helper from "./helper"; register({ value: () => helper.optional ?? helper.present });`,
+    "src/x.sandbox.ts": `import * as helper from "./helper";
+      export const value = () => helper.optional ?? helper.present;`,
   });
-  expect(callCompiled(exportedText(library), "value")).toBe(2);
+  expect(call(library, "value")).toBe(2);
 });
 
-test("a spec.ts that imports registerSpecFunction from its own module that lacks it keeps esbuild's message", () => {
-  const files = {
-    ...SPEC_FUNCTION_CORE,
-    "src/helper.ts": "export const other = 1;",
-    "src/spec.ts": `import { registerSpecFunction } from "./helper"; void registerSpecFunction; ${SPEC_TS}`,
-  };
-  let message = "";
-  try {
-    sourcesOf(files);
-  } catch (error) {
-    message = error instanceof Error ? error.message : String(error);
-  }
-  expect(message).toMatch(
-    /No matching export in "src\/helper\.ts" for import "registerSpecFunction"/,
-  );
-  expect(message).not.toMatch(/does not give registerSpecFunction/);
-});
-
-test("a spec.ts that passes on spec from a module without it fails when the sandbox loads it, saying what it must export", () => {
-  const [library] = sourcesOf({
-    ...SPEC_FUNCTION_CORE,
-    "src/impl.ts": SPEC_TS.replace("export const spec", "const spec"),
-    "src/spec.ts": `export { spec } from "./impl";`,
-  });
-  expect(() => callCompiled(exportedText(library), "refs", [{ refs: [] }])).toThrow(
-    /^src\/spec\.ts must export the spec function as `spec`$/,
-  );
-});
-
-test("a @milaboratory/spec-function-core whose registerSpecFunction is undefined fails when the sandbox loads it, saying so", () => {
-  const [library] = sourcesOf({
-    ...SPEC_FUNCTION_CORE,
-    "node_modules/@milaboratory/spec-function-core/empty.js": "",
-    "node_modules/@milaboratory/spec-function-core/guest.js": `import "sandbox:sys"; export { registerSpecFunction } from "./empty.js";`,
-    "src/spec.ts": SPEC_TS,
-  });
-  expect(() => callCompiled(exportedText(library), "refs", [{ refs: [] }])).toThrow(
-    /^the installed @milaboratory\/spec-function-core does not give registerSpecFunction as a function$/,
-  );
-});
-
-test("a spec.ts whose spec is null fails when the sandbox loads it, saying what it must export", () => {
-  const [library] = sourcesOf({
-    ...SPEC_FUNCTION_CORE,
-    "src/spec.ts": "export const spec = null;",
-  });
-  expect(() => callCompiled(exportedText(library), "refs", [{ refs: [] }])).toThrow(
-    /^src\/spec\.ts must export the spec function as `spec`$/,
-  );
-});
-
-test("a @milaboratory/spec-function-core whose registerSpecFunction is not a function fails when the sandbox loads it", () => {
-  const [library] = sourcesOf({
-    ...SPEC_FUNCTION_CORE,
-    "node_modules/@milaboratory/spec-function-core/guest.js": `import "sandbox:sys"; export const registerSpecFunction = 42;`,
-    "src/spec.ts": SPEC_TS,
-  });
-  expect(() => callCompiled(exportedText(library), "refs", [{ refs: [] }])).toThrow(
-    /^the installed @milaboratory\/spec-function-core does not give registerSpecFunction as a function$/,
-  );
-});
-
-test("a .sandbox.ts file whose registering module its package marks as free of side effects fails the build", () => {
-  const files = {
-    "package.json": JSON.stringify({ name: "@test/workflow", sideEffects: ["./src/x.sandbox.ts"] }),
-    "src/setup.ts": `${REGISTER} register({ one: () => 1 });`,
-    "src/x.sandbox.ts": `import "./setup";`,
-  };
-  expect(() => sourcesOf(files)).toThrow(/the compiled code registers no function/);
-});
-
-test("text in the code that looks like Tengo imports, comments or a URL reaches the library unchanged", () => {
+test("import-like text survives both compilation and reloading from dist", () => {
   const texts = [
     'x := import("@other/package:lib")',
     'assets.importWasm("@other/package:wasm")',
@@ -311,124 +161,94 @@ test("text in the code that looks like Tengo imports, comments or a URL reaches 
     "//tengo:hash_override 00",
   ];
   const [library] = sourcesOf({
-    "src/texts.sandbox.ts": `${REGISTER} const texts = ${JSON.stringify(texts)}; register({ texts: () => texts });`,
+    "src/texts.sandbox.ts": `export const texts = () => ${JSON.stringify(texts)};`,
   });
-  // The library as a package that depends on this one loads it from dist.
   const loaded = parseSource(createLogger("error"), "dist", library.src, library.fullName, true);
-  for (const source of [library, loaded]) {
-    expect(source.dependencies).toEqual([]);
-    expect(source.compilerOptions).toEqual([]);
-    expect(callCompiled(exportedText(source), "texts")).toEqual(texts);
-  }
   expect(loaded.src).toBe(library.src);
-  // the string holds no "/" and no "(", so no line or import pattern of the source parser matches inside it
-  expect(library.src.slice("export ".length)).not.toMatch(/[/(]/);
+  for (const source of [library, loaded]) {
+    expect(source.compilerOptions).toEqual([]);
+    expect(call(source, "texts")).toEqual(texts);
+  }
 });
 
-test("declarations of one name in two modules keep that name at run time", () => {
+test("classes with the same name in different modules keep that name", () => {
   const [library] = sourcesOf({
-    "src/labels.sandbox.ts": `${REGISTER}
+    "src/labels.sandbox.ts": `
       import { Label as First } from "./first"; import { Label as Second } from "./second";
-      register({ names: () => [First.name, Second.name] });`,
+      export const names = () => [First.name, Second.name];`,
     "src/first.ts": "export class Label {}",
     "src/second.ts": "export class Label {}",
   });
-  expect(callCompiled(exportedText(library), "names")).toEqual(["Label", "Label"]);
+  expect(call(library, "names")).toEqual(["Label", "Label"]);
 });
 
-test("a library's text does not depend on where its package and its dependencies sit", () => {
-  const dep = {
-    "node_modules/dep/package.json": JSON.stringify({
-      name: "dep",
-      type: "module",
-      main: "./index.js",
-    }),
-    "node_modules/dep/index.js": "/* a license comment */ export const one = () => 1;",
-  };
-  const code = `${REGISTER} import { one } from "dep"; register({ one });`;
-  // the dependency one directory above the package, and two above it
-  const near = packageDir({ ...dep, "pkg/src/a.sandbox.ts": code });
-  const far = packageDir({ ...dep, "x/pkg/src/a.sandbox.ts": code });
-  const parse = (root: string) =>
-    parseSources(createLogger("error"), PACKAGE, "dist", path.join(root, "src"), "");
-  const [first] = parse(path.join(near, "pkg"));
-  const [second] = parse(path.join(far, "x", "pkg"));
-  expect(second.src).toBe(first.src);
-  expect(callCompiled(exportedText(first), "one")).toBe(1);
+test("where the package and its dependencies sit does not affect the library text", () => {
+  const build = (dir: string) =>
+    sourcesOf({ ...dependency, [`${dir}/src/x.sandbox.ts`]: 'export { one } from "dep";' }, dir)[0];
+  const near = build("pkg");
+  expect(build("x/pkg").src).toBe(near.src);
+  expect(call(near, "one")).toBe(1);
 });
 
 test.each([
-  { kind: "imports a missing module", code: `import "./missing";`, message: /missing/ },
-  { kind: "imports a Node built-in", code: `import "node:fs";`, message: /node:fs/ },
-  { kind: "imports a bare Node built-in", code: `import "path";`, message: /path/ },
-  {
-    kind: "imports a Node built-in in code it never uses",
-    code: `import { readFileSync } from "node:fs"; const unused = () => readFileSync;`,
-    message: /it imports the Node built-in node:fs/,
-  },
-  {
-    kind: "imports a module whose name it computes",
-    code: `const name = ["x"].join(""); void import(name);`,
-    message: /it imports a module in a way esbuild cannot follow, such as by a name it computes/,
-  },
-  { kind: "has a syntax error", code: `const = 1;`, message: /Expected identifier/ },
-  {
-    kind: "requires the sandbox's module",
-    code: `const sys = require("sandbox:sys"); sys.register({});`,
-    message: /it requires sandbox:sys, which an ES module/,
-  },
-  {
-    kind: "requires a missing module in a try block",
-    code: `try { require("missing"); } catch { /* absent */ }`,
-    message: /it requires missing/,
-  },
-])(
-  "a .sandbox.ts file that $kind fails the build with a message that names the file",
-  ({ code, message }) => {
-    const files = { "src/broken.sandbox.ts": `${REGISTER} ${code}` };
-    expect(() => sourcesOf(files)).toThrow(message);
-    expect(() => sourcesOf(files)).toThrow(
-      /cannot compile library:@test\/workflow:broken:1\.0\.0 \(src\/broken\.sandbox\.ts\) for the sandbox/,
-    );
+  ["a missing module", 'import "./missing";'],
+  ["a Node built-in", 'import "node:fs";'],
+  ["a bare Node built-in", 'import "path";'],
+  ["an unused Node import", 'import { readFileSync } from "node:fs";'],
+  ["a Node import in dead code", 'import { join } from "path"; const unused = () => join;'],
+  ["a computed import", "export const load = (name: string) => import(name);"],
+  ["a computed require", "export const load = (name: string) => require(name);"],
+  ["a missing optional import", 'void import("missing").catch(() => {});'],
+  ["a missing optional require", 'try { require("missing"); } catch {}'],
+  ["a CommonJS require of sandbox:sys", 'export const sys = () => require("sandbox:sys");'],
+  ["a syntax error", "const = 1;"],
+  ["the reserved export", "export function newSandbox() {}"],
+  ["an alias of the reserved name", "export { one as newSandbox };"],
+])("the build names the file containing %s", (_, code) => {
+  const files = { "src/broken.sandbox.ts": `${ONE} ${code}` };
+  expect(() => sourcesOf(files)).toThrow("broken.sandbox.ts");
+});
+
+test.each(["const hidden = 1;", "export type Count = number;"])(
+  "the build names a file without runtime exports (%s)",
+  (code) => {
+    expect(() => sourcesOf({ "src/empty.sandbox.ts": code })).toThrow("empty.sandbox.ts");
   },
 );
 
-test("a library from TypeScript and a template may share an id: they are different artifacts", () => {
+test("an npm dependency cannot import a Node built-in", () => {
+  const files = {
+    ...dependency,
+    "node_modules/dep/index.js": 'import { env } from "process"; export const read = () => env;',
+    "src/x.sandbox.ts": 'export { read } from "dep";',
+  };
+  expect(() => sourcesOf(files)).toThrow("x.sandbox.ts");
+});
+
+test("a template and a library may share an id", () => {
   const sources = sourcesOf({
-    "src/x.sandbox.ts": `${REGISTER} register({});`,
+    "src/x.sandbox.ts": ONE,
     "src/x.tpl.tengo": 'self := import("@platforma-sdk/workflow-tengo:tpl")\n',
   });
   expect(sources.map((s) => s.fullName.type).sort()).toEqual(["library", "template"]);
 });
 
 test.each([
-  {
-    kind: "a .sandbox.ts file beside a Tengo library of its id",
-    files: { "src/x.sandbox.ts": REGISTERING, "src/x.lib.tengo": "export 1\n" },
-  },
-  {
-    kind: "two .sandbox.ts files of one id in different directories",
-    files: { "src/a/b.sandbox.ts": REGISTERING, "src/a.b.sandbox.ts": REGISTERING },
-  },
-  {
-    kind: "a spec.ts beside a Tengo library of its id",
-    files: {
-      ...SPEC_FUNCTION_CORE,
-      "src/qc/spec.ts": SPEC_TS,
-      "src/qc.spec.lib.tengo": "export 1\n",
-    },
-  },
-  {
-    kind: "a spec.ts beside a .sandbox.ts file of its id",
-    files: { ...SPEC_FUNCTION_CORE, "src/spec.ts": SPEC_TS, "src/spec.sandbox.ts": REGISTERING },
-  },
-])("$kind fails the build", ({ files }) => {
-  expect(() => sourcesOf(files)).toThrow(/two sources give the library/);
+  ["x.sandbox.ts", "x.lib.tengo", "export 1\n"],
+  ["a/b.sandbox.ts", "a.b.sandbox.ts", ONE],
+])("the build reports a library id clash between %s and %s", (first, second, code) => {
+  const build = () => sourcesOf({ [`src/${first}`]: ONE, [`src/${second}`]: code });
+  expect(build).toThrow(path.basename(first));
+  expect(build).toThrow(second);
 });
 
-test("a library from TypeScript that exceeds the backend's limit fails the build", () => {
-  const files = {
-    "src/big.sandbox.ts": `${REGISTER} const text = "${"a".repeat(2_200_000)}"; register({ text: () => text });`,
-  };
-  expect(() => sourcesOf(files)).toThrow(/exceeds tengo-builder's cap of 2097152 bytes/);
+test("the 2 MiB limit applies to the generated library including escapes", () => {
+  const build = (text: string) =>
+    sourcesOf({ "src/big.sandbox.ts": `export const text = () => "${text}";` })[0];
+  const limit = 2 * 1024 * 1024;
+  const overhead = Buffer.byteLength(build("a").src) - 1;
+  const payload = "a".repeat(limit - overhead);
+  expect(Buffer.byteLength(build(payload).src)).toBe(limit);
+  expect(() => build(payload + "a")).toThrow("big.sandbox.ts");
+  expect(() => build(payload.slice(1) + "/")).toThrow("big.sandbox.ts");
 });

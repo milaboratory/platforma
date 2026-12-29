@@ -1,0 +1,18 @@
+self := import("@platforma-sdk/workflow-tengo:tpl")
+assets := import("@platforma-sdk/workflow-tengo:assets")
+probe := import(":js.probe")
+
+self.defineOutputs("result")
+
+self.body(func(_inputs) {
+	ready := is_callable(probe.collect) && is_callable(probe.constant)
+	// All 64 WASM instances allowed in one render must still be available.
+	loaded := 0
+	for i := 0; i < 64; i++ {
+		fixture := assets.importWasm("@platforma-tests/wasm-table-fixture:main")
+		if !is_undefined(fixture) {
+			loaded++
+		}
+	}
+	return { result: [ready, loaded] }
+})

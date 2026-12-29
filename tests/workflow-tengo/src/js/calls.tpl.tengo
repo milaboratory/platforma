@@ -1,0 +1,37 @@
+self := import("@platforma-sdk/workflow-tengo:tpl")
+probe := import(":js.probe")
+
+self.defineOutputs("result")
+
+self.body(func(inputs) {
+	if inputs.probe == "arguments" {
+		return { result: [
+			probe.collect(),
+			probe.collect("α", { rows: [[false, 0, 1.25], [], {}] }, -7),
+			is_undefined(probe.nothing()),
+			is_undefined(probe.absent()),
+			probe.nested()
+		] }
+	}
+	if inputs.probe == "samples" {
+		return { result: [probe.samples(), probe.samples()] }
+	}
+	if inputs.probe == "state" {
+		start := probe.add(1, 2)
+		a := probe.newSandbox()
+		b := probe.newSandbox()
+		return { result: [
+			start, a.call("add", 2, 3), b.call("current"),
+			a.callJson("add", "[4,5]"), b.call("add", 6, 7),
+			probe.current(), a.call("current"), b.callJson("current", "[]")
+		] }
+	}
+	if inputs.probe == "json" {
+		box := probe.newSandbox()
+		return { result: box.callJson("collect", "[9223372036854775808,{\"n\":100000000000000000000},null]") }
+	}
+	if inputs.probe == "memory" {
+		return { result: probe.allocate(40) }
+	}
+	return { result: "unknown probe" }
+})
