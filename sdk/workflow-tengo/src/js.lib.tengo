@@ -27,8 +27,9 @@
  *  - The module may use 64 MiB of memory, and a call one minute. Beyond that the render fails.
  *
  * Besides the exported functions, each library has `callJson(name, args)`, which calls the function `name` with JSON
- * text: `args` is the text of the list of arguments, and the result is the text of the function's result. Use it where
- * integers of 2^63 or more in magnitude matter: Tengo's JSON decoder cuts them to the largest one it holds.
+ * text: `args` is the text of the list of arguments, and the result is the text of the function's result. A name the
+ * file does not export, or text that is not a JSON list, fails the render. Use it where integers of 2^63 or more in
+ * magnitude matter: Tengo's JSON decoder turns each into the nearest one it holds.
  *
  * A template that imports such a library carries the engine, about 400 KB compressed, and runs only on a backend with
  * the capability `wasm:v1`.

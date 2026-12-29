@@ -173,9 +173,10 @@ _node := func(loaded, announced, promised, data, path) {
 }
 
 /**
- * Takes the workflow's spec function. Call it once, at the top level of the template, before `wf.body`.
+ * Takes the workflow's spec function. Call it once, at the top level of the template, before `wf.body`. A second call
+ * fails the render, and so does a call in the body or in a `wf.prepare` callback.
  *
- * The body uses the returned object:
+ * The body uses the returned object; outside the body, its functions fail the render:
  *  - `specs()` gives the specs at their paths, with the field names Tengo code uses: `valueType`, `axesSpec` and
  *    `parentAxes` where the spec function gives `type`, `axes` and `parents`. Each call gives a new copy, and a change
  *    to it does not change what is exported. An integer too large for Tengo is a float of the same value.
@@ -184,13 +185,13 @@ _node := func(loaded, announced, promised, data, path) {
  *
  * Every item gets its data from exactly one side:
  *  - from the spec function's `data`, which the workflow exports itself: a column's rows as one `PColumnData/Json`
- *    resource, the value of a `Json` item as a JSON resource. The body gives nothing for such an item, not even `undefined`,
- *    and may leave out a folder or collection that has only such items;
+ *    resource, the value of a `Json` item as a JSON resource. The body gives nothing for such an item, not even
+ *    `undefined`, and may leave out a folder or collection that has only such items;
  *  - or else from the body.
  *
  * The render fails when an item has no data or has it from both sides, when `data` names something the specs do not
  * have, and when the spec function's `data` breaks the block ABI's rules on announced data. One item of that data may
- * take 3 MiB as JSON text, and all of it together must fit a sandbox of 64 MiB: many short rows, or several large items
+ * take 3 MiB as JSON text, both as `data` gives it and as the run exports it, and all of it together must fit a sandbox of 64 MiB: many short rows, or several large items
  * of non-Latin text, can run out of memory first.
  *
  * Data passed on from an upstream item, such as `wf.resolve(ref).data`, is linked as it is. When that item is already
